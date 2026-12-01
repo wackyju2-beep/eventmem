@@ -50,7 +50,7 @@ const DETAIL_LABELS = ['因为', '细化', '都不是']
 // Disk plugins are not scanned by Tailwind: every class below is plain CSS, colored from the
 // app's own theme vars so the graph follows the active skin.
 const CSS = `
-.em-root{position:relative;height:100%;min-height:360px;overflow:hidden;color:var(--ui-text-primary);font-size:12px}
+.em-root{position:relative;height:100%;min-height:0;overflow:hidden;color:var(--ui-text-primary);font-size:12px}
 .em-root.em-center{display:grid;place-items:center;align-content:center;gap:8px;padding:28px;text-align:center}
 .em-stage{position:absolute;inset:0;overflow:hidden;cursor:grab;touch-action:none;
   background:radial-gradient(circle at 50% 42%,color-mix(in srgb,var(--ui-accent) 8%,transparent),transparent 64%),
@@ -133,7 +133,7 @@ const CSS = `
 .em-value{min-width:150px}
 .em-dd{position:relative;min-width:0}
 .em-dd-btn{width:100%;text-align:left;cursor:pointer;display:flex;justify-content:space-between;gap:12px;align-items:center}
-.em-dd-list{position:absolute;top:100%;left:0;right:0;z-index:50000;max-height:240px;overflow:auto;background:var(--ui-bg-elevated,var(--ui-bg-editor,#202329));border:1px solid var(--ui-stroke-secondary);border-radius:5px;box-shadow:0 8px 20px #0004}
+.em-dd-list{position:fixed;z-index:100000;max-height:240px;overflow:auto;background:var(--ui-bg-elevated,var(--ui-bg-editor,#202329));border:1px solid var(--ui-stroke-secondary);border-radius:5px;box-shadow:0 8px 20px #0004;box-sizing:border-box}
 .em-dd-item{display:block;width:100%;text-align:left;padding:6px 8px;border:0;background:transparent;color:var(--ui-text-primary);font:inherit;cursor:pointer}
 .em-dd-item:hover,.em-dd-item[aria-selected="true"]{background:color-mix(in srgb,var(--ui-accent) 20%,transparent)}
 .em-check{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--ui-text-tertiary);cursor:pointer;user-select:none}
@@ -263,7 +263,8 @@ const CSS = `
 /* 框选出来的多选：和「选中」分开一个视觉，否则看不出这是批量选择。 */
 .em-atom[data-multi="1"] .em-atom-body{box-shadow:0 0 0 1.5px color-mix(in srgb,var(--ui-accent) 88%,transparent),
   0 0 0 4px color-mix(in srgb,var(--ui-accent) 16%,transparent),0 2px 8px color-mix(in srgb,var(--ui-base) 30%,transparent)}
-.em-batch{position:absolute;left:10px;bottom:44px;width:318px;max-width:calc(100% - 20px);z-index:42000;
+.em-batch{position:absolute;left:10px;bottom:44px;width:318px;max-width:calc(100% - 20px);max-height:calc(100% - 64px);z-index:42000;
+  box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;
   padding:10px 12px;border-radius:10px;display:grid;gap:8px;
   background:color-mix(in srgb,var(--ui-bg-elevated,var(--ui-bg-secondary,#202329)) 96%,transparent);
   border:1px solid color-mix(in srgb,var(--ui-stroke-secondary) 80%,transparent);
@@ -2190,7 +2191,44 @@ function EndpointCard({ atom, onSelect, role }) {
 
 function GraphSelect({ value, options, onChange, className = '' }) {
   const [open, setOpen] = useState(false)
+  const [menuStyle, setMenuStyle] = useState(null)
   const box = useRef(null)
+
+  const placeMenu = () => {
+    const button = box.current && box.current.querySelector('.em-dd-btn')
+    if (!button || typeof window === 'undefined') return
+    const rect = button.getBoundingClientRect()
+    const gap = 6
+    const estimated = Math.min(240, Math.max(24, options.length * 28 + 2))
+    const below = window.innerHeight - rect.bottom - gap
+    const above = rect.top - gap
+    const up = below < estimated && above > below
+    const available = Math.max(24, up ? above : below)
+    setMenuStyle({
+      left: `${Math.round(rect.left)}px`,
+      width: `${Math.round(rect.width)}px`,
+      maxHeight: `${Math.floor(Math.min(240, available))}px`,
+      ...(up
+        ? { bottom: `${Math.round(window.innerHeight - rect.top + 3)}px` }
+        : { top: `${Math.round(rect.bottom + 3)}px` })
+    })
+  }
+
+  useEffect(() => {
+    if (!open) {
+      setMenuStyle(null)
+      return undefined
+    }
+    placeMenu()
+    const refresh = () => placeMenu()
+    window.addEventListener('resize', refresh)
+    window.addEventListener('scroll', refresh, true)
+    return () => {
+      window.removeEventListener('resize', refresh)
+      window.removeEventListener('scroll', refresh, true)
+    }
+  }, [open, options.length])
+
   useEffect(() => {
     if (!open) return undefined
     const outside = e => { if (box.current && !box.current.contains(e.target)) setOpen(false) }
@@ -2199,11 +2237,15 @@ function GraphSelect({ value, options, onChange, className = '' }) {
     document.addEventListener('keydown', escape)
     return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', escape) }
   }, [open])
+
   const selected = options.find(o => o.value === value)
   return jsxs('div', { ref: box, className: `em-dd ${className}`, children: [
     jsxs('button', { type: 'button', className: 'em-select em-dd-btn', 'aria-haspopup': 'listbox', 'aria-expanded': open,
-      onClick: () => setOpen(v => !v), children: [selected?.label || '—', '▾'] }),
-    open ? jsx('div', { className: 'em-dd-list', role: 'listbox', children: options.map(o => jsx('button', {
+      onClick: () => {
+        if (open) setOpen(false)
+        else { setMenuStyle(null); setOpen(true) }
+      }, children: [selected?.label || '—', '▾'] }),
+    open && menuStyle ? jsx('div', { className: 'em-dd-list', style: menuStyle, role: 'listbox', children: options.map(o => jsx('button', {
       type: 'button', role: 'option', className: 'em-dd-item', 'aria-selected': o.value === value,
       onClick: () => { setOpen(false); onChange(o.value) }, children: o.label
     }, o.value)) }) : null

@@ -1469,16 +1469,15 @@ function Schedule({ ctx, notify }) {
             jsx('div', { className: 'emg-grid c3', children: [
               jsxs('label', { children: [
                 jsx('span', { className: 'emg-label', children: t('什么时候算') }),
-                jsx('select', {
-                  className: 'emg-in',
+                jsx(Select, {
                   value: form.schedule,
-                  onChange: (event) => edit('schedule', event.target.value),
-                  children: [
-                    jsx('option', { value: 'immediate', children: t('新事件到达后立即执行') }, 'immediate'),
-                    jsx('option', { value: 'interval', children: t('每 N 分钟检查一次（有新事件才跑）') }, 'interval'),
-                    jsx('option', { value: 'daily', children: t('每天固定时间') }, 'daily'),
-                    jsx('option', { value: 'weekly', children: t('每周固定一天') }, 'weekly'),
-                    jsx('option', { value: 'off', children: t('关闭自动运行（只用按钮）') }, 'off')
+                  onChange: (value) => edit('schedule', value),
+                  options: [
+                    { value: 'immediate', label: t('新事件到达后立即执行') },
+                    { value: 'interval', label: t('每 N 分钟检查一次（有新事件才跑）') },
+                    { value: 'daily', label: t('每天固定时间') },
+                    { value: 'weekly', label: t('每周固定一天') },
+                    { value: 'off', label: t('关闭自动运行（只用按钮）') }
                   ]
                 })
               ] }, 'mode'),
@@ -1487,18 +1486,19 @@ function Schedule({ ctx, notify }) {
                     jsx('span', { className: 'emg-label', children: t('间隔（秒）') }),
                     jsx('input', { className: 'emg-in', type: 'number', min: 5, value: form.poll_seconds, onChange: (event) => edit('poll_seconds', event.target.value) })
                   ] }, 'poll')
-                : jsxs('label', { children: [
-                    jsx('span', { className: 'emg-label', children: t('时间') }),
-                    jsx('input', { className: 'emg-in', type: 'time', value: form.schedule_at, onChange: (event) => edit('schedule_at', event.target.value) })
-                  ] }, 'at'),
+                : form.schedule === 'daily' || form.schedule === 'weekly'
+                  ? jsxs('label', { children: [
+                      jsx('span', { className: 'emg-label', children: t('时间') }),
+                      jsx('input', { className: 'emg-in', type: 'time', value: form.schedule_at, onChange: (event) => edit('schedule_at', event.target.value) })
+                    ] }, 'at')
+                  : null,
               form.schedule === 'weekly'
                 ? jsxs('label', { children: [
                     jsx('span', { className: 'emg-label', children: t('星期') }),
-                    jsx('select', {
-                      className: 'emg-in',
+                    jsx(Select, {
                       value: String(form.schedule_weekday),
-                      onChange: (event) => edit('schedule_weekday', event.target.value),
-                      children: WEEKDAYS.map((label, index) => jsx('option', { value: String(index), children: t(label) }, label))
+                      onChange: (value) => edit('schedule_weekday', value),
+                      options: WEEKDAYS.map((label, index) => ({ value: String(index), label: t(label) }))
                     })
                   ] }, 'wd')
                 : null
