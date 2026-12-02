@@ -117,8 +117,14 @@ const CSS = `
 .em-atom-edited{position:absolute;right:5px;bottom:3px;font-size:9px;color:var(--ui-accent);opacity:.9}
 @keyframes em-hue{to{filter:hue-rotate(360deg)}}
 .em-bar{position:absolute;left:10px;right:10px;top:10px;z-index:40000;display:flex;flex-wrap:wrap;align-items:center;gap:6px;
-  padding:6px 8px;border-radius:9px;pointer-events:auto;
-  background:color-mix(in srgb,var(--ui-bg-elevated) 82%,transparent);border:1px solid color-mix(in srgb,var(--ui-stroke-secondary) 70%,transparent);
+  padding:6px 8px;border-radius:9px;pointer-events:auto;isolation:isolate;
+  background:transparent;border:1px solid transparent}
+/* Keep the toolbar blur, but do not put backdrop-filter on the containing block itself:
+   Chromium then treats fixed dropdowns as toolbar-relative instead of viewport-relative.
+   The filter panel keeps the same anchor; only the dropdown stops inheriting the toolbar offset. */
+.em-bar::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;
+  background:color-mix(in srgb,var(--ui-bg-elevated) 82%,transparent);
+  border:1px solid color-mix(in srgb,var(--ui-stroke-secondary) 70%,transparent);
   backdrop-filter:blur(12px)}
 .em-brand{font-weight:650;letter-spacing:.02em;margin-right:2px}
 .em-seg{display:inline-flex;border:1px solid color-mix(in srgb,var(--ui-stroke-secondary) 70%,transparent);border-radius:6px;overflow:hidden}
