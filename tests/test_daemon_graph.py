@@ -162,6 +162,7 @@ def test_graph_read_has_the_shape_the_view_needs():
             check_eq(body["vectors"], {"events": 0, "dim": 0}, "no vectors yet")
             check_eq(body["db"], db, "db path echoed")
 
+            daemon.mem().store.add_project("星图测试")
             first = seed(daemon, "决定", "先定方向", project="")
             second = seed(daemon, "结果", "跑通了", project="")
             daemon.mem().store.set_edge(second, first, "因为")
@@ -172,6 +173,8 @@ def test_graph_read_has_the_shape_the_view_needs():
             check_eq(body["edges"][0]["rel"], "因为", "edge carries its relation")
             check_eq(body["edges"][0]["decided_by"], "human", "and who decided it")
             check("text" in body["events"][0], "the card text is part of the payload")
+            check_eq(body["projects"], [daemon.mem().store.get_project("星图测试")],
+                     "graph preserves project identity, status and creation timestamp")
     finally:
         finish(daemon, db)
 

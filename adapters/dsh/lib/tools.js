@@ -4,8 +4,8 @@
  * Every handler is a thin translation layer over one `/api/mem/*` endpoint: validate what
  * the model sent, then let the daemon decide. Batch limits, project stickiness, the
  * closed project vocabulary and redaction live here because the data plane deliberately
- * does not do them. Links are validated but not written: the cross-machine data plane
- * mirrors `add_event` only and has no edge endpoint.
+ * does not do them. Links are validated but not written: the event endpoint does not
+ * accept them; the graph endpoint is for separate manual corrections.
  */
 
 import { KINDS, RELS, UNFILED } from './text.js'
@@ -112,7 +112,8 @@ export function registerTools(ctx, deps) {
     if (items.length > limit) return { error: t.errTooMany(limit, items.length) }
     if (items.length === 0) return { ok: true, count: 0, note: t.noteNothing }
 
-    const rawSession = sessionIdOf(exec.agent)
+    const rawSession = sessionIdOf(exec && exec.agent)
+    if (!rawSession) return { error: 'eventmem requires a DSH session id' }
     // One session, one project: the sticky default lives in the daemon's table, so this
     // is where a resumed session gets its project back (one read per session per process).
     if (rawSession) await sticky.ensure(rawSession)
@@ -127,6 +128,7 @@ export function registerTools(ctx, deps) {
 
     /** @type {Array<any>} */
     const prepared = []
+    let inheritedProject = st.project
     for (let pos = 1; pos <= items.length; pos += 1) {
       const item = items[pos - 1]
       if (!item || typeof item !== 'object' || Array.isArray(item)) return { error: t.errEntryObject(pos) }
@@ -135,8 +137,9 @@ export function registerTools(ctx, deps) {
       if (!KINDS.includes(kind)) return { error: t.errKind(pos, kind), kinds: [...KINDS] }
       if (!text) return { error: t.errText(pos) }
 
-      const resolved = resolveProject(item, known, st.project, pos, t)
+      const resolved = resolveProject(item, known, inheritedProject, pos, t)
       if (resolved.error) return resolved.error
+      if (resolved.project) inheritedProject = resolved.project
       const extras = resolveExtras(item, known, pos, t)
       if (extras.error) return extras.error
 
@@ -181,13 +184,15 @@ export function registerTools(ctx, deps) {
           known_projects: [...known.keys()],
         }
       }
+      // The endpoint writes one event at a time. Preserve successful partial writes even
+      // if a later item fails, including the turn flag and its sticky project.
+      st.wrote = true
+      if (item.project && st.project !== item.project) await sticky.save(rawSession, item.project)
     }
 
     const sessionProject = written.filter((row) => row.project !== UNFILED).map((row) => row.project).pop()
-    if (sessionProject) await sticky.save(rawSession, sessionProject)
-    if (written.length > 0) st.wrote = true
 
-    // Links: validated against the batch, never written (no edge endpoint cross-machine).
+    // Links: validated against the batch, never written through the event endpoint.
     let skipped = 0
     const edgeErrors = []
     for (let pos = 0; pos < prepared.length; pos += 1) {
@@ -261,21 +266,19 @@ export function registerTools(ctx, deps) {
       budget_tokens: { type: 'integer', minimum: 100, maximum: 4000, description: t.pBudget },
     },
     required: ['query'],
-  }, async (args) => {
+  }, async (args, exec) => {
     const query = String(args.query ?? '').trim()
     if (!query) return { error: t.errQueryEmpty }
+    const rawSession = sessionIdOf(exec && exec.agent)
+    if (!rawSession) return { error: 'eventmem requires a DSH session id' }
+    const state = book.get(rawSession)
     const budget = asInt(args.budget_tokens)
-    const body = { query }
+    const body = { query, session: tag(rawSession), reset: state.resetPrefetch === true }
     if (budget !== null) body.budget_tokens = Math.max(100, Math.min(budget, 4000))
     try {
-      // No session: an explicit tool call wants the full block, not dedupe pointers.
       const data = await net.post('/api/mem/recall', body, { timeoutMs: cfg.recallTimeoutMs })
-      return {
-        query,
-        context: String((data && data.block) || ''),
-        found: Boolean(String((data && data.block) || '').trim()),
-        count: Number((data && data.count) || 0),
-      }
+      state.resetPrefetch = false
+      return data
     } catch (error) {
       return { error: t.unavailable(error && error.message ? error.message : String(error)) }
     }

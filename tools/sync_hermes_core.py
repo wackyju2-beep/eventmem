@@ -17,7 +17,7 @@ CORE = ROOT / "core" / "eventmem_core"
 DEST = ROOT / "adapters" / "hermes-catalog" / "eventmem"
 
 ADAPTER_FILES = ("__init__.py", "extract.py", "host.py", "provider.py", "settings.py", "tools.py")
-CORE_FILES = ("__init__.py", "core.py", "embed.py", "i18n.py", "jev.py", "nightly.py",
+CORE_FILES = ("__init__.py", "core.py", "embed.py", "front_memory.py", "graph_metadata.py", "i18n.py", "jev.py", "nightly.py",
               "providers.py", "recall.py", "schema.py", "settings.py", "store.py", "wakeup.py")
 
 

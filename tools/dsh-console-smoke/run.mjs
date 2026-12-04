@@ -3,18 +3,22 @@
  *
  * Loads the real client bundle in a jsdom window with the real React 18, stubs the
  * `__ModuleLoader__` require and the Host ctx, feeds canned daemon payloads through a
- * fetch stub, and asserts the things a screenshot would show: the 待判 tile counts down,
- * a judged pair flashes +N, the schedule page has the Hermes blocks, and both history
- * previews call the right daemon routes.
+ * fetch stub, and exercises archive deep links, engine counters, log filters, and both history previews.
+ * Also boots the generated Hermes console with its SDK boundary stubbed.
  *
  * Run from anywhere:  node <this file>
  */
 import fs from 'node:fs'
-import path from 'node:path'
-import { JSDOM } from 'jsdom'
-import React from 'react'
-import { createRoot } from 'react-dom/client'
-import { act } from 'react-dom/test-utils'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+const require = createRequire(import.meta.url)
+const deps = process.env.EVENTMEM_TEST_NODE_MODULES
+const fixture = name => require(deps ? join(deps, name) : name)
+const { JSDOM } = fixture('jsdom')
+const React = fixture('react')
+const { createRoot } = fixture('react-dom/client')
+const { jsx, jsxs } = fixture('react/jsx-runtime')
+const { act } = React
 
 const CLIENT = new URL('../../adapters/dsh/client.js', import.meta.url)
 
@@ -35,6 +39,12 @@ globalThis.MouseEvent = window.MouseEvent
 globalThis.getComputedStyle = window.getComputedStyle.bind(window)
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 window.IS_REACT_ACT_ENVIRONMENT = true
+// No browser/graphics dependency; actual graph filters and React lifecycle still run.
+window.HTMLCanvasElement.prototype.getContext = function () {
+  return new Proxy({}, { get(target, key) {
+    return target[key] ?? (key === 'measureText' ? text => ({ width:String(text).length * 7 }) : () => {})
+  } })
+}
 
 const failures = []
 const check = (cond, message) => {
@@ -68,7 +78,15 @@ function reply(route, body) {
   }
   switch (route) {
     case 'health':
-      return { status: 'ok', schema: 12, pid: 181857 }
+      return { status:'ok', schema:12, pid:181857, instance_id:'fixture', db:'/tmp/fixture.db' }
+    case 'mem/archive':
+      return { preferences:{ configured:true, text:'# 习惯\n- 实事求是', updated_ts:now }, projects:[{id:1,name:'eventmem',status:'active',created_ts:now - 86400,description:'工作台测试项目',intro:'来自档案的项目元信息',events:1,last:now}], sessions:[{id:'fixture-session',count:1,first:now,last:now}] }
+    case 'mem/graph':
+      return { events:[{id:1,ts:now,kind:'结果',text:'fixture',project:'eventmem'}], projects:[{id:1,name:'eventmem',status:'active'}] }
+    case 'logs':
+      return { logs:[{ts:now,name:'fixture',level:'INFO',message:'pass complete'}, {ts:now,name:'fixture',level:'ERROR',message:'engine fixture error'}] }
+    case 'i18n':
+      return { lang:'en', map:{} }
     case 'status':
       return {
         ok: true, paused: state.paused, busy: true, live,
@@ -76,6 +94,7 @@ function reply(route, body) {
         runs: [{ ts: now - 600, pairs: 54, edges: 3, backend: 'local-judge' }],
         backends: [{ name: 'local-judge', kind: 'external' }, { name: 'win-autothink-gpu', kind: 'self' }],
         cursor: { behind: 2.6, events: 9 },
+        schedule: { mode:'interval',poll_seconds:60 },
       }
     case 'stats':
       return {
@@ -191,40 +210,36 @@ async function main() {
   await act(async () => { root.render(React.createElement(consoleComponent, { tr: ctx.locale.bind('eventmem') })) })
   await settle(200)
 
-  // ---- 概览：待判倒计时 + 数字翻页 -----------------------------------------
-  const body = text()
-  check(body.includes('待判'), 'overview shows the 待判 tile')
-  check(body.includes('180'), `待判 counts down 193 planned − 13 judged (saw: ${body.slice(0, 0) || ''}${widgets('.emc-tile .v').map((n) => n.textContent).join(' | ')})`)
-  check(!widgets('.emc-tile .v').some((node) => node.textContent.trim() === '—'), '待判/事件/边 tiles show numbers, not dashes')
-  check(widgets('.emc-flip').length >= 3, 'tiles render flip-digit cells')
-  check(body.includes('第 2/26 个事件'), 'pending subtitle reports the walk through this pass')
-  check(body.includes('已判 13 对（预计）'), 'pending subtitle reports judged pairs')
-  check(widgets('.emc-live').length === 1, 'live strip is on the page')
-  check(text().includes('local-judge'), 'live strip names the backend')
-
-  // ---- 直播条：+N 增量闪 ----------------------------------------------------
-  state.pairs = 15
-  let flashed = null
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    await settle(80)
-    const node = widgets('.emc-live .flash span')[0]
-    if (node) { flashed = node.textContent; break }
-  }
-  check(flashed === '+2', `a two-pair poll flashes +2 (saw ${JSON.stringify(flashed)})`)
-  await settle(700)   // let the flip settle, then read the tile like a person would
-  const pendingTile = widgets('.emc-tile .v')[2]
-  check(pendingTile && pendingTile.textContent.trim() === '178',
-    `待判 follows the live count down to 193 − 15 (saw ${pendingTile && pendingTile.textContent})`)
-
-  // ---- 调度页 --------------------------------------------------------------
-  await act(async () => { byText('.emc-tab', '调度').click() })
-  await settle(250)
+  check(widgets('.ems-command [data-segment]').map(node => node.textContent).join('/') === '档案/星图/引擎', 'three primary spaces replace the legacy tabs')
+  await act(async () => { document.querySelector('.ems-identity > button').click() })
+  check(text().includes('/tmp/fixture.db') && text().includes('181857'), 'daemon status popover shows real database and pid')
+  await act(async () => { byText('.ems-health-pop button', '重启服务').click() })
+  check(Boolean(document.querySelector('.ems-veil.center [role="dialog"]')), 'restart uses the shared confirmation dialog')
+  await act(async () => { byText('.ems-dialog-actions button', '取消').click() })
+  check(document.activeElement === document.querySelector('.ems-identity > button') && !state.calls.some(call => call.route === 'restart'), 'cancel restores badge focus and sends no restart')
+  check(text().includes('实事求是') && text().includes('工作台测试项目'), 'archive reads preferences and real project metadata')
+  check(widgets('.ems-spectrum span').length === 3 && text().includes('38.4%'), 'spectrum consumes archived Chinese kind keys and renders proportions')
+  await act(async () => { document.querySelector('.ems-project').click() })
+  check(text().includes('来自档案的项目元信息'), 'project opens its real details')
+  await act(async () => { byText('.ems-drawer button', '在星图中探索 →').click() })
+  check(document.querySelector('.em-atlas')?.dataset.view === 'chart' && text().includes('项目 · eventmem'), 'archive deep link enters the project galaxy')
+  await act(async () => { byText('.ems-command button', '档案').click() })
+  await act(async () => { widgets('.ems-kind').find(button => button.querySelector('.ems-kind-name').textContent === '结果').click() })
+  check(byText('.em-atlas-kinds button', '结果')?.getAttribute('aria-pressed') === 'true' && byText('.em-atlas-kinds button', '决定')?.getAttribute('aria-pressed') === 'false', 'kind deep link applies the actual stored enum')
+  await act(async () => { byText('.ems-command button', '引擎').click() })
+  check(text().includes('180') && text().includes('2/26') && text().includes('local-judge'), 'engine shows live progress, remaining pairs, and active backend')
+  await act(async () => { byText('.ems-engine-switch button', '实时日志').click() })
+  check(text().includes('engine fixture error') && text().includes('pass complete'), 'logs read the daemon ring')
+  await act(async () => { byText('.ems-terminal-tools button', 'ERROR').click() })
+  check(text().includes('engine fixture error') && !text().includes('pass complete'), 'log severity filter isolates ERROR rows')
+  await act(async () => { byText('.ems-engine-switch button', '运行控制').click() })
+  await act(async () => { byText('.ems-runtime button', '配置与历史重算').click() })
   for (const title of ['自动运行', '预设（每轮问多少对）', '候选选择与成本', '关系接受条件', '历史关系重校准', '历史候选补算', '说明']) {
     check(Boolean(cardOf(title)), `schedule has the 「${title}」 card`)
   }
   check(!cardOf('Tier 明细'), 'the old single 「Tier 明细」 card is gone')
   check(Boolean(byText('.emc-btn', '暂停全部判断')), 'pause lives on the schedule page')
-  check(!widgets('.emc-head .emc-btn').length, 'the header no longer duplicates the pause button')
+  check(!byText('.ems-command button', '暂停全部判断'), 'the header does not duplicate the pause button')
 
   // 关系接受条件：margin + 五个最低置信度
   const accept = cardOf('关系接受条件')
@@ -266,12 +281,25 @@ async function main() {
   check(!state.calls.some((call) => call.route === 'recalibrate/apply' || call.route === 'backfill/start'),
     'saving never starts a history operation')
 
-  // ---- 其它页签仍然渲染 -----------------------------------------------------
-  for (const [label, marker] of [['概览', '待判'], ['后端', '后端链路'], ['模型', '运行时'], ['日志', '本进程日志']]) {
-    await act(async () => { byText('.emc-tab', label).click() })
-    await settle(150)
-    check(text().includes(marker), `the ${label} tab renders`)
-  }
+  await act(async () => { document.querySelector('.ems-drawer-head button[aria-label="关闭"]').click() })
+  await act(async () => { byTextIn(document.querySelector('.ems-runtime'), 'button', '应用切换并排队重算').click() })
+  check(state.calls.some(call => call.route === 'switch'), 'engine wires queue to the existing switch endpoint')
+
+  // Run the shipped Hermes bundle, stubbing only host imports and transport.
+  const hermes = fs.readFileSync(new URL('../../adapters/hermes/desktop-plugins/eventmem-gui/plugin.js', import.meta.url), 'utf8')
+  const factory = new Function('React', 'jsx', 'jsxs', 'ROUTES_AREA', 'STATUSBAR_AREAS', 'Tip', 'haptic', 'host',
+    hermes.replace(/^import .+$/gm, '').replace('export default {', 'return {'))
+  const built = factory(React, jsx, jsxs, 'routes', {right:'right'}, 'span', () => {}, {})
+  let page, dispose
+  built.register({ rest:async (route, options) => reply(route.slice(5), options?.body),
+    onDispose:fn => { dispose = fn }, register:entry => { if (entry.area === 'routes') page = entry } })
+  await act(async () => { root.render(page.render()) })
+  check(widgets('.ems-command [data-segment]').map(node => node.textContent).join('/') === 'Archive/Star chart/Engine', 'Hermes bundle boots and renders the same localized spaces')
+  check(text().includes('工作台测试项目'), 'Hermes Console uses the actual archive transport path')
+  await act(async () => { byText('.ems-command button', 'Engine').click() })
+  await act(async () => { byText('.ems-engine-switch button', 'Live logs').click() })
+  check(text().includes('engine fixture error'), 'Hermes Engine reaches the shared terminal')
+  dispose()
 
   console.log(`\n${failures.length ? `${failures.length} FAILED` : 'SMOKE PASS'}`)
   if (failures.length) for (const failure of failures) console.log(' - ' + failure)
@@ -286,5 +314,5 @@ function byTextIn(root, selector, label) {
 
 main().catch((error) => {
   console.error(error)
-  process.exitCode = 1
+  process.exit(1)
 })

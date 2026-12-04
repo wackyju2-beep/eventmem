@@ -214,6 +214,7 @@ def build(home: Optional[str | Path] = None, *, db: Optional[str] = None,
         language=language(base),
         models_root=_models_dir(base),
         decision=decision,
+        front_memory_root=str(base / DB_SUBDIR / "front"),
     )
     overrides = read_overrides(base)
     if overrides:

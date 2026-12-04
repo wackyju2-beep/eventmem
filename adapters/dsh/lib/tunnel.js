@@ -24,7 +24,7 @@ function defaultArgs(cfg) {
     '-o', 'ExitOnForwardFailure=yes',
     '-o', 'ServerAliveInterval=30',
     '-o', 'ServerAliveCountMax=3',
-    '-L', `${cfg.tunnelLocalPort}:127.0.0.1:${cfg.tunnelRemotePort}`,
+    '-L', `127.0.0.1:${cfg.tunnelLocalPort}:127.0.0.1:${cfg.tunnelRemotePort}`,
     cfg.tunnelHost,
   ]
 }

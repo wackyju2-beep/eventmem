@@ -1,0 +1,1277 @@
+'use strict'
+
+// One world, one CSS-pixel camera, and one DPR-scaled canvas. Layout and spatial
+// indices only rebuild on data changes; the renderer sleeps when the scene settles.
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5))
+const WORLD_CELL = 128
+const EDGE_BEND = 102
+const OUTER_SCALE = .38
+const OUTER_SAFE = Object.freeze({ top: 100, bottom: 92, left: 92, right: 48 })
+const OUTER_FONT = '500 11px ui-monospace, Consolas, monospace'
+const TAU = Math.PI * 2
+const FOCUS_DIAMETER = .54
+const OUTER_PAD = 6
+const POINT_ANGLES = Array.from({ length: 12 }, (_, i) => [Math.cos(i * Math.PI / 12), Math.sin(i * Math.PI / 12)])
+const STAR_PAD = 42
+const LOCAL_LIMIT = 8192
+const POSITION_V1_Z = 2 ** -40
+const POSITION_V1_UNIT = 32
+const LEGACY_UNIT = 32
+const LIMITS = Object.freeze({ localStars: 1450, outerStars: 540, localEdges: 220, incidentEdges: 180, relationLabels: 30, groupLabels: 34, halos: 1990 })
+const SPRITES = new WeakMap()
+const BACKDROPS = new WeakMap()
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
+const DEPTH_ZOOM = .88
+const MIN_ZOOM = .035, MAX_ZOOM = 6
+const CAMERA_SNAP_PX = .05, CAMERA_SNAP_ZOOM = .0005
+const SCAN = Object.freeze({ localStars: 4500, outerStars: 2600, localEdges: 1800, incidentEdges: 1200, groups: 220 })
+const KIND = { '决定': 'decision', '尝试': 'attempt', '结果': 'result', '变更': 'change', '教训': 'lesson' }
+const EMPTY = Object.freeze({})
+const clamp = (n, min, max) => Math.max(min, Math.min(max, n))
+const compare = (a, b) => typeof a === 'number' && typeof b === 'number' ? a - b : String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0
+const finite = Number.isFinite
+
+// atom_pos has no version field. V1 reserves one exact binary z near zero,
+// so an old client sees a normal XY-plane point in its own lattice units.
+// JS JSON -> Python float -> SQLite REAL -> JSON preserves this binary value.
+// Scaling by a power of two is reversible for regular CSS-world positions.
+// Legacy xyz are a view-only projection; opening either version writes nothing.
+function encodePosition(id, x, y) {
+  if (!finite(x) || !finite(y) || Math.abs(x) > LOCAL_LIMIT || Math.abs(y) > LOCAL_LIMIT) {
+    throw new RangeError('Canvas position is outside the finite V1 domain')
+  }
+  return { id, x: x / POSITION_V1_UNIT, y: -y / POSITION_V1_UNIT, z: POSITION_V1_Z }
+}
+
+function decodePosition(row) {
+  if (!row || !finite(row.x) || !finite(row.y) || !finite(row.z)) return null
+  if (row.z === POSITION_V1_Z) {
+    const x = row.x * POSITION_V1_UNIT, y = -row.y * POSITION_V1_UNIT
+    return Math.abs(x) <= LOCAL_LIMIT && Math.abs(y) <= LOCAL_LIMIT ? { version: 1, x, y } : null
+  }
+  return {
+    version: 0,
+    x: clamp((row.x + row.z * .29) * LEGACY_UNIT, -LOCAL_LIMIT, LOCAL_LIMIT),
+    y: clamp((-row.y + row.z * .44) * LEGACY_UNIT, -LOCAL_LIMIT, LOCAL_LIMIT),
+  }
+}
+
+class Grid {
+  constructor(size) { this.size = size; this.rows = new Map() }
+  add(item, x0, y0, x1 = x0, y1 = y0) {
+    const size = this.size
+    for (let y = Math.floor(y0 / size); y <= Math.floor(y1 / size); y++) {
+      let row = this.rows.get(y)
+      if (!row) this.rows.set(y, row = new Map())
+      for (let x = Math.floor(x0 / size); x <= Math.floor(x1 / size); x++) {
+        let bin = row.get(x)
+        if (!bin) row.set(x, bin = [])
+        bin.push(item)
+      }
+    }
+  }
+  scan(x0, y0, x1, y1, visit) {
+    const size = this.size
+    const loX = Math.floor(x0 / size), hiX = Math.floor(x1 / size)
+    const loY = Math.floor(y0 / size), hiY = Math.floor(y1 / size)
+    const scanRow = row => {
+      if (hiX - loX < row.size) {
+        for (let x = loX; x <= hiX; x++) {
+          const bin = row.get(x)
+          if (bin) for (const item of bin) if (visit(item) === false) return false
+        }
+      } else {
+        for (const [x, bin] of row) {
+          if (x < loX || x > hiX) continue
+          for (const item of bin) if (visit(item) === false) return false
+        }
+      }
+    }
+    if (hiY - loY < this.rows.size) {
+      for (let y = loY; y <= hiY; y++) {
+        const row = this.rows.get(y)
+        if (row && scanRow(row) === false) return
+      }
+    } else {
+      for (const [y, row] of this.rows) {
+        if (y >= loY && y <= hiY && scanRow(row) === false) return
+      }
+    }
+  }
+}
+
+function shortText(value, limit) {
+  const text = String(value ?? '').trim().replace(/\s+/g, ' ')
+  if (text.length <= limit) return text
+  // Avoid cutting a UTF-16 surrogate pair in half; labels are intentionally short.
+  const end = /[\uD800-\uDBFF]/.test(text[limit - 1]) ? limit - 1 : limit
+  return text.slice(0, end) + '…'
+}
+
+function idSet(ids) { return ids instanceof Set ? ids : new Set(ids || []) }
+
+function sameIds(a, b) {
+  if (a === b) return true
+  if (a == null || b == null) return false
+  const left = idSet(a), right = idSet(b)
+  if (left.size !== right.size) return false
+  for (const id of left) if (!right.has(id)) return false
+  return true
+}
+
+function seededUnit(value, salt) {
+  const text = String(value)
+  let bits = salt
+  for (let i = 0; i < text.length; i++) bits = Math.imul(bits ^ text.charCodeAt(i), 16777619)
+  bits = Math.imul(bits ^ (bits >>> 16), 2246822507)
+  return ((bits ^ (bits >>> 13)) >>> 0) / 2 ** 32
+}
+
+function spiralPoint(group, arm, t, angularJitter = 0, radialJitter = 0) {
+  const angle = group.phase + arm * Math.PI + group.sweep * t + angularJitter
+  const r = group.radius * (group.inner * Math.exp(Math.log(.95 / group.inner) * t) + radialJitter)
+  return { x: r * Math.cos(angle), y: r * Math.sin(angle) }
+}
+
+function measureFocus(group) {
+  const nominal = group.stars.length > 1 ? group.stars : null
+  if (!nominal) return { x: 0, y: 0, diameter: group.radius * 1.5, spanX: group.radius * 1.5 }
+  const mins = POINT_ANGLES.map(() => Infinity), maxs = POINT_ANGLES.map(() => -Infinity)
+  let top = Infinity, bottom = -Infinity
+  for (const { baseX, baseY } of nominal) {
+    top = Math.min(top, baseY); bottom = Math.max(bottom, baseY)
+    POINT_ANGLES.forEach(([dx, dy], i) => {
+      const p = baseX * dx + baseY * dy
+      mins[i] = Math.min(mins[i], p); maxs[i] = Math.max(maxs[i], p)
+    })
+  }
+  return { x: (mins[0] + maxs[0]) / 2, y: (top + bottom) / 2,
+    diameter: Math.max(...maxs.map((p, i) => p - mins[i])), spanX: maxs[0] - mins[0] }
+}
+
+function buildLayout(scene = EMPTY) {
+  const positions = scene.positions instanceof Map ? scene.positions : new Map((scene.positions || []).map(p => [p.id, p]))
+  const events = new Map((scene.events || []).map(event => [event.id, event]))
+  const visibleIds = scene.visibleIds == null ? null : idSet(scene.visibleIds)
+  const groups = [], byGroup = new Map(), byId = new Map(), adjacency = new Map(), pairAdjacency = new Map()
+  const assign = (id, label, ids, keepEmpty = false) => {
+    if (byGroup.has(id)) return
+    const members = [...new Set(ids)].filter(member => events.has(member) && !byId.has(member)).sort((a, b) => {
+      const ta = events.get(a).ts, tb = events.get(b).ts
+      return (finite(ta) ? ta : 0) - (finite(tb) ? tb : 0) || compare(a, b)
+    })
+    if (!members.length && !keepEmpty) return
+    // The fixed logarithmic lanes are chronological; seeded scatter is optical
+    // thickness, not a force simulation that would change on filters or redraw.
+    const radius = clamp(94 + Math.sqrt(members.length) * 5.3, 110, 165)
+    const group = { id, label: shortText(label ?? id, 32), x: 0, y: 0, radius, arms: members.length > 2 ? 2 : 1,
+      phase: -.76 + (seededUnit(id, 2166136261) - .5) * .6,
+      inner: members.length <= 3 ? .43 : .20, sweep: members.length <= 3 ? Math.PI : 4.82,
+      stars: [], visibleCount: 0, peakDegree: 0,
+      starGrid: new Grid(WORLD_CELL), edgeGrid: new Grid(WORLD_CELL * 2), longEdges: [] }
+    groups.push(group); byGroup.set(id, group)
+    for (let n = 0; n < members.length; n++) {
+      const member = members[n], event = events.get(member), kind = String(event.kind ?? '')
+      const arm = n % group.arms, row = Math.floor(n / group.arms)
+      const count = Math.ceil((members.length - arm) / group.arms)
+      const t = count === 1 ? (members.length > 1 ? .52 : .13) : (row + arm * .14) / (count - 1 + arm * .14)
+      const jitter = Math.min(1, members.length / 18)
+      const { x: baseX, y: baseY } = spiralPoint(group, arm, t,
+        (seededUnit(member, 3977415923) - .5) * .43 * jitter, (seededUnit(member, 3266489917) - .5) * .19 * jitter)
+      const saved = decodePosition(positions.get(member))
+      const star = {
+        id: member, group, kind: KIND[kind] || kind,
+        baseX, baseY, localX: saved ? saved.x : baseX, localY: saved ? saved.y : baseY,
+        x: 0, y: 0, degree: 0, pinned: !!saved, visible: !visibleIds || visibleIds.has(member),
+      }
+      if (star.visible) group.visibleCount++
+      byId.set(member, star); group.stars.push(star)
+    }
+  }
+  for (const group of scene.groups || []) assign(group.id, group.label, group.ids || [], true)
+  let ungrouped = '__eventmem_canvas_ungrouped__'
+  while (byGroup.has(ungrouped)) ungrouped += '_'
+  assign(ungrouped, '未分组', [...events.keys()])
+
+  // Stable centers do not depend on which group is now magnified. Only the
+  // chosen group is full-size, so keep a compact pitch based on the typical
+  // group, rather than letting the biggest project push every satellite away.
+  const radii = groups.filter(group => group.stars.length).map(group => group.radius).sort((a, b) => a - b)
+  const pitch = (radii[Math.floor(radii.length / 2)] || 110) * 1.29 + 12
+  const phase = -GOLDEN_ANGLE - .14
+  groups.forEach((group, i) => {
+    const r = pitch * Math.sqrt(i)
+    group.x = r * Math.cos(i * GOLDEN_ANGLE + phase)
+    group.y = r * Math.sin(i * GOLDEN_ANGLE + phase)
+  })
+  const add = (map, id, link) => {
+    let links = map.get(id)
+    if (!links) map.set(id, links = [])
+    links.push(link)
+  }
+  const makeLinks = (rows, pair, neighbors) => {
+    const links = []
+    for (const edge of rows || []) {
+      const a = byId.get(edge.src), b = byId.get(edge.dst)
+      if (!a || !b || a === b) continue
+      const link = { edge, a, b, pair }
+      links.push(link)
+      add(neighbors, a.id, link); add(neighbors, b.id, link)
+    }
+    return links
+  }
+  const links = makeLinks(scene.edges, false, adjacency).concat(makeLinks(scene.pairs, true, pairAdjacency))
+  // Keep the eight smallest local neighbor IDs per star; bounded storage and a
+  // single edge pass, even with hubs. The bounded pull is based on the full
+  // relationship data rather than whichever relationships a filter displays.
+  const layoutNeighbors = new Map()
+  const addNeighbor = (from, other) => {
+    let row = layoutNeighbors.get(from.id)
+    if (!row) layoutNeighbors.set(from.id, row = [])
+    const i = row.findIndex(x => compare(x.id, other.id) >= 0)
+    if (i < 0) { if (row.length < 8) row.push(other); return }
+    if (row[i].id === other.id) return
+    row.splice(i, 0, other)
+    if (row.length > 8) row.pop()
+  }
+  for (const edge of scene.layoutEdges || scene.edges || []) {
+    const a = byId.get(edge.src), b = byId.get(edge.dst)
+    if (!a || !b || a === b) continue
+    a.group.peakDegree = Math.max(a.group.peakDegree, ++a.degree)
+    b.group.peakDegree = Math.max(b.group.peakDegree, ++b.degree)
+    if (a.group === b.group) { addNeighbor(a, b); addNeighbor(b, a) }
+  }
+  for (const star of byId.values()) {
+    if (star.pinned) continue
+    let x = 0, y = 0, count = 0
+    for (const other of layoutNeighbors.get(star.id) || []) {
+      x += other.baseX - star.baseX; y += other.baseY - star.baseY
+      count++
+    }
+    if (count) {
+      const norm = Math.hypot(x, y)
+      const gain = Math.min(.19 / count, 8 / (norm || 1))
+      star.localX += x * gain; star.localY += y * gain
+    }
+  }
+  const starGrid = new Grid(WORLD_CELL), outerStarGrid = new Grid(WORLD_CELL), groupGrid = new Grid(WORLD_CELL * 2)
+  for (const group of groups) {
+    group.focusGeometry = measureFocus(group)
+    const r = group.radius * OUTER_SCALE
+    if (group.visibleCount) groupGrid.add(group, group.x - r, group.y - r, group.x + r, group.y + r)
+    for (const star of group.stars) {
+      star.x = group.x + star.localX; star.y = group.y + star.localY
+      if (star.visible) {
+        starGrid.add(star, star.x, star.y)
+        outerStarGrid.add(star, projectX(star, null), projectY(star, null))
+        group.starGrid.add(star, star.x, star.y)
+      }
+    }
+  }
+  const indexLink = link => {
+    const { a, b } = link
+    if (!a.visible || !b.visible || a.group !== b.group) return
+    const box = curveBounds(curveFor(link))
+    // A deliberately displaced star or huge galaxy can produce very long edges.
+    // Put them in a sparse side list instead of filling the entire bounding box.
+    if (Math.max(box.x1 - box.x0, box.y1 - box.y0) > 640) a.group.longEdges.push(link)
+    else a.group.edgeGrid.add(link, box.x0, box.y0, box.x1, box.y1)
+  }
+  for (const link of links) indexLink(link)
+  return { groups, byGroup, byId, adjacency, pairAdjacency, starGrid, outerStarGrid, groupGrid, links, showPairs: !!scene.showPairs, showLabels: !!scene.showLabels }
+}
+
+// Mini galaxies use actual star positions with a smaller visual scale. Their
+// own spatial index and shared projection keep links, dots and picking aligned.
+const projectX = (star, focus) => star.group === focus ? star.x : star.group.x + star.localX * OUTER_SCALE
+const projectY = (star, focus) => star.group === focus ? star.y : star.group.y + star.localY * OUTER_SCALE
+
+function curveFor({ a, b }, focus = a.group) {
+  const x0 = projectX(a, focus), y0 = projectY(a, focus), x3 = projectX(b, focus), y3 = projectY(b, focus)
+  const dx = x3 - x0, dy = y3 - y0, len = Math.hypot(dx, dy) || 1
+  // Offset both cubic control points, so a thread sweeps across the arm instead
+  // of turning at the endpoints. Reversed records trace the same geometry.
+  const bend = Math.min(EDGE_BEND, len * .49) * (compare(a.id, b.id) < 0 ? 1 : -1)
+  const nx = -dy / len * bend, ny = dx / len * bend
+  return { x0, y0, x1: x0 + dx * .24 + nx, y1: y0 + dy * .24 + ny,
+    x2: x0 + dx * .76 + nx, y2: y0 + dy * .76 + ny, x3, y3 }
+}
+
+function curveBounds(c) {
+  return { x0: Math.min(c.x0, c.x1, c.x2, c.x3), y0: Math.min(c.y0, c.y1, c.y2, c.y3),
+    x1: Math.max(c.x0, c.x1, c.x2, c.x3), y1: Math.max(c.y0, c.y1, c.y2, c.y3) }
+}
+
+function viewFor(camera, width, height) {
+  const { x, y, zoom } = camera
+  const ox = width * .5 - x * zoom, oy = height * .5 - y * zoom
+  return { width, height, ox, oy, zoom, x0: -ox / zoom, y0: -oy / zoom, x1: (width - ox) / zoom, y1: (height - oy) / zoom }
+}
+
+const overlaps = (a, b, pad = 0) => a.x0 <= b.x1 + pad && a.x1 >= b.x0 - pad && a.y0 <= b.y1 + pad && a.y1 >= b.y0 - pad
+const containsBounds = (a, b) => b.x0 >= a.x0 && b.y0 >= a.y0 && b.x1 <= a.x1 && b.y1 <= a.y1
+const containsPoint = (rect, x, y, pad = 0) => x >= rect.x0 + pad && x <= rect.x1 - pad && y >= rect.y0 + pad && y <= rect.y1 - pad
+
+function outerSafeBounds(width, height, hud = EMPTY) {
+  return { x0: Math.max(OUTER_SAFE.left, hud.left || 0), y0: Math.max(OUTER_SAFE.top, hud.top || 0),
+    x1: width - OUTER_SAFE.right, y1: height - Math.max(OUTER_SAFE.bottom, hud.bottom || 0) }
+}
+
+function measureHud(canvasRect, hud = EMPTY) {
+  const topEdge = element => element ? element.getBoundingClientRect().bottom - canvasRect.top + 4 : 0
+  return {
+    top: Math.max(OUTER_SAFE.top, topEdge(hud.context), topEdge(hud.command)),
+    left: Math.max(OUTER_SAFE.left, hud.back ? hud.back.getBoundingClientRect().right - canvasRect.left + 4 : 0),
+    bottom: Math.max(OUTER_SAFE.bottom, hud.dock ? canvasRect.top + canvasRect.height - hud.dock.getBoundingClientRect().top + 4 : 0),
+  }
+}
+
+function outerTitle(group) {
+  const date = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(group.id))
+  return `${date ? `${date[1]}.${date[2]}` : shortText(group.label, 18)} · ${group.visibleCount}`
+}
+
+function outerCloudGeometry(ctx, group, x, y, zoom) {
+  const r = Math.max(10, group.radius * OUTER_SCALE * zoom * 1.1)
+  const title = outerTitle(group), yLabel = y + r + 12
+  const labelHalf = ctx.measureText(title).width * .5 + 4
+  const half = Math.max(r + OUTER_PAD, labelHalf)
+  return { group, x, y, r, title, yLabel, bounds: { x0: x - half, y0: y - r - OUTER_PAD, x1: x + half, y1: yLabel + 8 } }
+}
+
+// Hot outer endpoints are still individual graph points, but cannot be drawn
+// or hit in the HUD region, even if the underlying focus-to-outer edge is visible.
+function outerFitsStar(frame, star, x, y, pad = 2) {
+  return frame.outerGroups.has(star.group.id) && containsPoint(frame.outerSafe, x, y, pad)
+}
+
+function drawChartGuide(ctx, group, view, palette) {
+  if (!group?.stars.length) return
+  const { ox, oy, zoom, width, height } = view
+  const x = group.x * zoom + ox, y = group.y * zoom + oy, r = group.radius * zoom
+  if (r < 12 || !overlaps({ x0: x - r, y0: y - r, x1: x + r, y1: y + r }, { x0: 0, y0: 0, x1: width, y1: height })) return
+  ctx.globalAlpha = 1
+  ctx.lineWidth = .65
+  ctx.strokeStyle = palette.guide || palette.muted
+  if (!palette.guide) ctx.globalAlpha = .07
+  ctx.setLineDash?.([2, 5])
+  ctx.beginPath()
+  const segments = clamp(Math.ceil(r / 5), 18, 56)
+  for (let arm = 0; arm < group.arms; arm++) {
+    for (let n = 0; n <= segments; n++) {
+      const p = spiralPoint(group, arm, n / segments)
+      if (n) ctx.lineTo(x + p.x * zoom, y + p.y * zoom)
+      else ctx.moveTo(x + p.x * zoom, y + p.y * zoom)
+    }
+  }
+  ctx.stroke()
+  ctx.setLineDash?.([])
+  ctx.strokeStyle = palette.mark || palette.muted
+  ctx.globalAlpha = palette.mark ? 1 : .12
+  ctx.beginPath()
+  const angleSpan = Math.min(.13, 16 / r)
+  for (let i = 0; i < 4; i++) {
+    const cardinal = i * Math.PI / 2
+    // Two short arcs separated by a gap for the cardinal mark. No full orbit.
+    for (const side of [-1, 1]) {
+      const start = cardinal + side * Math.min(.14, 8 / r)
+      const end = start + side * angleSpan
+      const from = Math.min(start, end), to = Math.max(start, end)
+      ctx.moveTo(x + r * Math.cos(from), y + r * Math.sin(from))
+      ctx.arc(x, y, r, from, to)
+    }
+    const px = x + r * Math.cos(cardinal), py = y + r * Math.sin(cardinal)
+    ctx.moveTo(px - 3, py); ctx.lineTo(px + 3, py)
+    ctx.moveTo(px, py - 3); ctx.lineTo(px, py + 3)
+  }
+  ctx.stroke()
+}
+
+function drawOuterCorners(ctx, { x, y, r }, palette) {
+  const limit = r + OUTER_PAD - .5, length = 6
+  ctx.globalAlpha = .72
+  ctx.strokeStyle = palette.outer || palette.muted
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
+    const px = x + dx * limit, py = y + dy * limit
+    ctx.moveTo(px - dx * length, py); ctx.lineTo(px, py); ctx.lineTo(px, py - dy * length)
+  }
+  ctx.stroke()
+}
+
+function drawOuterStars(ctx, layout, frame, focus, palette) {
+  if (!frame.outerGroups.size) return
+  const { outerSafe: safe, view: { ox, oy, zoom }, visited, stats } = frame
+  const clouds = [[], []], bins = new Set()
+  layout.outerStarGrid.scan((safe.x0 - ox) / zoom, (safe.y0 - oy) / zoom, (safe.x1 - ox) / zoom, (safe.y1 - oy) / zoom, star => {
+    visited.outerStars++
+    const outer = frame.outerGroups.get(star.group.id)
+    if (outer) {
+      const x = projectX(star, focus) * zoom + ox, y = projectY(star, focus) * zoom + oy
+      // A far-away manually dragged atom does not stretch the tiny overview
+      // cloud; its real coordinates are again visible when that group is open.
+      if (containsPoint(safe, x, y, 2) && (x - outer.x) ** 2 + (y - outer.y) ** 2 <= outer.r ** 2) {
+        const cell = `${Math.floor(x / 3)},${Math.floor(y / 3)}`
+        if (!bins.has(cell)) {
+          bins.add(cell)
+          clouds[Number(outer.bright)].push({ x, y, r: Math.min(1.45, .86 + Math.log2(star.degree + 1) * .12) })
+          stats.outerStars++
+        }
+      }
+    }
+    return stats.outerStars < LIMITS.outerStars && visited.outerStars < SCAN.outerStars
+  })
+  ctx.fillStyle = palette.outer || palette.muted
+  for (let i = 0; i < clouds.length; i++) {
+    if (!clouds[i].length) continue
+    ctx.globalAlpha = i ? .52 : .28
+    ctx.beginPath()
+    for (const { x, y, r } of clouds[i]) {
+      ctx.moveTo(x + r, y)
+      if (ctx.ellipse) ctx.ellipse(x, y, r, r * .65, 0, 0, TAU)
+      else ctx.arc(x, y, r, 0, TAU)
+    }
+    ctx.fill()
+  }
+  for (const outer of frame.outerGroups.values()) if (outer.bright) drawOuterCorners(ctx, outer, palette)
+}
+
+function screenCurve(c, view) {
+  const { ox, oy, zoom } = view
+  return { x0: c.x0 * zoom + ox, y0: c.y0 * zoom + oy, x1: c.x1 * zoom + ox, y1: c.y1 * zoom + oy,
+    x2: c.x2 * zoom + ox, y2: c.y2 * zoom + oy, x3: c.x3 * zoom + ox, y3: c.y3 * zoom + oy }
+}
+
+function cubicAt(c, t) {
+  const q = 1 - t, a = q ** 3, b = 3 * q * q * t, d = 3 * q * t * t, e = t ** 3
+  return { x: a * c.x0 + b * c.x1 + d * c.x2 + e * c.x3, y: a * c.y0 + b * c.y1 + d * c.y2 + e * c.y3 }
+}
+
+function getHighlights(layout, selection, hoverId, focusId) {
+  const selected = idSet(selection.ids), semantic = idSet(selection.semanticIds)
+  const anchors = new Set()
+  if (hoverId != null) anchors.add(hoverId)
+  for (const id of selection.anchorIds ?? (selection.primaryId != null ? [selection.primaryId] : selected.size === 1 ? selected : [])) {
+    anchors.add(id)
+    if (anchors.size >= 16) break
+  }
+  const neighbors = new Set(), incident = [], seen = new Set()
+  let scanned = 0
+  scans: for (const [adjacency, pair] of [[layout.adjacency, false], [layout.pairAdjacency, true]]) {
+    for (const id of anchors) {
+      if (pair && !layout.showPairs && id !== hoverId) continue
+      const star = layout.byId.get(id)
+      if (!star?.visible) continue
+      for (const link of adjacency.get(id) || []) {
+        if (++scanned > SCAN.incidentEdges) break scans
+        const other = link.a === star ? link.b : link.a
+        if (!other.visible) continue
+        neighbors.add(other.id)
+        if (seen.has(link)) continue
+        if (star.group.id !== focusId && other.group.id !== focusId) continue
+        seen.add(link); incident.push(link)
+      }
+    }
+  }
+  return { selected, semantic, neighbors, incident, seen, scanned: Math.min(scanned, SCAN.incidentEdges) }
+}
+
+function drawSpace(ctx, { width, height }, palette) {
+  const center = palette.spaceCenter || palette.canvas, edge = palette.spaceEdge || palette.canvas
+  let saved = BACKDROPS.get(ctx)
+  if (ctx.createRadialGradient && (saved?.width !== width || saved?.height !== height || saved?.center !== center || saved?.edge !== edge)) {
+    const x = width * .5, y = height * .5
+    const gradient = ctx.createRadialGradient(x, y, 0, x, y, Math.hypot(x, y))
+    gradient.addColorStop(0, center); gradient.addColorStop(1, edge)
+    saved = { width, height, center, edge, gradient }
+    BACKDROPS.set(ctx, saved)
+  }
+  ctx.globalAlpha = 1; ctx.fillStyle = saved?.gradient || center; ctx.fillRect(0, 0, width, height)
+}
+
+function pathCurve(ctx, c) {
+  ctx.moveTo(c.x0, c.y0)
+  ctx.bezierCurveTo(c.x1, c.y1, c.x2, c.y2, c.x3, c.y3)
+}
+
+function pathArrow(ctx, c) {
+  const p = cubicAt(c, .76), previous = cubicAt(c, .73)
+  const dx = p.x - previous.x, dy = p.y - previous.y, d = Math.hypot(dx, dy)
+  if (d < .4) return
+  // An unfilled, sharp chevron points from src to dst along the local tangent.
+  const tx = dx / d, ty = dy / d, x = p.x - tx * 4.8, y = p.y - ty * 4.8
+  ctx.moveTo(x - ty * 2.5, y + tx * 2.5); ctx.lineTo(p.x, p.y); ctx.lineTo(x + ty * 2.5, y - tx * 2.5)
+}
+
+// Edge picking is over short curve segments, not the curve's whole bounding box.
+// Clip line segments before indexing: a cross-group link can span many canvases.
+function clipLine(ax, ay, bx, by, width, height, pad = 6) {
+  const dx = bx - ax, dy = by - ay
+  let lo = 0, hi = 1
+  for (const [d, n] of [[-dx, ax + pad], [dx, width + pad - ax], [-dy, ay + pad], [dy, height + pad - ay]]) {
+    if (!d) { if (n < 0) return null; continue }
+    const t = n / d
+    if (d < 0) lo = Math.max(lo, t); else hi = Math.min(hi, t)
+    if (lo > hi) return null
+  }
+  return { ax: ax + lo * dx, ay: ay + lo * dy, bx: ax + hi * dx, by: ay + hi * dy }
+}
+
+function indexCurve(grid, c, edge, width, height) {
+  const span = Math.hypot(c.x3 - c.x0, c.y3 - c.y0)
+  const n = clamp(Math.ceil(span / 28), 10, 48)
+  let p = { x: c.x0, y: c.y0 }
+  for (let i = 1; i <= n; i++) {
+    const next = cubicAt(c, i / n)
+    const seg = clipLine(p.x, p.y, next.x, next.y, width, height)
+    if (seg) {
+      seg.edge = edge
+      grid.add(seg, Math.min(seg.ax, seg.bx), Math.min(seg.ay, seg.by), Math.max(seg.ax, seg.bx), Math.max(seg.ay, seg.by))
+    }
+    p = next
+  }
+}
+
+function microHalo(ctx, color) {
+  let sprites = SPRITES.get(ctx)
+  if (!sprites) SPRITES.set(ctx, sprites = new Map())
+  if (sprites.has(color)) return sprites.get(color)
+  const size = 32, half = size / 2
+  const win = ctx.canvas?.ownerDocument?.defaultView
+  const canvas = win?.OffscreenCanvas ? new win.OffscreenCanvas(size, size) : ctx.canvas?.ownerDocument?.createElement('canvas')
+  if (!canvas) return null
+  canvas.width = size; canvas.height = size
+  const sprite = canvas.getContext('2d')
+  if (!sprite?.createRadialGradient) return null
+  const gradient = sprite.createRadialGradient(half, half, half * .54, half, half, half)
+  gradient.addColorStop(0, '#f4f4f5'); gradient.addColorStop(1, '#f4f4f500')
+  sprite.fillStyle = gradient; sprite.fillRect(0, 0, size, size)
+  sprite.globalCompositeOperation = 'source-in'
+  sprite.fillStyle = color; sprite.fillRect(0, 0, size, size)
+  if (sprites.size >= 24) sprites.delete(sprites.keys().next().value)
+  sprites.set(color, canvas)
+  return canvas
+}
+
+function drawGraph(ctx, layout, state) {
+  const { width, height, camera, focusGroupId, palette, hoverId, hoverGroupId, selection = EMPTY, dim, box, movingStar } = state
+  const view = viewFor(camera, width, height)
+  const points = new Grid(28), edgeHits = new Grid(40), galaxyHits = new Grid(72)
+  const stats = { localStars: 0, outerStars: 0, localEdges: 0, incidentEdges: 0, relationLabels: 0, groupLabels: 0, halos: 0 }
+  const visited = { localStars: 0, outerStars: 0, localEdges: 0, incidentEdges: 0, groups: 0 }
+  const frame = { points, edgeHits, galaxyHits, stats, visited, view, outerSafe: outerSafeBounds(width, height, state.hudInsets), outerGroups: new Map() }
+  if (width <= 0 || height <= 0) return frame
+  const { ox, oy, zoom } = view
+  const screen = { x0: 0, y0: 0, x1: width, y1: height }
+  const focus = layout.byGroup.get(focusGroupId)
+  const highlight = getHighlights(layout, selection, hoverId, focusGroupId)
+  visited.incidentEdges = highlight.scanned
+  const focusEdges = [], grayEdges = [], incidentEdges = new Map(), incidentPairs = [], relationLabels = [], groupLabels = []
+  const labelGrid = new Grid(46)
+  const drawn = new Set()
+  const batches = new Map()
+  const attenuation = 1 - .78 * (dim ?? Number(!!(highlight.selected.size || hoverId != null)))
+  const groupSeen = new Set()
+  ctx.save()
+  ctx.globalCompositeOperation = 'source-over'
+  drawSpace(ctx, view, palette)
+  ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip()
+
+  drawChartGuide(ctx, focus, view, palette)
+  if (focus) groupLabels.push({ group: focus, x: focus.x * zoom + ox, y: focus.y * zoom + oy - focus.radius * zoom - 15, isFocus: true })
+  ctx.font = OUTER_FONT
+  const visitGroup = group => {
+    if (groupSeen.has(group)) return
+    groupSeen.add(group)
+    visited.groups++
+    if (group !== focus && group.visibleCount) {
+      const x = group.x * zoom + ox, y = group.y * zoom + oy
+      const outer = outerCloudGeometry(ctx, group, x, y, zoom)
+      if (containsBounds(frame.outerSafe, outer.bounds)) {
+        outer.bright = hoverGroupId === group.id
+        outer.hitR = outer.r + OUTER_PAD
+        frame.outerGroups.set(group.id, outer)
+        groupLabels.push({ ...outer, y: outer.yLabel, isFocus: false })
+        galaxyHits.add(outer, x - outer.hitR, y - outer.hitR, x + outer.hitR, y + outer.hitR)
+      }
+    }
+    return visited.groups < SCAN.groups
+  }
+  const safe = frame.outerSafe
+  if (safe.x0 < safe.x1 && safe.y0 < safe.y1) {
+    layout.groupGrid.scan((safe.x0 - ox) / zoom, (safe.y0 - oy) / zoom, (safe.x1 - ox) / zoom, (safe.y1 - oy) / zoom, visitGroup)
+  }
+
+  const visitEdge = (link, incident) => {
+    if (!link.a.visible || !link.b.visible) return
+    if (!incident && (highlight.seen.has(link) || link.pair && !layout.showPairs)) return
+    if (incident ? stats.incidentEdges >= LIMITS.incidentEdges : stats.localEdges >= LIMITS.localEdges) return
+    const c = curveFor(link, focus)
+    if (!overlaps(curveBounds(c), view, 3 / zoom)) return
+    const sc = screenCurve(c, view)
+    if (incident) {
+      stats.incidentEdges++
+      indexCurve(edgeHits, sc, link.edge, width, height)
+      if (link.pair) incidentPairs.push(sc)
+      else {
+        const star = [link.a, link.b].find(s => s.id === hoverId) ||
+          [link.a, link.b].find(s => highlight.selected.has(s.id) || s.id === selection.primaryId) || link.a
+        const color = palette.kinds?.[star.kind] || palette.text
+        let group = incidentEdges.get(color)
+        if (!group) incidentEdges.set(color, group = [])
+        group.push(sc)
+      }
+    } else {
+      stats.localEdges++
+      ;(link.pair ? grayEdges : focusEdges).push(sc)
+    }
+    if (!link.pair && (incident || layout.showLabels && zoom >= .52) && link.edge.rel && relationLabels.length < LIMITS.relationLabels * 3) {
+      const p = cubicAt(sc, .5)
+      if (p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height) relationLabels.push({ ...p, label: shortText(link.edge.rel, 18), incident })
+    }
+  }
+  const seenEdges = new Set()
+  // Prioritize real relationships over grey pairs when the incident budget fills.
+  for (const pair of [false, true]) {
+    for (const link of highlight.incident) {
+      if (stats.incidentEdges >= LIMITS.incidentEdges) break
+      if (link.pair === pair) visitEdge(link, true)
+    }
+  }
+  if (focus && zoom >= .19) {
+    const visit = link => {
+      visited.localEdges++
+      if (!seenEdges.has(link)) { seenEdges.add(link); visitEdge(link, false) }
+      return stats.localEdges < LIMITS.localEdges && visited.localEdges < SCAN.localEdges
+    }
+    // The moved star's old bucket is stale during a drag; visit its own edges
+    // first to account for that without rebuilding indices per pointermove.
+    if (movingStar) for (const list of [layout.adjacency.get(movingStar.id), layout.pairAdjacency.get(movingStar.id)]) {
+      for (const link of list || []) {
+        if (link.a.group === focus && link.b.group === focus && !visit(link)) break
+      }
+      if (stats.localEdges >= LIMITS.localEdges || visited.localEdges >= SCAN.localEdges) break
+    }
+    if (stats.localEdges < LIMITS.localEdges && visited.localEdges < SCAN.localEdges) focus.edgeGrid.scan(view.x0, view.y0, view.x1, view.y1, visit)
+    for (const link of focus.longEdges) {
+      if (stats.localEdges >= LIMITS.localEdges || visited.localEdges >= SCAN.localEdges) break
+      visit(link)
+    }
+  }
+  const strokeCurves = (curves, color, alpha, weight) => {
+    if (!curves.length) return
+    ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = weight; ctx.beginPath()
+    for (const c of curves) pathCurve(ctx, c)
+    ctx.stroke()
+  }
+  strokeCurves(grayEdges, palette.gray, (palette.dark ? .07 : .11) * attenuation, .7)
+  strokeCurves(focusEdges, palette.edge, attenuation, .88)
+  strokeCurves(incidentPairs, palette.gray, .46, .9)
+  for (const [color, curves] of incidentEdges) {
+    strokeCurves(curves, color, .95, 1.3)
+    ctx.lineWidth = 1; ctx.beginPath()
+    for (const c of curves) pathArrow(ctx, c)
+    ctx.stroke()
+  }
+
+  const focusBins = new Set(), cores = new Map()
+  const addStar = (star, priority = false) => {
+    if (!star?.visible || drawn.has(star)) return
+    const x = projectX(star, focus) * zoom + ox, y = projectY(star, focus) * zoom + oy
+    if (x < -STAR_PAD || y < -STAR_PAD || x > width + STAR_PAD || y > height + STAR_PAD) return
+    const isFocus = star.group === focus
+    const selected = highlight.selected.has(star.id), semantic = highlight.semantic.has(star.id)
+    const over = hoverId === star.id, neighbor = highlight.neighbors.has(star.id)
+    const hot = selected || semantic || over || neighbor
+    if (!isFocus && (!hot || !outerFitsStar(frame, star, x, y, 8))) return
+    const key = isFocus ? 'localStars' : 'outerStars'
+    if (stats[key] >= LIMITS[key]) return
+    const hub = star.degree >= Math.max(3, Math.ceil(star.group.peakDegree * .55))
+    const r = (hub ? 2.75 : star.degree ? 2 : 1.25) * (isFocus ? clamp(zoom / .55, .68, 1) : .72)
+    if (zoom < .55 && !hot && !priority) {
+      const bin = `${Math.floor(x / 4)},${Math.floor(y / 4)}`
+      if (focusBins.has(bin)) return
+      focusBins.add(bin)
+    }
+    drawn.add(star); stats[key]++
+    const alpha = hot ? 1 : .94 * attenuation
+    const color = palette.kinds?.[star.kind] || palette.text
+    const style = `${color}|${over || selected ? 'active' : neighbor ? 'neighbor' : 'idle'}|${semantic}`
+    let batch = batches.get(style)
+    if (!batch) batches.set(style, batch = { color, alpha, active: over || selected, semantic, neighbor, dots: [] })
+    const entry = { x, y, r, needle: hub && isFocus && zoom >= .43 }
+    batch.dots.push(entry)
+    let core = cores.get(alpha)
+    if (!core) cores.set(alpha, core = [])
+    core.push(entry)
+    // A highlighted cross-group endpoint stays individually actionable.
+    points.add({ x, y, r, id: star.id, isFocus }, x, y)
+  }
+  addStar(movingStar, true)
+  addStar(layout.byId.get(hoverId), true)
+  addStar(layout.byId.get(selection.primaryId), true)
+  for (const ids of [highlight.selected, highlight.semantic, highlight.neighbors]) {
+    let kept = 0
+    for (const id of ids) {
+      addStar(layout.byId.get(id), true)
+      if (++kept >= 256) break
+    }
+  }
+  const pad = STAR_PAD / zoom
+  const visitStars = (grid, key, accept) => {
+    grid.scan(view.x0 - pad, view.y0 - pad, view.x1 + pad, view.y1 + pad, star => {
+      visited[key]++
+      if (accept(star)) addStar(star)
+      return stats[key] < LIMITS[key] && visited[key] < SCAN[key]
+    })
+  }
+  if (focus) visitStars(focus.starGrid, 'localStars', () => true)
+  drawOuterStars(ctx, layout, frame, focus, palette)
+  if (ctx.drawImage) {
+    for (const { color, alpha, active, semantic, dots } of batches.values()) {
+      const halo = microHalo(ctx, color)
+      if (!halo) continue
+      ctx.globalAlpha = alpha * (active || semantic ? .17 : .10)
+      for (const { x, y, r } of dots) {
+        const reach = Math.min(2.2 * r, r + 2.4)
+        ctx.drawImage(halo, x - reach, y - reach, reach * 2, reach * 2)
+        stats.halos++
+      }
+    }
+  }
+  const coreColor = palette.core || (palette.dark ? '#f4f4f5' : '#18181b')
+  for (const [alpha, dots] of cores) {
+    if (!dots.some(dot => dot.needle)) continue
+    ctx.strokeStyle = coreColor; ctx.lineWidth = 1; ctx.globalAlpha = alpha * .48; ctx.beginPath()
+    for (const { x, y, r, needle } of dots) {
+      if (!needle) continue
+      ctx.moveTo(x - r - 2.7, y); ctx.lineTo(x + r + 2.7, y)
+      ctx.moveTo(x, y - r - 3.6); ctx.lineTo(x, y + r + 3.6)
+    }
+    ctx.stroke()
+  }
+  for (const { color, alpha, active, semantic, neighbor, dots } of batches.values()) {
+    const weight = active || semantic ? 1.45 : 1.3
+    const offset = weight * .5 + (semantic ? .26 : 0)
+    ctx.strokeStyle = color; ctx.lineWidth = weight
+    ctx.globalAlpha = alpha * (active ? 1 : semantic ? .94 : neighbor ? .71 : .54)
+    ctx.beginPath()
+    for (const { x, y, r } of dots) {
+      const ring = r + offset
+      ctx.moveTo(x + ring, y); ctx.arc(x, y, ring, 0, Math.PI * 2)
+    }
+    ctx.stroke()
+  }
+  ctx.fillStyle = coreColor
+  for (const [alpha, dots] of cores) {
+    ctx.globalAlpha = alpha; ctx.beginPath()
+    for (const { x, y, r } of dots) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2) }
+    ctx.fill()
+  }
+  const paintLabel = (text, center, y, color, alpha, region = screen) => {
+    const w = ctx.measureText(text).width
+    const x = center - w * .5
+    const bounds = { x0: x - 4, y0: y - 8, x1: x + w + 4, y1: y + 8 }
+    if (!containsBounds(region, bounds)) return null
+    let collides = false
+    labelGrid.scan(bounds.x0, bounds.y0, bounds.x1, bounds.y1, other => {
+      if (!overlaps(bounds, other)) return
+      collides = true; return false
+    })
+    if (collides) return null
+    labelGrid.add(bounds, bounds.x0, bounds.y0, bounds.x1, bounds.y1)
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = color; ctx.globalAlpha = alpha
+    ctx.fillText(text, x, y)
+    return bounds
+  }
+  groupLabels.sort((a, b) => Number(b.isFocus) - Number(a.isFocus) || Number(b.bright) - Number(a.bright) || Math.hypot(a.x - width / 2, a.y - height / 2) - Math.hypot(b.x - width / 2, b.y - height / 2))
+  const paintGroup = g => {
+    ctx.font = g.isFocus ? '500 13px system-ui, sans-serif' : OUTER_FONT
+    const title = g.isFocus ? g.group.label : g.title
+    const opacity = g.isFocus ? .79 : g.bright ? .92 : .64
+    const bounds = paintLabel(title, g.x, g.y, g.isFocus || g.bright ? palette.text : palette.muted, opacity, g.isFocus ? screen : frame.outerSafe)
+    if (!bounds) return
+    stats.groupLabels++
+    if (!g.isFocus) galaxyHits.add({ group: g.group, labelBounds: bounds }, bounds.x0, bounds.y0, bounds.x1, bounds.y1)
+  }
+  if (groupLabels[0]?.isFocus) paintGroup(groupLabels.shift())
+  ctx.font = '500 11px system-ui, sans-serif'
+  for (const p of relationLabels) {
+    if (stats.relationLabels >= LIMITS.relationLabels) break
+    if (paintLabel(p.label, p.x, p.y, p.incident ? palette.text : palette.muted, p.incident ? .98 : .62 * attenuation)) stats.relationLabels++
+  }
+  for (const g of groupLabels) { if (stats.groupLabels >= LIMITS.groupLabels) break; paintGroup(g) }
+  if (box) {
+    ctx.globalAlpha = .13; ctx.fillStyle = palette.accent; ctx.fillRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0)
+    ctx.globalAlpha = .87; ctx.lineWidth = 1; ctx.strokeStyle = palette.accent; ctx.strokeRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0)
+  }
+  ctx.restore()
+  return frame
+}
+
+function pickStar(frame, x, y) {
+  let best = null, distance = Infinity
+  frame?.points.scan(x - 9, y - 9, x + 9, y + 9, p => {
+    const d = (p.x - x) ** 2 + (p.y - y) ** 2
+    if (d > Math.max(7, p.r + 3) ** 2) return
+    if (d < distance || d === distance && compare(p.id, best.id) < 0) { best = p; distance = d }
+  })
+  return best?.id ?? null
+}
+
+function pickGroup(frame, x, y) {
+  if (!frame || !containsPoint(frame.outerSafe, x, y)) return null
+  let best = null, distance = Infinity
+  frame.galaxyHits.scan(x, y, x, y, g => {
+    if (g.labelBounds) {
+      if (containsPoint(g.labelBounds, x, y)) { best = g; return false }
+      return
+    }
+    const d = ((g.x - x) ** 2 + (g.y - y) ** 2) / g.hitR ** 2
+    if (d < 1 && d < distance) { best = g; distance = d }
+  })
+  return best?.group.id ?? null
+}
+
+function pickEdge(frame, x, y) {
+  let best = null, distance = 5 ** 2
+  frame?.edgeHits.scan(x - 5, y - 5, x + 5, y + 5, s => {
+    const dx = s.bx - s.ax, dy = s.by - s.ay
+    const t = clamp(((x - s.ax) * dx + (y - s.ay) * dy) / (dx * dx + dy * dy || 1), 0, 1)
+    const d = (x - s.ax - t * dx) ** 2 + (y - s.ay - t * dy) ** 2
+    if (d < distance) { best = s.edge; distance = d }
+  })
+  return best
+}
+
+function boxIds(layout, frame, box, focusId) {
+  if (!frame || box.x1 - box.x0 < 4 || box.y1 - box.y0 < 4) return []
+  // Range selection uses true in-view centers even if LOD hid an individual dot.
+  const { ox, oy, zoom, width, height } = frame.view
+  const left = Math.max(0, box.x0), top = Math.max(0, box.y0)
+  const right = Math.min(width, box.x1), bottom = Math.min(height, box.y1)
+  const ids = []
+  layout.starGrid.scan((left - ox) / zoom, (top - oy) / zoom, (right - ox) / zoom, (bottom - oy) / zoom, star => {
+    if (star.group.id !== focusId) return
+    const x = star.x * zoom + ox, y = star.y * zoom + oy
+    if (x >= left && x <= right && y >= top && y <= bottom) ids.push(star.id)
+  })
+  return ids.sort(compare)
+}
+
+function createGraphCanvas(canvas, options) {
+  const { onSelect, onSelectEdge, onFocusGroup, onMove, onHover, onHoverAnchor } = options
+  const ctx = canvas.getContext('2d', { alpha: false })
+  if (!ctx) throw new Error('Canvas2D context is unavailable')
+  const win = canvas.ownerDocument?.defaultView || globalThis
+  let palette = options.palette, layout = buildLayout(), selection = EMPTY, focusId = null, hoverId = null, hoverGroupId = null, hoverAnchor = null
+  let scene = EMPTY, frame = null, width = 0, height = 0, dpr = 1, hudInsets = OUTER_SAFE
+  let camera = { x: 0, y: 0, zoom: 1 }, targetCamera = camera, cameraTime = null
+  let wheelTarget = false, depthOpen = true, request = null, disposed = false, suspended = false
+  let drag = null, box = null, lastPoint = null, externalFocusId, ready = false
+  let resolveHover = false, media = null, dim = 0, fade = null
+  const motion = win.matchMedia?.(REDUCED_MOTION)
+  let reducedMotion = !!motion?.matches
+
+  const invalidate = () => {
+    if (!disposed && !suspended && request === null) request = win.requestAnimationFrame(tick)
+  }
+  const fit = group => {
+    if (!group) return { x: 0, y: 0, zoom: 1 }
+    const w = width || 800, h = height || 580
+    const safe = outerSafeBounds(w, h, hudInsets), geometry = group.focusGeometry
+    const room = Math.max(24, safe.x1 - safe.x0)
+    const zoom = clamp(Math.min((h * FOCUS_DIAMETER - 8) / geometry.diameter,
+      (room - 12) / Math.max(20, geometry.spanX)), MIN_ZOOM, MAX_ZOOM)
+    const x = group.x + geometry.x, y = group.y + geometry.y
+    // Prefer one real neighbor when it can fit by moving the camera slightly,
+    // never by shrinking the focal galaxy or relocating the neighbor's screen point.
+    let best = null
+    const shiftX = Math.min(w * .14, Math.max(0, (w - zoom * geometry.spanX) * .5 - 20))
+    const shiftY = h * .07
+    const previousFont = ctx.font
+    ctx.font = OUTER_FONT
+    for (const other of layout.groups) {
+      if (other === group || !other.visibleCount) continue
+      const px = w * .5 + (other.x - x) * zoom, py = h * .5 + (other.y - y) * zoom
+      if (!containsPoint(safe, px, py, -Math.max(shiftX, shiftY))) continue
+      const { bounds } = outerCloudGeometry(ctx, other, px, py, zoom)
+      const dx = clamp(0, bounds.x1 - safe.x1, bounds.x0 - safe.x0)
+      const dy = clamp(0, bounds.y1 - safe.y1, bounds.y0 - safe.y0)
+      if (Math.abs(dx) > shiftX || Math.abs(dy) > shiftY || !containsBounds(safe, {
+        x0: bounds.x0 - dx, y0: bounds.y0 - dy, x1: bounds.x1 - dx, y1: bounds.y1 - dy,
+      })) continue
+      const cost = Math.hypot(dx, dy)
+      if (!best || cost < best.cost) best = { dx, dy, cost }
+      if (!cost) break
+    }
+    ctx.font = previousFont
+    return { x: x + (best?.dx || 0) / zoom, y: y + (best?.dy || 0) / zoom, zoom }
+  }
+  const moving = () => camera !== targetCamera
+  const snapCamera = (to = targetCamera) => {
+    camera = targetCamera = to
+    cameraTime = null; wheelTarget = false
+  }
+  const aimCamera = to => {
+    if (reducedMotion) snapCamera(to)
+    else {
+      if (!moving()) cameraTime = win.performance?.now() ?? null
+      targetCamera = to
+    }
+    invalidate()
+  }
+  const fly = to => {
+    wheelTarget = false
+    updateHover(null); updateGroupHover(null)
+    resolveHover = false
+    aimCamera(to)
+  }
+  const focusGroup = (id, notify = false) => {
+    const group = layout.byGroup.get(id)
+    if (!group || id === focusId) return
+    focusId = id
+    fly(fit(group))
+    if (notify) onFocusGroup?.(id)
+  }
+  const publishHoverAnchor = () => {
+    if (!onHoverAnchor) return
+    const star = hoverId == null ? null : layout.byId.get(hoverId), focus = layout.byGroup.get(focusId)
+    let next = null
+    if (star?.visible && !drag && !moving() && depthOpen && width && height) {
+      const { ox, oy, zoom } = viewFor(camera, width, height)
+      const x = projectX(star, focus) * zoom + ox, y = projectY(star, focus) * zoom + oy
+      if (x >= 0 && x <= width && y >= 0 && y <= height && (star.group === focus || frame && outerFitsStar(frame, star, x, y, 8))) next = { id: star.id, x, y }
+    }
+    if (next?.id === hoverAnchor?.id && next?.x === hoverAnchor?.x && next?.y === hoverAnchor?.y) return
+    hoverAnchor = next
+    onHoverAnchor(next)
+  }
+  const updateHover = id => {
+    if (hoverId === id) return false
+    hoverId = id; onHover?.(id); publishHoverAnchor(); invalidate()
+    return true
+  }
+  const updateGroupHover = id => {
+    if (hoverGroupId === id) return
+    hoverGroupId = id; invalidate()
+  }
+  const cursor = value => { if (canvas.style.cursor !== value) canvas.style.cursor = value }
+  const refreshHover = () => {
+    if (drag || !lastPoint) return
+    const { x, y } = lastPoint
+    const id = pickStar(frame, x, y)
+    // Keep an arc picked while crossing from its hovered source. Requiring the
+    // arc to have been incident to that source prevents stale unrelated picks.
+    const edge = id == null && onSelectEdge ? pickEdge(frame, x, y) : null
+    const group = id == null && !edge ? pickGroup(frame, x, y) : null
+    updateHover(id ?? (edge && (edge.src === hoverId || edge.dst === hoverId) ? hoverId : null))
+    updateGroupHover(group)
+    cursor(id != null || group != null || edge ? 'pointer' : 'grab')
+  }
+  function updateMotion() {
+    reducedMotion = !!motion.matches
+    if (reducedMotion) snapCamera()
+    invalidate()
+  }
+  function tick(now) {
+    request = null
+    if (disposed || !width || !height) return
+    if (moving()) {
+      // Damp the screen transform, not the world-space center. Both endpoints
+      // agree at the wheel anchor, so every interpolated frame agrees there too.
+      const dt = Math.max(0, now - (cameraTime ?? now)) / 1000
+      cameraTime = Math.max(cameraTime ?? now, now)
+      const p = 1 - Math.exp(-dt * 14)
+      const dz = targetCamera.zoom - camera.zoom
+      const dx = targetCamera.x * targetCamera.zoom - camera.x * camera.zoom
+      const dy = targetCamera.y * targetCamera.zoom - camera.y * camera.zoom
+      const translation = Math.hypot(dx - camera.x * dz, dy - camera.y * dz)
+      if (translation * (1 - p) < CAMERA_SNAP_PX && Math.abs(dz) * (1 - p) < CAMERA_SNAP_ZOOM) snapCamera()
+      else if (p > 0) {
+        const zoom = camera.zoom + dz * p
+        camera = { x: (camera.x * camera.zoom + dx * p) / zoom, y: (camera.y * camera.zoom + dy * p) / zoom, zoom }
+      }
+    }
+    const target = Number(hoverId != null || selection.ids?.size > 0)
+    if (reducedMotion) { dim = target; fade = null }
+    else if ((fade?.target ?? dim) !== target) fade = { target, from: dim, start: now }
+    if (fade) {
+      const p = clamp((now - fade.start) / 145, 0, 1)
+      dim = fade.from + (fade.target - fade.from) * p * (2 - p)
+      if (p === 1) fade = null
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    frame = drawGraph(ctx, layout, { width, height, camera, focusGroupId: focusId, hoverId, hoverGroupId, selection, palette, dim, hudInsets,
+      box, movingStar: drag?.moved && drag.mode === 'star' ? drag.star : null })
+    if (!moving() && resolveHover) { resolveHover = false; if (depthOpen) refreshHover() }
+    publishHoverAnchor()
+    if (moving() || fade) invalidate()
+  }
+  function resize() {
+    const rect = canvas.getBoundingClientRect()
+    const w = Math.max(0, rect.width), h = Math.max(0, rect.height)
+    if (!w || !h) {
+      suspended = true
+      if (request !== null) { win.cancelAnimationFrame(request); request = null }
+      lastPoint = null
+      updateHover(null); updateGroupHover(null)
+      return
+    }
+    const resuming = suspended
+    suspended = false
+    const ratio = clamp(win.devicePixelRatio || 1, 1, 3)
+    const nextHud = measureHud(rect, options.hud)
+    const resized = w !== width || h !== height || nextHud.top !== hudInsets.top || nextHud.left !== hudInsets.left || nextHud.bottom !== hudInsets.bottom
+    if (!resized && ratio === dpr && !resuming) return
+    const firstSize = !width || !height
+    const focus = layout.byGroup.get(focusId)
+    const previousFit = resized && depthOpen && !drag && focus ? fit(focus) : null
+    const target = targetCamera
+    const shouldFit = depthOpen && previousFit && Math.abs(target.zoom - previousFit.zoom) < 1e-6 &&
+      Math.hypot(target.x - previousFit.x, target.y - previousFit.y) < 1e-6
+    if (ratio !== dpr) BACKDROPS.delete(ctx)
+    width = w; height = h; dpr = ratio; hudInsets = nextHud
+    const pixelW = Math.round(width * dpr), pixelH = Math.round(height * dpr)
+    if (canvas.width !== pixelW) canvas.width = pixelW
+    if (canvas.height !== pixelH) canvas.height = pixelH
+    if (shouldFit && moving()) targetCamera = fit(focus)
+    else if (shouldFit || firstSize && !moving()) snapCamera(fit(focus))
+    resolveHover = !!lastPoint
+    if (!width || !height) { updateHover(null); updateGroupHover(null) }
+    invalidate()
+  }
+  const observer = win.ResizeObserver ? new win.ResizeObserver(resize) : null
+  observer?.observe(canvas)
+  for (const item of Object.values(options.hud || EMPTY)) if (item) observer?.observe(item)
+  win.addEventListener?.('resize', resize)
+  const watchDpr = () => {
+    media?.removeEventListener?.('change', watchDpr)
+    media = win.matchMedia?.(`(resolution: ${win.devicePixelRatio || 1}dppx)`)
+    media?.addEventListener?.('change', watchDpr)
+    resize()
+  }
+  watchDpr()
+  motion?.addEventListener?.('change', updateMotion)
+
+  const position = e => {
+    const rect = canvas.getBoundingClientRect()
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+  }
+  const rectangle = (a, b) => ({ x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) })
+  function pointerdown(e) {
+    if (drag || (e.button !== 0 && e.button !== 1 && e.button !== 2)) return
+    e.preventDefault()
+    canvas.focus?.({ preventScroll: true })
+    const start = position(e), id = pickStar(frame, start.x, start.y)
+    snapCamera(camera); resolveHover = false
+    const star = layout.byId.get(id)
+    const mode = e.button === 2 || (e.shiftKey && !star) ? 'box' : e.button === 0 && star?.group.id === focusId && !e.shiftKey && !e.ctrlKey && !e.metaKey ? 'star' : 'pan'
+    drag = { start, mode, star, camera: { ...camera }, baseX: star?.localX, baseY: star?.localY, moved: false, pointer: e.pointerId, shift: e.shiftKey, toggle: e.ctrlKey || e.metaKey, button: e.button, group: pickGroup(frame, start.x, start.y), edge: pickEdge(frame, start.x, start.y) }
+    updateHover(null); updateGroupHover(null)
+    canvas.setPointerCapture?.(e.pointerId)
+  }
+  function pointermove(e) {
+    lastPoint = position(e)
+    if (!drag) { if (!moving()) refreshHover(); else resolveHover = true; return }
+    if (drag.pointer !== e.pointerId) return
+    const dx = lastPoint.x - drag.start.x, dy = lastPoint.y - drag.start.y
+    drag.moved ||= Math.hypot(dx, dy) > 4
+    if (!drag.moved) return
+    if (drag.mode === 'box' || drag.shift) {
+      box = rectangle(drag.start, lastPoint); cursor('crosshair')
+    } else if (drag.mode === 'pan') {
+      camera.x = drag.camera.x - dx / drag.camera.zoom; camera.y = drag.camera.y - dy / drag.camera.zoom
+      cursor('grabbing')
+    } else {
+      const star = drag.star
+      star.localX = clamp(drag.baseX + dx / camera.zoom, -LOCAL_LIMIT, LOCAL_LIMIT)
+      star.localY = clamp(drag.baseY + dy / camera.zoom, -LOCAL_LIMIT, LOCAL_LIMIT)
+      star.x = star.group.x + star.localX; star.y = star.group.y + star.localY
+      cursor('grabbing')
+    }
+    invalidate()
+  }
+  const emitSelection = (ids, primaryId, mode) => onSelect?.({ ids, primaryId, mode })
+  function endPointer(e, canceled = false) {
+    if (!drag || drag.pointer !== e.pointerId) return
+    if (!canceled && drag.moved) pointermove(e)
+    const done = drag
+    drag = null
+    if (canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId)
+    const hadBox = !!box
+    const finalBox = box
+    box = null
+    if (done.mode === 'star' && done.moved && !hadBox) {
+      const star = done.star
+      if (canceled) {
+        star.localX = done.baseX; star.localY = done.baseY
+        star.x = star.group.x + star.localX; star.y = star.group.y + star.localY
+      } else if (star.localX !== done.baseX || star.localY !== done.baseY) {
+        const next = encodePosition(star.id, star.localX, star.localY)
+        const positions = scene.positions instanceof Map ? new Map(scene.positions) : new Map((scene.positions || []).map(p => [p.id, p]))
+        positions.set(star.id, next)
+        scene = { ...scene, positions }
+        layout = buildLayout(scene)
+        onMove?.([next])
+      }
+    } else if (!canceled && hadBox && finalBox.x1 - finalBox.x0 >= 4 && finalBox.y1 - finalBox.y0 >= 4) {
+      const ids = boxIds(layout, frame, finalBox, focusId)
+      emitSelection(ids, ids.at(-1) ?? null, 'box')
+    } else if (!canceled && !done.moved && done.button === 0) {
+      const id = done.star?.id
+      if (id != null && done.shift) {
+        const anchor = layout.byId.get(selection.primaryId)
+        const group = done.star.group
+        const a = anchor?.group === group && anchor.visible ? anchor.id : id
+        const lo = compare(a, id) <= 0 ? a : id, hi = a === lo ? id : a
+        emitSelection(group.stars.filter(s => s.visible && compare(s.id, lo) >= 0 && compare(s.id, hi) <= 0).map(s => s.id).sort(compare), id, 'range')
+      } else if (id != null && done.toggle) {
+        const ids = new Set(selection.ids || [])
+        if (ids.has(id)) ids.delete(id); else ids.add(id)
+        emitSelection([...ids].sort(compare), ids.has(id) ? id : ids.has(selection.primaryId) ? selection.primaryId : [...ids].at(-1) ?? null, 'toggle')
+      } else if (id != null) emitSelection([id], id, 'replace')
+      else if (done.edge && onSelectEdge) onSelectEdge(done.edge)
+      else if (done.group != null) focusGroup(done.group, true)
+      else emitSelection([], null, 'replace')
+    }
+    resolveHover = !canceled
+    if (canceled) { lastPoint = null; updateHover(null); cursor('grab') }
+    invalidate()
+  }
+  function wheel(e) {
+    e.preventDefault()
+    if (drag || !depthOpen || !width || !height) return
+    const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1
+    const delta = e.deltaY * scale
+    if (!delta || !finite(delta)) return
+    lastPoint = position(e)
+    const dx = lastPoint.x - width * .5, dy = lastPoint.y - height * .5
+    const base = wheelTarget ? targetCamera : camera
+    const zoom = clamp(base.zoom * Math.exp(-delta * .0016), MIN_ZOOM, MAX_ZOOM)
+    if (zoom === base.zoom && (wheelTarget || !moving())) return
+    updateHover(null); updateGroupHover(null)
+    // Accumulate scroll input against the destination zoom, but pin the live
+    // world point at the most recent cursor position (even if the mouse moved).
+    aimCamera({ x: camera.x + dx / camera.zoom - dx / zoom, y: camera.y + dy / camera.zoom - dy / zoom, zoom })
+    wheelTarget = moving(); resolveHover = true
+  }
+  const listeners = {
+    pointerdown, pointermove, pointerup: endPointer,
+    pointercancel: e => endPointer(e, true), lostpointercapture: e => endPointer(e, true),
+    pointerleave: () => { lastPoint = null; if (!drag) { updateHover(null); updateGroupHover(null); cursor('grab') } },
+    wheel, contextmenu: e => e.preventDefault(),
+  }
+  for (const [event, fn] of Object.entries(listeners)) canvas.addEventListener(event, fn, event === 'wheel' ? { passive: false } : undefined)
+
+  return {
+    setScene(next = EMPTY) {
+      if (disposed) return
+      const rebuild = ['events', 'groups', 'edges', 'layoutEdges', 'pairs', 'positions'].some(key => scene[key] !== next[key]) || !sameIds(scene.visibleIds, next.visibleIds)
+      if (rebuild) {
+        if (drag) {
+          const { pointer } = drag
+          drag = null; box = null
+          if (canvas.hasPointerCapture?.(pointer)) canvas.releasePointerCapture(pointer)
+        }
+        layout = buildLayout(next)
+        resolveHover = !!lastPoint
+      } else {
+        layout.showPairs = !!next.showPairs
+        layout.showLabels = !!next.showLabels
+      }
+      scene = next
+      const nextExternal = next.focusGroupId
+      const current = layout.byGroup.get(focusId)
+      const requested = layout.byGroup.get(nextExternal)
+      const first = requested && (!ready || nextExternal !== externalFocusId || !current)
+        ? requested
+        : current && (current.visibleCount || current === requested) ? current : requested || layout.groups.find(g => g.visibleCount)
+      externalFocusId = nextExternal
+      if (!layout.byId.get(hoverId)?.visible) updateHover(null)
+      if (!ready && first) {
+        focusId = first.id; ready = true
+        const to = fit(first)
+        if (options.animateEntrance && !reducedMotion) {
+          snapCamera({ ...to, zoom: to.zoom * DEPTH_ZOOM })
+          fly(to)
+        } else snapCamera(to)
+      } else if (first && first.id !== focusId) focusGroup(first.id)
+      else if (!first) { focusId = null; snapCamera(camera) }
+      invalidate()
+    },
+    setDepth(open) {
+      if (disposed || depthOpen === open) return
+      depthOpen = open
+      if (open) fly(fit(layout.byGroup.get(focusId)))
+      else {
+        if (drag) endPointer({ pointerId: drag.pointer }, true)
+        lastPoint = null
+        fly(reducedMotion ? camera : { ...camera, zoom: camera.zoom * DEPTH_ZOOM })
+      }
+    },
+    setSelection(next = EMPTY) {
+      if (disposed) return
+      selection = { ...next, ids: idSet(next?.ids), semanticIds: idSet(next?.semanticIds) }
+      invalidate()
+    },
+    setPalette(next) { if (!disposed) { palette = next; invalidate() } },
+    resetView() { if (!disposed) fly(fit(layout.byGroup.get(focusId))) },
+    focusIds(ids) {
+      if (disposed) return
+      const stars = [...ids].map(id => layout.byId.get(id)).filter(s => s?.visible)
+      if (!stars.length) return
+      const group = stars[0].group
+      if (group.id !== focusId) { focusId = group.id; updateHover(null) }
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+      const satellites = new Set()
+      const include = (x, y, r = 0) => {
+        x0 = Math.min(x0, x - r); y0 = Math.min(y0, y - r); x1 = Math.max(x1, x + r); y1 = Math.max(y1, y + r)
+      }
+      for (const star of stars) {
+        include(projectX(star, group), projectY(star, group))
+        if (star.group !== group) satellites.add(star.group)
+      }
+      const zoom = clamp(Math.min(width * .76 / Math.max(40, x1 - x0), height * .76 / Math.max(40, y1 - y0)), .035, stars.length === 1 ? 2.45 : 3.15)
+      const target = { x: (x0 + x1) * .5, y: (y0 + y1) * .5, zoom }
+      if (satellites.size) {
+        // A hit in an outer group only paints if its whole cloud and label fit.
+        // Frame the cloud footprints and text gutters, not just the hit centers.
+        const safe = outerSafeBounds(width, height, hudInsets)
+        const previousFont = ctx.font
+        ctx.font = OUTER_FONT
+        let pad = 18
+        for (const other of satellites) {
+          include(other.x, other.y, other.radius * OUTER_SCALE * 1.1)
+          pad = Math.max(pad, ctx.measureText(outerTitle(other)).width * .5 + 5)
+        }
+        ctx.font = previousFont
+        const usable = { x0: safe.x0 + pad, x1: safe.x1 - pad, y0: safe.y0 + 18, y1: safe.y1 - 32 }
+        const safeZoom = Math.min(zoom, (usable.x1 - usable.x0) / Math.max(40, x1 - x0),
+          (usable.y1 - usable.y0) / Math.max(40, y1 - y0))
+        if (safeZoom >= .035) {
+          target.x = (x0 + x1) * .5 + (width - usable.x0 - usable.x1) * .5 / safeZoom
+          target.y = (y0 + y1) * .5 + (height - usable.y0 - usable.y1) * .5 / safeZoom
+          target.zoom = safeZoom
+        }
+      }
+      fly(target)
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      if (request !== null) win.cancelAnimationFrame(request)
+      media?.removeEventListener?.('change', watchDpr)
+      motion?.removeEventListener?.('change', updateMotion)
+      if (hoverAnchor) { hoverAnchor = null; onHoverAnchor?.(null) }
+      win.removeEventListener?.('resize', resize)
+      observer?.disconnect()
+      for (const [event, fn] of Object.entries(listeners)) canvas.removeEventListener(event, fn)
+      if (drag && canvas.hasPointerCapture?.(drag.pointer)) canvas.releasePointerCapture(drag.pointer)
+      cursor(''); drag = null; frame = null
+    },
+  }
+}
+
+module.exports = { createGraphCanvas, buildLayout, drawGraph, encodePosition, decodePosition, curveFor, pickStar, pickGroup, pickEdge, boxIds, LIMITS, OUTER_SCALE }

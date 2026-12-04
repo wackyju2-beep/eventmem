@@ -15,6 +15,7 @@ import re
 import struct
 import os
 import sys
+import tempfile
 
 os.environ["EVENTMEM_LANG"] = "zh"   # 断言的是中文文案
 import traceback
@@ -821,6 +822,7 @@ def test_qvec_is_reused_and_empty_projects_fall_back_to_their_name():
             return [1.0, 0.0, 0.0] if "盘" in text else [0.0, 1.0, 0.0]
 
     recall_mod._NAME_VECS.clear()
+    recall_mod._SUMMARY_VECS.clear()
     store = FakeStore()
     store.add(1, ts(2026, 11, 1), "决定", "系统盘换 2T", project="小主机", vec=[1.0, 0.0, 0.0])
     store.projects["空项目"] = 99          # 注册了但一条事件都没有
@@ -828,12 +830,49 @@ def test_qvec_is_reused_and_empty_projects_fall_back_to_their_name():
 
     enc = _Stub()
     line = recall_mod.project_hint(store, enc, "忽略这段文字", qvec=qv)
-    assert enc.calls == ["[空项目]"], "只有空项目该去编码名字：" + repr(enc.calls)
+    assert set(enc.calls) == {"[小主机]", "[空项目]"}, "每个项目名都参与 10% 分量：" + repr(enc.calls)
     assert line.index("空项目") < line.index("小主机"), "名字向量应该把空项目排上来：" + line
 
     again = recall_mod.project_hint(store, enc, "忽略这段文字", qvec=qv)
-    assert enc.calls == ["[空项目]"], "名字向量要缓存，别每回合重编：" + repr(enc.calls)
+    assert len(enc.calls) == 2, "名字向量要缓存，别每回合重编：" + repr(enc.calls)
     assert again == line
+
+
+@test
+def test_summary_vector_is_weighted_and_rebuilt_after_edit():
+    """summary.md 是 30% 分量；改简介后下一次 project_hint 才重编，不在保存时编码。"""
+    class _Stub:
+        def __init__(self):
+            self.calls = []
+
+        def encode(self, text, is_query=False):
+            self.calls.append(text)
+            if "盘" in text or "存储" in text:
+                return [1.0, 0.0, 0.0]
+            return [0.0, 1.0, 0.0]
+
+    recall_mod._NAME_VECS.clear()
+    recall_mod._SUMMARY_VECS.clear()
+    store = FakeStore()
+    store.add(1, ts(2026, 11, 1), "决定", "别的项目", project="小主机", vec=[0.0, 1.0, 0.0])
+    with tempfile.TemporaryDirectory() as tmp:
+        front = Path(tmp)
+        summary_file = front / "projects" / "小主机" / "summary.md"
+        summary_file.parent.mkdir(parents=True)
+        summary_file.write_text("系统盘扩容\n第二行只展示不参与路由\n", encoding="utf-8")
+        enc = _Stub()
+        line = recall_mod.project_hint(store, enc, "q", qvec=[1.0, 0.0, 0.0],
+                                       front_root=str(front))
+        assert "系统盘扩容" in enc.calls, "简介要进入编码：" + repr(enc.calls)
+        assert "第二行只展示不参与路由" not in enc.calls, "路由只用一句话简介"
+        assert "小主机（系统盘扩容）" in line, line
+
+        summary_file.write_text("实验报告\n", encoding="utf-8")
+        enc2 = _Stub()
+        recall_mod.project_hint(store, enc2, "q", qvec=[1.0, 0.0, 0.0],
+                                front_root=str(front))
+        assert "实验报告" in enc2.calls, "改简介后应重编新内容：" + repr(enc2.calls)
+        assert "系统盘扩容" not in enc2.calls, "不能复用旧简介向量：" + repr(enc2.calls)
 
 
 def main() -> int:

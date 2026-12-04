@@ -5,19 +5,4195 @@
  * 调度 / 日志) over the daemon's own `/api/*` surface, reached through the Host route
  * `/api/eventmem` that `lib/console.js` proxies over the adapter's tunnel.
  *
- * It is a page, not an iframe: every control is a dsh control, every color a
- * `--dsw-alias-*` token, so light/dark, locale and type scale follow the host. The
+ * It is a page, not an iframe: the controls use scoped eventmem theme tokens.
+ * The console follows the host by default and shares its appearance mode with the graph. The
  * sidebar entry registers into `sidebar.panellist` with order 5 — directly under 插件
  * (order 0) and above 自动化任务 (order 10) — and the page itself occupies the `main`
  * keyed slot under the same id.
  *
- * No build step: plain ESM evaluated by the client module loader, `h()` instead of JSX.
+ * Plain client module evaluated by the host; the shared Graph block is generated.
  */
+
+/* BEGIN GENERATED CONSOLE THEME */
+const eventmemTheme = (() => {
+  const modules = Object.create(null)
+  // shared/theme/tokens.js
+  modules["./tokens"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    // One palette for the console, the date/project cards and the Canvas palette.
+    const COMMON = Object.freeze({
+      sans: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      mono: 'ui-monospace, "Cascadia Mono", Consolas, monospace',
+      'radius-card': '14px', 'radius-control': '8px', 'radius-pill': '999px',
+    })
+
+    const LIGHT = Object.freeze({
+      'canvas-bg': '#f5f4f0', panel: '#faf9f6', surface: '#ffffff',
+      border: 'rgba(15, 23, 42, 0.08)', 'border-hover': 'rgba(15, 23, 42, 0.16)',
+      'text-primary': '#18181b', 'text-secondary': '#52525b', 'text-weak': '#71717a',
+      'primary-bg': '#18181b', 'primary-fg': '#fafafa', accent: '#52525b',
+      hover: 'rgba(24, 24, 27, 0.045)', selected: 'rgba(24, 24, 27, 0.08)',
+      shadow: '0 8px 24px rgba(24, 24, 27, 0.06)', overlay: 'rgba(24, 24, 27, 0.30)',
+      'glass-bg': 'rgba(250, 249, 246, 0.84)', blur: '12px',
+      'kind-decision': '#596d83', 'kind-attempt': '#8a6c41', 'kind-result': '#4a7468',
+      'kind-change': '#796683', 'kind-lesson': '#925b59',
+    })
+
+    const DARK = Object.freeze({
+      'canvas-bg': '#0e0e10', panel: '#141417', surface: '#1b1b1f',
+      border: 'rgba(255, 255, 255, 0.08)', 'border-hover': 'rgba(255, 255, 255, 0.16)',
+      'text-primary': '#f4f4f5', 'text-secondary': '#a1a1aa', 'text-weak': '#71717a',
+      'primary-bg': '#f4f4f5', 'primary-fg': '#09090b', accent: '#d4d4d8',
+      hover: 'rgba(244, 244, 245, 0.055)', selected: 'rgba(244, 244, 245, 0.10)',
+      shadow: '0 8px 24px rgba(0, 0, 0, 0.28)', overlay: 'rgba(0, 0, 0, 0.52)',
+      'glass-bg': 'rgba(27, 27, 31, 0.82)', blur: '14px',
+      'kind-decision': '#9baec5', 'kind-attempt': '#c5ad86', 'kind-result': '#86b1a3',
+      'kind-change': '#b2a0be', 'kind-lesson': '#c39895',
+    })
+
+    const KINDS = Object.freeze(['decision', 'attempt', 'result', 'change', 'lesson'])
+    const declarations = tokens => Object.entries(tokens).map(([name, value]) => `  --em-${name}: ${value};`).join('\n')
+    const darkSelector = selector => `${selector}[data-em-theme='dark']`
+    function themeCss(selectors) {
+      return `
+    ${selectors.join(',\n')} {
+      color-scheme: light;
+    ${declarations(COMMON)}
+    ${declarations(LIGHT)}
+      --em-success: var(--em-kind-result);
+      --em-warning: var(--em-kind-attempt);
+      --em-danger: var(--em-kind-lesson);
+      --em-info: var(--em-kind-decision);
+    }
+    ${selectors.map(darkSelector).join(',\n')} {
+      color-scheme: dark;
+    ${declarations(DARK)}
+    }
+    `
+    }
+
+    module.exports = { LIGHT, DARK, KINDS, declarations, themeCss }
+    return module.exports
+  })()
+  // shared/theme/mode.js
+  modules["./mode"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    const DARK_QUERY = '(prefers-color-scheme: dark)'
+    const THEME_ATTR = 'data-em-theme'
+    const MODE_ATTR = 'data-em-mode'
+    const HOST_MODE_ATTRS = ['class', 'style', 'data-theme', 'data-ds-theme-source', 'data-ds-dark-theme', 'data-hermes-mode']
+    const NUMBER = /^[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?%?$/i
+    const clamp = number => Math.max(0, Math.min(1, number))
+    const nextThemeMode = mode => mode === 'host' ? 'paper' : mode === 'paper' ? 'obsidian' : 'host'
+
+    // Legacy computed RGB and modern sRGB serializations can both describe a host background.
+    function readRgb(value) {
+      const match = /^(rgba?|color)\(\s*(.*?)\s*\)$/i.exec(value)
+      if (!match) return null
+      const modern = match[1].toLowerCase() === 'color'
+      if (modern && !/^srgb\s/i.test(match[2])) return null
+      const body = modern ? match[2].slice(4).trim() : match[2]
+      let channels, alpha
+      if (!modern && body.includes(',')) {
+        channels = body.split(',').map(part => part.trim())
+        if (channels.length === 4) alpha = channels.pop()
+        if (channels.some(part => part.endsWith('%') !== channels[0].endsWith('%'))) return null
+      } else {
+        const parts = body.split('/')
+        if (parts.length > 2) return null
+        channels = parts[0].trim().split(/\s+/)
+        alpha = parts[1]?.trim()
+      }
+      if (channels.length !== 3 || channels.some(part => !NUMBER.test(part)) ||
+          (alpha !== undefined && !NUMBER.test(alpha))) return null
+      const unit = (part, scale) => clamp(part.endsWith('%') ? Number(part.slice(0, -1)) / 100 : Number(part) / scale)
+      return [...channels.map(part => unit(part, modern ? 1 : 255)), alpha === undefined ? 1 : unit(alpha, 1)]
+    }
+
+    function ancestorsOf(el) {
+      const ancestors = new Set()
+      for (let node = el; (node = node.parentElement || node.getRootNode?.()?.host);) ancestors.add(node)
+      const doc = el.ownerDocument
+      if (doc?.body) ancestors.add(doc.body)
+      if (doc?.documentElement) ancestors.add(doc.documentElement)
+      return ancestors
+    }
+
+    function hostDark(doc, host) {
+      const root = doc?.documentElement
+      if (host === 'dsh') {
+        const source = root?.getAttribute('data-ds-theme-source')
+        // The body marker gives DSH's resolved mode, including system mode.
+        if (doc?.body?.hasAttribute('data-ds-dark-theme') || source === 'dark') return true
+        if (source === 'light' || (source === 'system' && doc?.body)) return false
+      } else if (host === 'hermes') {
+        const mode = root?.getAttribute('data-hermes-mode')
+        if (mode === 'light' || mode === 'dark') return mode === 'dark'
+        if (root?.classList.contains('dark')) return true
+      }
+      return undefined
+    }
+
+    function explicitDark(ancestors) {
+      for (const node of ancestors) {
+        const theme = node.getAttribute('data-theme')?.trim().toLowerCase()
+        if (theme === 'dark' || theme === 'light') return theme === 'dark'
+        const dark = node.classList.contains('dark'), light = node.classList.contains('light')
+        if (dark !== light) return Boolean(dark)
+      }
+      return undefined
+    }
+
+    function backgroundDark(ancestors, win, mediaDark) {
+      // Composite translucent ancestors; transparent panes give no mode evidence.
+      const rgb = [0, 0, 0]
+      let remaining = 1
+      for (const ancestor of ancestors) {
+        if (!win?.getComputedStyle) break
+        const parsed = readRgb(win.getComputedStyle(ancestor).backgroundColor || '')
+        if (!parsed || !parsed[3]) continue
+        const weight = remaining * parsed[3]
+        for (let i = 0; i < 3; i++) rgb[i] += parsed[i] * weight
+        remaining *= 1 - parsed[3]
+        if (!remaining) break
+      }
+      if (remaining === 1) return mediaDark
+      const linear = s => s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      const [r, g, b] = rgb.map(ch => linear(ch + (mediaDark ? 0 : remaining)))
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.179
+    }
+
+    /** Resolve just a mode. No host CSS variable or brand color enters the plugin. */
+    function observeThemeMode(containerEl, { mode = 'host', host, inherit = false, onMode } = {}) {
+      if (!containerEl) return () => {}
+      const doc = containerEl.ownerDocument, win = doc?.defaultView
+      const ancestors = ancestorsOf(containerEl)
+      const parent = mode === 'host' && inherit && [...ancestors].find(el => el.classList.contains('em-console'))
+      const media = mode === 'host' && !parent ? win?.matchMedia?.(DARK_QUERY) : undefined
+      let disposed = false, queued = false, current
+      const set = (key, value) => {
+        if (containerEl.getAttribute(key) !== value) containerEl.setAttribute(key, value)
+      }
+      function sync() {
+        const inherited = parent && parent.getAttribute(THEME_ATTR)
+        const dark = mode !== 'host' ? mode === 'obsidian'
+          : inherited === 'light' || inherited === 'dark' ? inherited === 'dark'
+            : hostDark(doc, host) ?? explicitDark(ancestors) ?? backgroundDark(ancestors, win, !!media?.matches)
+        const next = dark ? 'dark' : 'light'
+        set(THEME_ATTR, next)
+        if (next !== current) { current = next; onMode?.(next) }
+      }
+      function invalidate() {
+        if (queued || disposed) return
+        queued = true
+        queueMicrotask(() => {
+          queued = false
+          if (!disposed) sync()
+        })
+      }
+      set(MODE_ATTR, mode)
+      sync()
+      if (mode !== 'host') return () => {}
+      const observer = win?.MutationObserver && new win.MutationObserver(invalidate)
+      if (parent) observer?.observe(parent, { attributes: true, attributeFilter: [THEME_ATTR] })
+      else for (const ancestor of ancestors) observer?.observe(ancestor, { attributes: true, attributeFilter: HOST_MODE_ATTRS })
+      if (media?.addEventListener) media.addEventListener('change', invalidate)
+      else media?.addListener?.(invalidate)
+      return () => {
+        if (disposed) return
+        disposed = true
+        observer?.disconnect()
+        if (media?.removeEventListener) media.removeEventListener('change', invalidate)
+        else media?.removeListener?.(invalidate)
+      }
+    }
+
+    module.exports = { THEME_ATTR, readRgb, observeThemeMode, nextThemeMode }
+    return module.exports
+  })()
+  // shared/theme/console.js
+  modules["./console"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    const { themeCss } = require('./tokens')
+    const { nextThemeMode, observeThemeMode } = require('./mode')
+
+    const CONSOLE_THEME_CSS = themeCss(['.em-console', '.em-console-launcher'])
+
+    /** The console owns the manual preference; a graph tab receives it as a prop. */
+    function useConsoleTheme(React, rootRef, host) {
+      const [mode, setMode] = React.useState('host')
+      React.useLayoutEffect(() => observeThemeMode(rootRef.current, { mode, host }), [rootRef, mode, host])
+      const cycleTheme = React.useCallback(() => setMode(nextThemeMode), [])
+      return { mode, cycleTheme }
+    }
+
+    module.exports = { CONSOLE_THEME_CSS, useConsoleTheme }
+    return module.exports
+  })()
+  // shared/theme/spaces-css.js
+  modules["./spaces-css"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    module.exports = `
+    .ems-workspace {
+      --ems-grid: color-mix(in srgb, var(--em-text-primary) 4%, transparent);
+      --ems-faint: color-mix(in srgb, var(--em-text-primary) 2.6%, var(--em-surface));
+      --ems-inset: color-mix(in srgb, var(--em-canvas-bg) 88%, var(--em-text-primary));
+      --ems-gap: clamp(10px, 1.8vw, 22px);
+      --ems-ease: cubic-bezier(.22,1,.36,1);
+      flex: 1; min-width: 0; min-height: 0; display:flex; flex-direction:column; position:relative; isolation:isolate; container:ems-workspace / inline-size;
+      padding: var(--ems-gap); color:var(--em-text-primary); accent-color:var(--em-text-primary);
+      background: linear-gradient(to right,var(--ems-grid) 1px,transparent 1px) center / 30px 30px,
+        linear-gradient(to bottom,var(--ems-grid) 1px,transparent 1px) center / 30px 30px,var(--em-canvas-bg);
+      font: 13px/1.5 var(--em-sans);
+    }
+    .ems-workspace *, .ems-workspace *::before, .ems-workspace *::after {box-sizing:border-box}
+    .ems-workspace button {font:inherit; color:inherit}
+    .ems-workspace :focus-visible {outline:2px solid var(--em-accent); outline-offset:2px}
+    .ems-command {
+      position:relative; z-index:5; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:10px;
+      padding:6px clamp(6px,1.3vw,15px); min-height:49px; border:1px solid var(--em-border); border-radius:18px;
+      background:var(--em-panel); box-shadow:var(--em-shadow); flex:none;
+    }
+    .ems-identity,.ems-command-actions {display:flex; align-items:center; gap:8px; min-width:0}
+    .ems-command-actions {justify-content:flex-end}
+    .ems-brand {font:700 12px var(--em-mono); letter-spacing:.12em}
+    .ems-dot {display:inline-block; height:7px; width:7px; flex:none; border-radius:50%; background:var(--em-text-weak)}
+    .ems-dot[data-on] {background:var(--em-success); box-shadow:0 0 7px color-mix(in srgb,var(--em-success) 35%,transparent)}
+    @keyframes ems-breath {50% {box-shadow:0 0 0 4px color-mix(in srgb,var(--em-success) 15%,transparent)}}
+    .ems-dot[data-pulse] {animation:ems-breath 2.8s infinite ease-in-out}
+    .ems-button {appearance:none; display:inline-flex; align-items:center; justify-content:center; gap:6px; min-width:0; border:1px solid var(--em-border); border-radius:999px; background:var(--em-surface); padding:5px 10px; cursor:pointer; white-space:nowrap; transition:transform 150ms var(--ems-ease),background-color 150ms,border-color 150ms}
+    .ems-button:hover:not(:disabled) {border-color:var(--em-border-hover); background:var(--ems-faint); transform:translateY(-1.5px)}
+    .ems-button:active:not(:disabled) {transform:scale(.985)}
+    .ems-button:disabled {opacity:.5; cursor:default}
+    .ems-button.strong, .ems-button.strong:hover:not(:disabled) {background:var(--em-primary-bg); color:var(--em-primary-fg)}
+    .ems-button[aria-pressed='true'] {background:var(--em-selected); border-color:var(--em-border-hover)}
+    .ems-queue {overflow:hidden; text-overflow:ellipsis; animation:ems-appear 250ms var(--ems-ease) both; font-size:11px !important}
+    .ems-segments {position:relative; isolation:isolate; flex:none; display:grid; grid-template-columns:repeat(var(--ems-count),minmax(max-content,1fr)); padding:3px; border:1px solid var(--em-border); background:var(--em-canvas-bg); border-radius:999px; align-items:stretch}
+    .ems-segments > i {position:absolute; z-index:-1; pointer-events:none; top:3px; bottom:3px; left:3px; width:calc((100% - 6px) / var(--ems-count)); transform:translateX(calc(var(--ems-index) * 100%)); background:var(--em-primary-bg); border-radius:999px; transition:transform 280ms var(--ems-ease)}
+    .ems-segments > button {border:0; padding:4px 13px; border-radius:999px; background:none; white-space:nowrap; color:var(--em-text-secondary); cursor:pointer; transition:color 170ms,transform 140ms var(--ems-ease)}
+    .ems-segments > button[aria-pressed='true'] {color:var(--em-primary-fg)}
+    .ems-segments > button:active {transform:scale(.985)}
+    .ems-health-pop {position:absolute; top:calc(100% + 8px); left:0; width:min(330px,100%); padding:14px; display:grid; gap:8px; justify-items:start; border:1px solid var(--em-border-hover); border-radius:16px; background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-appear 220ms var(--ems-ease) both}
+    .ems-health-pop code {overflow-wrap:anywhere; font:12px var(--em-mono)}
+    .ems-restart {margin:7px 0 0; text-align:center; color:var(--em-text-secondary); font:11px var(--em-mono)}
+    .ems-stage {display:flex; flex:1; min-height:0; min-width:0; flex-direction:column; margin-top:var(--ems-gap)}
+    .ems-scroll {flex:1; min-height:0; overflow:auto; padding:1px 3px 9px; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-atlas {flex:1; min-height:0; display:flex; flex-direction:column; min-width:0}
+    .ems-atlas[hidden] {display:none}
+    .ems-atlas > * {flex:1; min-height:0}
+    .ems-bento {width:min(100%,1330px); margin-inline:auto; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:var(--ems-gap)}
+    .ems-card {min-width:0; padding:clamp(13px,2vw,23px); border:1px solid var(--em-border); border-radius:17px; background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-appear 245ms var(--ems-ease) calc(35ms * var(--ems-n,0)) backwards}
+    @keyframes ems-appear {from {opacity:0; transform:translateY(10px)} to {opacity:1; transform:translateY(0)}}
+    .ems-card-head,.ems-drawer-head {display:flex; gap:10px; align-items:center; justify-content:space-between; margin-bottom:12px; flex-wrap:wrap}
+    .ems-kicker {font:600 10px/1.3 var(--em-mono); letter-spacing:.16em; color:var(--em-text-secondary)}
+    .ems-card h2,.ems-drawer h2 {margin:4px 0 0; font-size:clamp(16px,1.6vw,21px); line-height:1.25; letter-spacing:-.02em; font-weight:650}
+    .ems-dim {color:var(--em-text-secondary); font-size:12px}
+    .ems-mono {font-family:var(--em-mono)}
+    .ems-full,.ems-pulse,.ems-activity,.ems-bento > .ems-error {grid-column:1/-1}
+    .ems-chips {display:flex; gap:5px; align-items:center; flex-wrap:wrap}
+    .ems-chips > .ems-dim {border:1px solid var(--em-border); padding:3px 8px; border-radius:999px}
+    .ems-preferences > .ems-chips {margin-top:8px; max-height:85px; overflow:auto}
+    .ems-note-stack,.ems-project-grid {max-height:clamp(160px,39vh,345px); overflow:auto; padding:4px; margin:7px -4px -4px; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-note-stack {display:grid; align-content:start; gap:6px}
+    .ems-tile {text-align:left; padding:10px; border:1px solid var(--em-border); background:var(--em-surface); border-radius:12px; min-width:0; box-shadow:0 2px 4px var(--em-border); cursor:pointer; transition:transform 155ms var(--ems-ease),border-color 155ms,box-shadow 155ms}
+    .ems-tile:hover {transform:translateY(-1.5px); border-color:var(--em-border-hover); box-shadow:0 5px 10px var(--em-border)}
+    .ems-tile:active {transform:scale(.985)}
+    .ems-pref {display:grid; gap:4px}
+    .ems-pref small,.ems-project small,.ems-brick small {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary); overflow-wrap:anywhere}
+    .ems-pref > span,.ems-project .ems-dim {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere}
+    .ems-project-grid,.ems-hardware-grid {display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); align-content:start}
+    .ems-project-grid {grid-template-columns:repeat(2,minmax(0,1fr)); container-type:inline-size; position:relative}
+    @media(min-width:1260px) {.ems-project-grid {grid-template-columns:repeat(3,minmax(0,1fr))}}
+    .ems-project {display:grid; align-content:start; gap:7px; background:color-mix(in srgb,var(--em-text-primary) calc(var(--ems-heat,0) * 4%),var(--em-surface))}
+    .ems-project-title {display:flex; align-items:start; justify-content:space-between; gap:5px; overflow-wrap:anywhere}
+    .ems-project-title b {flex:none; border:1px solid var(--em-border); background:var(--em-panel); border-radius:999px; padding:1px 5px; font:11px var(--em-mono)}
+    .ems-session {border:1px solid var(--em-border); background:var(--em-surface); border-radius:10px; padding:7px 9px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 8px; font:11px/1.55 var(--em-mono)}
+    .ems-session strong {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+    .ems-session .ems-dim {grid-column:1/-1}
+    .ems-metrics {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:0 0 14px}
+    .ems-metrics > div {min-width:0; padding:6px 0}
+    .ems-metrics strong {font:400 clamp(19px,3vw,36px)/1.1 var(--em-mono); font-variant-numeric:tabular-nums; overflow-wrap:anywhere}
+    .ems-metrics .ems-dim {margin-top:5px}
+    .ems-spectrum {display:flex; height:11px; width:100%; border-radius:999px; overflow:hidden; background:var(--em-selected)}
+    .ems-spectrum span {display:block; flex-basis:0; background:var(--ems-mineral); transition:filter 170ms,opacity 170ms,transform 170ms var(--ems-ease)}
+    .ems-spectrum[data-hot] span:not([data-active]) {opacity:.36}
+    .ems-spectrum span[data-active] {filter:brightness(1.18); transform:scaleX(1.025); z-index:1}
+    .ems-kind-grid {display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:7px; margin-top:9px}
+    .ems-kind {display:grid; gap:3px; font-variant-numeric:tabular-nums}
+    .ems-kind strong {font:400 clamp(14px,1.8vw,23px) var(--em-mono); overflow-wrap:anywhere}
+    .ems-kind small {font:11px var(--em-mono); color:var(--em-text-secondary)}
+    .ems-kind-name {display:flex; align-items:center; flex-wrap:wrap; gap:5px; font-size:12px; color:var(--em-text-secondary)}
+    .ems-kind-name i {width:7px; height:7px; border-radius:50%; background:var(--ems-mineral)}
+    .ems-engine {flex:1; min-height:0; display:flex; flex-direction:column; gap:10px; width:100%}
+    .ems-engine-switch {display:flex; justify-content:center; flex:none}
+    .ems-engine.logs {overflow:auto}
+    .ems-engine.logs .ems-terminal {flex:1 0 260px; min-height:260px}
+    .ems-engine-state {display:flex; gap:7px; align-items:center; flex-wrap:wrap; margin-bottom:12px; font-weight:600}
+    .ems-engine-state code,.ems-activity code {font:11px var(--em-mono); background:var(--em-selected); border-radius:999px; padding:3px 8px; overflow-wrap:anywhere}
+    .ems-runtime .ems-metrics strong {font-size:clamp(15px,2.2vw,26px)}
+    .ems-runtime > .ems-button {margin-top:8px}
+    .ems-brick {display:grid; gap:4px; align-content:start}
+    .ems-brick strong,.ems-brick .ems-dim {overflow-wrap:anywhere}
+    .ems-brick small {display:flex; align-items:center; justify-content:space-between; letter-spacing:.12em}
+    .ems-brick[data-on] {border-color:color-mix(in srgb,var(--em-success) 45%,var(--em-border)); box-shadow:0 3px 9px color-mix(in srgb,var(--em-success) 15%,transparent)}
+    .ems-activity ol,.ems-issues {padding:0; margin:0; display:grid; gap:5px; list-style:none}
+    .ems-activity li {border:1px solid var(--em-border); border-radius:12px; padding:7px 10px; display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; background:var(--em-surface); font:11px/1.5 var(--em-mono)}
+    .ems-activity li time {color:var(--em-text-secondary)}
+    .ems-activity li code {margin-left:auto}
+    .ems-pass-pairs,.ems-pass-edges {padding:2px 6px; border-radius:999px; background:var(--em-selected)}
+    .ems-pass-edges {color:var(--em-success)}
+    .ems-issues {margin-top:8px; font:11px/1.6 var(--em-mono); overflow-wrap:anywhere}
+    .ems-terminal {flex:1; min-height:0; width:min(100%,1330px); margin-inline:auto; display:flex; flex-direction:column; gap:8px}
+    .ems-terminal .ems-card-head {margin-bottom:0}
+    .ems-terminal-tools {display:flex; gap:6px; align-items:center; flex-wrap:wrap}
+    .ems-terminal-tools input {flex:1; min-width:min(100%,150px); font:inherit; color:inherit; background:var(--em-surface); border:1px solid var(--em-border); padding:5px 10px; border-radius:999px}
+    .ems-terminal-screen {flex:1; min-height:112px; overflow:auto; border-radius:12px; background:var(--ems-inset); box-shadow:inset 0 1px 5px var(--em-border); padding:11px; font:11px/1.6 var(--em-mono); scrollbar-color:var(--em-border-hover) transparent}
+    .ems-terminal-screen > div[data-level] {display:grid; grid-template-columns:auto 7ch minmax(0,1fr); gap:7px; padding:2px 0; overflow-wrap:anywhere; white-space:pre-wrap}
+    .ems-terminal-screen time,.ems-terminal-screen [data-level='DEBUG'] {color:var(--em-text-secondary)}
+    .ems-terminal-screen [data-level='WARNING'] b {color:var(--em-warning)}
+    .ems-terminal-screen [data-level='ERROR'] b,.ems-terminal-screen [data-level='CRITICAL'] b {color:var(--em-danger)}
+    .ems-error {display:flex; gap:8px; align-items:center; flex-wrap:wrap; border:1px solid var(--em-border); color:var(--em-danger); border-radius:12px; padding:8px; overflow-wrap:anywhere}
+    .ems-veil {position:absolute; inset:0; z-index:10; background:var(--em-overlay); display:flex; justify-content:flex-end}
+    .ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-glass-bg); backdrop-filter:blur(var(--em-blur)); box-shadow:var(--em-shadow); animation:ems-dock 280ms var(--ems-ease) both; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-drawer.wide {width:min(100%,760px)}
+    .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px}
+    .ems-veil.center > .ems-drawer {flex:none; height:auto; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
+    .ems-dialog-actions {display:flex; justify-content:flex-end; gap:7px}
+    @keyframes ems-dock {from {opacity:0;transform:translate3d(35px,0,0)} to {opacity:1;transform:none}}
+    .ems-drawer-head {border-bottom:1px solid var(--em-border); padding-bottom:10px}
+    .ems-drawer h3 {margin:12px 0 5px; font-size:13px}
+    .ems-document {background:var(--em-surface); border:1px solid var(--em-border); border-radius:12px; padding:10px 12px; margin:0 0 10px; white-space:pre-wrap; overflow-wrap:anywhere}
+    .ems-edit {display:grid; gap:10px; margin:12px 0}
+    .ems-edit label {display:grid; gap:5px; font-weight:600}
+    .ems-edit textarea {width:100%; min-width:0; resize:vertical; padding:10px 12px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-surface); color:var(--em-text-primary); font:13px/1.55 var(--em-mono); color-scheme:inherit}
+    .ems-edit-actions {display:flex; justify-content:flex-end; gap:7px; flex-wrap:wrap}
+    .ems-history {margin:10px 0; display:grid; gap:5px}
+    .ems-drawer .emc-body-in,.ems-drawer .emg-page {margin:0; padding:0; width:100%; max-width:none}
+    .ems-drawer .emc-section,.ems-drawer .emg-card {min-width:0}
+    .ems-drawer .emc-grid,.ems-drawer .emg-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
+    .ems-workspace .emc-modal-backdrop,.ems-workspace .emg-modal-backdrop {z-index:11}
+    .ems-select {position:relative; display:inline-block; color-scheme:inherit}
+    .ems-select > button {min-width:90px; justify-content:space-between}
+    .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:5px; border:1px solid var(--em-border-hover); background:var(--em-panel); border-radius:12px; box-shadow:var(--em-shadow); color-scheme:inherit}
+    .ems-select-list > button {border-radius:8px; justify-content:start; white-space:normal; text-align:left}
+    @container ems-workspace (max-width:900px) {.ems-brand {font-size:10px;letter-spacing:.06em}.ems-identity,.ems-command-actions {gap:4px}.ems-command {gap:5px}.ems-command-actions .ems-button {padding:4px 6px}.ems-theme-label {display:none}}
+    @container ems-workspace (max-width:620px) {.ems-bento {grid-template-columns:minmax(0,1fr)}.ems-card {border-radius:14px}.ems-brand {display:none}.ems-identity > .ems-button {padding:4px 6px;font-size:10px}.ems-segments > button {padding:4px 7px}.ems-queue {max-width:110px;white-space:normal;text-align:center;line-height:1.1}.ems-kind-grid {gap:3px}.ems-kind {padding:5px}.ems-kind-name {font-size:11px;gap:3px}}
+    @container ems-workspace (max-width:360px) {.ems-identity > .ems-button {white-space:normal;text-align:center;line-height:1.08}.ems-command {gap:3px}.ems-queue {font-size:9px !important}.ems-command-actions {gap:2px}}
+    @media(prefers-reduced-motion:reduce) {.ems-workspace *, .ems-workspace *::before,.ems-workspace *::after {animation-duration:.01ms !important; animation-delay:0ms !important; transition-duration:.01ms !important}}
+    `
+    return module.exports
+  })()
+  // shared/theme/spaces.js
+  modules["./spaces"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    const { KINDS } = require('./tokens')
+
+    const EN = {
+      档案:'Archive', 星图:'Star chart', 引擎:'Engine', 关闭:'Close', 返回:'Back', 常驻用户偏好与画像:'Standing preferences & profile', 全部:'All',
+      常驻偏好:'Preferences', 项目档案:'Project archive', 记忆脉搏:'Memory pulse', 原子总数:'Atoms', 有效边数:'Edges', 已判对数:'Judged pairs',
+      会话活动:'Session activity', 会话记录:'Sessions', '按事件聚合的会话时间范围，并非会话摘要。':'Session ranges derived from events, not summaries.',
+      未分类:'Uncategorized', '此文件未设置逐条确认时间或事件溯源。':'This file has no per-entry confirmation timestamps or event provenance.',
+      '档案文件更新时间':'Archive file modified', '未配置前置记忆目录。':'No front-memory directory is configured.', '暂无可读取的常驻偏好。':'No readable standing preferences.',
+      '档案计入次要归属；星图按主项目显示星体。':'Archive counts secondary memberships; the chart groups stars by primary project.',
+      '暂无项目':'No projects', '暂无项目简介':'No project description', '暂无项目基本信息':'No project context', '暂无会话活动':'No session activity',
+      '在星图中探索 →':'Explore in star chart →', 最近活跃:'Last active', 创建时间:'Created', 未活跃:'No activity', 项目基本信息:'Project context', 项目简介:'Project description',
+      事件:'Events', 活跃:'Active', 归档:'Archived', 'kind 分布':'Kind distribution', 决定:'Decision', 尝试:'Attempt', 结果:'Result', 变更:'Change', 教训:'Lesson',
+      运行控制:'Run controls', 实时日志:'Live logs', 调度脉冲:'Schedule pulse', 硬件控制舱:'Hardware bay', '最近几轮 pass':'Recent passes', 本进程日志:'Process log',
+      当前轮:'This pass', 上次使用:'Last used', 待判事件:'Pending events', 待判对数:'Pairs remaining', 自动调度:'Schedule', 空闲:'Idle', 运行中:'Running', 已暂停:'Paused',
+      等待计算:'Calculating', 已判:'Judged', 边:'edges', 对:'pairs', 完成:'Completed', '暂无运行记录':'No passes yet', '已在队列中':'Queued',
+      后端链路:'Backend chain', 后端:'Backend', 模型:'Model', 模型与运行时:'Models & runtime', 连接:'Connection', '服务连接':'Service connection', '连接测试':'Test connection',
+      已配置:'Configured', 未连接:'Disconnected', '已加入链路':'In chain', '配置与历史重算':'Settings & historical recalculation', '清空连边并重跑':'Clear edges and rerun',
+      '确认清空全部边和判过的对？删除后不可恢复。':'Clear all edges and judged pairs? This cannot be undone.', '连边数据已清空，游标已归零。':'Edges and judged pairs cleared; cursor reset.',
+      '回合记忆抽取失败':'Memory extraction failures', '这些回合未写入记忆。修好抽取模型后可以清除记录。':'These turns were not saved to memory. Clear the notices after fixing extraction.',
+      '输出无法解析':'Invalid response', '调用失败':'Request failed', 清除:'Clear', 刷新:'Refresh', 重试:'Retry', 载入中:'Loading', '暂无日志':'No logs', '没有匹配的日志':'No matching logs',
+      '搜索日志':'Search logs', 跟随最新:'Follow tail', 日志级别:'Log level', '连接中…':'Connecting…', 'daemon 不可达':'Daemon unavailable',
+      重启服务:'Restart service', '应用切换并排队重算':'Apply switch & queue recalculation', '已应用切换：下一轮将按新链路运行。':'Switch applied: the next pass uses the updated chain.',
+      跟随宿主:'Follow host', 浅色:'Light', 暗黑:'Dark', 服务状态:'Service status', 日志:'Logs', '全部关闭':'Close all', 立即处理:'Immediate', 固定间隔:'Interval', 每天:'Daily', 每周:'Weekly',
+      编辑:'Edit', 保存:'Save', 取消:'Cancel', 保存中:'Saving…', 已保存:'Saved', '放弃修改':'Discard changes', '有未保存的修改，确定放弃吗？':'You have unsaved changes. Discard them?',
+      '偏好与项目基本信息不涉及向量；保存简介后会重算简介向量，不重算事件向量。':'Preferences and project context have no vectors. Saving a changed summary recalculates its vector; event vectors are unchanged.',
+      '简介必须是一行非空文本，最多 240 个字符。':'The summary must be a single nonempty line of at most 240 characters.',
+      '文件已被其他操作修改，保存未覆盖。请复制当前输入，关闭后刷新档案并重新编辑。':'The file was changed elsewhere; nothing was overwritten. Copy your draft, close, refresh the archive, and edit again.',
+      '当前服务未提供项目原文快照，不能安全编辑。':'The current service does not provide the raw project files; editing is unavailable.',
+      '保存失败':'Save failed', 'Markdown 正文':'Markdown content', '没有修改':'No changes',
+      '偏好修改不涉及向量。':'Editing preferences does not change vectors.',
+      '已保存，简介向量已更新。':'Saved; the summary vector has been updated.',
+      '已保存，但简介向量重算失败；后续项目匹配时将按需重试。':'Saved, but summary vector recalculation failed; it will be retried on a later project match.',
+      '已保存，但简介向量未重算；后续项目匹配时将按需尝试。':'Saved, but the summary vector was not recalculated; it will be attempted on a later project match.',
+      '已保存，但服务未确认简介向量是否更新。':'Saved, but the service did not confirm whether the summary vector was updated.',
+    }
+    const KIND_NAMES = { decision:'决定', attempt:'尝试', result:'结果', change:'变更', lesson:'教训' }
+    const LOG_LEVELS = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
+    const SCHEDULE_NAMES = { immediate:'立即处理', interval:'固定间隔', daily:'每天', weekly:'每周' }
+
+    function preferenceNotes(text) {
+      const source = String(text || '')
+      const notes = [], hierarchy = []
+      let note = null, fence = '', offset = 0
+      // Track offsets into the original document, not a reconstructed list. Delimiters,
+      // list markers, indentation and all other records remain untouched during a save.
+      for (const chunk of source.match(/[^\r\n]*(?:\r\n|\r|\n|$)/g) || []) {
+        if (!chunk) continue
+        const line = chunk.replace(/(?:\r\n|\r|\n)$/, '')
+        const lineEnd = offset + line.length
+        const code = line.match(/^[ \t]*(`{3,}|~{3,})/)
+        const heading = !fence && line.match(/^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/)
+        if (heading) {
+          hierarchy.length = heading[1].length - 1
+          hierarchy.push(heading[2])
+          note = null
+        } else if (!fence && !line.trim()) {
+          note = null
+        } else {
+          const item = !fence && line.match(/^[ \t]{0,3}(?:[-+*]|\d+[.)])[ \t]+/)
+          if (!note || item) {
+            const prefix = item ? item[0].length : (line.match(/^[ \t]*/) || [''])[0].length
+            note = { id:notes.length, category:hierarchy.filter(Boolean).join(' / '), start:offset + prefix, end:lineEnd }
+            notes.push(note)
+          } else note.end = lineEnd
+          if (code && (!fence || fence[0] === code[1][0] && code[1].length >= fence.length)) fence = fence ? '' : code[1]
+        }
+        offset += chunk.length
+      }
+      return notes.map(item => ({ ...item, text:source.slice(item.start, item.end) }))
+    }
+
+    function replacePreference(source, note, text) {
+      if (source.slice(note.start, note.end) !== note.text) throw new Error('stale preference range')
+      // A textarea normalizes its value to LF; use the edited note's original line style.
+      const newline = note.text.match(/\r\n|\r|\n/)?.[0] || source.match(/\r\n|\r|\n/)?.[0] || '\n'
+      const value = String(text).replace(/\r\n|\r|\n/g, newline)
+      return source.slice(0, note.start) + value + source.slice(note.end)
+    }
+
+    function kindShares(kinds) {
+      const entries = KINDS.map(kind => ({ kind, count: Math.max(0, Number(kinds?.[KIND_NAMES[kind]]) || 0) }))
+      const total = entries.reduce((sum, item) => sum + item.count, 0)
+      return entries.map(item => ({ ...item, ratio: total ? item.count / total : 0 }))
+    }
+
+    function createSpaces(React) {
+      const { createElement: h, useCallback, useEffect, useRef, useState, useMemo } = React
+      const button = (label, props) => h('button', { type:'button', className:'ems-button', ...props }, label)
+      const dim = (text, props = {}) => h('div', { className:'ems-dim', ...props }, text)
+      const statusDot = (on, pulse = false) => h('i', { className:'ems-dot', 'data-on':on || undefined, 'data-pulse':pulse || undefined, 'aria-hidden':true })
+      const guardDate = (ts, loc, withTime = true) => ts == null ? '—' : new Date(ts * 1000).toLocaleString(loc, withTime ? undefined : { year:'numeric', month:'short', day:'numeric' })
+      const number = (n, loc) => n == null ? '—' : Number(n).toLocaleString(loc)
+      function relative(ts, loc, t) {
+        if (ts == null) return t('未活跃')
+        const delta = ts - Date.now() / 1000
+        const [unit, seconds] = [['year',31536000],['month',2592000],['day',86400],['hour',3600],['minute',60]].find(([, n]) => Math.abs(delta) >= n) || ['second', 1]
+        return new Intl.RelativeTimeFormat(loc, { numeric:'auto' }).format(Math.trunc(delta / seconds), unit)
+      }
+      function useResource(api, path, version = '', interval = 0) {
+        const [view, setView] = useState({ data:null, error:'' })
+        const [revision, setRevision] = useState(0)
+        const reload = useCallback(() => setRevision(n => n + 1), [])
+        useEffect(() => {
+          let live = true, timer
+          const load = async () => {
+            try {
+              const data = await api(path)
+              if (live) setView({ data, error:'' })
+            } catch (error) { if (live) setView(previous => ({ ...previous, error:String(error.message || error) })) }
+            if (live && interval) timer = setTimeout(load, interval)
+          }
+          load()
+          return () => { live = false; clearTimeout(timer) }
+        }, [api, path, version, revision, interval])
+        return { ...view, reload }
+      }
+      function Card({ label, title, nth, className = '', action, children }) {
+        return h('section', { className:`ems-card ${className}`, style:{ '--ems-n':nth || 0 } },
+          h('header', { className:'ems-card-head' }, h('div', null, h('div', { className:'ems-kicker' }, label), h('h2', null, title)), action), children)
+      }
+      function Segments({ entries, value, change, label, groupRef }) {
+        const ix = Math.max(0, entries.findIndex(([key]) => key === value))
+        return h('div', { ref:groupRef, className:'ems-segments', role:'group', 'aria-label':label, style:{ '--ems-count':entries.length, '--ems-index':ix } },
+          h('i', { 'aria-hidden':true }), entries.map(([key, name]) => h('button', { type:'button', key, 'data-segment':key, 'aria-pressed':key === value, onClick:() => change(key) }, name)))
+      }
+      function Dialog({ title, close, closeLabel, eyebrow, children, wide, center, busy }) {
+        const panel = useRef(null)
+        const closeRef = useRef(close)
+        closeRef.current = close
+        useEffect(() => {
+          const before = document.activeElement
+          panel.current?.querySelector('button')?.focus()
+          return () => { if (before?.isConnected) before.focus() }
+        }, [])
+        const keys = event => {
+          if (event.key === 'Escape') { event.stopPropagation(); closeRef.current(); return }
+          if (event.key !== 'Tab') return
+          event.stopPropagation()
+          const visible = [...(panel.current?.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]') || [])].filter(el => el.closest('[role="dialog"]') === panel.current && el.getClientRects().length)
+          if (!visible.length) { event.preventDefault(); return }
+          const first = visible[0], last = visible[visible.length - 1]
+          if (event.shiftKey && event.target === first) { event.preventDefault(); last.focus() }
+          else if (!event.shiftKey && event.target === last) { event.preventDefault(); first.focus() }
+        }
+        return h('div', { className: center ? 'ems-veil center' : 'ems-veil', onClick:e => { e.stopPropagation(); close() } }, h('aside', { className:`ems-drawer${wide ? ' wide' : ''}`, ref:panel, role:'dialog', 'aria-modal':true, 'aria-label':title, onClick:e => e.stopPropagation(), onKeyDown:keys },
+          h('header', { className:'ems-drawer-head' }, h('div', null, h('div', { className:'ems-kicker' }, eyebrow), h('h2', null, title)), button('×', { onClick:close, disabled:busy, 'aria-label':closeLabel })), children))
+      }
+      function ErrorLine({ view, t }) {
+        return view.error ? h('div', { className:'ems-error', role:'alert' }, h('span', null, view.error), button(t('重试'), { onClick:view.reload })) : null
+      }
+      function Pulse({ stats, t, locale, jump }) {
+        const [hot, setHot] = useState(null)
+        const entries = kindShares(stats?.kinds)
+        return h(Card, { label:'03 / PULSE', title:t('记忆脉搏'), nth:2, className:'ems-pulse' },
+          h('div', { className:'ems-metrics' }, [['原子总数','events'],['有效边数','edges'],['已判对数','pairs']].map(([label,key]) => h('div', { key }, h('strong', null, number(stats?.[key], locale)), dim(t(label))))),
+          h('div', { className:'ems-spectrum', 'aria-hidden':true, 'data-hot':hot || undefined }, entries.filter(item => item.count).map(({kind, ratio}) => h('span', { key:kind, 'data-active':hot === kind || undefined, style:{ flexGrow:ratio, '--ems-mineral':`var(--em-kind-${kind})` } }))),
+          h('div', { className:'ems-kind-grid', 'aria-label':t('kind 分布') }, entries.map(({kind, ratio, count}) => h('button', {
+            key:kind, type:'button', className:'ems-tile ems-kind', style:{ '--ems-mineral':`var(--em-kind-${kind})` },
+            onMouseEnter:() => setHot(kind), onMouseLeave:() => setHot(null), onFocus:() => setHot(kind), onBlur:() => setHot(null), onClick:() => { setHot(null); jump({kind:KIND_NAMES[kind]}) },
+          }, h('span', { className:'ems-kind-name' }, h('i', { 'aria-hidden':true }), t(KIND_NAMES[kind])), h('strong', null, stats ? number(count, locale) : '—'), h('small', null, stats ? new Intl.NumberFormat(locale, { style:'percent', maximumFractionDigits:1 }).format(ratio) : '—')))))
+      }
+      function editError(error, t) {
+        const text = String(error?.message || error)
+        return error?.status === 409 || /\b409\b|\bconflict\b/i.test(text)
+          ? t('文件已被其他操作修改，保存未覆盖。请复制当前输入，关闭后刷新档案并重新编辑。')
+          : `${t('保存失败')}：${text}`
+      }
+      function NoteDetail({ note, original, fileTime, api, t, saved, editState, close }) {
+        const [editing, setEditing] = useState(false)
+        const [draft, setDraft] = useState(note.text.replace(/\r\n|\r/g, '\n'))
+        const [error, setError] = useState('')
+        const [busy, setBusy] = useState(false)
+        useEffect(() => { editState({ dirty:editing && draft !== note.text.replace(/\r\n|\r/g, '\n'), busy }) }, [editing, draft, busy, note, editState])
+        const save = async () => {
+          setError('')
+          editState({ dirty:true, busy:true })
+          setBusy(true)
+          try {
+            const text = replacePreference(original, note, draft)
+            if (text === original) { setEditing(false); return }
+            await api('mem/front/preferences', { text, expected:original })
+            saved()
+          } catch (error) { setError(editError(error, t)) }
+          finally { setBusy(false) }
+        }
+        return h(React.Fragment, null,
+          fileTime ? dim(fileTime) : null,
+          editing ? h('div', { className:'ems-edit' },
+            h('label', null, t('Markdown 正文'), h('textarea', { value:draft, onChange:e => setDraft(e.target.value), disabled:busy, rows:8, spellCheck:false })),
+            dim(t('偏好修改不涉及向量。')),
+            error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
+            h('div', { className:'ems-edit-actions' },
+              button(t('取消'), { disabled:busy, onClick:close }),
+              button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save })))
+            : h(React.Fragment, null, h('div', { className:'ems-document' }, note.text),
+              button(t('编辑'), { onClick:() => setEditing(true) })),
+          dim(t('此文件未设置逐条确认时间或事件溯源。')))
+      }
+      function ProjectDetail({ project:p, api, t, locale, jump, saved, editState, close }) {
+        const [editing, setEditing] = useState(false)
+        const originalSummary = p.summary
+        const originalContext = typeof p.context === 'string' ? p.context : ''
+        const [summary, setSummary] = useState(String(originalSummary ?? '').replace(/\r\n|\r/g, '\n'))
+        const [context, setContext] = useState(originalContext.replace(/\r\n|\r/g, '\n'))
+        const [error, setError] = useState('')
+        const [busy, setBusy] = useState(false)
+        useEffect(() => { editState({ dirty:editing && (summary !== String(originalSummary ?? '').replace(/\r\n|\r/g, '\n') || context !== originalContext.replace(/\r\n|\r/g, '\n')), busy }) }, [editing, summary, context, busy, originalSummary, originalContext, editState])
+        const restoreNewlines = (value, previous) => value.replace(/\r\n|\r|\n/g, previous.match(/\r\n|\r|\n/)?.[0] || '\n')
+        const save = async () => {
+          setError('')
+          const body = { project:p.name }
+          // A pre-existing multi-line summary stays untouched when editing context alone.
+          if (summary !== String(originalSummary ?? '').replace(/\r\n|\r/g, '\n')) {
+            const nonempty = summary.split(/\r\n|\r|\n/).map(line => line.trim()).filter(Boolean)
+            if (nonempty.length !== 1 || [...nonempty[0]].length > 240) {
+              setError(t('简介必须是一行非空文本，最多 240 个字符。')); return
+            }
+            body.summary = restoreNewlines(summary, originalSummary)
+            body.expected_summary = originalSummary
+          }
+          if (context !== originalContext.replace(/\r\n|\r/g, '\n')) {
+            body.context = restoreNewlines(context, originalContext)
+            body.expected_context = originalContext
+          }
+          if (!('summary' in body) && !('context' in body)) { setEditing(false); return }
+          editState({ dirty:true, busy:true })
+          setBusy(true)
+          try {
+            const result = await api('mem/front/project', body)
+            let message = t('已保存')
+            if ('summary' in body) {
+              const vector = result?.vector
+              const key = vector?.state === 'warm' ? '已保存，简介向量已更新。'
+                : vector?.state === 'failed' ? '已保存，但简介向量重算失败；后续项目匹配时将按需重试。'
+                  : vector?.state === 'skipped' ? '已保存，但简介向量未重算；后续项目匹配时将按需尝试。'
+                    : '已保存，但服务未确认简介向量是否更新。'
+              message = t(key) + (vector?.reason ? ` ${vector.reason}` : '')
+            }
+            saved(message)
+          } catch (error) { setError(editError(error, t)) }
+          finally { setBusy(false) }
+        }
+        return h(React.Fragment, null,
+          h('div', { className:'ems-chips' }, dim(`${t('创建时间')} · ${guardDate(p.created_ts, locale)}`), dim(`${t('最近活跃')} · ${guardDate(p.last, locale)}`), dim(`${number(p.events, locale)} ${t('事件')}`), dim(t(p.status === 'active' ? '活跃' : p.status === 'archived' ? '归档' : p.status))),
+          editing ? h('div', { className:'ems-edit' },
+            h('label', null, t('项目简介'), h('textarea', { value:summary, onChange:e => setSummary(e.target.value), disabled:busy, rows:3, spellCheck:false })),
+            h('label', null, t('项目基本信息'), h('textarea', { value:context, onChange:e => setContext(e.target.value), disabled:busy, rows:12, spellCheck:false })),
+            dim(t('偏好与项目基本信息不涉及向量；保存简介后会重算简介向量，不重算事件向量。')),
+            error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
+            h('div', { className:'ems-edit-actions' },
+              button(t('取消'), { disabled:busy, onClick:close }),
+              button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save })))
+            : h(React.Fragment, null,
+              h('h3', null, t('项目简介')), h('div', { className:'ems-document' }, p.summary || p.description || t('暂无项目简介')),
+              h('h3', null, t('项目基本信息')), h('div', { className:'ems-document' }, p.intro || t('暂无项目基本信息')),
+              typeof originalSummary === 'string' && typeof p.context === 'string' ? button(t('编辑'), { onClick:() => setEditing(true) }) : dim(t('当前服务未提供项目原文快照，不能安全编辑。')),
+              dim(t('档案计入次要归属；星图按主项目显示星体。')),
+              button(t('在星图中探索 →'), { className:'ems-button strong', onClick:() => jump({ project:{ id:p.id, name:p.name } }) })))
+      }
+      function Archive({ api, t, locale, version, jump }) {
+        const archive = useResource(api, 'mem/archive', version)
+        const stats = useResource(api, 'stats', version, 5000)
+        const [layer, setLayer] = useState('preferences')
+        const [category, setCategory] = useState(null)
+        const [detail, setDetail] = useState(null)
+        const detailRef = useRef(detail)
+        detailRef.current = detail
+        const [savedMessage, setSavedMessage] = useState('')
+        const [editor, setEditor] = useState({ dirty:false, busy:false })
+        const [confirmClose, setConfirmClose] = useState(false)
+        const editorRef = useRef(editor)
+        const editState = useCallback(value => { editorRef.current = value; setEditor(value) }, [])
+        const resetEditor = () => { editState({ dirty:false, busy:false }); setConfirmClose(false) }
+        const close = () => {
+          if (editorRef.current.busy) return
+          if (editorRef.current.dirty) { setConfirmClose(true); return }
+          resetEditor(); setDetail(null)
+        }
+        const saved = (snapshot, message) => {
+          if (detailRef.current === snapshot) {
+            setDetail(null); resetEditor(); setSavedMessage(message || t('已保存'))
+          }
+          archive.reload()
+        }
+        const data = archive.data
+        const projects = data?.projects || []
+        const max = Math.max(1, ...projects.map(p => p.events || 0))
+        const preferences = data?.preferences
+        const notes = useMemo(() => preferenceNotes(preferences?.text), [preferences?.text])
+        const cats = [...new Set(notes.map(note => note.category))]
+        const fileTime = preferences?.updated_ts == null ? '' : `${t('档案文件更新时间')} · ${guardDate(preferences.updated_ts, locale)}`
+        const p = detail?.project
+        return h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-archive' },
+          h(ErrorLine, { view:archive, t }), h(ErrorLine, { view:stats, t }),
+          savedMessage ? h('div', { className:'ems-dim ems-full', role:'status' }, savedMessage) : null,
+          h(Card, { label:'01 / PREFERENCES', title:t(layer === 'preferences' ? '常驻用户偏好与画像' : '会话活动'), className:'ems-preferences',
+            action:h(Segments, { label:t('会话记录'), entries:[['preferences',t('常驻偏好')],['sessions',t('会话活动')]], value:layer, change:setLayer }) },
+            layer === 'preferences' ? h(React.Fragment, null,
+              fileTime ? dim(fileTime, { className:'ems-dim ems-mono' }) : null,
+              cats.length > 1 ? h('div', { className:'ems-chips' }, [null,...cats].map(key => button(key === null ? t('全部') : key || t('未分类'), { key:key ?? '__all', 'aria-pressed':key === category, onClick:() => setCategory(key) }))) : null,
+              h('div', { className:'ems-note-stack', tabIndex:notes.length ? 0 : undefined, 'aria-label':t('常驻偏好') },
+                notes.length ? notes.filter(note => category === null || !cats.includes(category) || note.category === category).map(note => h('button', {
+                  type:'button', key:note.id, className:'ems-tile ems-pref', onClick:() => { setSavedMessage(''); setDetail({note, original:preferences.text, fileTime}) },
+                }, h('small', null, note.category || t('未分类')), h('span', null, note.text)))
+                  : dim(data ? t(preferences?.configured ? '暂无可读取的常驻偏好。' : '未配置前置记忆目录。') : archive.error ? '—' : t('载入中'))))
+              : h(React.Fragment, null, dim(t('按事件聚合的会话时间范围，并非会话摘要。')),
+                h('div', { className:'ems-note-stack', tabIndex:data?.sessions?.length ? 0 : undefined, 'aria-label':t('会话记录') }, data?.sessions?.length ? data.sessions.map(session => h('div', { className:'ems-session', key:session.id },
+                  h('strong', { title:session.id }, session.id), h('span', null, `${number(session.count, locale)} ${t('事件')}`), dim(`${guardDate(session.first, locale)} → ${guardDate(session.last, locale)}`))) : dim(t('暂无会话活动'))))),
+          h(Card, { label:'02 / PROJECTS', title:t('项目档案'), nth:1, className:'ems-projects', action:button(t('刷新'), { onClick:archive.reload }) },
+            projects.length ? h('div', { className:'ems-project-grid' }, projects.map(project => h('button', {
+              key:project.id, className:'ems-tile ems-project', type:'button', style:{ '--ems-heat':Math.sqrt(project.events / max || 0) }, onClick:() => { setSavedMessage(''); setDetail({project}) },
+            }, h('span', { className:'ems-project-title' }, h('strong', null, project.name), h('b', { title:t('事件') }, number(project.events, locale))),
+              dim(project.description || t('暂无项目简介')), h('small', { title:`${t('最近活跃')} · ${guardDate(project.last, locale)}` }, guardDate(project.created_ts, locale, false), ' · ', relative(project.last, locale, t)))))
+              : dim(data ? t('暂无项目') : archive.error ? '—' : t('载入中'))),
+          h(Pulse, { stats:stats.data, t, locale, jump })),
+          detail ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), eyebrow:p ? '02 / PROJECTS' : '01 / PREFERENCES', closeLabel:t('关闭'), close, busy:editor.busy },
+            p ? h(ProjectDetail, { project:p, api, t, locale, editState, close, saved:message => saved(detail, message), jump:target => { setDetail(null); jump(target) } })
+              : h(NoteDetail, { note:detail.note, original:detail.original, fileTime:detail.fileTime, api, t, editState, close, saved:() => saved(detail) })) : null,
+          confirmClose ? h(Dialog, { title:t('有未保存的修改，确定放弃吗？'), closeLabel:t('关闭'), center:true, close:() => setConfirmClose(false) },
+            h('div', { className:'ems-edit-actions' }, button(t('取消'), { onClick:() => setConfirmClose(false) }), button(t('放弃修改'), { className:'ems-button strong', onClick:() => { resetEditor(); setDetail(null) } }))) : null)
+      }
+      function Logs({ api, locale, t }) {
+        const view = useResource(api, 'logs', '', 3000)
+        const [level, setLevel] = useState('')
+        const [query, setQuery] = useState('')
+        const [follow, setFollow] = useState(true)
+        const area = useRef(null)
+        const needle = query.trim().toLocaleLowerCase()
+        const logs = view.data?.logs || []
+        const filtered = logs.filter(row => (!level || row.level === level) && (!needle || `${row.level} ${row.name} ${row.message}`.toLocaleLowerCase().includes(needle)))
+        useEffect(() => { if (follow && area.current) area.current.scrollTop = area.current.scrollHeight }, [view.data, level, query, follow])
+        return h(Card, { label:'04 / TERMINAL', title:t('本进程日志'), className:'ems-terminal' },
+          h(ErrorLine, { view, t }),
+          h('div', { className:'ems-terminal-tools' }, h('div', { className:'ems-chips', role:'group', 'aria-label':t('日志级别') }, ['',...LOG_LEVELS].map(name => button(name || t('全部'), { key:name, 'aria-pressed':level === name, onClick:() => setLevel(name) }))),
+            h('input', { type:'search', value:query, onChange:e => setQuery(e.target.value), placeholder:t('搜索日志'), 'aria-label':t('搜索日志') }),
+            button(t('跟随最新'), { 'aria-pressed':follow, onClick:() => setFollow(!follow) }), button(t('刷新'), { onClick:view.reload })),
+          h('div', { className:'ems-terminal-screen', ref:area, tabIndex:0, 'aria-label':t('实时日志') }, filtered.length ? filtered.map((row, index) => h('div', { key:`${row.ts}:${index}`, 'data-level':row.level },
+            h('time', null, guardDate(row.ts, locale)), h('b', null, row.level), h('span', null, `${row.name || ''}  ${row.message || ''}`)))
+            : dim(t(!view.data && !view.error ? '载入中' : logs.length ? '没有匹配的日志' : '暂无日志'))))
+      }
+      function Engine({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, openFirst, requestView }) {
+        const [sub, setSub] = useState('control')
+        const [drawer, setDrawer] = useState(openFirst || null)
+        useEffect(() => { if (requestView) { setSub('control'); setDrawer(requestView) } }, [requestView])
+        return h('div', { className:`ems-engine${sub === 'logs' ? ' logs' : ''}` },
+          h('div', { className:'ems-engine-switch' }, h(Segments, { entries:[['control',t('运行控制')],['logs',t('实时日志')]], value:sub, change:setSub, label:t('引擎') })),
+          sub === 'logs' ? h(Logs, { api, locale, t }) : h(EngineControls, { api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer }))
+      }
+      function EngineControls({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer }) {
+        const stats = useResource(api, 'stats', version, 5000)
+        const hardware = useResource(api, 'models', version)
+        const [busy, setBusy] = useState(false)
+        const packs = status?.backends || []
+        const runs = status?.runs || []
+        const live = status?.live, schedule = status?.schedule
+        const last = [...runs].reverse().find(run => run.backend)
+        const active = live?.backend || last?.backend
+        const failures = stats.data?.failures
+        const act = async (name, text) => {
+          setBusy(true)
+          try { await api(name, {}); notify(t(text)); stats.reload() }
+          catch (error) { notify(String(error.message || error), 'err') }
+          finally { setBusy(false) }
+        }
+        const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, onClick:() => setDrawer({ id, title, ...extra }) },
+          h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
+        return h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-engine-grid' },
+          h(Card, { label:'01 / SCHEDULER', title:t('调度脉冲'), className:'ems-runtime', action:button(t('配置与历史重算'), { onClick:() => setDrawer({id:'schedule',title:t('配置与历史重算')}) }) },
+            h('div', { className:'ems-engine-state' }, statusDot(Boolean(status) && !status.paused, Boolean(live)), t(!status ? '未连接' : status.paused ? '已暂停' : status.busy ? '运行中' : '空闲'), active ? h('code', null, active) : null, active ? dim(t(live ? '当前轮' : '上次使用')) : null),
+            h('div', { className:'ems-metrics' },
+              h('div', null, h('strong', null, number(status?.cursor?.events, locale)), dim(t('待判事件'))),
+              h('div', null, h('strong', null, live ? typeof live.pairs_planned === 'number' ? number(Math.max(0, live.pairs_planned - (live.pairs || 0)), locale) : '…' : '—'), dim(t('待判对数'))),
+              h('div', null, h('strong', null, schedule?.mode ? t(SCHEDULE_NAMES[schedule.mode] || schedule.mode) : '—'), dim(`${t('自动调度')}${schedule?.mode === 'interval' ? ` · ${schedule.poll_seconds}s` : ['daily','weekly'].includes(schedule?.mode) ? ` · ${schedule.at}` : ''}`))),
+            live ? dim(`${number(live.event_index, locale)}/${number(live.events_total, locale)} ${t('事件')} · ${t('已判')} ${number(live.pairs, locale)} ${t('对')} / ${number(live.edges, locale)} ${t('边')}`, { className:'ems-dim ems-mono' }) : null,
+            !queuePending ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { onClick:queue, disabled:queued || !health }) : null),
+          h(Card, { label:'02 / HARDWARE', title:t('硬件控制舱'), className:'ems-hardware', nth:1 },
+            h(ErrorLine, { view:hardware, t }), h('div', { className:'ems-hardware-grid' },
+              brick('connection','LINK', t('服务连接'), t(health ? '已配置' : '未连接'), Boolean(health)),
+              brick('backends','CHAIN', t('后端链路'), `${packs.filter(pack => pack.in_chain).length} / ${packs.length}`, false),
+              ...packs.map(pack => brick(`pack:${pack.name}`,'NODE', pack.name, [pack.protocol, pack.model].filter(Boolean).join(' · ') || pack.kind, pack.name === live?.backend || pack.running === true, { pack })),
+              brick('models','RUNTIME', t('模型与运行时'), hardware.data?.llama?.build || 'llama.cpp / GGUF', Boolean(hardware.data?.llama?.build)),
+              ...(hardware.data?.models || []).map(model => brick(`asset:${model.repo}/${model.file}`,'GGUF', model.file, model.repo, packs.some(pack => pack.in_chain && pack.weights && pack.weights.replace(/\\/g, '/').endsWith(`/${model.file}`)), { model })))),
+          h(Card, { label:'03 / ACTIVITY', title:t('最近几轮 pass'), className:'ems-activity', nth:2 }, runs.length ? h('ol', null, [...runs].reverse().map((run, index) => h('li', { key:`${run.ts}:${index}` },
+            statusDot(!run.skipped), h('time', null, guardDate(run.ts, locale)), dim(run.skipped || t('完成')), h('span', { className:'ems-pass-pairs' }, `${number(run.pairs, locale)} ${t('对')}`), h('span', { 'aria-hidden':true }, '→'), h('span', { className:'ems-pass-edges' }, `${number(run.edges, locale)} ${t('边')}`), h('code', null, run.backend || '—')))) : dim(t('暂无运行记录'))),
+          failures?.count ? h(Card, { label:'04 / EXTRACTION', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:3, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
+            dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null),
+          drawer ? h(Dialog, { title:drawer.title, eyebrow:'ENGINE / CONTROL', wide:true, closeLabel:t('关闭'), close:() => { setDrawer(null); hardware.reload() } },
+            renderControl(drawer), drawer.id === 'schedule' ? h('div', { className:'ems-history' }, h('div', null, button(t('清空连边并重跑'), { 'aria-expanded':drawer.confirm || false, disabled:busy || !health, onClick:() => setDrawer({ ...drawer, confirm:true }) })),
+              drawer.confirm ? h('div', { className:'ems-error' }, t('确认清空全部边和判过的对？删除后不可恢复。'), button(t('返回'), { onClick:() => setDrawer({ ...drawer, confirm:false }) }), button(t('清空连边并重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '连边数据已清空，游标已归零。'); setDrawer({ ...drawer, confirm:false }) } })) : null) : null) : null)
+      }
+      function ConsoleSpaces({ api, t:translate, language, host, mode, cycleTheme, health, offline, status, restart, restartPending, restartState, notify, renderControl, renderGraph, setupNeeded, configVersion }) {
+        const locale = (language ? /^en/i.test(language) : translate('档案') === EN.档案) ? 'en' : 'zh-CN'
+        const t = key => locale === 'en' ? EN[key] || translate(key) : translate(key)
+        const [space, setSpace] = useState('archive')
+        const [graphSeen, setGraphSeen] = useState(false)
+        const [intent, setIntent] = useState(null)
+        const [requested, setRequested] = useState(null)
+        const [popped, setPopped] = useState(false)
+        const [confirmRestart, setConfirmRestart] = useState(false)
+        const [applied, setApplied] = useState(0)
+        const [queueBusy, setQueueBusy] = useState(false)
+        const autoSetup = useRef(false)
+        const popref = useRef(null)
+        const statusButton = useRef(null)
+        const navigation = useRef(null)
+        const serial = useRef(0)
+        const runtime = offline ? null : status
+        const queued = Boolean(runtime?.schedule?.forced_run)
+        const healthLabel = offline ? t('daemon 不可达') : health ? `ok${health.schema == null ? '' : ` · schema ${health.schema}`}` : t('连接中…')
+        const queuePending = configVersion > applied
+        useEffect(() => {
+          if (!setupNeeded || autoSetup.current) return
+          autoSetup.current = true
+          setSpace('engine')
+          setRequested({ id:'connection', title:t('服务连接') })
+        }, [setupNeeded])
+        useEffect(() => {
+          if (!popped) return undefined
+          const outside = event => { if (!popref.current?.contains(event.target)) setPopped(false) }
+          const keys = event => { if (event.key === 'Escape') { setPopped(false); statusButton.current?.focus() } }
+          document.addEventListener('pointerdown', outside)
+          document.addEventListener('keydown', keys)
+          return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', keys) }
+        }, [popped])
+        const choose = key => { setSpace(key); if (key === 'graph') setGraphSeen(true); if (key !== 'engine') setRequested(null) }
+        const jump = target => {
+          navigation.current?.querySelector('[data-segment="graph"]')?.focus()
+          setIntent({ ...target, seq:++serial.current }); choose('graph')
+        }
+        const queue = async () => {
+          setQueueBusy(true)
+          try { await api('switch', {}); setApplied(configVersion); notify(t('已应用切换：下一轮将按新链路运行。')) }
+          catch (error) { notify(String(error.message || error), 'err') }
+          finally { setQueueBusy(false) }
+        }
+        const appearance = t(({ paper:'浅色', obsidian:'暗黑', host:'跟随宿主' })[mode] || '跟随宿主')
+        return h('div', { className:'ems-workspace', 'data-host':host },
+          h('header', { className:'ems-command' },
+            h('div', { className:'ems-identity', ref:popref }, h('b', { className:'ems-brand' }, 'EVENTMEM'),
+              button(h(React.Fragment, null, statusDot(!offline && Boolean(health), !offline && Boolean(health)), h('span', { role:'status' }, healthLabel)), { ref:statusButton, onClick:() => setPopped(!popped), 'aria-expanded':popped, 'aria-label':`${t('服务状态')} · ${healthLabel}` }),
+              popped ? h('section', { className:'ems-health-pop', 'aria-label':t('服务状态') }, h('div', { className:'ems-kicker' }, 'SERVICE / STATUS'), h('code', null, health?.db || '—'), dim(`PID · ${health?.pid ?? '—'}`), button(t('重启服务'), { onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmRestart(true) }, disabled:offline || !health?.instance_id || restartPending })) : null),
+            h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['engine',t('引擎')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation }),
+            h('div', { className:'ems-command-actions' },
+              queuePending || queued ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { className:'ems-button strong ems-queue', disabled:queueBusy || queued || offline, onClick:queue }) : null,
+              button(h(React.Fragment, null, h('span', { 'aria-hidden':true }, mode === 'paper' ? '☀' : mode === 'obsidian' ? '☾' : '◐'), h('span', { className:'ems-theme-label' }, appearance)), { onClick:cycleTheme, title:appearance, 'aria-label':appearance }))),
+          restartState ? h('div', { className:'ems-restart', role:'status' }, restartState) : null,
+          confirmRestart ? h(Dialog, { title:t('重启服务'), center:true, eyebrow:'SERVICE / RESTART', closeLabel:t('关闭'), close:() => setConfirmRestart(false) },
+            h('p', null, t('重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。')),
+            h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => setConfirmRestart(false) }),
+              button(t('重启服务'), { className:'ems-button strong', onClick:() => { setConfirmRestart(false); restart() } }))) : null,
+          h('main', { className:'ems-stage' },
+            space === 'archive' ? h(Archive, { api, t, locale, version:health?.instance_id, jump }) : null,
+            graphSeen ? h('div', { className:'ems-atlas', hidden:space !== 'graph' }, renderGraph(intent)) : null,
+            space === 'engine' ? h(Engine, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested }) : null))
+      }
+      function Select({ label, value, options, onChange, disabled }) {
+        const root = useRef(null), toggle = useRef(null), menu = useRef(null)
+        const [open, setOpen] = useState(false)
+        useEffect(() => {
+          if (!open) return undefined
+          const doc = root.current.ownerDocument
+          const outside = event => { if (!root.current?.contains(event.target)) setOpen(false) }
+          doc.addEventListener('pointerdown', outside)
+          menu.current?.querySelector('[aria-pressed="true"], button')?.focus()
+          return () => doc.removeEventListener('pointerdown', outside)
+        }, [open])
+        const close = () => { setOpen(false); toggle.current?.focus() }
+        const keys = event => {
+          if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); close(); return }
+          if (!['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return
+          event.preventDefault()
+          if (!open) { setOpen(true); return }
+          const nodes = [...(menu.current?.querySelectorAll('button:not(:disabled)') || [])]
+          const index = nodes.indexOf(event.target)
+          nodes[event.key === 'Home' ? 0 : event.key === 'End' ? nodes.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + nodes.length) % nodes.length]?.focus()
+        }
+        const current = options.find(option => option.value === value)
+        return h('div', { ref:root, className:'ems-select', onKeyDown:keys, onBlur:event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) } },
+          button(h(React.Fragment, null, current?.label || '—', h('span', { 'aria-hidden':true }, '▾')), { ref:toggle, disabled, 'aria-expanded':open, 'aria-label':label ? `${label}: ${current?.label || '—'}` : undefined, onClick:() => setOpen(!open) }),
+          open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label }, options.map(option => button(option.label, { key:option.value, 'aria-pressed':option.value === value, disabled:option.disabled, onClick:() => { onChange(option.value); close() } }))) : null)
+      }
+      return { ConsoleSpaces, Dialog, Select }
+    }
+
+    module.exports = { createSpaces, preferenceNotes, replacePreference, kindShares, translations: EN }
+    return module.exports
+  })()
+  return modules
+})()
+const { CONSOLE_THEME_CSS, useConsoleTheme } = eventmemTheme['./console']
+/* END GENERATED CONSOLE THEME */
+
+/* BEGIN GENERATED GRAPH MODULES — tools/build-graph.mjs */
+const { createGraphPage } = (() => {
+  const modules = Object.assign(Object.create(null), {
+    '../theme/tokens': eventmemTheme['./tokens'], '../theme/mode': eventmemTheme['./mode'],
+  })
+  // shared/graph/model.js
+  modules["./model"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    const KINDS = ['决定', '尝试', '结果', '变更', '教训']
+    const RELS = ['改变', '否定', '重复', '因为', '细化']
+    const UNFILED = '未归类'
+    const FACETS = ['date', 'project', 'session']
+    const pad = (n) => String(n).padStart(2, '0')
+    const localDate = (ts) => new Date(Number(ts) * 1000)
+    function dayKey(ts) {
+      if (ts == null) return ''
+      const d = localDate(ts)
+      return Number.isFinite(+d) ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : ''
+    }
+    function stamp(ts) {
+      if (!dayKey(ts)) return '–'
+      const d = localDate(ts)
+      return `${dayKey(ts)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+    }
+    function shortSession(sid) {
+      if (!sid) return '无会话'
+      const m = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/.exec(sid)
+      return m ? `${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}` : sid
+    }
+    const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`
+    function monthDate(month, step = 0) {
+      const [y, m] = month.split('-').map(Number)
+      const d = new Date(0)
+      d.setFullYear(y, m - 1 + step, 1)
+      d.setHours(12, 0, 0, 0)
+      return d
+    }
+    function calendarDays(month) {
+      const first = monthDate(month)
+      first.setDate(1 - (first.getDay() + 6) % 7)
+      return Array.from({ length: 42 }, () => {
+        const day = dayKey(+first / 1000)
+        const n = first.getDate()
+        first.setDate(n + 1)
+        return { day, n, inMonth: day.startsWith(month + '-') }
+      })
+    }
+    function parseIdSpec(text) {
+      const ids = new Set(), bad = []
+      const tokens = String(text || '').trim().replace(/\s*([-~–—])\s*(?=#?\d)/g, '$1').split(/[\s,，、;；]+/).filter(Boolean)
+      for (const token of tokens) {
+        const m = /^#?(\d+)(?:[-~–—]#?(\d+))?$/.exec(token)
+        if (!m) { bad.push(token); continue }
+        const a = Number(m[1]), b = Number(m[2] ?? m[1])
+        if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || Math.abs(b - a) > 2000) { bad.push(token); continue }
+        for (let i = Math.min(a, b), end = Math.max(a, b); i <= end; i++) ids.add(i)
+      }
+      return { ids, bad, numeric: tokens.length > 0 && tokens.every((x) => /^[\d#~–—-]+$/.test(x)) }
+    }
+    const pairKey = (e) => `${e.src}|${e.dst}`
+    const edgeKey = (e) => e.kind === 'none' ? `p|${pairKey(e)}` : `r|${pairKey(e)}|${e.rel}`
+    const relKey = (e) => e.kind === 'none' ? 'none' : e.rel
+    const freshFilters = () => ({ project: '', date: '', session: '', kinds: null, rels: [] })
+    const flip = (list, key) => list.includes(key) ? list.filter((x) => x !== key) : [...list, key]
+
+    function indexGraph(data) {
+      const events = (data.events || []).map((ev) => ({ ...ev, date: dayKey(ev.ts), projectKey: ev.project || UNFILED }))
+      const byId = new Map(events.map((ev) => [ev.id, ev]))
+      const pairByKey = new Map((data.pairs || []).map((p) => [pairKey(p), p]))
+      const explicit = new Set()
+      const edges = []
+      const edgeByKey = new Map(), adjacency = new Map()
+      function add(e) {
+        if (!byId.has(e.src) || !byId.has(e.dst)) return
+        e.key = edgeKey(e)
+        edges.push(e)
+        edgeByKey.set(e.key, e)
+        for (const id of new Set([e.src, e.dst])) {
+          let list = adjacency.get(id)
+          if (!list) adjacency.set(id, list = [])
+          list.push(e)
+        }
+      }
+      for (const e of data.edges || []) {
+        const key = pairKey(e)
+        explicit.add(key)
+        add({ ...e, kind: 'rel', pair: pairByKey.get(key) })
+      }
+      for (const [key, p] of pairByKey) {
+        if (!explicit.has(key)) add({ src: p.src, dst: p.dst, kind: 'none', rel: null, conf: 0, pair: p, edited_ts: p.edited_ts })
+      }
+      const layoutEdges = edges.filter((e) => e.kind === 'rel')
+      return { events, byId, edges, edgeByKey, adjacency, layoutEdges, explicit: layoutEdges.length }
+    }
+    const facetValue = (ev, facet) => facet === 'project' ? ev.projectKey : ev[facet]
+    function filterGraph(graph, filters, mode = 'only', hits = null) {
+      const rels = new Set(filters.rels), kinds = filters.kinds == null ? null : new Set(filters.kinds)
+      const edges = rels.size ? graph.edges.filter((e) => rels.has(relKey(e))) : graph.edges
+      const pool = rels.size ? new Set(edges.flatMap((e) => [e.src, e.dst])) : null
+      const active = Boolean(filters.date || filters.project || filters.session || kinds || rels.size || hits)
+      const visible = new Set(), matched = new Set(), matchedHits = new Set()
+      const facets = Object.fromEntries(FACETS.map((key) => [key, new Map()]))
+      for (const ev of graph.events) {
+        if ((kinds && !kinds.has(ev.kind)) || (pool && !pool.has(ev.id))) continue
+        const missed = FACETS.filter((key) => filters[key] && filters[key] !== facetValue(ev, key))
+        if (!missed.length) {
+          matched.add(ev.id)
+          if (hits?.has(ev.id)) matchedHits.add(ev.id)
+          if (!hits || hits.has(ev.id)) visible.add(ev.id)
+        }
+        if (hits && !hits.has(ev.id)) continue
+        if (missed.length > 1) continue
+        for (const key of missed.length ? missed : FACETS) {
+          const value = facetValue(ev, key)
+          if (!value) continue
+          const map = facets[key], row = map.get(value)
+          if (row) { row.n++; row.last = Math.max(row.last, ev.ts) }
+          else map.set(value, { n: 1, last: ev.ts })
+        }
+      }
+      if (mode === 'neighbors' && (active || hits)) {
+        const base = hits ? matchedHits : matched
+        for (const { src, dst } of edges) if (base.has(src) || base.has(dst)) {
+          visible.add(src)
+          visible.add(dst)
+        }
+      }
+      return { active, matched, visible, matchedHits, edges, facets }
+    }
+    function makeGroups(graph, dimension, projects = []) {
+      const groups = new Map()
+      if (dimension === 'project') for (const project of projects) groups.set(project.name, { key: project.name, label: project.name, atoms: [], project })
+      for (const ev of graph.events) {
+        const key = facetValue(ev, dimension)
+        if (!key) continue
+        if (!groups.has(key)) groups.set(key, { key, label: key, atoms: [] })
+        groups.get(key).atoms.push(ev)
+      }
+      return [...groups.values()].sort((a, b) => dimension === 'date' ? b.key.localeCompare(a.key) : a.key.localeCompare(b.key))
+    }
+
+    module.exports = { KINDS, RELS, UNFILED, dayKey, stamp, shortSession, monthKey, monthDate, calendarDays,
+      parseIdSpec, pairKey, relKey, freshFilters, flip, indexGraph, filterGraph, makeGroups, facetValue }
+    return module.exports
+  })()
+  // shared/graph/canvas.js
+  modules["./canvas"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    // One world, one CSS-pixel camera, and one DPR-scaled canvas. Layout and spatial
+    // indices only rebuild on data changes; the renderer sleeps when the scene settles.
+    const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5))
+    const WORLD_CELL = 128
+    const EDGE_BEND = 102
+    const OUTER_SCALE = .38
+    const OUTER_SAFE = Object.freeze({ top: 100, bottom: 92, left: 92, right: 48 })
+    const OUTER_FONT = '500 11px ui-monospace, Consolas, monospace'
+    const TAU = Math.PI * 2
+    const FOCUS_DIAMETER = .54
+    const OUTER_PAD = 6
+    const POINT_ANGLES = Array.from({ length: 12 }, (_, i) => [Math.cos(i * Math.PI / 12), Math.sin(i * Math.PI / 12)])
+    const STAR_PAD = 42
+    const LOCAL_LIMIT = 8192
+    const POSITION_V1_Z = 2 ** -40
+    const POSITION_V1_UNIT = 32
+    const LEGACY_UNIT = 32
+    const LIMITS = Object.freeze({ localStars: 1450, outerStars: 540, localEdges: 220, incidentEdges: 180, relationLabels: 30, groupLabels: 34, halos: 1990 })
+    const SPRITES = new WeakMap()
+    const BACKDROPS = new WeakMap()
+    const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
+    const DEPTH_ZOOM = .88
+    const MIN_ZOOM = .035, MAX_ZOOM = 6
+    const CAMERA_SNAP_PX = .05, CAMERA_SNAP_ZOOM = .0005
+    const SCAN = Object.freeze({ localStars: 4500, outerStars: 2600, localEdges: 1800, incidentEdges: 1200, groups: 220 })
+    const KIND = { '决定': 'decision', '尝试': 'attempt', '结果': 'result', '变更': 'change', '教训': 'lesson' }
+    const EMPTY = Object.freeze({})
+    const clamp = (n, min, max) => Math.max(min, Math.min(max, n))
+    const compare = (a, b) => typeof a === 'number' && typeof b === 'number' ? a - b : String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0
+    const finite = Number.isFinite
+
+    // atom_pos has no version field. V1 reserves one exact binary z near zero,
+    // so an old client sees a normal XY-plane point in its own lattice units.
+    // JS JSON -> Python float -> SQLite REAL -> JSON preserves this binary value.
+    // Scaling by a power of two is reversible for regular CSS-world positions.
+    // Legacy xyz are a view-only projection; opening either version writes nothing.
+    function encodePosition(id, x, y) {
+      if (!finite(x) || !finite(y) || Math.abs(x) > LOCAL_LIMIT || Math.abs(y) > LOCAL_LIMIT) {
+        throw new RangeError('Canvas position is outside the finite V1 domain')
+      }
+      return { id, x: x / POSITION_V1_UNIT, y: -y / POSITION_V1_UNIT, z: POSITION_V1_Z }
+    }
+
+    function decodePosition(row) {
+      if (!row || !finite(row.x) || !finite(row.y) || !finite(row.z)) return null
+      if (row.z === POSITION_V1_Z) {
+        const x = row.x * POSITION_V1_UNIT, y = -row.y * POSITION_V1_UNIT
+        return Math.abs(x) <= LOCAL_LIMIT && Math.abs(y) <= LOCAL_LIMIT ? { version: 1, x, y } : null
+      }
+      return {
+        version: 0,
+        x: clamp((row.x + row.z * .29) * LEGACY_UNIT, -LOCAL_LIMIT, LOCAL_LIMIT),
+        y: clamp((-row.y + row.z * .44) * LEGACY_UNIT, -LOCAL_LIMIT, LOCAL_LIMIT),
+      }
+    }
+
+    class Grid {
+      constructor(size) { this.size = size; this.rows = new Map() }
+      add(item, x0, y0, x1 = x0, y1 = y0) {
+        const size = this.size
+        for (let y = Math.floor(y0 / size); y <= Math.floor(y1 / size); y++) {
+          let row = this.rows.get(y)
+          if (!row) this.rows.set(y, row = new Map())
+          for (let x = Math.floor(x0 / size); x <= Math.floor(x1 / size); x++) {
+            let bin = row.get(x)
+            if (!bin) row.set(x, bin = [])
+            bin.push(item)
+          }
+        }
+      }
+      scan(x0, y0, x1, y1, visit) {
+        const size = this.size
+        const loX = Math.floor(x0 / size), hiX = Math.floor(x1 / size)
+        const loY = Math.floor(y0 / size), hiY = Math.floor(y1 / size)
+        const scanRow = row => {
+          if (hiX - loX < row.size) {
+            for (let x = loX; x <= hiX; x++) {
+              const bin = row.get(x)
+              if (bin) for (const item of bin) if (visit(item) === false) return false
+            }
+          } else {
+            for (const [x, bin] of row) {
+              if (x < loX || x > hiX) continue
+              for (const item of bin) if (visit(item) === false) return false
+            }
+          }
+        }
+        if (hiY - loY < this.rows.size) {
+          for (let y = loY; y <= hiY; y++) {
+            const row = this.rows.get(y)
+            if (row && scanRow(row) === false) return
+          }
+        } else {
+          for (const [y, row] of this.rows) {
+            if (y >= loY && y <= hiY && scanRow(row) === false) return
+          }
+        }
+      }
+    }
+
+    function shortText(value, limit) {
+      const text = String(value ?? '').trim().replace(/\s+/g, ' ')
+      if (text.length <= limit) return text
+      // Avoid cutting a UTF-16 surrogate pair in half; labels are intentionally short.
+      const end = /[\uD800-\uDBFF]/.test(text[limit - 1]) ? limit - 1 : limit
+      return text.slice(0, end) + '…'
+    }
+
+    function idSet(ids) { return ids instanceof Set ? ids : new Set(ids || []) }
+
+    function sameIds(a, b) {
+      if (a === b) return true
+      if (a == null || b == null) return false
+      const left = idSet(a), right = idSet(b)
+      if (left.size !== right.size) return false
+      for (const id of left) if (!right.has(id)) return false
+      return true
+    }
+
+    function seededUnit(value, salt) {
+      const text = String(value)
+      let bits = salt
+      for (let i = 0; i < text.length; i++) bits = Math.imul(bits ^ text.charCodeAt(i), 16777619)
+      bits = Math.imul(bits ^ (bits >>> 16), 2246822507)
+      return ((bits ^ (bits >>> 13)) >>> 0) / 2 ** 32
+    }
+
+    function spiralPoint(group, arm, t, angularJitter = 0, radialJitter = 0) {
+      const angle = group.phase + arm * Math.PI + group.sweep * t + angularJitter
+      const r = group.radius * (group.inner * Math.exp(Math.log(.95 / group.inner) * t) + radialJitter)
+      return { x: r * Math.cos(angle), y: r * Math.sin(angle) }
+    }
+
+    function measureFocus(group) {
+      const nominal = group.stars.length > 1 ? group.stars : null
+      if (!nominal) return { x: 0, y: 0, diameter: group.radius * 1.5, spanX: group.radius * 1.5 }
+      const mins = POINT_ANGLES.map(() => Infinity), maxs = POINT_ANGLES.map(() => -Infinity)
+      let top = Infinity, bottom = -Infinity
+      for (const { baseX, baseY } of nominal) {
+        top = Math.min(top, baseY); bottom = Math.max(bottom, baseY)
+        POINT_ANGLES.forEach(([dx, dy], i) => {
+          const p = baseX * dx + baseY * dy
+          mins[i] = Math.min(mins[i], p); maxs[i] = Math.max(maxs[i], p)
+        })
+      }
+      return { x: (mins[0] + maxs[0]) / 2, y: (top + bottom) / 2,
+        diameter: Math.max(...maxs.map((p, i) => p - mins[i])), spanX: maxs[0] - mins[0] }
+    }
+
+    function buildLayout(scene = EMPTY) {
+      const positions = scene.positions instanceof Map ? scene.positions : new Map((scene.positions || []).map(p => [p.id, p]))
+      const events = new Map((scene.events || []).map(event => [event.id, event]))
+      const visibleIds = scene.visibleIds == null ? null : idSet(scene.visibleIds)
+      const groups = [], byGroup = new Map(), byId = new Map(), adjacency = new Map(), pairAdjacency = new Map()
+      const assign = (id, label, ids, keepEmpty = false) => {
+        if (byGroup.has(id)) return
+        const members = [...new Set(ids)].filter(member => events.has(member) && !byId.has(member)).sort((a, b) => {
+          const ta = events.get(a).ts, tb = events.get(b).ts
+          return (finite(ta) ? ta : 0) - (finite(tb) ? tb : 0) || compare(a, b)
+        })
+        if (!members.length && !keepEmpty) return
+        // The fixed logarithmic lanes are chronological; seeded scatter is optical
+        // thickness, not a force simulation that would change on filters or redraw.
+        const radius = clamp(94 + Math.sqrt(members.length) * 5.3, 110, 165)
+        const group = { id, label: shortText(label ?? id, 32), x: 0, y: 0, radius, arms: members.length > 2 ? 2 : 1,
+          phase: -.76 + (seededUnit(id, 2166136261) - .5) * .6,
+          inner: members.length <= 3 ? .43 : .20, sweep: members.length <= 3 ? Math.PI : 4.82,
+          stars: [], visibleCount: 0, peakDegree: 0,
+          starGrid: new Grid(WORLD_CELL), edgeGrid: new Grid(WORLD_CELL * 2), longEdges: [] }
+        groups.push(group); byGroup.set(id, group)
+        for (let n = 0; n < members.length; n++) {
+          const member = members[n], event = events.get(member), kind = String(event.kind ?? '')
+          const arm = n % group.arms, row = Math.floor(n / group.arms)
+          const count = Math.ceil((members.length - arm) / group.arms)
+          const t = count === 1 ? (members.length > 1 ? .52 : .13) : (row + arm * .14) / (count - 1 + arm * .14)
+          const jitter = Math.min(1, members.length / 18)
+          const { x: baseX, y: baseY } = spiralPoint(group, arm, t,
+            (seededUnit(member, 3977415923) - .5) * .43 * jitter, (seededUnit(member, 3266489917) - .5) * .19 * jitter)
+          const saved = decodePosition(positions.get(member))
+          const star = {
+            id: member, group, kind: KIND[kind] || kind,
+            baseX, baseY, localX: saved ? saved.x : baseX, localY: saved ? saved.y : baseY,
+            x: 0, y: 0, degree: 0, pinned: !!saved, visible: !visibleIds || visibleIds.has(member),
+          }
+          if (star.visible) group.visibleCount++
+          byId.set(member, star); group.stars.push(star)
+        }
+      }
+      for (const group of scene.groups || []) assign(group.id, group.label, group.ids || [], true)
+      let ungrouped = '__eventmem_canvas_ungrouped__'
+      while (byGroup.has(ungrouped)) ungrouped += '_'
+      assign(ungrouped, '未分组', [...events.keys()])
+
+      // Stable centers do not depend on which group is now magnified. Only the
+      // chosen group is full-size, so keep a compact pitch based on the typical
+      // group, rather than letting the biggest project push every satellite away.
+      const radii = groups.filter(group => group.stars.length).map(group => group.radius).sort((a, b) => a - b)
+      const pitch = (radii[Math.floor(radii.length / 2)] || 110) * 1.29 + 12
+      const phase = -GOLDEN_ANGLE - .14
+      groups.forEach((group, i) => {
+        const r = pitch * Math.sqrt(i)
+        group.x = r * Math.cos(i * GOLDEN_ANGLE + phase)
+        group.y = r * Math.sin(i * GOLDEN_ANGLE + phase)
+      })
+      const add = (map, id, link) => {
+        let links = map.get(id)
+        if (!links) map.set(id, links = [])
+        links.push(link)
+      }
+      const makeLinks = (rows, pair, neighbors) => {
+        const links = []
+        for (const edge of rows || []) {
+          const a = byId.get(edge.src), b = byId.get(edge.dst)
+          if (!a || !b || a === b) continue
+          const link = { edge, a, b, pair }
+          links.push(link)
+          add(neighbors, a.id, link); add(neighbors, b.id, link)
+        }
+        return links
+      }
+      const links = makeLinks(scene.edges, false, adjacency).concat(makeLinks(scene.pairs, true, pairAdjacency))
+      // Keep the eight smallest local neighbor IDs per star; bounded storage and a
+      // single edge pass, even with hubs. The bounded pull is based on the full
+      // relationship data rather than whichever relationships a filter displays.
+      const layoutNeighbors = new Map()
+      const addNeighbor = (from, other) => {
+        let row = layoutNeighbors.get(from.id)
+        if (!row) layoutNeighbors.set(from.id, row = [])
+        const i = row.findIndex(x => compare(x.id, other.id) >= 0)
+        if (i < 0) { if (row.length < 8) row.push(other); return }
+        if (row[i].id === other.id) return
+        row.splice(i, 0, other)
+        if (row.length > 8) row.pop()
+      }
+      for (const edge of scene.layoutEdges || scene.edges || []) {
+        const a = byId.get(edge.src), b = byId.get(edge.dst)
+        if (!a || !b || a === b) continue
+        a.group.peakDegree = Math.max(a.group.peakDegree, ++a.degree)
+        b.group.peakDegree = Math.max(b.group.peakDegree, ++b.degree)
+        if (a.group === b.group) { addNeighbor(a, b); addNeighbor(b, a) }
+      }
+      for (const star of byId.values()) {
+        if (star.pinned) continue
+        let x = 0, y = 0, count = 0
+        for (const other of layoutNeighbors.get(star.id) || []) {
+          x += other.baseX - star.baseX; y += other.baseY - star.baseY
+          count++
+        }
+        if (count) {
+          const norm = Math.hypot(x, y)
+          const gain = Math.min(.19 / count, 8 / (norm || 1))
+          star.localX += x * gain; star.localY += y * gain
+        }
+      }
+      const starGrid = new Grid(WORLD_CELL), outerStarGrid = new Grid(WORLD_CELL), groupGrid = new Grid(WORLD_CELL * 2)
+      for (const group of groups) {
+        group.focusGeometry = measureFocus(group)
+        const r = group.radius * OUTER_SCALE
+        if (group.visibleCount) groupGrid.add(group, group.x - r, group.y - r, group.x + r, group.y + r)
+        for (const star of group.stars) {
+          star.x = group.x + star.localX; star.y = group.y + star.localY
+          if (star.visible) {
+            starGrid.add(star, star.x, star.y)
+            outerStarGrid.add(star, projectX(star, null), projectY(star, null))
+            group.starGrid.add(star, star.x, star.y)
+          }
+        }
+      }
+      const indexLink = link => {
+        const { a, b } = link
+        if (!a.visible || !b.visible || a.group !== b.group) return
+        const box = curveBounds(curveFor(link))
+        // A deliberately displaced star or huge galaxy can produce very long edges.
+        // Put them in a sparse side list instead of filling the entire bounding box.
+        if (Math.max(box.x1 - box.x0, box.y1 - box.y0) > 640) a.group.longEdges.push(link)
+        else a.group.edgeGrid.add(link, box.x0, box.y0, box.x1, box.y1)
+      }
+      for (const link of links) indexLink(link)
+      return { groups, byGroup, byId, adjacency, pairAdjacency, starGrid, outerStarGrid, groupGrid, links, showPairs: !!scene.showPairs, showLabels: !!scene.showLabels }
+    }
+
+    // Mini galaxies use actual star positions with a smaller visual scale. Their
+    // own spatial index and shared projection keep links, dots and picking aligned.
+    const projectX = (star, focus) => star.group === focus ? star.x : star.group.x + star.localX * OUTER_SCALE
+    const projectY = (star, focus) => star.group === focus ? star.y : star.group.y + star.localY * OUTER_SCALE
+
+    function curveFor({ a, b }, focus = a.group) {
+      const x0 = projectX(a, focus), y0 = projectY(a, focus), x3 = projectX(b, focus), y3 = projectY(b, focus)
+      const dx = x3 - x0, dy = y3 - y0, len = Math.hypot(dx, dy) || 1
+      // Offset both cubic control points, so a thread sweeps across the arm instead
+      // of turning at the endpoints. Reversed records trace the same geometry.
+      const bend = Math.min(EDGE_BEND, len * .49) * (compare(a.id, b.id) < 0 ? 1 : -1)
+      const nx = -dy / len * bend, ny = dx / len * bend
+      return { x0, y0, x1: x0 + dx * .24 + nx, y1: y0 + dy * .24 + ny,
+        x2: x0 + dx * .76 + nx, y2: y0 + dy * .76 + ny, x3, y3 }
+    }
+
+    function curveBounds(c) {
+      return { x0: Math.min(c.x0, c.x1, c.x2, c.x3), y0: Math.min(c.y0, c.y1, c.y2, c.y3),
+        x1: Math.max(c.x0, c.x1, c.x2, c.x3), y1: Math.max(c.y0, c.y1, c.y2, c.y3) }
+    }
+
+    function viewFor(camera, width, height) {
+      const { x, y, zoom } = camera
+      const ox = width * .5 - x * zoom, oy = height * .5 - y * zoom
+      return { width, height, ox, oy, zoom, x0: -ox / zoom, y0: -oy / zoom, x1: (width - ox) / zoom, y1: (height - oy) / zoom }
+    }
+
+    const overlaps = (a, b, pad = 0) => a.x0 <= b.x1 + pad && a.x1 >= b.x0 - pad && a.y0 <= b.y1 + pad && a.y1 >= b.y0 - pad
+    const containsBounds = (a, b) => b.x0 >= a.x0 && b.y0 >= a.y0 && b.x1 <= a.x1 && b.y1 <= a.y1
+    const containsPoint = (rect, x, y, pad = 0) => x >= rect.x0 + pad && x <= rect.x1 - pad && y >= rect.y0 + pad && y <= rect.y1 - pad
+
+    function outerSafeBounds(width, height, hud = EMPTY) {
+      return { x0: Math.max(OUTER_SAFE.left, hud.left || 0), y0: Math.max(OUTER_SAFE.top, hud.top || 0),
+        x1: width - OUTER_SAFE.right, y1: height - Math.max(OUTER_SAFE.bottom, hud.bottom || 0) }
+    }
+
+    function measureHud(canvasRect, hud = EMPTY) {
+      const topEdge = element => element ? element.getBoundingClientRect().bottom - canvasRect.top + 4 : 0
+      return {
+        top: Math.max(OUTER_SAFE.top, topEdge(hud.context), topEdge(hud.command)),
+        left: Math.max(OUTER_SAFE.left, hud.back ? hud.back.getBoundingClientRect().right - canvasRect.left + 4 : 0),
+        bottom: Math.max(OUTER_SAFE.bottom, hud.dock ? canvasRect.top + canvasRect.height - hud.dock.getBoundingClientRect().top + 4 : 0),
+      }
+    }
+
+    function outerTitle(group) {
+      const date = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(group.id))
+      return `${date ? `${date[1]}.${date[2]}` : shortText(group.label, 18)} · ${group.visibleCount}`
+    }
+
+    function outerCloudGeometry(ctx, group, x, y, zoom) {
+      const r = Math.max(10, group.radius * OUTER_SCALE * zoom * 1.1)
+      const title = outerTitle(group), yLabel = y + r + 12
+      const labelHalf = ctx.measureText(title).width * .5 + 4
+      const half = Math.max(r + OUTER_PAD, labelHalf)
+      return { group, x, y, r, title, yLabel, bounds: { x0: x - half, y0: y - r - OUTER_PAD, x1: x + half, y1: yLabel + 8 } }
+    }
+
+    // Hot outer endpoints are still individual graph points, but cannot be drawn
+    // or hit in the HUD region, even if the underlying focus-to-outer edge is visible.
+    function outerFitsStar(frame, star, x, y, pad = 2) {
+      return frame.outerGroups.has(star.group.id) && containsPoint(frame.outerSafe, x, y, pad)
+    }
+
+    function drawChartGuide(ctx, group, view, palette) {
+      if (!group?.stars.length) return
+      const { ox, oy, zoom, width, height } = view
+      const x = group.x * zoom + ox, y = group.y * zoom + oy, r = group.radius * zoom
+      if (r < 12 || !overlaps({ x0: x - r, y0: y - r, x1: x + r, y1: y + r }, { x0: 0, y0: 0, x1: width, y1: height })) return
+      ctx.globalAlpha = 1
+      ctx.lineWidth = .65
+      ctx.strokeStyle = palette.guide || palette.muted
+      if (!palette.guide) ctx.globalAlpha = .07
+      ctx.setLineDash?.([2, 5])
+      ctx.beginPath()
+      const segments = clamp(Math.ceil(r / 5), 18, 56)
+      for (let arm = 0; arm < group.arms; arm++) {
+        for (let n = 0; n <= segments; n++) {
+          const p = spiralPoint(group, arm, n / segments)
+          if (n) ctx.lineTo(x + p.x * zoom, y + p.y * zoom)
+          else ctx.moveTo(x + p.x * zoom, y + p.y * zoom)
+        }
+      }
+      ctx.stroke()
+      ctx.setLineDash?.([])
+      ctx.strokeStyle = palette.mark || palette.muted
+      ctx.globalAlpha = palette.mark ? 1 : .12
+      ctx.beginPath()
+      const angleSpan = Math.min(.13, 16 / r)
+      for (let i = 0; i < 4; i++) {
+        const cardinal = i * Math.PI / 2
+        // Two short arcs separated by a gap for the cardinal mark. No full orbit.
+        for (const side of [-1, 1]) {
+          const start = cardinal + side * Math.min(.14, 8 / r)
+          const end = start + side * angleSpan
+          const from = Math.min(start, end), to = Math.max(start, end)
+          ctx.moveTo(x + r * Math.cos(from), y + r * Math.sin(from))
+          ctx.arc(x, y, r, from, to)
+        }
+        const px = x + r * Math.cos(cardinal), py = y + r * Math.sin(cardinal)
+        ctx.moveTo(px - 3, py); ctx.lineTo(px + 3, py)
+        ctx.moveTo(px, py - 3); ctx.lineTo(px, py + 3)
+      }
+      ctx.stroke()
+    }
+
+    function drawOuterCorners(ctx, { x, y, r }, palette) {
+      const limit = r + OUTER_PAD - .5, length = 6
+      ctx.globalAlpha = .72
+      ctx.strokeStyle = palette.outer || palette.muted
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
+        const px = x + dx * limit, py = y + dy * limit
+        ctx.moveTo(px - dx * length, py); ctx.lineTo(px, py); ctx.lineTo(px, py - dy * length)
+      }
+      ctx.stroke()
+    }
+
+    function drawOuterStars(ctx, layout, frame, focus, palette) {
+      if (!frame.outerGroups.size) return
+      const { outerSafe: safe, view: { ox, oy, zoom }, visited, stats } = frame
+      const clouds = [[], []], bins = new Set()
+      layout.outerStarGrid.scan((safe.x0 - ox) / zoom, (safe.y0 - oy) / zoom, (safe.x1 - ox) / zoom, (safe.y1 - oy) / zoom, star => {
+        visited.outerStars++
+        const outer = frame.outerGroups.get(star.group.id)
+        if (outer) {
+          const x = projectX(star, focus) * zoom + ox, y = projectY(star, focus) * zoom + oy
+          // A far-away manually dragged atom does not stretch the tiny overview
+          // cloud; its real coordinates are again visible when that group is open.
+          if (containsPoint(safe, x, y, 2) && (x - outer.x) ** 2 + (y - outer.y) ** 2 <= outer.r ** 2) {
+            const cell = `${Math.floor(x / 3)},${Math.floor(y / 3)}`
+            if (!bins.has(cell)) {
+              bins.add(cell)
+              clouds[Number(outer.bright)].push({ x, y, r: Math.min(1.45, .86 + Math.log2(star.degree + 1) * .12) })
+              stats.outerStars++
+            }
+          }
+        }
+        return stats.outerStars < LIMITS.outerStars && visited.outerStars < SCAN.outerStars
+      })
+      ctx.fillStyle = palette.outer || palette.muted
+      for (let i = 0; i < clouds.length; i++) {
+        if (!clouds[i].length) continue
+        ctx.globalAlpha = i ? .52 : .28
+        ctx.beginPath()
+        for (const { x, y, r } of clouds[i]) {
+          ctx.moveTo(x + r, y)
+          if (ctx.ellipse) ctx.ellipse(x, y, r, r * .65, 0, 0, TAU)
+          else ctx.arc(x, y, r, 0, TAU)
+        }
+        ctx.fill()
+      }
+      for (const outer of frame.outerGroups.values()) if (outer.bright) drawOuterCorners(ctx, outer, palette)
+    }
+
+    function screenCurve(c, view) {
+      const { ox, oy, zoom } = view
+      return { x0: c.x0 * zoom + ox, y0: c.y0 * zoom + oy, x1: c.x1 * zoom + ox, y1: c.y1 * zoom + oy,
+        x2: c.x2 * zoom + ox, y2: c.y2 * zoom + oy, x3: c.x3 * zoom + ox, y3: c.y3 * zoom + oy }
+    }
+
+    function cubicAt(c, t) {
+      const q = 1 - t, a = q ** 3, b = 3 * q * q * t, d = 3 * q * t * t, e = t ** 3
+      return { x: a * c.x0 + b * c.x1 + d * c.x2 + e * c.x3, y: a * c.y0 + b * c.y1 + d * c.y2 + e * c.y3 }
+    }
+
+    function getHighlights(layout, selection, hoverId, focusId) {
+      const selected = idSet(selection.ids), semantic = idSet(selection.semanticIds)
+      const anchors = new Set()
+      if (hoverId != null) anchors.add(hoverId)
+      for (const id of selection.anchorIds ?? (selection.primaryId != null ? [selection.primaryId] : selected.size === 1 ? selected : [])) {
+        anchors.add(id)
+        if (anchors.size >= 16) break
+      }
+      const neighbors = new Set(), incident = [], seen = new Set()
+      let scanned = 0
+      scans: for (const [adjacency, pair] of [[layout.adjacency, false], [layout.pairAdjacency, true]]) {
+        for (const id of anchors) {
+          if (pair && !layout.showPairs && id !== hoverId) continue
+          const star = layout.byId.get(id)
+          if (!star?.visible) continue
+          for (const link of adjacency.get(id) || []) {
+            if (++scanned > SCAN.incidentEdges) break scans
+            const other = link.a === star ? link.b : link.a
+            if (!other.visible) continue
+            neighbors.add(other.id)
+            if (seen.has(link)) continue
+            if (star.group.id !== focusId && other.group.id !== focusId) continue
+            seen.add(link); incident.push(link)
+          }
+        }
+      }
+      return { selected, semantic, neighbors, incident, seen, scanned: Math.min(scanned, SCAN.incidentEdges) }
+    }
+
+    function drawSpace(ctx, { width, height }, palette) {
+      const center = palette.spaceCenter || palette.canvas, edge = palette.spaceEdge || palette.canvas
+      let saved = BACKDROPS.get(ctx)
+      if (ctx.createRadialGradient && (saved?.width !== width || saved?.height !== height || saved?.center !== center || saved?.edge !== edge)) {
+        const x = width * .5, y = height * .5
+        const gradient = ctx.createRadialGradient(x, y, 0, x, y, Math.hypot(x, y))
+        gradient.addColorStop(0, center); gradient.addColorStop(1, edge)
+        saved = { width, height, center, edge, gradient }
+        BACKDROPS.set(ctx, saved)
+      }
+      ctx.globalAlpha = 1; ctx.fillStyle = saved?.gradient || center; ctx.fillRect(0, 0, width, height)
+    }
+
+    function pathCurve(ctx, c) {
+      ctx.moveTo(c.x0, c.y0)
+      ctx.bezierCurveTo(c.x1, c.y1, c.x2, c.y2, c.x3, c.y3)
+    }
+
+    function pathArrow(ctx, c) {
+      const p = cubicAt(c, .76), previous = cubicAt(c, .73)
+      const dx = p.x - previous.x, dy = p.y - previous.y, d = Math.hypot(dx, dy)
+      if (d < .4) return
+      // An unfilled, sharp chevron points from src to dst along the local tangent.
+      const tx = dx / d, ty = dy / d, x = p.x - tx * 4.8, y = p.y - ty * 4.8
+      ctx.moveTo(x - ty * 2.5, y + tx * 2.5); ctx.lineTo(p.x, p.y); ctx.lineTo(x + ty * 2.5, y - tx * 2.5)
+    }
+
+    // Edge picking is over short curve segments, not the curve's whole bounding box.
+    // Clip line segments before indexing: a cross-group link can span many canvases.
+    function clipLine(ax, ay, bx, by, width, height, pad = 6) {
+      const dx = bx - ax, dy = by - ay
+      let lo = 0, hi = 1
+      for (const [d, n] of [[-dx, ax + pad], [dx, width + pad - ax], [-dy, ay + pad], [dy, height + pad - ay]]) {
+        if (!d) { if (n < 0) return null; continue }
+        const t = n / d
+        if (d < 0) lo = Math.max(lo, t); else hi = Math.min(hi, t)
+        if (lo > hi) return null
+      }
+      return { ax: ax + lo * dx, ay: ay + lo * dy, bx: ax + hi * dx, by: ay + hi * dy }
+    }
+
+    function indexCurve(grid, c, edge, width, height) {
+      const span = Math.hypot(c.x3 - c.x0, c.y3 - c.y0)
+      const n = clamp(Math.ceil(span / 28), 10, 48)
+      let p = { x: c.x0, y: c.y0 }
+      for (let i = 1; i <= n; i++) {
+        const next = cubicAt(c, i / n)
+        const seg = clipLine(p.x, p.y, next.x, next.y, width, height)
+        if (seg) {
+          seg.edge = edge
+          grid.add(seg, Math.min(seg.ax, seg.bx), Math.min(seg.ay, seg.by), Math.max(seg.ax, seg.bx), Math.max(seg.ay, seg.by))
+        }
+        p = next
+      }
+    }
+
+    function microHalo(ctx, color) {
+      let sprites = SPRITES.get(ctx)
+      if (!sprites) SPRITES.set(ctx, sprites = new Map())
+      if (sprites.has(color)) return sprites.get(color)
+      const size = 32, half = size / 2
+      const win = ctx.canvas?.ownerDocument?.defaultView
+      const canvas = win?.OffscreenCanvas ? new win.OffscreenCanvas(size, size) : ctx.canvas?.ownerDocument?.createElement('canvas')
+      if (!canvas) return null
+      canvas.width = size; canvas.height = size
+      const sprite = canvas.getContext('2d')
+      if (!sprite?.createRadialGradient) return null
+      const gradient = sprite.createRadialGradient(half, half, half * .54, half, half, half)
+      gradient.addColorStop(0, '#f4f4f5'); gradient.addColorStop(1, '#f4f4f500')
+      sprite.fillStyle = gradient; sprite.fillRect(0, 0, size, size)
+      sprite.globalCompositeOperation = 'source-in'
+      sprite.fillStyle = color; sprite.fillRect(0, 0, size, size)
+      if (sprites.size >= 24) sprites.delete(sprites.keys().next().value)
+      sprites.set(color, canvas)
+      return canvas
+    }
+
+    function drawGraph(ctx, layout, state) {
+      const { width, height, camera, focusGroupId, palette, hoverId, hoverGroupId, selection = EMPTY, dim, box, movingStar } = state
+      const view = viewFor(camera, width, height)
+      const points = new Grid(28), edgeHits = new Grid(40), galaxyHits = new Grid(72)
+      const stats = { localStars: 0, outerStars: 0, localEdges: 0, incidentEdges: 0, relationLabels: 0, groupLabels: 0, halos: 0 }
+      const visited = { localStars: 0, outerStars: 0, localEdges: 0, incidentEdges: 0, groups: 0 }
+      const frame = { points, edgeHits, galaxyHits, stats, visited, view, outerSafe: outerSafeBounds(width, height, state.hudInsets), outerGroups: new Map() }
+      if (width <= 0 || height <= 0) return frame
+      const { ox, oy, zoom } = view
+      const screen = { x0: 0, y0: 0, x1: width, y1: height }
+      const focus = layout.byGroup.get(focusGroupId)
+      const highlight = getHighlights(layout, selection, hoverId, focusGroupId)
+      visited.incidentEdges = highlight.scanned
+      const focusEdges = [], grayEdges = [], incidentEdges = new Map(), incidentPairs = [], relationLabels = [], groupLabels = []
+      const labelGrid = new Grid(46)
+      const drawn = new Set()
+      const batches = new Map()
+      const attenuation = 1 - .78 * (dim ?? Number(!!(highlight.selected.size || hoverId != null)))
+      const groupSeen = new Set()
+      ctx.save()
+      ctx.globalCompositeOperation = 'source-over'
+      drawSpace(ctx, view, palette)
+      ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip()
+
+      drawChartGuide(ctx, focus, view, palette)
+      if (focus) groupLabels.push({ group: focus, x: focus.x * zoom + ox, y: focus.y * zoom + oy - focus.radius * zoom - 15, isFocus: true })
+      ctx.font = OUTER_FONT
+      const visitGroup = group => {
+        if (groupSeen.has(group)) return
+        groupSeen.add(group)
+        visited.groups++
+        if (group !== focus && group.visibleCount) {
+          const x = group.x * zoom + ox, y = group.y * zoom + oy
+          const outer = outerCloudGeometry(ctx, group, x, y, zoom)
+          if (containsBounds(frame.outerSafe, outer.bounds)) {
+            outer.bright = hoverGroupId === group.id
+            outer.hitR = outer.r + OUTER_PAD
+            frame.outerGroups.set(group.id, outer)
+            groupLabels.push({ ...outer, y: outer.yLabel, isFocus: false })
+            galaxyHits.add(outer, x - outer.hitR, y - outer.hitR, x + outer.hitR, y + outer.hitR)
+          }
+        }
+        return visited.groups < SCAN.groups
+      }
+      const safe = frame.outerSafe
+      if (safe.x0 < safe.x1 && safe.y0 < safe.y1) {
+        layout.groupGrid.scan((safe.x0 - ox) / zoom, (safe.y0 - oy) / zoom, (safe.x1 - ox) / zoom, (safe.y1 - oy) / zoom, visitGroup)
+      }
+
+      const visitEdge = (link, incident) => {
+        if (!link.a.visible || !link.b.visible) return
+        if (!incident && (highlight.seen.has(link) || link.pair && !layout.showPairs)) return
+        if (incident ? stats.incidentEdges >= LIMITS.incidentEdges : stats.localEdges >= LIMITS.localEdges) return
+        const c = curveFor(link, focus)
+        if (!overlaps(curveBounds(c), view, 3 / zoom)) return
+        const sc = screenCurve(c, view)
+        if (incident) {
+          stats.incidentEdges++
+          indexCurve(edgeHits, sc, link.edge, width, height)
+          if (link.pair) incidentPairs.push(sc)
+          else {
+            const star = [link.a, link.b].find(s => s.id === hoverId) ||
+              [link.a, link.b].find(s => highlight.selected.has(s.id) || s.id === selection.primaryId) || link.a
+            const color = palette.kinds?.[star.kind] || palette.text
+            let group = incidentEdges.get(color)
+            if (!group) incidentEdges.set(color, group = [])
+            group.push(sc)
+          }
+        } else {
+          stats.localEdges++
+          ;(link.pair ? grayEdges : focusEdges).push(sc)
+        }
+        if (!link.pair && (incident || layout.showLabels && zoom >= .52) && link.edge.rel && relationLabels.length < LIMITS.relationLabels * 3) {
+          const p = cubicAt(sc, .5)
+          if (p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height) relationLabels.push({ ...p, label: shortText(link.edge.rel, 18), incident })
+        }
+      }
+      const seenEdges = new Set()
+      // Prioritize real relationships over grey pairs when the incident budget fills.
+      for (const pair of [false, true]) {
+        for (const link of highlight.incident) {
+          if (stats.incidentEdges >= LIMITS.incidentEdges) break
+          if (link.pair === pair) visitEdge(link, true)
+        }
+      }
+      if (focus && zoom >= .19) {
+        const visit = link => {
+          visited.localEdges++
+          if (!seenEdges.has(link)) { seenEdges.add(link); visitEdge(link, false) }
+          return stats.localEdges < LIMITS.localEdges && visited.localEdges < SCAN.localEdges
+        }
+        // The moved star's old bucket is stale during a drag; visit its own edges
+        // first to account for that without rebuilding indices per pointermove.
+        if (movingStar) for (const list of [layout.adjacency.get(movingStar.id), layout.pairAdjacency.get(movingStar.id)]) {
+          for (const link of list || []) {
+            if (link.a.group === focus && link.b.group === focus && !visit(link)) break
+          }
+          if (stats.localEdges >= LIMITS.localEdges || visited.localEdges >= SCAN.localEdges) break
+        }
+        if (stats.localEdges < LIMITS.localEdges && visited.localEdges < SCAN.localEdges) focus.edgeGrid.scan(view.x0, view.y0, view.x1, view.y1, visit)
+        for (const link of focus.longEdges) {
+          if (stats.localEdges >= LIMITS.localEdges || visited.localEdges >= SCAN.localEdges) break
+          visit(link)
+        }
+      }
+      const strokeCurves = (curves, color, alpha, weight) => {
+        if (!curves.length) return
+        ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = weight; ctx.beginPath()
+        for (const c of curves) pathCurve(ctx, c)
+        ctx.stroke()
+      }
+      strokeCurves(grayEdges, palette.gray, (palette.dark ? .07 : .11) * attenuation, .7)
+      strokeCurves(focusEdges, palette.edge, attenuation, .88)
+      strokeCurves(incidentPairs, palette.gray, .46, .9)
+      for (const [color, curves] of incidentEdges) {
+        strokeCurves(curves, color, .95, 1.3)
+        ctx.lineWidth = 1; ctx.beginPath()
+        for (const c of curves) pathArrow(ctx, c)
+        ctx.stroke()
+      }
+
+      const focusBins = new Set(), cores = new Map()
+      const addStar = (star, priority = false) => {
+        if (!star?.visible || drawn.has(star)) return
+        const x = projectX(star, focus) * zoom + ox, y = projectY(star, focus) * zoom + oy
+        if (x < -STAR_PAD || y < -STAR_PAD || x > width + STAR_PAD || y > height + STAR_PAD) return
+        const isFocus = star.group === focus
+        const selected = highlight.selected.has(star.id), semantic = highlight.semantic.has(star.id)
+        const over = hoverId === star.id, neighbor = highlight.neighbors.has(star.id)
+        const hot = selected || semantic || over || neighbor
+        if (!isFocus && (!hot || !outerFitsStar(frame, star, x, y, 8))) return
+        const key = isFocus ? 'localStars' : 'outerStars'
+        if (stats[key] >= LIMITS[key]) return
+        const hub = star.degree >= Math.max(3, Math.ceil(star.group.peakDegree * .55))
+        const r = (hub ? 2.75 : star.degree ? 2 : 1.25) * (isFocus ? clamp(zoom / .55, .68, 1) : .72)
+        if (zoom < .55 && !hot && !priority) {
+          const bin = `${Math.floor(x / 4)},${Math.floor(y / 4)}`
+          if (focusBins.has(bin)) return
+          focusBins.add(bin)
+        }
+        drawn.add(star); stats[key]++
+        const alpha = hot ? 1 : .94 * attenuation
+        const color = palette.kinds?.[star.kind] || palette.text
+        const style = `${color}|${over || selected ? 'active' : neighbor ? 'neighbor' : 'idle'}|${semantic}`
+        let batch = batches.get(style)
+        if (!batch) batches.set(style, batch = { color, alpha, active: over || selected, semantic, neighbor, dots: [] })
+        const entry = { x, y, r, needle: hub && isFocus && zoom >= .43 }
+        batch.dots.push(entry)
+        let core = cores.get(alpha)
+        if (!core) cores.set(alpha, core = [])
+        core.push(entry)
+        // A highlighted cross-group endpoint stays individually actionable.
+        points.add({ x, y, r, id: star.id, isFocus }, x, y)
+      }
+      addStar(movingStar, true)
+      addStar(layout.byId.get(hoverId), true)
+      addStar(layout.byId.get(selection.primaryId), true)
+      for (const ids of [highlight.selected, highlight.semantic, highlight.neighbors]) {
+        let kept = 0
+        for (const id of ids) {
+          addStar(layout.byId.get(id), true)
+          if (++kept >= 256) break
+        }
+      }
+      const pad = STAR_PAD / zoom
+      const visitStars = (grid, key, accept) => {
+        grid.scan(view.x0 - pad, view.y0 - pad, view.x1 + pad, view.y1 + pad, star => {
+          visited[key]++
+          if (accept(star)) addStar(star)
+          return stats[key] < LIMITS[key] && visited[key] < SCAN[key]
+        })
+      }
+      if (focus) visitStars(focus.starGrid, 'localStars', () => true)
+      drawOuterStars(ctx, layout, frame, focus, palette)
+      if (ctx.drawImage) {
+        for (const { color, alpha, active, semantic, dots } of batches.values()) {
+          const halo = microHalo(ctx, color)
+          if (!halo) continue
+          ctx.globalAlpha = alpha * (active || semantic ? .17 : .10)
+          for (const { x, y, r } of dots) {
+            const reach = Math.min(2.2 * r, r + 2.4)
+            ctx.drawImage(halo, x - reach, y - reach, reach * 2, reach * 2)
+            stats.halos++
+          }
+        }
+      }
+      const coreColor = palette.core || (palette.dark ? '#f4f4f5' : '#18181b')
+      for (const [alpha, dots] of cores) {
+        if (!dots.some(dot => dot.needle)) continue
+        ctx.strokeStyle = coreColor; ctx.lineWidth = 1; ctx.globalAlpha = alpha * .48; ctx.beginPath()
+        for (const { x, y, r, needle } of dots) {
+          if (!needle) continue
+          ctx.moveTo(x - r - 2.7, y); ctx.lineTo(x + r + 2.7, y)
+          ctx.moveTo(x, y - r - 3.6); ctx.lineTo(x, y + r + 3.6)
+        }
+        ctx.stroke()
+      }
+      for (const { color, alpha, active, semantic, neighbor, dots } of batches.values()) {
+        const weight = active || semantic ? 1.45 : 1.3
+        const offset = weight * .5 + (semantic ? .26 : 0)
+        ctx.strokeStyle = color; ctx.lineWidth = weight
+        ctx.globalAlpha = alpha * (active ? 1 : semantic ? .94 : neighbor ? .71 : .54)
+        ctx.beginPath()
+        for (const { x, y, r } of dots) {
+          const ring = r + offset
+          ctx.moveTo(x + ring, y); ctx.arc(x, y, ring, 0, Math.PI * 2)
+        }
+        ctx.stroke()
+      }
+      ctx.fillStyle = coreColor
+      for (const [alpha, dots] of cores) {
+        ctx.globalAlpha = alpha; ctx.beginPath()
+        for (const { x, y, r } of dots) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2) }
+        ctx.fill()
+      }
+      const paintLabel = (text, center, y, color, alpha, region = screen) => {
+        const w = ctx.measureText(text).width
+        const x = center - w * .5
+        const bounds = { x0: x - 4, y0: y - 8, x1: x + w + 4, y1: y + 8 }
+        if (!containsBounds(region, bounds)) return null
+        let collides = false
+        labelGrid.scan(bounds.x0, bounds.y0, bounds.x1, bounds.y1, other => {
+          if (!overlaps(bounds, other)) return
+          collides = true; return false
+        })
+        if (collides) return null
+        labelGrid.add(bounds, bounds.x0, bounds.y0, bounds.x1, bounds.y1)
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = color; ctx.globalAlpha = alpha
+        ctx.fillText(text, x, y)
+        return bounds
+      }
+      groupLabels.sort((a, b) => Number(b.isFocus) - Number(a.isFocus) || Number(b.bright) - Number(a.bright) || Math.hypot(a.x - width / 2, a.y - height / 2) - Math.hypot(b.x - width / 2, b.y - height / 2))
+      const paintGroup = g => {
+        ctx.font = g.isFocus ? '500 13px system-ui, sans-serif' : OUTER_FONT
+        const title = g.isFocus ? g.group.label : g.title
+        const opacity = g.isFocus ? .79 : g.bright ? .92 : .64
+        const bounds = paintLabel(title, g.x, g.y, g.isFocus || g.bright ? palette.text : palette.muted, opacity, g.isFocus ? screen : frame.outerSafe)
+        if (!bounds) return
+        stats.groupLabels++
+        if (!g.isFocus) galaxyHits.add({ group: g.group, labelBounds: bounds }, bounds.x0, bounds.y0, bounds.x1, bounds.y1)
+      }
+      if (groupLabels[0]?.isFocus) paintGroup(groupLabels.shift())
+      ctx.font = '500 11px system-ui, sans-serif'
+      for (const p of relationLabels) {
+        if (stats.relationLabels >= LIMITS.relationLabels) break
+        if (paintLabel(p.label, p.x, p.y, p.incident ? palette.text : palette.muted, p.incident ? .98 : .62 * attenuation)) stats.relationLabels++
+      }
+      for (const g of groupLabels) { if (stats.groupLabels >= LIMITS.groupLabels) break; paintGroup(g) }
+      if (box) {
+        ctx.globalAlpha = .13; ctx.fillStyle = palette.accent; ctx.fillRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0)
+        ctx.globalAlpha = .87; ctx.lineWidth = 1; ctx.strokeStyle = palette.accent; ctx.strokeRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0)
+      }
+      ctx.restore()
+      return frame
+    }
+
+    function pickStar(frame, x, y) {
+      let best = null, distance = Infinity
+      frame?.points.scan(x - 9, y - 9, x + 9, y + 9, p => {
+        const d = (p.x - x) ** 2 + (p.y - y) ** 2
+        if (d > Math.max(7, p.r + 3) ** 2) return
+        if (d < distance || d === distance && compare(p.id, best.id) < 0) { best = p; distance = d }
+      })
+      return best?.id ?? null
+    }
+
+    function pickGroup(frame, x, y) {
+      if (!frame || !containsPoint(frame.outerSafe, x, y)) return null
+      let best = null, distance = Infinity
+      frame.galaxyHits.scan(x, y, x, y, g => {
+        if (g.labelBounds) {
+          if (containsPoint(g.labelBounds, x, y)) { best = g; return false }
+          return
+        }
+        const d = ((g.x - x) ** 2 + (g.y - y) ** 2) / g.hitR ** 2
+        if (d < 1 && d < distance) { best = g; distance = d }
+      })
+      return best?.group.id ?? null
+    }
+
+    function pickEdge(frame, x, y) {
+      let best = null, distance = 5 ** 2
+      frame?.edgeHits.scan(x - 5, y - 5, x + 5, y + 5, s => {
+        const dx = s.bx - s.ax, dy = s.by - s.ay
+        const t = clamp(((x - s.ax) * dx + (y - s.ay) * dy) / (dx * dx + dy * dy || 1), 0, 1)
+        const d = (x - s.ax - t * dx) ** 2 + (y - s.ay - t * dy) ** 2
+        if (d < distance) { best = s.edge; distance = d }
+      })
+      return best
+    }
+
+    function boxIds(layout, frame, box, focusId) {
+      if (!frame || box.x1 - box.x0 < 4 || box.y1 - box.y0 < 4) return []
+      // Range selection uses true in-view centers even if LOD hid an individual dot.
+      const { ox, oy, zoom, width, height } = frame.view
+      const left = Math.max(0, box.x0), top = Math.max(0, box.y0)
+      const right = Math.min(width, box.x1), bottom = Math.min(height, box.y1)
+      const ids = []
+      layout.starGrid.scan((left - ox) / zoom, (top - oy) / zoom, (right - ox) / zoom, (bottom - oy) / zoom, star => {
+        if (star.group.id !== focusId) return
+        const x = star.x * zoom + ox, y = star.y * zoom + oy
+        if (x >= left && x <= right && y >= top && y <= bottom) ids.push(star.id)
+      })
+      return ids.sort(compare)
+    }
+
+    function createGraphCanvas(canvas, options) {
+      const { onSelect, onSelectEdge, onFocusGroup, onMove, onHover, onHoverAnchor } = options
+      const ctx = canvas.getContext('2d', { alpha: false })
+      if (!ctx) throw new Error('Canvas2D context is unavailable')
+      const win = canvas.ownerDocument?.defaultView || globalThis
+      let palette = options.palette, layout = buildLayout(), selection = EMPTY, focusId = null, hoverId = null, hoverGroupId = null, hoverAnchor = null
+      let scene = EMPTY, frame = null, width = 0, height = 0, dpr = 1, hudInsets = OUTER_SAFE
+      let camera = { x: 0, y: 0, zoom: 1 }, targetCamera = camera, cameraTime = null
+      let wheelTarget = false, depthOpen = true, request = null, disposed = false, suspended = false
+      let drag = null, box = null, lastPoint = null, externalFocusId, ready = false
+      let resolveHover = false, media = null, dim = 0, fade = null
+      const motion = win.matchMedia?.(REDUCED_MOTION)
+      let reducedMotion = !!motion?.matches
+
+      const invalidate = () => {
+        if (!disposed && !suspended && request === null) request = win.requestAnimationFrame(tick)
+      }
+      const fit = group => {
+        if (!group) return { x: 0, y: 0, zoom: 1 }
+        const w = width || 800, h = height || 580
+        const safe = outerSafeBounds(w, h, hudInsets), geometry = group.focusGeometry
+        const room = Math.max(24, safe.x1 - safe.x0)
+        const zoom = clamp(Math.min((h * FOCUS_DIAMETER - 8) / geometry.diameter,
+          (room - 12) / Math.max(20, geometry.spanX)), MIN_ZOOM, MAX_ZOOM)
+        const x = group.x + geometry.x, y = group.y + geometry.y
+        // Prefer one real neighbor when it can fit by moving the camera slightly,
+        // never by shrinking the focal galaxy or relocating the neighbor's screen point.
+        let best = null
+        const shiftX = Math.min(w * .14, Math.max(0, (w - zoom * geometry.spanX) * .5 - 20))
+        const shiftY = h * .07
+        const previousFont = ctx.font
+        ctx.font = OUTER_FONT
+        for (const other of layout.groups) {
+          if (other === group || !other.visibleCount) continue
+          const px = w * .5 + (other.x - x) * zoom, py = h * .5 + (other.y - y) * zoom
+          if (!containsPoint(safe, px, py, -Math.max(shiftX, shiftY))) continue
+          const { bounds } = outerCloudGeometry(ctx, other, px, py, zoom)
+          const dx = clamp(0, bounds.x1 - safe.x1, bounds.x0 - safe.x0)
+          const dy = clamp(0, bounds.y1 - safe.y1, bounds.y0 - safe.y0)
+          if (Math.abs(dx) > shiftX || Math.abs(dy) > shiftY || !containsBounds(safe, {
+            x0: bounds.x0 - dx, y0: bounds.y0 - dy, x1: bounds.x1 - dx, y1: bounds.y1 - dy,
+          })) continue
+          const cost = Math.hypot(dx, dy)
+          if (!best || cost < best.cost) best = { dx, dy, cost }
+          if (!cost) break
+        }
+        ctx.font = previousFont
+        return { x: x + (best?.dx || 0) / zoom, y: y + (best?.dy || 0) / zoom, zoom }
+      }
+      const moving = () => camera !== targetCamera
+      const snapCamera = (to = targetCamera) => {
+        camera = targetCamera = to
+        cameraTime = null; wheelTarget = false
+      }
+      const aimCamera = to => {
+        if (reducedMotion) snapCamera(to)
+        else {
+          if (!moving()) cameraTime = win.performance?.now() ?? null
+          targetCamera = to
+        }
+        invalidate()
+      }
+      const fly = to => {
+        wheelTarget = false
+        updateHover(null); updateGroupHover(null)
+        resolveHover = false
+        aimCamera(to)
+      }
+      const focusGroup = (id, notify = false) => {
+        const group = layout.byGroup.get(id)
+        if (!group || id === focusId) return
+        focusId = id
+        fly(fit(group))
+        if (notify) onFocusGroup?.(id)
+      }
+      const publishHoverAnchor = () => {
+        if (!onHoverAnchor) return
+        const star = hoverId == null ? null : layout.byId.get(hoverId), focus = layout.byGroup.get(focusId)
+        let next = null
+        if (star?.visible && !drag && !moving() && depthOpen && width && height) {
+          const { ox, oy, zoom } = viewFor(camera, width, height)
+          const x = projectX(star, focus) * zoom + ox, y = projectY(star, focus) * zoom + oy
+          if (x >= 0 && x <= width && y >= 0 && y <= height && (star.group === focus || frame && outerFitsStar(frame, star, x, y, 8))) next = { id: star.id, x, y }
+        }
+        if (next?.id === hoverAnchor?.id && next?.x === hoverAnchor?.x && next?.y === hoverAnchor?.y) return
+        hoverAnchor = next
+        onHoverAnchor(next)
+      }
+      const updateHover = id => {
+        if (hoverId === id) return false
+        hoverId = id; onHover?.(id); publishHoverAnchor(); invalidate()
+        return true
+      }
+      const updateGroupHover = id => {
+        if (hoverGroupId === id) return
+        hoverGroupId = id; invalidate()
+      }
+      const cursor = value => { if (canvas.style.cursor !== value) canvas.style.cursor = value }
+      const refreshHover = () => {
+        if (drag || !lastPoint) return
+        const { x, y } = lastPoint
+        const id = pickStar(frame, x, y)
+        // Keep an arc picked while crossing from its hovered source. Requiring the
+        // arc to have been incident to that source prevents stale unrelated picks.
+        const edge = id == null && onSelectEdge ? pickEdge(frame, x, y) : null
+        const group = id == null && !edge ? pickGroup(frame, x, y) : null
+        updateHover(id ?? (edge && (edge.src === hoverId || edge.dst === hoverId) ? hoverId : null))
+        updateGroupHover(group)
+        cursor(id != null || group != null || edge ? 'pointer' : 'grab')
+      }
+      function updateMotion() {
+        reducedMotion = !!motion.matches
+        if (reducedMotion) snapCamera()
+        invalidate()
+      }
+      function tick(now) {
+        request = null
+        if (disposed || !width || !height) return
+        if (moving()) {
+          // Damp the screen transform, not the world-space center. Both endpoints
+          // agree at the wheel anchor, so every interpolated frame agrees there too.
+          const dt = Math.max(0, now - (cameraTime ?? now)) / 1000
+          cameraTime = Math.max(cameraTime ?? now, now)
+          const p = 1 - Math.exp(-dt * 14)
+          const dz = targetCamera.zoom - camera.zoom
+          const dx = targetCamera.x * targetCamera.zoom - camera.x * camera.zoom
+          const dy = targetCamera.y * targetCamera.zoom - camera.y * camera.zoom
+          const translation = Math.hypot(dx - camera.x * dz, dy - camera.y * dz)
+          if (translation * (1 - p) < CAMERA_SNAP_PX && Math.abs(dz) * (1 - p) < CAMERA_SNAP_ZOOM) snapCamera()
+          else if (p > 0) {
+            const zoom = camera.zoom + dz * p
+            camera = { x: (camera.x * camera.zoom + dx * p) / zoom, y: (camera.y * camera.zoom + dy * p) / zoom, zoom }
+          }
+        }
+        const target = Number(hoverId != null || selection.ids?.size > 0)
+        if (reducedMotion) { dim = target; fade = null }
+        else if ((fade?.target ?? dim) !== target) fade = { target, from: dim, start: now }
+        if (fade) {
+          const p = clamp((now - fade.start) / 145, 0, 1)
+          dim = fade.from + (fade.target - fade.from) * p * (2 - p)
+          if (p === 1) fade = null
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        frame = drawGraph(ctx, layout, { width, height, camera, focusGroupId: focusId, hoverId, hoverGroupId, selection, palette, dim, hudInsets,
+          box, movingStar: drag?.moved && drag.mode === 'star' ? drag.star : null })
+        if (!moving() && resolveHover) { resolveHover = false; if (depthOpen) refreshHover() }
+        publishHoverAnchor()
+        if (moving() || fade) invalidate()
+      }
+      function resize() {
+        const rect = canvas.getBoundingClientRect()
+        const w = Math.max(0, rect.width), h = Math.max(0, rect.height)
+        if (!w || !h) {
+          suspended = true
+          if (request !== null) { win.cancelAnimationFrame(request); request = null }
+          lastPoint = null
+          updateHover(null); updateGroupHover(null)
+          return
+        }
+        const resuming = suspended
+        suspended = false
+        const ratio = clamp(win.devicePixelRatio || 1, 1, 3)
+        const nextHud = measureHud(rect, options.hud)
+        const resized = w !== width || h !== height || nextHud.top !== hudInsets.top || nextHud.left !== hudInsets.left || nextHud.bottom !== hudInsets.bottom
+        if (!resized && ratio === dpr && !resuming) return
+        const firstSize = !width || !height
+        const focus = layout.byGroup.get(focusId)
+        const previousFit = resized && depthOpen && !drag && focus ? fit(focus) : null
+        const target = targetCamera
+        const shouldFit = depthOpen && previousFit && Math.abs(target.zoom - previousFit.zoom) < 1e-6 &&
+          Math.hypot(target.x - previousFit.x, target.y - previousFit.y) < 1e-6
+        if (ratio !== dpr) BACKDROPS.delete(ctx)
+        width = w; height = h; dpr = ratio; hudInsets = nextHud
+        const pixelW = Math.round(width * dpr), pixelH = Math.round(height * dpr)
+        if (canvas.width !== pixelW) canvas.width = pixelW
+        if (canvas.height !== pixelH) canvas.height = pixelH
+        if (shouldFit && moving()) targetCamera = fit(focus)
+        else if (shouldFit || firstSize && !moving()) snapCamera(fit(focus))
+        resolveHover = !!lastPoint
+        if (!width || !height) { updateHover(null); updateGroupHover(null) }
+        invalidate()
+      }
+      const observer = win.ResizeObserver ? new win.ResizeObserver(resize) : null
+      observer?.observe(canvas)
+      for (const item of Object.values(options.hud || EMPTY)) if (item) observer?.observe(item)
+      win.addEventListener?.('resize', resize)
+      const watchDpr = () => {
+        media?.removeEventListener?.('change', watchDpr)
+        media = win.matchMedia?.(`(resolution: ${win.devicePixelRatio || 1}dppx)`)
+        media?.addEventListener?.('change', watchDpr)
+        resize()
+      }
+      watchDpr()
+      motion?.addEventListener?.('change', updateMotion)
+
+      const position = e => {
+        const rect = canvas.getBoundingClientRect()
+        return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+      }
+      const rectangle = (a, b) => ({ x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) })
+      function pointerdown(e) {
+        if (drag || (e.button !== 0 && e.button !== 1 && e.button !== 2)) return
+        e.preventDefault()
+        canvas.focus?.({ preventScroll: true })
+        const start = position(e), id = pickStar(frame, start.x, start.y)
+        snapCamera(camera); resolveHover = false
+        const star = layout.byId.get(id)
+        const mode = e.button === 2 || (e.shiftKey && !star) ? 'box' : e.button === 0 && star?.group.id === focusId && !e.shiftKey && !e.ctrlKey && !e.metaKey ? 'star' : 'pan'
+        drag = { start, mode, star, camera: { ...camera }, baseX: star?.localX, baseY: star?.localY, moved: false, pointer: e.pointerId, shift: e.shiftKey, toggle: e.ctrlKey || e.metaKey, button: e.button, group: pickGroup(frame, start.x, start.y), edge: pickEdge(frame, start.x, start.y) }
+        updateHover(null); updateGroupHover(null)
+        canvas.setPointerCapture?.(e.pointerId)
+      }
+      function pointermove(e) {
+        lastPoint = position(e)
+        if (!drag) { if (!moving()) refreshHover(); else resolveHover = true; return }
+        if (drag.pointer !== e.pointerId) return
+        const dx = lastPoint.x - drag.start.x, dy = lastPoint.y - drag.start.y
+        drag.moved ||= Math.hypot(dx, dy) > 4
+        if (!drag.moved) return
+        if (drag.mode === 'box' || drag.shift) {
+          box = rectangle(drag.start, lastPoint); cursor('crosshair')
+        } else if (drag.mode === 'pan') {
+          camera.x = drag.camera.x - dx / drag.camera.zoom; camera.y = drag.camera.y - dy / drag.camera.zoom
+          cursor('grabbing')
+        } else {
+          const star = drag.star
+          star.localX = clamp(drag.baseX + dx / camera.zoom, -LOCAL_LIMIT, LOCAL_LIMIT)
+          star.localY = clamp(drag.baseY + dy / camera.zoom, -LOCAL_LIMIT, LOCAL_LIMIT)
+          star.x = star.group.x + star.localX; star.y = star.group.y + star.localY
+          cursor('grabbing')
+        }
+        invalidate()
+      }
+      const emitSelection = (ids, primaryId, mode) => onSelect?.({ ids, primaryId, mode })
+      function endPointer(e, canceled = false) {
+        if (!drag || drag.pointer !== e.pointerId) return
+        if (!canceled && drag.moved) pointermove(e)
+        const done = drag
+        drag = null
+        if (canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId)
+        const hadBox = !!box
+        const finalBox = box
+        box = null
+        if (done.mode === 'star' && done.moved && !hadBox) {
+          const star = done.star
+          if (canceled) {
+            star.localX = done.baseX; star.localY = done.baseY
+            star.x = star.group.x + star.localX; star.y = star.group.y + star.localY
+          } else if (star.localX !== done.baseX || star.localY !== done.baseY) {
+            const next = encodePosition(star.id, star.localX, star.localY)
+            const positions = scene.positions instanceof Map ? new Map(scene.positions) : new Map((scene.positions || []).map(p => [p.id, p]))
+            positions.set(star.id, next)
+            scene = { ...scene, positions }
+            layout = buildLayout(scene)
+            onMove?.([next])
+          }
+        } else if (!canceled && hadBox && finalBox.x1 - finalBox.x0 >= 4 && finalBox.y1 - finalBox.y0 >= 4) {
+          const ids = boxIds(layout, frame, finalBox, focusId)
+          emitSelection(ids, ids.at(-1) ?? null, 'box')
+        } else if (!canceled && !done.moved && done.button === 0) {
+          const id = done.star?.id
+          if (id != null && done.shift) {
+            const anchor = layout.byId.get(selection.primaryId)
+            const group = done.star.group
+            const a = anchor?.group === group && anchor.visible ? anchor.id : id
+            const lo = compare(a, id) <= 0 ? a : id, hi = a === lo ? id : a
+            emitSelection(group.stars.filter(s => s.visible && compare(s.id, lo) >= 0 && compare(s.id, hi) <= 0).map(s => s.id).sort(compare), id, 'range')
+          } else if (id != null && done.toggle) {
+            const ids = new Set(selection.ids || [])
+            if (ids.has(id)) ids.delete(id); else ids.add(id)
+            emitSelection([...ids].sort(compare), ids.has(id) ? id : ids.has(selection.primaryId) ? selection.primaryId : [...ids].at(-1) ?? null, 'toggle')
+          } else if (id != null) emitSelection([id], id, 'replace')
+          else if (done.edge && onSelectEdge) onSelectEdge(done.edge)
+          else if (done.group != null) focusGroup(done.group, true)
+          else emitSelection([], null, 'replace')
+        }
+        resolveHover = !canceled
+        if (canceled) { lastPoint = null; updateHover(null); cursor('grab') }
+        invalidate()
+      }
+      function wheel(e) {
+        e.preventDefault()
+        if (drag || !depthOpen || !width || !height) return
+        const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1
+        const delta = e.deltaY * scale
+        if (!delta || !finite(delta)) return
+        lastPoint = position(e)
+        const dx = lastPoint.x - width * .5, dy = lastPoint.y - height * .5
+        const base = wheelTarget ? targetCamera : camera
+        const zoom = clamp(base.zoom * Math.exp(-delta * .0016), MIN_ZOOM, MAX_ZOOM)
+        if (zoom === base.zoom && (wheelTarget || !moving())) return
+        updateHover(null); updateGroupHover(null)
+        // Accumulate scroll input against the destination zoom, but pin the live
+        // world point at the most recent cursor position (even if the mouse moved).
+        aimCamera({ x: camera.x + dx / camera.zoom - dx / zoom, y: camera.y + dy / camera.zoom - dy / zoom, zoom })
+        wheelTarget = moving(); resolveHover = true
+      }
+      const listeners = {
+        pointerdown, pointermove, pointerup: endPointer,
+        pointercancel: e => endPointer(e, true), lostpointercapture: e => endPointer(e, true),
+        pointerleave: () => { lastPoint = null; if (!drag) { updateHover(null); updateGroupHover(null); cursor('grab') } },
+        wheel, contextmenu: e => e.preventDefault(),
+      }
+      for (const [event, fn] of Object.entries(listeners)) canvas.addEventListener(event, fn, event === 'wheel' ? { passive: false } : undefined)
+
+      return {
+        setScene(next = EMPTY) {
+          if (disposed) return
+          const rebuild = ['events', 'groups', 'edges', 'layoutEdges', 'pairs', 'positions'].some(key => scene[key] !== next[key]) || !sameIds(scene.visibleIds, next.visibleIds)
+          if (rebuild) {
+            if (drag) {
+              const { pointer } = drag
+              drag = null; box = null
+              if (canvas.hasPointerCapture?.(pointer)) canvas.releasePointerCapture(pointer)
+            }
+            layout = buildLayout(next)
+            resolveHover = !!lastPoint
+          } else {
+            layout.showPairs = !!next.showPairs
+            layout.showLabels = !!next.showLabels
+          }
+          scene = next
+          const nextExternal = next.focusGroupId
+          const current = layout.byGroup.get(focusId)
+          const requested = layout.byGroup.get(nextExternal)
+          const first = requested && (!ready || nextExternal !== externalFocusId || !current)
+            ? requested
+            : current && (current.visibleCount || current === requested) ? current : requested || layout.groups.find(g => g.visibleCount)
+          externalFocusId = nextExternal
+          if (!layout.byId.get(hoverId)?.visible) updateHover(null)
+          if (!ready && first) {
+            focusId = first.id; ready = true
+            const to = fit(first)
+            if (options.animateEntrance && !reducedMotion) {
+              snapCamera({ ...to, zoom: to.zoom * DEPTH_ZOOM })
+              fly(to)
+            } else snapCamera(to)
+          } else if (first && first.id !== focusId) focusGroup(first.id)
+          else if (!first) { focusId = null; snapCamera(camera) }
+          invalidate()
+        },
+        setDepth(open) {
+          if (disposed || depthOpen === open) return
+          depthOpen = open
+          if (open) fly(fit(layout.byGroup.get(focusId)))
+          else {
+            if (drag) endPointer({ pointerId: drag.pointer }, true)
+            lastPoint = null
+            fly(reducedMotion ? camera : { ...camera, zoom: camera.zoom * DEPTH_ZOOM })
+          }
+        },
+        setSelection(next = EMPTY) {
+          if (disposed) return
+          selection = { ...next, ids: idSet(next?.ids), semanticIds: idSet(next?.semanticIds) }
+          invalidate()
+        },
+        setPalette(next) { if (!disposed) { palette = next; invalidate() } },
+        resetView() { if (!disposed) fly(fit(layout.byGroup.get(focusId))) },
+        focusIds(ids) {
+          if (disposed) return
+          const stars = [...ids].map(id => layout.byId.get(id)).filter(s => s?.visible)
+          if (!stars.length) return
+          const group = stars[0].group
+          if (group.id !== focusId) { focusId = group.id; updateHover(null) }
+          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+          const satellites = new Set()
+          const include = (x, y, r = 0) => {
+            x0 = Math.min(x0, x - r); y0 = Math.min(y0, y - r); x1 = Math.max(x1, x + r); y1 = Math.max(y1, y + r)
+          }
+          for (const star of stars) {
+            include(projectX(star, group), projectY(star, group))
+            if (star.group !== group) satellites.add(star.group)
+          }
+          const zoom = clamp(Math.min(width * .76 / Math.max(40, x1 - x0), height * .76 / Math.max(40, y1 - y0)), .035, stars.length === 1 ? 2.45 : 3.15)
+          const target = { x: (x0 + x1) * .5, y: (y0 + y1) * .5, zoom }
+          if (satellites.size) {
+            // A hit in an outer group only paints if its whole cloud and label fit.
+            // Frame the cloud footprints and text gutters, not just the hit centers.
+            const safe = outerSafeBounds(width, height, hudInsets)
+            const previousFont = ctx.font
+            ctx.font = OUTER_FONT
+            let pad = 18
+            for (const other of satellites) {
+              include(other.x, other.y, other.radius * OUTER_SCALE * 1.1)
+              pad = Math.max(pad, ctx.measureText(outerTitle(other)).width * .5 + 5)
+            }
+            ctx.font = previousFont
+            const usable = { x0: safe.x0 + pad, x1: safe.x1 - pad, y0: safe.y0 + 18, y1: safe.y1 - 32 }
+            const safeZoom = Math.min(zoom, (usable.x1 - usable.x0) / Math.max(40, x1 - x0),
+              (usable.y1 - usable.y0) / Math.max(40, y1 - y0))
+            if (safeZoom >= .035) {
+              target.x = (x0 + x1) * .5 + (width - usable.x0 - usable.x1) * .5 / safeZoom
+              target.y = (y0 + y1) * .5 + (height - usable.y0 - usable.y1) * .5 / safeZoom
+              target.zoom = safeZoom
+            }
+          }
+          fly(target)
+        },
+        dispose() {
+          if (disposed) return
+          disposed = true
+          if (request !== null) win.cancelAnimationFrame(request)
+          media?.removeEventListener?.('change', watchDpr)
+          motion?.removeEventListener?.('change', updateMotion)
+          if (hoverAnchor) { hoverAnchor = null; onHoverAnchor?.(null) }
+          win.removeEventListener?.('resize', resize)
+          observer?.disconnect()
+          for (const [event, fn] of Object.entries(listeners)) canvas.removeEventListener(event, fn)
+          if (drag && canvas.hasPointerCapture?.(drag.pointer)) canvas.releasePointerCapture(drag.pointer)
+          cursor(''); drag = null; frame = null
+        },
+      }
+    }
+
+    module.exports = { createGraphCanvas, buildLayout, drawGraph, encodePosition, decodePosition, curveFor, pickStar, pickGroup, pickEdge, boxIds, LIMITS, OUTER_SCALE }
+    return module.exports
+  })()
+  // shared/graph/theme.js
+  modules["./theme"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    const { LIGHT, DARK, KINDS, declarations, themeCss } = require('../theme/tokens')
+    const { THEME_ATTR, readRgb, observeThemeMode } = require('../theme/mode')
+
+    // Chart inks only. Surfaces, core ink, accent and kind colors are console tokens.
+    const PAPER = {
+      'space-center': LIGHT.panel,
+      'space-edge': '#f0efea',
+      guide: 'rgba(15, 23, 42, 0.055)',
+      mark: 'rgba(39, 39, 42, 0.16)',
+      outer: LIGHT['text-secondary'],
+      grid: 'rgba(39, 39, 42, 0.038)',
+      edge: 'rgba(24, 24, 27, 0.18)',
+      gray: LIGHT['text-weak'],
+    }
+    const OBSIDIAN = {
+      'space-center': '#161618',
+      'space-edge': DARK['canvas-bg'],
+      guide: 'rgba(255, 255, 255, 0.045)',
+      mark: 'rgba(228, 228, 231, 0.16)',
+      outer: DARK.accent,
+      grid: 'rgba(228, 228, 231, 0.045)',
+      edge: 'rgba(228, 228, 231, 0.22)',
+      gray: '#b5b5bc',
+    }
+    const ATLAS_CSS = `${themeCss(['.em-atlas'])}
+    .em-atlas {
+    ${declarations(PAPER)}
+      --em-core: var(--em-text-primary);
+    }
+    .em-atlas[data-em-theme='dark'] {
+    ${declarations(OBSIDIAN)}
+    }
+    `
+    const COLOR_FIELDS = {
+      canvas: 'canvas-bg', grid: 'grid', text: 'text-primary', muted: 'text-secondary',
+      edge: 'edge', gray: 'gray', accent: 'accent', core: 'text-primary', guide: 'guide', mark: 'mark', outer: 'outer',
+      spaceCenter: 'space-center', spaceEdge: 'space-edge',
+    }
+    const HEX = /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i
+    const colorContexts = new WeakMap()
+    function concreteColor(value, doc) {
+      const color = value?.trim()
+      if (!color) return ''
+      if (HEX.test(color) || /^transparent$/i.test(color) || (/^rgba?\(/i.test(color) && readRgb(color))) return color
+      // Don't give Canvas unresolved color functions or context-relative expressions.
+      if (/\bcurrentcolor\b|\b(?:var|env|attr|light-dark)\(/i.test(color)) return ''
+      if (!doc?.createElement) return ''
+      if (!colorContexts.has(doc)) colorContexts.set(doc, doc.createElement('canvas').getContext('2d'))
+      const ctx = colorContexts.get(doc)
+      if (!ctx) return ''
+      ctx.fillStyle = '#010203'
+      ctx.fillStyle = color
+      if (ctx.fillStyle !== '#010203') return ctx.fillStyle
+      ctx.fillStyle = '#040506'
+      ctx.fillStyle = color
+      return ctx.fillStyle === '#040506' ? '' : ctx.fillStyle
+    }
+
+    /** Read one computed-style snapshot of the themed container, never per frame. */
+    function resolveCanvasTheme(containerEl) {
+      const doc = containerEl?.ownerDocument
+      const style = containerEl && doc?.defaultView?.getComputedStyle(containerEl)
+      const dark = containerEl?.getAttribute(THEME_ATTR) === 'dark'
+      const tokens = dark ? DARK : LIGHT, chart = dark ? OBSIDIAN : PAPER
+      const read = token => concreteColor(style?.getPropertyValue(`--em-${token}`), doc) || chart[token] || tokens[token]
+      const palette = Object.fromEntries(Object.entries(COLOR_FIELDS).map(([field, token]) => [field, read(token)]))
+      palette.kinds = Object.fromEntries(KINDS.map(kind => [kind, read(`kind-${kind}`)]))
+      palette.dark = dark
+      return palette
+    }
+
+    function observeGraphTheme(containerEl, { onPalette, ...options } = {}) {
+      return observeThemeMode(containerEl, { ...options, onMode: () => onPalette?.(resolveCanvasTheme(containerEl)) })
+    }
+
+    module.exports = { ATLAS_CSS, resolveCanvasTheme, observeGraphTheme }
+    return module.exports
+  })()
+  // shared/graph/styles.js
+  modules["./styles"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict';
+
+    const LAYOUT_CSS = `
+    .em-atlas {
+      --em-atlas-gap: clamp(6px, 1.8cqi, 18px);
+      --em-atlas-radius: var(--em-radius-card);
+      --em-atlas-tab-height: 36px;
+      --em-atlas-rear-x: -32px;
+      --em-atlas-rear-y: -28px;
+      --em-atlas-rear-scale: .92;
+      --em-atlas-reveal-top: 72px;
+      --em-atlas-reveal-side: 36px;
+      --em-atlas-depth-transform: 420ms cubic-bezier(.22, 1, .36, 1);
+      --em-atlas-depth-opacity: 320ms ease;
+      position: relative;
+      isolation: isolate;
+      container: em-atlas / size;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+      grid-template-rows: [hud] auto [hud-second] auto [view] minmax(0, 1fr) [dock] auto [end];
+      align-items: start;
+      column-gap: clamp(6px, 1.8%, 18px);
+      inline-size: 100%;
+      block-size: 100%;
+      min-inline-size: 0;
+      min-block-size: 0;
+      padding: clamp(6px, 1.8%, 18px);
+      overflow: hidden;
+      color: var(--em-text-primary);
+      background-color: var(--em-canvas-bg);
+      background-image: linear-gradient(to right, var(--em-grid) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--em-grid) 1px, transparent 1px);
+      background-position: center;
+      background-size: 32px 32px;
+    }
+
+    .em-atlas [hidden] { display: none !important; }
+    .em-atlas, .em-atlas * { box-sizing: border-box; }
+
+    .em-atlas-stage {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      overflow: hidden;
+      background-color: var(--em-canvas-bg);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity var(--em-atlas-depth-opacity);
+    }
+    .em-atlas[data-view='chart'] > .em-atlas-stage { opacity: 1; pointer-events: auto; }
+    .em-atlas-stage > canvas {
+      position: absolute;
+      inset: 0;
+      display: block;
+      inline-size: 100%;
+      block-size: 100%;
+      touch-action: none;
+    }
+
+    .em-atlas-context,
+    .em-atlas-command,
+    .em-atlas-dock {
+      position: relative;
+      z-index: 4;
+      display: flex;
+      align-items: center;
+      min-inline-size: 0;
+      gap: 4px;
+      padding: 4px;
+      border: 1px solid var(--em-border);
+      border-radius: var(--em-atlas-radius);
+      background: var(--em-glass-bg);
+      box-shadow: var(--em-shadow);
+      backdrop-filter: blur(var(--em-blur));
+    }
+    .em-atlas-context {
+      grid-area: hud / 1 / hud-second / 2;
+      z-index: 5;
+      justify-self: start;
+      max-inline-size: 100%;
+    }
+    .em-atlas-command {
+      grid-area: hud / 2 / hud-second / 3;
+      z-index: 6;
+      justify-self: center;
+      inline-size: min(100%, 36rem);
+      margin: 0;
+    }
+    .em-atlas-context > .em-atlas-pop { position: static; min-inline-size: 0; }
+    .em-atlas-context > .em-atlas-pop > .em-atlas-btn { display: block; overflow: hidden; max-inline-size: 100%; text-overflow: ellipsis; }
+    .em-atlas-context > .em-atlas-pop > .em-atlas-btn:has(.em-atlas-choice-label) { display: flex; }
+    .em-atlas-choice-label { overflow: hidden; min-inline-size: 0; text-overflow: ellipsis; white-space: nowrap; }
+    .em-atlas-context > .em-atlas-back { flex: none; }
+    .em-atlas-context .em-atlas-session {
+      overflow: hidden;
+      min-inline-size: 0;
+      color: var(--em-text-secondary);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .em-atlas-search-symbol { padding-inline-start: 4px; color: var(--em-text-secondary); }
+    .em-atlas-query { flex: 1 1 8rem; }
+    .em-atlas-query, .em-atlas-menu-search, .em-atlas-limit input {
+      min-inline-size: 0;
+      inline-size: 100%;
+      min-block-size: 34px;
+      padding: 4px 8px;
+      appearance: none;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      outline: none;
+      background: var(--em-surface);
+      color: var(--em-text-primary);
+      font: inherit;
+    }
+    .em-atlas-query::placeholder, .em-atlas-menu-search::placeholder { color: var(--em-text-secondary); }
+    .em-atlas-menu-search { border-color: var(--em-border); }
+    .em-atlas-query:focus, .em-atlas-menu-search:focus, .em-atlas-limit input:focus { border-color: var(--em-accent); }
+    .em-atlas-limit, .em-atlas-result, .em-atlas-stats, .em-atlas-mono,
+    .em-atlas-day, .em-atlas-month, .em-atlas-project-date, .em-atlas-project-count {
+      font-family: var(--em-mono);
+      font-variant-numeric: tabular-nums;
+    }
+    .em-atlas-limit, .em-atlas-result { display: flex; align-items: center; gap: 2px; }
+    .em-atlas-limit { flex: none; color: var(--em-text-secondary); font-size: .75rem; white-space: nowrap; }
+    .em-atlas-limit input { inline-size: 3.25rem; padding-inline: 4px; border-color: var(--em-border); }
+    .em-atlas-result { min-inline-size: 0; max-inline-size: 50%; overflow-wrap: anywhere; }
+    .em-atlas-result > .em-atlas-pop { position: static; min-inline-size: 0; }
+    .em-atlas-result > .em-atlas-pop > .em-atlas-btn { display: block; overflow: hidden; max-inline-size: 100%; text-overflow: ellipsis; }
+    .em-atlas-result, .em-atlas-stats { color: var(--em-text-secondary); font-size: .75rem; }
+
+    .em-atlas-btn, .em-atlas-tab, .em-atlas-day, .em-atlas-project, .em-atlas-menu-item {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-inline-size: 0;
+      min-block-size: 34px;
+      padding: 4px 8px;
+      appearance: none;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      color: var(--em-text-primary);
+      background: transparent;
+      font: inherit;
+      line-height: 1.25;
+      cursor: pointer;
+    }
+    .em-atlas-btn { white-space: nowrap; }
+    .em-atlas-btn.em-atlas-icon { min-inline-size: 34px; }
+    .em-atlas-btn:hover, .em-atlas-tab:hover, .em-atlas-menu-item:hover {
+      background: var(--em-surface);
+      border-color: var(--em-border);
+    }
+    .em-atlas-btn[aria-pressed='true'], .em-atlas-btn[aria-expanded='true'], .em-atlas-btn[data-active='true'],
+    .em-atlas-menu-item[aria-pressed='true'], .em-atlas-menu-item[aria-selected='true'],
+    .em-atlas-menu-item[aria-checked='true'] {
+      background: var(--em-surface);
+      border-color: var(--em-border);
+      color: var(--em-accent);
+    }
+    .em-atlas-btn:disabled, .em-atlas-menu-item:disabled {
+      color: var(--em-text-secondary);
+      cursor: default;
+      opacity: .65;
+    }
+    .em-atlas :is(button, input, select, [tabindex]):focus-visible {
+      outline: 2px solid var(--em-accent);
+      outline-offset: -2px;
+    }
+    .em-atlas-icon { display: inline-grid; flex: none; place-items: center; line-height: 1; }
+    .em-atlas-icon svg, svg.em-atlas-icon { inline-size: 1em; block-size: 1em; }
+    .em-atlas-dot {
+      flex: none;
+      inline-size: 8px;
+      block-size: 8px;
+      border-radius: 50%;
+      background: var(--em-atlas-kind, var(--em-text-secondary));
+    }
+    .em-atlas [data-kind='decision'] { --em-atlas-kind: var(--em-kind-decision); }
+    .em-atlas [data-kind='attempt'] { --em-atlas-kind: var(--em-kind-attempt); }
+    .em-atlas [data-kind='result'] { --em-atlas-kind: var(--em-kind-result); }
+    .em-atlas [data-kind='change'] { --em-atlas-kind: var(--em-kind-change); }
+    .em-atlas [data-kind='lesson'] { --em-atlas-kind: var(--em-kind-lesson); }
+
+    .em-atlas-entry {
+      grid-area: view / 1 / dock / -1;
+      z-index: 1;
+      position: relative;
+      align-self: stretch;
+      display: grid;
+      grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+      place-items: center;
+      min-inline-size: 0;
+      min-block-size: 0;
+      padding: min(var(--em-atlas-reveal-top), 12cqb) 0 var(--em-atlas-gap) var(--em-atlas-reveal-side);
+      pointer-events: none;
+    }
+    .em-atlas-stack {
+      display: grid;
+      grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+      position: relative;
+      isolation: isolate;
+      inline-size: min(100%, 42rem);
+      block-size: min(100%, 28rem);
+      min-block-size: 0;
+      transform: translateY(0) scale(1);
+      opacity: 1;
+      transition: transform var(--em-atlas-depth-transform), opacity var(--em-atlas-depth-opacity);
+    }
+    .em-atlas[data-view='chart'] .em-atlas-stack {
+      transform: translateY(12px) scale(.94);
+      opacity: 0;
+    }
+    .em-atlas-card {
+      grid-area: 1 / 1;
+      position: relative;
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      min-inline-size: 0;
+      min-block-size: 0;
+      border: 1px solid var(--em-border);
+      border-radius: calc(var(--em-atlas-radius) + 4px);
+      background: var(--em-panel);
+      box-shadow: var(--em-shadow);
+      transform-origin: 0 0;
+      transition: transform var(--em-atlas-depth-transform);
+    }
+    .em-atlas-card[data-active='true'] {
+      z-index: 2;
+      transform: translate(0, 0) scale(1);
+      pointer-events: auto;
+    }
+    .em-atlas-card[data-active='false'] {
+      z-index: 1;
+      transform: translate(var(--em-atlas-rear-x), var(--em-atlas-rear-y)) scale(var(--em-atlas-rear-scale));
+      pointer-events: none;
+    }
+    .em-atlas-tab {
+      justify-self: start;
+      min-block-size: var(--em-atlas-tab-height);
+      max-inline-size: calc(100% - 24px);
+      justify-content: start;
+      margin: 8px 12px 0;
+      padding-inline: 11px;
+      white-space: nowrap;
+    }
+    .em-atlas-tab > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+    .em-atlas-card[data-active='true'] .em-atlas-tab { color: var(--em-accent); }
+    /* The rear tab protrudes above its own card: only 28px of the card clears the front. */
+    .em-atlas-card[data-active='false'] .em-atlas-tab {
+      position: absolute;
+      inset-block-start: calc(var(--em-atlas-tab-height) * -.65);
+      inset-inline-start: 12px;
+      margin: 0;
+      border-color: var(--em-border);
+      background: var(--em-surface);
+      box-shadow: var(--em-shadow);
+      pointer-events: auto;
+    }
+    .em-atlas-card[data-active='false'] .em-atlas-tab:hover { color: var(--em-accent); }
+    .em-atlas-card-body {
+      display: flex;
+      flex-direction: column;
+      gap: clamp(6px, 1.6cqi, 14px);
+      min-inline-size: 0;
+      min-block-size: 0;
+      padding: clamp(10px, 2.5cqi, 24px);
+      padding-block-start: 8px;
+      overflow: auto;
+      overscroll-behavior: contain;
+    }
+    .em-atlas-card[data-active='false'] .em-atlas-card-body { visibility: hidden; }
+    .em-atlas-title, .em-atlas-kicker, .em-atlas-subtitle { margin: 0; }
+    .em-atlas-title { font-size: clamp(1.15rem, 3cqi, 1.75rem); line-height: 1.14; }
+    .em-atlas-kicker {
+      color: var(--em-accent);
+      font: 600 .7rem/1.2 var(--em-mono);
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+    .em-atlas-subtitle { color: var(--em-text-secondary); font-size: .85rem; line-height: 1.35; }
+
+    .em-atlas-month {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      color: var(--em-text-primary);
+      font-size: .85rem;
+    }
+    .em-atlas-calendar {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: clamp(2px, .75cqi, 6px);
+      min-inline-size: 0;
+    }
+    .em-atlas-weekday {
+      align-self: center;
+      color: var(--em-text-secondary);
+      font: .7rem/1.2 var(--em-mono);
+      text-align: center;
+    }
+    .em-atlas-day {
+      --em-atlas-day-ink: 0%;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 4px;
+      min-block-size: 30px;
+      padding: 3px;
+      border-color: var(--em-border);
+      background: color-mix(in srgb, var(--em-accent) var(--em-atlas-day-ink), var(--em-surface));
+      font-family: var(--em-mono);
+      font-size: .8rem;
+    }
+    .em-atlas-day[data-level='1'] { --em-atlas-day-ink: 8%; }
+    .em-atlas-day[data-level='2'] { --em-atlas-day-ink: 15%; }
+    .em-atlas-day[data-level='3'] { --em-atlas-day-ink: 23%; }
+    .em-atlas-day[data-level='4'] { --em-atlas-day-ink: 32%; }
+    .em-atlas-day[data-out='true'] { opacity: .55; }
+    .em-atlas-day:not(:disabled):is(:hover, [aria-pressed='true'], [aria-current='date']) { border-color: var(--em-accent); }
+    .em-atlas-day:not(:disabled):is(:hover, :focus-visible, [aria-pressed='true']) { opacity: 1; }
+    .em-atlas-day:disabled { cursor: default; }
+    .em-atlas-day-count { color: var(--em-text-secondary); font-size: .65rem; }
+    .em-atlas-day-count:empty { display: none; }
+
+    .em-atlas-projects {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 13.5rem), 1fr));
+      grid-auto-rows: max-content;
+      align-content: start;
+      align-items: start;
+      gap: 8px;
+      min-inline-size: 0;
+      min-block-size: min(124px, 25cqb);
+      overflow: auto;
+      overscroll-behavior: contain;
+    }
+    .em-atlas-project {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-auto-rows: min-content;
+      justify-content: stretch;
+      justify-items: start;
+      align-content: start;
+      gap: 4px 8px;
+      padding: 10px;
+      border-color: var(--em-border);
+      background: var(--em-glass-bg);
+      text-align: start;
+    }
+    .em-atlas-project:hover, .em-atlas-project[aria-pressed='true'] { border-color: var(--em-accent); }
+    .em-atlas-project-name, .em-atlas-project-line, .em-atlas-project-intro {
+      justify-self: stretch;
+      min-inline-size: 0;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .em-atlas-project-name { grid-area: 1 / 1; font-weight: 650; }
+    .em-atlas-project-count { grid-area: 1 / 2; justify-self: end; }
+    .em-atlas-project-date, .em-atlas-project-line, .em-atlas-project-intro { grid-column: 1 / -1; }
+    .em-atlas-project-intro {
+      display: -webkit-box;
+      overflow: hidden;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      font-size: .8rem;
+      line-height: 1.4;
+    }
+    .em-atlas-project-date, .em-atlas-project-count { white-space: nowrap; font-size: .7rem; }
+    .em-atlas-project-date, .em-atlas-project-intro { color: var(--em-text-secondary); }
+    .em-atlas-project-count { color: var(--em-accent); }
+
+    .em-atlas-dock {
+      grid-area: dock / 1 / end / -1;
+      justify-self: center;
+      align-self: end;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 3px 6px;
+      max-inline-size: 100%;
+    }
+    .em-atlas-kinds, .em-atlas-tools, .em-atlas-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      min-inline-size: 0;
+    }
+    .em-atlas-tools, .em-atlas-actions {
+      padding-inline-start: 6px;
+      border-inline-start: 1px solid var(--em-border);
+    }
+    .em-atlas-stats { padding-inline: 4px; white-space: nowrap; }
+
+    .em-atlas-pop { position: relative; }
+    .em-atlas-menu {
+      position: absolute;
+      z-index: 1;
+      inset-inline-start: 0;
+      display: grid;
+      gap: 2px;
+      inline-size: max-content;
+      min-inline-size: min(10rem, 100cqi);
+      max-inline-size: min(22rem, 100cqi);
+      max-block-size: min(20rem, 48cqb);
+      padding: 4px;
+      border: 1px solid var(--em-border);
+      border-radius: 10px;
+      background: var(--em-surface);
+      box-shadow: var(--em-shadow);
+      color: var(--em-text-primary);
+      overflow: auto;
+      overscroll-behavior: contain;
+      animation: em-atlas-menu-in 150ms ease-out both;
+    }
+    .em-atlas-menu[data-side='down'] { inset-block-start: calc(100% + 6px); --em-atlas-menu-shift: -4px; }
+    .em-atlas-menu[data-side='up'] { inset-block-end: calc(100% + 6px); --em-atlas-menu-shift: 4px; }
+    .em-atlas-command .em-atlas-menu:not([data-align='start']),
+    .em-atlas-tools .em-atlas-menu:not([data-align='start']),
+    .em-atlas-actions .em-atlas-menu:not([data-align='start']),
+    .em-atlas-menu[data-align='end'] { inset-inline: auto 0; }
+    .em-atlas-menu .em-atlas-pop { position: static; min-inline-size: 0; }
+    .em-atlas-menu .em-atlas-pop > .em-atlas-btn { inline-size: 100%; justify-content: space-between; }
+    .em-atlas-menu .em-atlas-menu {
+      position: relative;
+      inset: auto;
+      inline-size: 100%;
+      min-inline-size: 0;
+      margin-block: 2px;
+      box-shadow: none;
+    }
+    .em-atlas-menu-item {
+      justify-content: flex-start;
+      inline-size: 100%;
+      min-block-size: 30px;
+      text-align: start;
+      overflow-wrap: anywhere;
+    }
+
+    .em-atlas-inspector {
+      grid-area: view / 1 / dock / -1;
+      z-index: 3;
+      position: relative;
+      justify-self: end;
+      align-self: stretch;
+      display: flex;
+      flex-direction: column;
+      inline-size: min(100%, 340px);
+      min-block-size: 0;
+      margin-block: var(--em-atlas-gap);
+      border-radius: var(--em-atlas-radius);
+      overflow: auto;
+      overscroll-behavior: contain;
+      animation: em-atlas-inspector-in 220ms cubic-bezier(.22, 1, .36, 1) both;
+    }
+    .em-atlas-peek {
+      align-self: end;
+      display: block;
+      max-block-size: min(30cqb, 100%);
+      padding: 8px 10px;
+      border: 1px solid var(--em-border);
+      background: var(--em-glass-bg);
+      backdrop-filter: blur(var(--em-blur));
+      pointer-events: none;
+    }
+    .em-atlas-peek p {
+      display: -webkit-box;
+      margin: 4px 0 0;
+      overflow: hidden;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+      overflow-wrap: anywhere;
+    }
+    .em-atlas-status, .em-atlas-empty, .em-atlas-caption {
+      color: var(--em-text-secondary);
+      font-size: .78rem;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+    .em-atlas-empty {
+      grid-column: 1 / -1;
+      margin: 0;
+      padding: 8px;
+      border: 1px dashed var(--em-border);
+      border-radius: 8px;
+      text-align: center;
+    }
+    .em-atlas-caption { margin: 0; }
+    .em-atlas > :is(.em-atlas-status, .em-atlas-empty, .em-atlas-caption),
+    .em-atlas-stage > :is(.em-atlas-status, .em-atlas-empty) {
+      grid-area: view / 1 / dock / -1;
+      z-index: 2;
+      position: relative;
+      justify-self: center;
+      inline-size: fit-content;
+      max-inline-size: 100%;
+      padding: 5px 9px;
+      border: 1px solid var(--em-border);
+      border-radius: 8px;
+      background: var(--em-glass-bg);
+      text-align: center;
+      pointer-events: none;
+    }
+    .em-atlas > .em-atlas-caption { align-self: end; }
+    .em-atlas-status > button { pointer-events: auto; margin-inline-start: 4px; }
+    .em-atlas-stage > :is(.em-atlas-status, .em-atlas-empty) {
+      position: absolute;
+      inset-block-start: min(18%, 5rem);
+      inset-inline: 0;
+      margin-inline: auto;
+    }
+
+    @keyframes em-atlas-menu-in {
+      from { opacity: 0; transform: translateY(var(--em-atlas-menu-shift, 0)); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes em-atlas-inspector-in {
+      from { opacity: 0; transform: translateX(12px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes em-atlas-sheet-in {
+      from { opacity: 0; transform: translateY(12px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @container em-atlas (max-width: 680px) {
+      .em-atlas-command {
+        grid-area: hud-second / 1 / view / -1;
+        margin-block-start: calc(var(--em-atlas-gap) / 2);
+      }
+      .em-atlas-context { grid-area: hud / 1 / hud-second / -1; }
+      .em-atlas-entry {
+        --em-atlas-rear-x: -12px;
+        --em-atlas-rear-y: -22px;
+        --em-atlas-reveal-top: 48px;
+        --em-atlas-reveal-side: 12px;
+      }
+      .em-atlas-inspector {
+        justify-self: center;
+        align-self: end;
+        inline-size: min(100%, 28rem);
+        max-block-size: min(45cqb, 100%);
+        animation-name: em-atlas-sheet-in;
+      }
+    }
+    @container em-atlas (max-width: 420px) {
+      .em-atlas-tools, .em-atlas-actions { padding-inline-start: 0; border-inline-start: 0; }
+      .em-atlas-dock .em-atlas-btn { min-block-size: 32px; padding-inline: 5px; }
+      .em-atlas-command .em-atlas-query { font-size: 16px; }
+      .em-atlas-menu { max-inline-size: min(16rem, 65cqi); }
+    }
+    @container em-atlas (max-height: 580px) {
+      .em-atlas-entry { --em-atlas-reveal-top: 48px; }
+      .em-atlas-card-body { gap: 6px; padding-block: 5px 10px; }
+      .em-atlas-day { min-block-size: 25px; }
+    }
+    @container em-atlas (max-height: 380px) {
+      .em-atlas-entry {
+        --em-atlas-tab-height: 30px;
+        --em-atlas-rear-y: -18px;
+        --em-atlas-reveal-top: 36px;
+      }
+      .em-atlas-dock { padding-block: 2px; }
+      .em-atlas-dock .em-atlas-btn { min-block-size: 28px; }
+    }
+    /* Chart HUD: keep a center column without making the context and command
+       compete for space. The entry keeps its original arrangement. */
+    .em-atlas[data-view='chart'] {
+      --em-atlas-command-height: 44px;
+      --em-atlas-hud-row-gap: 6px;
+      grid-template-columns: minmax(0, 1fr) min(44%, 36rem) minmax(0, 1fr);
+    }
+    .em-atlas[data-view='chart'] > .em-atlas-context {
+      grid-area: hud / 1 / hud-second / 2;
+      inline-size: max-content;
+      flex-wrap: wrap;
+      border-radius: 22px;
+    }
+    .em-atlas[data-view='chart'] > .em-atlas-context > .em-atlas-pop {
+      flex: 0 0 auto;
+      max-inline-size: 100%;
+    }
+    .em-atlas[data-view='chart'] > .em-atlas-context > .em-atlas-pop > .em-atlas-btn {
+      display: flex;
+      min-block-size: 34px;
+      padding-inline: 10px;
+      overflow: visible;
+      border-radius: 16px;
+      /* Each control preserves its max-content label and moves to another line
+         whole; only a label wider than its entire lane may break. */
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .em-atlas[data-view='chart'] > .em-atlas-context > .em-atlas-pop > .em-atlas-btn .em-atlas-choice-label {
+      overflow: visible;
+      white-space: inherit;
+    }
+    .em-atlas[data-view='chart'] > .em-atlas-context > .em-atlas-pop > .em-atlas-menu {
+      max-inline-size: min(22rem, 100cqi);
+    }
+
+    .em-atlas[data-view='chart'] > .em-atlas-command {
+      grid-area: hud / 2 / hud-second / 3;
+      inline-size: 100%;
+      block-size: var(--em-atlas-command-height);
+      border-radius: 22px;
+    }
+    .em-atlas[data-view='chart'] > .em-atlas-command .em-atlas-query {
+      min-inline-size: 2ch;
+      padding-inline: 6px;
+      background: transparent;
+    }
+    .em-atlas[data-view='chart'] .em-atlas-search-symbol { flex: none; display: inline-grid; place-items: center; }
+    .em-atlas[data-view='chart'] .em-atlas-limit {
+      flex: none;
+      gap: 2px;
+      min-block-size: 28px;
+      padding-inline: 5px 8px;
+      border: 1px solid var(--em-border);
+      border-radius: 14px;
+      background: var(--em-surface);
+      cursor: text;
+    }
+    .em-atlas[data-view='chart'] .em-atlas-limit input {
+      appearance: textfield;
+      inline-size: 3ch;
+      block-size: 24px;
+      min-block-size: 0;
+      padding: 0;
+      border: 0;
+      outline: none;
+      background: transparent;
+      text-align: end;
+      cursor: text;
+    }
+    .em-atlas[data-view='chart'] .em-atlas-limit input::-webkit-inner-spin-button,
+    .em-atlas[data-view='chart'] .em-atlas-limit input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+    .em-atlas[data-view='chart'] .em-atlas-limit:focus-within {
+      border-color: var(--em-accent);
+      outline: 1px solid var(--em-accent);
+      outline-offset: 1px;
+    }
+    .em-atlas[data-view='chart'] .em-atlas-result { flex: 0 1 auto; max-inline-size: 40%; max-block-size: 34px; }
+    .em-atlas[data-view='chart'] .em-atlas-result > .em-atlas-pop > .em-atlas-menu { max-inline-size: min(22rem, 100%); }
+
+    .em-atlas[data-view='chart'] .em-atlas-btn svg,
+    .em-atlas[data-view='chart'] .em-atlas-search-symbol svg {
+      flex: none;
+      display: block;
+      inline-size: 16px;
+      block-size: 16px;
+      stroke-width: 1.75;
+    }
+    .em-atlas[data-view='chart'] :is(.em-atlas-dock, .em-atlas-command) .em-atlas-btn.em-atlas-icon {
+      inline-size: 28px;
+      block-size: 28px;
+      min-inline-size: 28px;
+      min-block-size: 28px;
+      padding: 0;
+      border-radius: 50%;
+      corner-shape: round;
+    }
+    .em-atlas[data-view='chart'] > .em-atlas-btn.em-atlas-back {
+      position: absolute;
+      z-index: 4;
+      inset-block-start: 50%;
+      inset-inline-start: clamp(6px, 1.8%, 18px);
+      transform: translateY(-50%);
+      inline-size: 48px;
+      block-size: 48px;
+      min-inline-size: 48px;
+      min-block-size: 48px;
+      padding: 0;
+      border: 1px solid var(--em-border);
+      border-radius: 50%;
+      corner-shape: round;
+      background: var(--em-glass-bg);
+      box-shadow: var(--em-shadow);
+      backdrop-filter: blur(var(--em-blur));
+      transition: transform 160ms ease, color 160ms ease, border-color 160ms ease, background-color 160ms ease;
+    }
+    .em-atlas[data-view='chart'] > .em-atlas-back:hover {
+      transform: translate(-3px, -50%);
+      color: var(--em-accent);
+      border-color: var(--em-accent);
+    }
+
+    .em-atlas[data-view='chart'] > .em-atlas-dock .em-atlas-btn:not(.em-atlas-menu-item) { min-block-size: 28px; }
+    .em-atlas[data-view='chart'] > .em-atlas-dock :is(.em-atlas-kinds, .em-atlas-tools, .em-atlas-actions) {
+      max-inline-size: 100%;
+    }
+    .em-atlas[data-view='chart'] > .em-atlas-dock .em-atlas-tools > .em-atlas-pop { position: static; }
+    .em-atlas[data-view='chart'] > .em-atlas-dock .em-atlas-tools > .em-atlas-pop > .em-atlas-menu {
+      /* Anchor to the complete dock, not a trigger near an edge or on a wrapped
+         line. No horizontal scrollport can clip it. */
+      inset-inline-end: auto;
+      inset-inline-start: 50%;
+      translate: -50% 0;
+      max-inline-size: min(22rem, 100%);
+    }
+    .em-atlas[data-view='chart'] > .em-atlas-inspector {
+      inline-size: min(calc(100% - 56px), 320px);
+      max-block-size: calc(100% - 2 * var(--em-atlas-gap));
+    }
+
+    .em-atlas[data-view='chart'] > .em-atlas-preview {
+      position: absolute;
+      z-index: 4;
+      display: grid;
+      gap: 6px;
+      inline-size: 280px;
+      max-inline-size: calc(100cqi - 12px);
+      min-inline-size: 0;
+      padding: 10px 12px;
+      border: 1px solid var(--em-border);
+      border-radius: 14px;
+      background: var(--em-glass-bg);
+      box-shadow: var(--em-shadow);
+      backdrop-filter: blur(var(--em-blur));
+      color: var(--em-text-primary);
+      font-size: 13px;
+      line-height: 1.4;
+      pointer-events: none;
+    }
+    .em-atlas-preview-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 3px 7px;
+      min-inline-size: 0;
+    }
+    .em-atlas-preview-meta > i {
+      flex: none;
+      inline-size: 7px;
+      block-size: 7px;
+      border-radius: 50%;
+      background: var(--em-atlas-kind, var(--em-accent));
+    }
+    .em-atlas-preview-meta > strong, .em-atlas-preview-meta > time {
+      font-family: var(--em-mono);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .em-atlas-preview-meta > time { margin-inline-start: auto; color: var(--em-text-secondary); font-size: 11px; }
+    .em-atlas-preview-kind {
+      color: color-mix(in srgb, var(--em-atlas-kind, var(--em-accent)) 74%, var(--em-text-primary));
+      font-size: 12px;
+    }
+    .em-atlas-preview-body {
+      display: -webkit-box;
+      margin: 0;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 4;
+    }
+    .em-atlas-preview-foot {
+      margin: 0;
+      padding-block-start: 5px;
+      border-block-start: 1px solid var(--em-border);
+      color: var(--em-text-secondary);
+      font-size: 11px;
+      overflow-wrap: anywhere;
+    }
+
+    @container em-atlas (max-width: 980px) {
+      .em-atlas[data-view='chart'] > .em-atlas-context { grid-area: hud / 1 / hud-second / -1; }
+      .em-atlas[data-view='chart'] > .em-atlas-command {
+        grid-area: hud-second / 1 / view / -1;
+        inline-size: min(100%, 36rem);
+        margin-block-start: var(--em-atlas-hud-row-gap);
+      }
+      .em-atlas[data-view='chart'] > .em-atlas-context > .em-atlas-pop > .em-atlas-menu[data-side='down'] {
+        inset-block-start: calc(100% + var(--em-atlas-hud-row-gap) + var(--em-atlas-command-height) + 6px);
+      }
+    }
+    @container em-atlas (max-width: 680px) {
+      .em-atlas[data-view='chart'] > .em-atlas-inspector { justify-self: end; }
+    }
+    @container em-atlas (max-width: 680px) and (max-height: 360px) {
+      .em-atlas[data-view='chart'] > .em-atlas-context > .em-atlas-pop > .em-atlas-btn {
+        min-block-size: 28px;
+        padding-block: 2px;
+      }
+      .em-atlas[data-view='chart'] > .em-atlas-btn.em-atlas-back {
+        grid-area: view / 1 / dock / -1;
+        inset-inline-start: 0;
+      }
+      .em-atlas[data-view='chart'] > .em-atlas-context > .em-atlas-pop > .em-atlas-menu {
+        max-block-size: min(48cqb, max(32px, calc(100cqb - 142px)));
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .em-atlas :is(.em-atlas-stage, .em-atlas-stack, .em-atlas-card, .em-atlas-menu, .em-atlas-inspector, .em-atlas-back) { animation: none; transition: none; }
+    }
+    `;
+
+    module.exports = { LAYOUT_CSS };
+    return module.exports
+  })()
+  // shared/graph/inspector.js
+  modules["./inspector"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    const { KINDS, RELS, UNFILED, pairKey, shortSession, stamp } = require('./model')
+
+    const KIND_STYLE = {
+      决定: 'var(--em-kind-decision, var(--em-accent))',
+      尝试: 'var(--em-kind-attempt, var(--em-accent))',
+      结果: 'var(--em-kind-result, var(--em-accent))',
+      变更: 'var(--em-kind-change, var(--em-accent))',
+      教训: 'var(--em-kind-lesson, var(--em-accent))',
+    }
+    const REL_STYLE = {
+      改变: 'var(--em-rel-change, #d9a05b)',
+      否定: 'var(--em-rel-negate, #d0707f)',
+      重复: 'var(--em-rel-repeat, #6fae9c)',
+      因为: 'var(--em-rel-because, #a08ad8)',
+      细化: 'var(--em-rel-refine, #6f9fd8)',
+    }
+    const NONE_STYLE = 'var(--em-rel-none, var(--em-text-secondary))'
+    const AXIS_LABELS = ['重复', '改变', '否定', '都不是']
+    const DETAIL_LABELS = ['因为', '细化', '都不是']
+    const projectChoices = (projects, current) => {
+      const names = new Set(projects.filter((p) => p.status !== 'archived').map((p) => p.name))
+      if (current) names.add(current)
+      names.delete(UNFILED)
+      return [...names].map((name) => ({ value: name, label: name }))
+    }
+    const choices = (items, t) => items.map((value) => ({ value, label: t(value) }))
+    const otherId = (edge, id) => edge.src === id ? edge.dst : edge.src
+    const relStyle = (rel) => REL_STYLE[rel] || NONE_STYLE
+    const format = (t, key, tokens) => t(key).replace(/\{(\w+)\}/g, (whole, k) => tokens[k] ?? whole)
+    const message = (err) => String(err?.message || err)
+
+    // At most two hops, as in the old atom focus ring. A grey, evaluated pair is
+    // inspectable from the connected-edges list but cannot be a step in a chain.
+    function explicitPaths(graph, id, mine) {
+      const first = new Map()
+      for (const edge of mine) {
+        const other = otherId(edge, id)
+        if (edge.kind === 'rel' && other !== id && !first.has(other)) first.set(other, edge)
+      }
+      const second = new Map()
+      for (const via of [...first.keys()].sort((a, b) => a - b).slice(0, 16)) {
+        for (const edge of graph.adjacency.get(via) || []) {
+          const end = otherId(edge, via)
+          if (edge.kind !== 'rel' || end === id || first.has(end) || second.has(end) || !graph.byId.has(end)) continue
+          second.set(end, { end, via, first: first.get(via), second: edge })
+        }
+      }
+      return [...second.values()].sort((a, b) => a.end - b.end).slice(0, 16)
+    }
+
+    function createInspector(React, Choice) {
+      const { createElement: h, useEffect, useMemo, useState } = React
+      const hint = (text) => h('div', { className: 'em-ins-hint' }, text)
+      const mono = (text) => h('span', { className: 'em-ins-mono' }, text)
+      const kindTag = (kind, t) => h('span', { className: 'em-ins-kind', style: { '--em-ins-mark': KIND_STYLE[kind] } }, t(kind))
+      const action = (label, onClick, disabled, variant) => h('button', {
+        type: 'button', className: 'em-ins-action', 'data-variant': variant, onClick, disabled,
+      }, label)
+
+      function Drawer({ t, title, subtitle, ariaLabel, color, closeLabel, onClose, children }) {
+        return h('aside', { className: 'em-ins-drawer', role: 'dialog', 'aria-label': ariaLabel || title },
+          h('header', { className: 'em-ins-header' },
+            h('div', { className: 'em-ins-heading' },
+              h('h2', { className: 'em-ins-title', style: { color } }, title),
+              subtitle),
+            h('button', { type: 'button', className: 'em-ins-close', onClick: onClose,
+              title: closeLabel || t('关闭'), 'aria-label': closeLabel || t('关闭') }, '×')),
+          h('div', { className: 'em-ins-body' }, children))
+      }
+
+      function useWrite(t, onSaved) {
+        const [busy, setBusy] = useState(false)
+        const [err, setErr] = useState('')
+        const [note, setNote] = useState('')
+        const run = async (write, done, nextSelection) => {
+          if (busy) return
+          setBusy(true)
+          setErr('')
+          setNote('')
+          try {
+            const result = await write()
+            if (done) setNote(done(result))
+            try {
+              if (nextSelection) await onSaved?.(nextSelection)
+              else await onSaved?.()
+            } catch (e) {
+              setErr(t('写入成功，刷新失败：') + message(e))
+            }
+          } catch (e) {
+            setErr(message(e))
+          } finally {
+            setBusy(false)
+          }
+        }
+        return { busy, err, note, run }
+      }
+
+      function Feedback({ err, note }) {
+        return h(React.Fragment, null,
+          note && h('div', { className: 'em-ins-note', role: 'status' }, note),
+          err && h('div', { className: 'em-ins-error', role: 'alert' }, err))
+      }
+
+      function Endpoint({ atom, role, t, onSelectAtom }) {
+        return atom ? h('button', {
+          type: 'button', className: 'em-ins-endpoint', onClick: () => onSelectAtom(atom.id),
+        }, h('span', { className: 'em-ins-endpoint-head' },
+          mono(`#${atom.id}`), kindTag(atom.kind, t), h('span', { className: 'em-ins-endpoint-role' }, role)),
+        h('span', { className: 'em-ins-endpoint-text' }, atom.text)) : null
+      }
+
+      function Connected({ graph, atom, t, onSelectAtom, onSelectEdge }) {
+        const id = atom.id
+        const mine = graph.adjacency.get(id) || []
+        const paths = useMemo(() => explicitPaths(graph, id, mine), [graph, id, mine])
+        const upstream = [], downstream = [], evaluated = []
+        for (const edge of mine) {
+          if (edge.kind === 'none') evaluated.push(edge)
+          else if (edge.src === id) upstream.push(edge) // API directs the later event to the earlier one.
+          else downstream.push(edge)
+        }
+        const rows = (edges) => h('div', { className: 'em-ins-rows' }, edges.map((edge) => {
+          const other = otherId(edge, id)
+          const neighbor = graph.byId.get(other)
+          const rel = edge.kind === 'none' ? t('无') : t(edge.rel)
+          return h('div', { key: edge.key, className: 'em-ins-link', style: { '--em-ins-mark': relStyle(edge.rel) } },
+            h('button', { type: 'button', className: 'em-ins-jump', onClick: () => onSelectAtom(other), disabled: !neighbor },
+              mono(`#${other}`), h('span', { className: 'em-ins-preview', title: neighbor?.text }, neighbor?.text)),
+            h('button', { type: 'button', className: 'em-ins-path-rel', onClick: () => onSelectEdge(edge.key),
+              title: `${rel} · #${edge.src} → #${edge.dst}` }, rel, edge.edited_ts ? ' ✎' : null))
+        }))
+        const section = (label, edges) => edges.length > 0 && h('section', { className: 'em-ins-section' },
+          h('h3', null, t(label), ' ', mono(edges.length)), rows(edges))
+        return h(React.Fragment, null,
+          section('上游关联', upstream), section('下游关联', downstream),
+          !mine.length && hint(t('没有边')),
+          evaluated.length > 0 && h('details', { className: 'em-ins-secondary' },
+            h('summary', null, t('灰边'), ' ', mono(evaluated.length)), rows(evaluated)),
+          paths.length ? h('section', { className: 'em-ins-section' },
+            h('h3', null, t('相关关系链')),
+            h('div', { className: 'em-ins-rows' }, paths.map(({ end, via, first, second }) => h('div', {
+              key: end, className: 'em-ins-path',
+            }, mono(`#${id}`),
+            h('button', { type: 'button', className: 'em-ins-path-rel', onClick: () => onSelectEdge(first.key),
+              style: { '--em-ins-mark': relStyle(first.rel) } }, `${first.src === id ? '→' : '←'} ${t(first.rel)}`),
+            h('button', { type: 'button', className: 'em-ins-path-atom', onClick: () => onSelectAtom(via),
+              title: graph.byId.get(via)?.text }, `#${via}`),
+            h('button', { type: 'button', className: 'em-ins-path-rel', onClick: () => onSelectEdge(second.key),
+              style: { '--em-ins-mark': relStyle(second.rel) } }, `${second.src === via ? '→' : '←'} ${t(second.rel)}`),
+            h('button', { type: 'button', className: 'em-ins-path-atom', onClick: () => onSelectAtom(end),
+              title: graph.byId.get(end)?.text }, `#${end}`))))) : null)
+      }
+
+      function AtomInspector({ atom, t, api, graph, kinds, projects, onClose, onSaved, onSelectAtom, onSelectEdge }) {
+        const initialProject = atom.project || UNFILED
+        const [text, setText] = useState(atom.text)
+        const [kind, setKind] = useState(atom.kind)
+        const [project, setProject] = useState(initialProject)
+        const [editing, setEditing] = useState(false)
+        const feedback = useWrite(t, onSaved)
+        const { busy, run } = feedback
+        useEffect(() => {
+          setText(atom.text)
+          setKind(atom.kind)
+          setProject(initialProject)
+        }, [atom.text, atom.kind, initialProject])
+
+        // Only send actually modified fields; merely including kind/project can reseat candidates.
+        const changes = {}
+        if (text.trim() !== atom.text.trim()) changes.text = text
+        if (kind !== atom.kind) changes.kind = kind
+        if (project !== initialProject) changes.project = project === UNFILED ? null : project
+        const dirty = Object.keys(changes).length > 0
+        const save = () => run(() => api.updateEvent({ id: atom.id, ...changes }), (res) => {
+          const bits = [res?.vector === 'updated'
+            ? format(t, '已保存，Embedding 向量已重算（{n} 维）', { n: res.dim })
+            : t('已保存；向量没有更新：') + (res?.note || t('未知原因'))]
+          if (res?.reseat) bits.push(t('。项目/类型变了：下一轮连边会从这条之前重选候选，判过的对不再问，已有的边一条不删'))
+          if (res?.cross) bits.push(' · ' + format(t, '跨项目标记 {n} 条已修正', { n: res.cross }))
+          return bits.join('')
+        })
+
+        return h(Drawer, { t, title: `#${atom.id}`, subtitle: kindTag(atom.kind, t), onClose },
+          h('div', { className: 'em-ins-meta' },
+            mono(stamp(atom.ts)),
+            h('span', { title: atom.session || undefined }, t('会话：') + (atom.session ? shortSession(atom.session) : t('无会话'))),
+            atom.edited_ts ? h('span', null, t('✎ 人工修改于 ') + stamp(atom.edited_ts)) : null),
+          !editing && h('p', { className: 'em-ins-prose' }, atom.text),
+          !editing && h('div', { className: 'em-ins-actions' }, action(t('编辑记忆'), () => setEditing(true))),
+          editing && h(React.Fragment, null,
+          h('div', { className: 'em-ins-fields' },
+            h(Choice, { t, fit: true, label: t('类型'), value: kind, options: choices(kinds, t), onChange: setKind, disabled: busy }),
+            h(Choice, { fit: true, label: t('所属项目'), value: project,
+              options: [{ value: UNFILED, label: t(UNFILED) }, ...projectChoices(projects, initialProject)],
+              onChange: setProject, disabled: busy })),
+          h('label', { className: 'em-ins-field' }, t('正文'), h('textarea', {
+            className: 'em-ins-text', value: text, rows: 5, onChange: (e) => setText(e.target.value), disabled: busy,
+          })),
+          h('div', { className: 'em-ins-actions' },
+            action(busy ? t('保存中…') : t('保存并更新向量'), save, busy || !dirty || !text.trim(), 'primary'),
+            action(t('收起编辑'), () => { setEditing(false); setText(atom.text); setKind(atom.kind); setProject(initialProject) }, busy))),
+          h(Feedback, feedback),
+          h(Connected, { graph, atom, t, onSelectAtom, onSelectEdge }))
+      }
+
+      function BatchInspector({ ids, t, api, projects, kinds, onClose, onSaved }) {
+        const [project, setProject] = useState('')
+        const [kind, setKind] = useState('')
+        const feedback = useWrite(t, onSaved)
+        const { busy, run } = feedback
+        const dirty = Boolean(project || kind)
+        const apply = () => run(() => {
+          const body = { ids }
+          if (project) body.project = project === UNFILED ? null : project
+          if (kind) body.kind = kind
+          return api.updateEvents(body)
+        }, (res) => {
+          const vector = res?.vector || {}
+          const bits = [format(t, '已改 {n} 条', { n: res?.updated ?? ids.length })]
+          if (vector.skipped) {
+            bits.push(format(t, '向量 {a} 条重算 / {b} 条跳过（', { a: vector.updated ?? 0, b: vector.skipped })
+              + (vector.note || t('未知原因')) + '）')
+          } else if (vector.updated) bits.push(format(t, '向量 {n} 条已重算', { n: vector.updated }))
+          if (res?.cross) bits.push(format(t, '跨项目标记 {n} 条已修正', { n: res.cross }))
+          bits.push(res?.reseat
+            ? t('已标记重算候选边：下一轮连边会从最早的这条之前开始，判过的对不再问')
+            : t('候选边不用重算：游标已经在这批事件之前'))
+          if (res?.missing?.length) bits.push(format(t, '{n} 条不存在，已跳过', { n: res.missing.length }))
+          setProject('')
+          setKind('')
+          return bits.join(' · ')
+        })
+        return h(Drawer, { t, title: t('批量编辑'), subtitle: hint(ids.length + t(' 个原子')),
+          closeLabel: t('取消选择'), onClose },
+        hint(t('编号：') + ids.slice(0, 12).join('、') + (ids.length > 12 ? ' …' : '')),
+        h('div', { className: 'em-ins-fields em-ins-fields-batch' },
+          h(Choice, { fit: true, label: t('所属项目'), value: project, options: [
+            { value: '', label: t('— 不改项目 —') }, { value: UNFILED, label: t('未归类（清空项目）') }, ...projectChoices(projects),
+          ], onChange: setProject, disabled: busy }),
+          h(Choice, { fit: true, label: t('类型'), value: kind, options: [
+            { value: '', label: t('— 不改类型 —') }, ...choices(kinds, t),
+          ], onChange: setKind, disabled: busy })),
+        h('div', { className: 'em-ins-actions' }, action(busy ? t('应用中…') : t('应用'), apply, busy || !dirty, 'primary')),
+        hint(dirty ? t('改项目会重算向量与跨项目标记；已有的边一条不删') : t('选项目或类型后应用')),
+        h(Feedback, feedback))
+      }
+
+      function Probability({ t, title, probs, chosen }) {
+        const rows = Object.entries(probs || {}).filter(([, p]) => p != null && Number.isFinite(Number(p)))
+          .sort((a, b) => Number(b[1]) - Number(a[1]))
+        const max = Math.max(0.0001, ...rows.map(([, p]) => Number(p)))
+        return h('section', { className: 'em-ins-prob' },
+          h('h3', null, title),
+          chosen !== undefined ? hint(t('模型原判：') + t(chosen || '未接受关系')) : null,
+          rows.length ? rows.map(([label, p]) => h('div', {
+            className: 'em-ins-prob-row', key: label, 'data-chosen': chosen === label ? '1' : undefined,
+          }, h('span', null, t(label)), h('span', { className: 'em-ins-prob-track', 'aria-hidden': true }, h('span', {
+            className: 'em-ins-prob-fill', style: { width: `${Math.max(0, Number(p)) / max * 100}%`, background: relStyle(label) },
+          })), mono(Number(p).toFixed(3)))) : hint(t('（这一问没有留档）')))
+      }
+
+      function EdgeInspector({ edge, t, api, graph, rels, onClose, onSaved, onSelectAtom }) {
+        const existing = edge.kind === 'rel'
+        const initialRel = existing ? edge.rel : ''
+        const [rel, setRel] = useState(initialRel)
+        const feedback = useWrite(t, onSaved)
+        const { busy, run } = feedback
+        useEffect(() => setRel(initialRel), [initialRel])
+        const src = graph.byId.get(edge.src), dst = graph.byId.get(edge.dst)
+        const pair = edge.pair
+        const n = Object.keys(edge.probs || {}).length
+        const ownAxis = n >= 4 ? edge.probs : null
+        const ownDetail = n === 3 ? edge.probs : null
+        const conf = edge.conf != null && Number.isFinite(Number(edge.conf)) ? Number(edge.conf).toFixed(3) : '–'
+        const provenance = edge.decided_by === 'human' ? t('人工')
+          : edge.decided_by === 'jev' || edge.decided_by === 'llm_batch' ? t('模型判定') : edge.decided_by
+        // Null archived labels mean a judgement accepted no relation. Never substitute
+        // the current hand-edited edge for an explicit empty model judgement.
+        const original = (field, probs, labels) => {
+          if (pair && field in pair) return pair[field] === null && !probs ? undefined : pair[field]
+          return probs && edge.decided_by !== 'human' && labels.includes(edge.rel) ? edge.rel : undefined
+        }
+        const axis = pair?.axis_probs || ownAxis
+        const detail = pair?.detail_probs || ownDetail
+        const save = () => run(() => api.putEdge({
+          src: edge.src, dst: edge.dst, rel, old_rel: existing ? edge.rel : null, conf: edge.conf,
+        }), null, { type: 'edge', key: `r|${pairKey(edge)}|${rel}` })
+        const remove = () => run(() => api.deleteEdge({ src: edge.src, dst: edge.dst, rel: edge.rel }))
+        return h(Drawer, { t, title: existing ? t(edge.rel) : t('判定：无关系'), subtitle: mono(`#${edge.src} → #${edge.dst}`),
+          ariaLabel: t('关系'), color: existing ? relStyle(edge.rel) : undefined, onClose },
+        h('div', { className: 'em-ins-meta' },
+          existing ? h('span', null, t('置信 ') + conf + (provenance ? ` · ${provenance}` : ''))
+            : h('span', null, t('这一对问过模型，但没有过 margin —— 没有连边')),
+          edge.cross ? h('span', null, t('跨项目')) : null,
+          edge.edited_ts ? h('span', null, t('✎ 人工修改于 ') + stamp(edge.edited_ts)) : null),
+        h('div', { className: 'em-ins-rows' },
+          h(Endpoint, { atom: src, role: t('后'), t, onSelectAtom }), h(Endpoint, { atom: dst, role: t('前'), t, onSelectAtom })),
+        h(Choice, { fit: true, label: t(existing ? '改这条边的关系' : '人工连一条边'), value: rel,
+          options: [...(!existing ? [{ value: '', label: t('— 选一个关系 —') }] : []), ...choices(rels, t)],
+          onChange: setRel, disabled: busy }),
+        h('div', { className: 'em-ins-actions' },
+          action(busy ? t('保存中…') : t(existing ? '保存关系' : '连上'), save, busy || !rel || rel === initialRel, 'primary'),
+          existing ? action(t('断开'), remove, busy, 'danger') : null),
+        h(Feedback, feedback),
+        h(Probability, { t, title: t('问题一 · 后一条相对前一条'), probs: axis, chosen: original('axis_label', axis, AXIS_LABELS) }),
+        h(Probability, { t, title: t('问题二 · 补充关系'), probs: detail, chosen: original('detail_label', detail, DETAIL_LABELS) }))
+      }
+
+      return function Inspector(props) {
+        const { selection, graph, t = (key) => key, kinds = KINDS, rels = RELS, projects = [] } = props
+        if (!selection) return null
+        const shared = { ...props, t, kinds, rels, projects }
+        if (selection.type === 'atom') {
+          const atom = graph.byId.get(selection.id)
+          return atom ? h(AtomInspector, { ...shared, key: atom.id, atom }) : null
+        }
+        if (selection.type === 'edge') {
+          const edge = graph.edgeByKey.get(selection.key)
+          return edge ? h(EdgeInspector, { ...shared, key: edge.key, edge }) : null
+        }
+        if (selection.type === 'batch' && selection.ids.length) {
+          const { ids } = selection
+          return h(BatchInspector, { ...shared, key: [...ids].sort((a, b) => a - b).join(','), ids })
+        }
+        return null
+      }
+    }
+
+    const INSPECTOR_CSS = String.raw`
+    .em-ins-drawer{box-sizing:border-box;display:flex;flex-direction:column;inline-size:100%;min-inline-size:0;min-block-size:0;max-block-size:100%;overflow:hidden;pointer-events:auto;color:var(--em-text-primary);background:var(--em-glass-bg);border:1px solid var(--em-border);border-radius:16px;box-shadow:var(--em-shadow);backdrop-filter:blur(var(--em-blur, 12px));font-size:13px;line-height:1.45}
+    .em-ins-header,.em-ins-body,.em-ins-heading,.em-ins-meta,.em-ins-fields,.em-ins-actions,.em-ins-endpoint-head,.em-ins-path{display:flex;gap:8px;min-inline-size:0}
+    .em-ins-header{align-items:center;justify-content:space-between;flex:none;padding:10px 12px 10px 14px;border-bottom:1px solid var(--em-border)}
+    .em-ins-heading{align-items:center;flex-wrap:wrap}
+    .em-ins-header h2,.em-ins-section h3,.em-ins-prob h3{margin:0;color:var(--em-text-primary);font-size:13px;font-weight:650}
+    .em-ins-header h2{font-size:16px}
+    .em-ins-body{flex:1 1 auto;flex-direction:column;gap:12px;min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:12px 14px 14px}
+    .em-ins-meta,.em-ins-hint,.em-ins-endpoint-role,.em-ins-preview{font-size:12px;color:var(--em-text-secondary)}
+    .em-ins-meta,.em-ins-actions,.em-ins-path{align-items:center;flex-wrap:wrap}
+    .em-ins-meta,.em-ins-hint,.em-ins-note,.em-ins-error{overflow-wrap:anywhere}
+    .em-ins-meta{column-gap:10px}
+    .em-ins-fields{flex-wrap:wrap}
+    .em-ins-fields>*{flex:1 1 10ch;min-inline-size:0}
+    .em-ins-fields-batch>*{flex:1 1 16rem}
+    .em-ins-fields-batch .em-atlas-pop>.em-atlas-btn{inline-size:100%;justify-content:space-between}
+    .em-ins-fields-batch .em-atlas-menu{box-sizing:border-box;inline-size:100%;min-inline-size:0;max-inline-size:100%}
+    /* Grow the drawer while a menu is open so the menu lands inside the rounded
+       clip; the menu itself is capped to the measured room by Pop.fitMenu. */
+    .em-ins-drawer:has(.em-atlas-menu){min-block-size:min(100%,480px)}
+    .em-ins-field,.em-ins-section,.em-ins-prob,.em-ins-rows{display:grid;gap:6px;min-inline-size:0}
+    .em-ins-close,.em-ins-endpoint,.em-ins-action,.em-ins-link button,.em-ins-path button,.em-ins-text{box-sizing:border-box;min-inline-size:0;border:1px solid var(--em-border);border-radius:8px;background:var(--em-surface);color:inherit;font:inherit}
+    .em-ins-close,.em-ins-endpoint,.em-ins-action,.em-ins-link button,.em-ins-path button,.em-ins-secondary summary{cursor:pointer}
+    .em-ins-close{flex:none;display:grid;place-items:center;width:30px;height:30px;font-size:18px;line-height:1}
+    .em-ins-endpoint{text-align:start}
+    .em-ins-endpoint{display:grid;gap:3px;border-radius:10px;padding:8px 10px}
+    .em-ins-endpoint-head{align-items:center}
+    .em-ins-endpoint-role{margin-inline-start:auto}
+    .em-ins-endpoint-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+    .em-ins-mono,.em-ins-path-atom{font-family:var(--em-mono, monospace);font-variant-numeric:tabular-nums;white-space:nowrap}
+    .em-ins-kind{padding:1px 6px;border-radius:99px;color:var(--em-text-primary);background:color-mix(in srgb,var(--em-ins-mark,var(--em-accent)) 18%,var(--em-surface));font-size:12px}
+    .em-ins-text{inline-size:100%;min-block-size:72px;padding:8px 10px;resize:vertical}
+    .em-ins-action{padding:5px 10px;min-block-size:30px}
+    .em-ins-action[data-variant=primary]{border-color:color-mix(in srgb,var(--em-accent) 48%,var(--em-border));background:color-mix(in srgb,var(--em-accent) 20%,var(--em-surface));font-weight:650}
+    .em-ins-action[data-variant=danger],.em-ins-error{border-color:color-mix(in srgb,var(--em-danger,var(--em-kind-lesson)) 55%,var(--em-border));background:color-mix(in srgb,var(--em-danger,var(--em-kind-lesson)) 14%,var(--em-surface))}
+    .em-ins-drawer button:disabled{opacity:.55;cursor:not-allowed}
+    .em-ins-close:hover,.em-ins-endpoint:hover,.em-ins-link button:hover,.em-ins-path button:hover,.em-ins-action:not(:disabled):hover{border-color:var(--em-accent)}
+    .em-ins-drawer button:focus-visible,.em-ins-text:focus-visible{outline:2px solid var(--em-accent);outline-offset:1px}
+    .em-ins-note,.em-ins-error{padding:7px 9px;border-width:1px;border-style:solid;border-radius:8px}
+    .em-ins-note{border-color:var(--em-border);background:var(--em-surface)}
+    .em-ins-section{padding-top:9px;border-top:1px solid var(--em-border)}
+    .em-ins-prose{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.68}
+    .em-ins-secondary summary{color:var(--em-text-secondary);margin-block-end:6px}
+    .em-ins-link{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px}
+    .em-ins-link button{padding:5px 7px;line-height:1.3}
+    .em-ins-link .em-ins-path-rel{border-color:color-mix(in srgb,var(--em-ins-mark) 50%,var(--em-border));white-space:nowrap}
+    .em-ins-jump{display:flex;align-items:center;gap:7px;text-align:start}
+    .em-ins-preview{min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .em-ins-path{gap:4px}
+    .em-ins-path button{padding:2px 4px}
+    .em-ins-path .em-ins-path-rel{border-color:color-mix(in srgb,var(--em-ins-mark) 55%,var(--em-border))}
+    .em-ins-prob{padding:8px 10px;background:var(--em-surface);border:1px solid var(--em-border);border-radius:10px}
+    .em-ins-prob-row{display:grid;grid-template-columns:minmax(5ch,auto) minmax(0,1fr) auto;align-items:center;gap:8px;padding:1px 4px;border-radius:4px}
+    .em-ins-prob-row[data-chosen='1']{background:color-mix(in srgb,var(--em-accent) 15%,transparent);font-weight:650}
+    .em-ins-prob-track{min-inline-size:0;height:4px;border-radius:4px;background:var(--em-border);overflow:hidden}
+    .em-ins-prob-fill{display:block;height:100%;border-radius:inherit}
+    `
+
+    module.exports = { createInspector, INSPECTOR_CSS }
+    return module.exports
+  })()
+  // shared/graph/page.js
+  modules["./page"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    const M = require('./model')
+    const GAP = 8
+    // A menu inside the inspector opens either down or up, whichever side has room
+    // inside the scrolling body, and never grows past that room: the drawer clips
+    // at its rounded edge, so capping the menu is what keeps every option reachable.
+    function fitMenu(trigger, panel, gap = GAP) {
+      const below = panel.bottom - trigger.bottom - gap
+      const above = trigger.top - panel.top - gap
+      const side = below >= 160 || below >= above ? 'down' : 'up'
+      const space = side === 'down' ? below : above
+      return { side, maxHeight: Math.min(320, Math.max(0, Math.floor(space))) }
+    }
+    const { createGraphCanvas } = require('./canvas')
+    const { ATLAS_CSS, observeGraphTheme } = require('./theme')
+    const { nextThemeMode } = require('../theme/mode')
+    const { LAYOUT_CSS } = require('./styles')
+    const { createInspector, INSPECTOR_CSS } = require('./inspector')
+
+    const KIND_SLUG = ['decision', 'attempt', 'result', 'change', 'lesson']
+    const MODE_TITLE = { host: '跟随宿主', paper: '浅色', obsidian: '暗黑' }
+    const ICON_PATH = {
+      back: 'M19 12H5m6-6-6 6 6 6',
+      reset: 'M12 8v8M8 12h8m5 0h2M1 12h2m9-11v2m0 18v2m-3-3H7a3 3 0 0 1-3-3v-2m16 0v2a3 3 0 0 1-3 3h-2M4 9V7a3 3 0 0 1 3-3h2m6 0h2a3 3 0 0 1 3 3v2',
+      restore: 'M9 14 4 9l5-5M4 9h10a5 5 0 0 1 0 10h-3',
+      refresh: 'M20 7v5h-5m5 0a8 8 0 1 0-2 5.3',
+      host: 'M12 5a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm0 0v14',
+      paper: 'M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8Zm0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19',
+      obsidian: 'M20.7 14.2A8.7 8.7 0 0 1 9.8 3.3a8.7 8.7 0 1 0 10.9 10.9Z',
+      search: 'M10.5 4.5a6 6 0 1 1 0 12 6 6 0 0 1 0-12ZM15 15l4.5 4.5',
+      submit: 'M19 7v4a3 3 0 0 1-3 3H5m4-4-4 4 4 4',
+      close: 'm6 6 12 12M18 6 6 18',
+    }
+    const DIM_TITLE = { date: '日期', project: '项目' }
+    const EMPTY_GRAPH = M.indexGraph({})
+    const EMPTY_LIST = []
+
+    // Both the anchor and the result are in root CSS pixels, independent of canvas DPR.
+    function placePreview(x, y, width, height, cardWidth, cardHeight) {
+      const inset = 10, gap = 16
+      const fit = (v, extent, size) => Math.max(inset, Math.min(v, extent - size - inset))
+      const right = x + gap, left = x - cardWidth - gap
+      if (right + cardWidth + inset <= width || left >= inset) {
+        return { left: right + cardWidth + inset <= width ? right : left,
+          top: fit(y - 24, height, cardHeight) }
+      }
+      const below = y + gap, above = y - cardHeight - gap
+      const top = below + cardHeight + inset <= height ? below : above >= inset ? above
+        : height - y > y ? below : above
+      return { left: fit(x - cardWidth / 2, width, cardWidth), top: fit(top, height, cardHeight) }
+    }
+
+    function resolveGraphIntent(intent, { graph, projectGroups, dimension, focus, filters, onlyHits, hits }) {
+      const kind = typeof intent.kind === 'string' && intent.kind
+      const project = intent.project
+      const byId = project?.id != null && projectGroups.find((group) => group.project?.id != null && String(group.project.id) === String(project.id))
+      const projectKey = byId?.key || (typeof project?.name === 'string' && project.name.trim())
+      if (!projectKey && !kind) return null
+
+      const nextDimension = projectKey ? 'project' : dimension
+      const nextFilters = { ...filters }
+      if (kind) nextFilters.kinds = [kind]
+      if (projectKey && nextFilters.project !== projectKey) nextFilters.project = ''
+      const atoms = projectKey ? projectGroups.find((group) => group.key === projectKey)?.atoms || EMPTY_LIST : graph.events
+      const visible = M.filterGraph(graph, nextFilters, 'only', onlyHits ? hits : null).visible
+      const latest = (items) => items.reduce((best, atom) => !best || atom.ts > best.ts || atom.ts === best.ts && atom.id > best.id ? atom : best, null)
+      const inScope = atoms.filter((atom) => visible.has(atom.id))
+      const local = inScope.filter((atom) => focus != null && M.facetValue(atom, nextDimension) === focus)
+      const atom = latest(local) || latest(inScope) || latest(kind ? atoms.filter((item) => item.kind === kind) : atoms)
+      // Keep existing controls wherever possible. If their intersection would make
+      // a nonempty deep link look empty, relax only controls that exclude its anchor.
+      if (atom && !visible.has(atom.id)) {
+        for (const facet of ['project', 'date', 'session']) {
+          if (nextFilters[facet] && nextFilters[facet] !== M.facetValue(atom, facet)) nextFilters[facet] = ''
+        }
+        if (nextFilters.kinds && !nextFilters.kinds.includes(atom.kind)) nextFilters.kinds = null
+        if (nextFilters.rels.length && !graph.adjacency.get(atom.id)?.some((edge) => nextFilters.rels.includes(M.relKey(edge)))) nextFilters.rels = []
+        if (hits && !hits.has(atom.id)) onlyHits = false
+      }
+      const fallback = focus ?? M.facetValue(latest(graph.events) || {}, nextDimension)
+      const key = projectKey || (atom && M.facetValue(atom, nextDimension)) || fallback || (nextDimension === 'project' ? M.UNFILED : M.dayKey(Date.now() / 1000))
+      return { dimension: nextDimension, key, filters: nextFilters, onlyHits }
+    }
+
+    function createGraphPage(React) {
+      const h = React.createElement
+      const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useId } = React
+      const btn = (text, props = {}) => h('button', { type: 'button', ...props, className: `em-atlas-btn${props.className ? ' ' + props.className : ''}` }, text)
+      const menuItem = (text, props) => btn(text, { ...props, className: 'em-atlas-menu-item' })
+      const mono = (text) => h('span', { className: 'em-atlas-mono' }, text)
+      const svg = (name, size = 16) => h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: 'false' },
+      h('path', { d: ICON_PATH[name] }))
+      const contents = [ATLAS_CSS, LAYOUT_CSS, INSPECTOR_CSS].join('\n')
+
+      function Pop({ label, children, side = 'down', className = '', disabled = false, title, active, fit = false }) {
+        const [open, setOpen] = useState(false)
+        const [fitted, setFitted] = useState(null)
+        const wrap = useRef(null), trigger = useRef(null), menu = useRef(null)
+        const id = useId()
+        useLayoutEffect(() => {
+          if (!open || !fit) { setFitted(null); return }
+          const triggerEl = trigger.current
+          const bodyEl = triggerEl?.closest('.em-ins-body')
+          const drawerEl = triggerEl?.closest('.em-ins-drawer')
+          if (!triggerEl || !bodyEl || !drawerEl) return
+          const measure = () => {
+            const body = bodyEl.getBoundingClientRect(), drawer = drawerEl.getBoundingClientRect()
+            const panel = { top: Math.max(body.top, drawer.top), bottom: Math.min(body.bottom, drawer.bottom) }
+            const next = fitMenu(triggerEl.getBoundingClientRect(), panel)
+            setFitted((prev) => prev && prev.side === next.side && prev.maxHeight === next.maxHeight ? prev : next)
+          }
+          measure()
+          window.addEventListener('resize', measure)
+          document.addEventListener('scroll', measure, true)
+          return () => {
+            window.removeEventListener('resize', measure)
+            document.removeEventListener('scroll', measure, true)
+          }
+        }, [open, fit])
+        const dismiss = (restore = true) => { setOpen(false); if (restore) trigger.current?.focus() }
+        useEffect(() => {
+          if (!open) return
+          menu.current?.querySelector('input, button:not([disabled])')?.focus()
+          function outside(e) { if (!wrap.current?.contains(e.target)) setOpen(false) }
+          document.addEventListener('pointerdown', outside, true)
+          document.addEventListener('focusin', outside, true)
+          return () => {
+            document.removeEventListener('pointerdown', outside, true)
+            document.removeEventListener('focusin', outside, true)
+          }
+        }, [open])
+        return h('div', { ref: wrap, className: `em-atlas-pop ${className}`, onKeyDown: (e) => {
+          if (open && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dismiss() }
+        } },
+        btn(label, { ref: trigger, disabled, title, 'aria-expanded': open, 'aria-controls': open ? id : undefined,
+          'data-active': active ? 'true' : undefined, onClick: () => setOpen((v) => !v) }),
+        open && h('div', { ref: menu, id, className: 'em-atlas-menu', 'data-side': fitted?.side || side,
+          style: fitted ? { maxBlockSize: `${fitted.maxHeight}px` } : undefined }, children(dismiss)))
+      }
+
+      function Choice({ label, compactLabel, value, options, onChange, disabled, side, searchable, fit, t = (x) => x }) {
+        const selected = options.find((item) => item.value === value)
+        return h(Pop, { label: [h('span', { key: 'label', className: 'em-atlas-choice-label' }, compactLabel ?? selected?.label ?? label), h('span', { key: 'chevron', 'aria-hidden': true }, '⌄')],
+          title: compactLabel && value && selected ? `${label} · ${selected.title || selected.label}` : label, side, disabled, active: Boolean(value), fit },
+          (close) => h(ChoiceItems, { label, value, options, onChange, close, searchable, t }))
+      }
+      function ChoiceItems({ label, value, options, onChange, close, searchable, t }) {
+        const [query, setQuery] = useState('')
+        const shown = query ? options.filter((item) => `${item.label} ${item.value}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())) : options
+        return h(React.Fragment, null,
+          searchable && h('input', { className: 'em-atlas-menu-search', value: query, 'aria-label': label, placeholder: t('查找…'), onChange: (e) => setQuery(e.target.value) }),
+          shown.map((item) => menuItem(item.label, { key: item.value, title: item.title, 'aria-pressed': item.value === value, onClick: () => { onChange(item.value); close() } })),
+          !shown.length && h('span', { className: 'em-atlas-caption' }, t('没有符合条件的选项')))
+      }
+      const Inspector = createInspector(React, Choice)
+
+      function StarPreview({ atom, anchor, graph, t, rootRef, canvasRef }) {
+        const cardRef = useRef(null)
+        useLayoutEffect(() => {
+          const root = rootRef.current, canvas = canvasRef.current, card = cardRef.current
+          if (!root || !canvas || !card) return
+          const r = root.getBoundingClientRect(), c = canvas.getBoundingClientRect()
+          const placement = placePreview(c.left - r.left + anchor.x, c.top - r.top + anchor.y,
+            root.clientWidth, root.clientHeight, card.offsetWidth, card.offsetHeight)
+          card.style.left = `${placement.left}px`; card.style.top = `${placement.top}px`
+        }, [anchor, atom, rootRef, canvasRef])
+        const related = (graph.adjacency.get(atom.id) || []).filter((edge) => edge.kind === 'rel').length
+        return h('div', { className: 'em-atlas-preview', ref: cardRef, 'aria-hidden': true,
+          'data-kind': KIND_SLUG[M.KINDS.indexOf(atom.kind)] },
+        h('div', { className: 'em-atlas-preview-meta' }, h('i'),
+          h('strong', { className: 'em-atlas-mono' }, `#${atom.id}`),
+          h('span', { className: 'em-atlas-preview-kind' }, t(atom.kind)),
+          h('time', { className: 'em-atlas-mono' }, M.stamp(atom.ts))),
+        h('p', { className: 'em-atlas-preview-body' }, atom.text),
+        h('div', { className: 'em-atlas-preview-foot' }, mono(related), ' ', t('条显式关联')))
+      }
+
+      function Entrance({ t, ready, active: entryActive, dimension, setDimension, month, setMonth, facets, dateGroups, projectGroups, enter }) {
+        const [year, m] = month.split('-')
+        const months = [M.monthKey(M.monthDate(month, -1)), M.monthKey(M.monthDate(month, 1))]
+        const totals = new Map(dateGroups.map((g) => [g.key, g.atoms.length]))
+        const dateCount = (day) => facets.date.get(day)?.n || 0
+        const calendar = h(React.Fragment, null,
+          h('div', { className: 'em-atlas-month' },
+            btn('‹', { 'aria-label': t('上个月'), onClick: () => setMonth(months[0]) }),
+            h('span', { className: 'em-atlas-mono' }, `${year} / ${m}`),
+            btn('›', { 'aria-label': t('下个月'), onClick: () => setMonth(months[1]) })),
+          h('div', { className: 'em-atlas-calendar' },
+            ['一', '二', '三', '四', '五', '六', '日'].map((d) => h('span', { key: d, className: 'em-atlas-weekday' }, t(d))),
+            M.calendarDays(month).map(({ day, n, inMonth }) => {
+              const count = dateCount(day), total = totals.get(day) || 0
+              return h('button', { key: day, type: 'button', className: 'em-atlas-day', disabled: !total,
+                'data-out': !inMonth, 'data-level': !count ? 0 : Math.min(4, Math.floor(Math.log2(count)) + 1),
+                title: `${day} · ${count} ${t('原子')}${count !== total ? ` / ${total}` : ''}`,
+                'aria-label': `${day} · ${count} ${t('原子')}`, onClick: () => enter('date', day),
+              }, h('span', { className: 'em-atlas-mono' }, n), count > 0 && h('span', { className: 'em-atlas-day-count' }, count))
+            })))
+        const projects = h('div', { className: 'em-atlas-projects' }, projectGroups.length ? projectGroups.map((group) => {
+          const project = group.project || {}, count = facets.project.get(group.key)?.n || 0
+          const line = project.description
+          const intro = project.intro
+          return h('button', { key: group.key, type: 'button', className: 'em-atlas-project', onClick: () => enter('project', group.key),
+            title: `${group.label} · ${count} ${t('原子')}`, 'aria-label': `${group.label} · ${count} ${t('原子')}` },
+          h('span', { className: 'em-atlas-project-count' }, count),
+          h('strong', { className: 'em-atlas-project-name' }, group.label),
+          M.dayKey(project.created_ts) && h('time', { className: 'em-atlas-project-date', dateTime: M.dayKey(project.created_ts) }, M.dayKey(project.created_ts)),
+          line && h('span', { className: 'em-atlas-project-line' }, line),
+          intro && intro !== line && h('span', { className: 'em-atlas-project-intro' }, intro))
+        }) : h('div', { className: 'em-atlas-caption' }, t('暂无项目')))
+        const card = (key, title, kicker, hint, body) => {
+          const active = key === dimension
+          return h('article', { className: 'em-atlas-card', key, 'data-active': active },
+            h('button', { className: 'em-atlas-tab', type: 'button', 'aria-pressed': active, onClick: () => setDimension(key) },
+              h('span', { className: 'em-atlas-kicker' }, kicker), h('span', null, t(title))),
+            h('div', { className: 'em-atlas-card-body', ref: (el) => el?.toggleAttribute('inert', !active), 'aria-hidden': !active },
+              h('h2', { className: 'em-atlas-title' }, t(title)),
+              h('p', { className: 'em-atlas-subtitle' }, t(hint)), body))
+        }
+        return h('section', { className: 'em-atlas-entry', hidden: !ready, 'aria-label': t('选择探索维度'), 'aria-hidden': !entryActive,
+          ref: (el) => el?.toggleAttribute('inert', !entryActive) },
+          h('div', { className: 'em-atlas-stack' },
+            card('date', '按日期探索', '01 / CALENDAR', '从一天出发，沿记忆的关系漫游。', calendar),
+            card('project', '按项目探索', '02 / PROJECTS', '从一个项目出发，探索它的记忆星系。', projects)))
+      }
+
+      function GraphPage({ api, t = (x) => x, host, themeMode, onCycleTheme, intent }) {
+        const [data, setData] = useState(null)
+        const [loadError, setLoadError] = useState('')
+        const [loading, setLoading] = useState(true)
+        const [localTheme, setLocalTheme] = useState('host')
+        const theme = themeMode ?? localTheme
+        const cycleTheme = onCycleTheme ?? (() => setLocalTheme(nextThemeMode))
+        const [dimension, setDimension] = useState('date')
+        const [focus, setFocus] = useState(null)
+        const [retainStage, setRetainStage] = useState(false)
+        const [month, setMonth] = useState(() => M.monthKey(new Date()))
+        const [filters, setFilters] = useState(M.freshFilters)
+        const [neighbors, setNeighbors] = useState(false)
+        const [showPairs, setShowPairs] = useState(false)
+        const [showLabels, setShowLabels] = useState(false)
+        const [query, setQuery] = useState('')
+        const [limit, setLimit] = useState('16')
+        const [search, setSearch] = useState(null)
+        const [searchBusy, setSearchBusy] = useState(false)
+        const [onlyHits, setOnlyHits] = useState(false)
+        const [selection, setSelection] = useState(null)
+        const [hoverAnchor, setHoverAnchor] = useState(null)
+        const [cameraTarget, setCameraTarget] = useState(null)
+        const [positions, setPositions] = useState(() => new Map())
+        const [actionError, setActionError] = useState('')
+        const [layoutBusy, setLayoutBusy] = useState(false)
+        const rootRef = useRef(null), canvasRef = useRef(null), engineRef = useRef(null), paletteRef = useRef(null)
+        const stageRef = useRef(null), exitRef = useRef(null), entryFocusRef = useRef(false)
+        const mounted = useRef(false), initial = useRef(true), request = useRef(0), searchRequest = useRef(0), handledIntent = useRef()
+        const moves = useRef(Promise.resolve()), positionVersion = useRef(0)
+
+        const load = useCallback(async (propagate = false) => {
+          const id = ++request.current, version = positionVersion.current
+          setLoading(true)
+          try {
+            await moves.current
+            const next = await api.read()
+            if (!mounted.current || id !== request.current) return
+            setData(next)
+            setLoadError('')
+            if (version === positionVersion.current) setPositions(new Map((next.positions || []).map((p) => [p.id, p])))
+            if (initial.current) {
+              initial.current = false
+              const latest = (next.events || []).reduce((max, ev) => Math.max(max, Number(ev.ts) || 0), 0)
+              if (latest) setMonth(M.monthKey(new Date(latest * 1000)))
+            }
+          } catch (err) {
+            if (mounted.current && id === request.current) setLoadError(String(err?.message || err))
+            if (propagate === true) throw err
+          } finally {
+            if (mounted.current && id === request.current) setLoading(false)
+          }
+        }, [api])
+        useEffect(() => {
+          mounted.current = true; load()
+          return () => { mounted.current = false; ++request.current; ++searchRequest.current }
+        }, [load])
+
+        const graph = useMemo(() => data ? M.indexGraph(data) : EMPTY_GRAPH, [data])
+        const projects = data?.projects || EMPTY_LIST
+        const kinds = data?.kinds?.length ? data.kinds : M.KINDS
+        const rels = data?.rels?.length ? data.rels : M.RELS
+        const dateGroups = useMemo(() => M.makeGroups(graph, 'date'), [graph])
+        const projectGroups = useMemo(() => M.makeGroups(graph, 'project', projects), [graph, projects])
+        const sourceGroups = dimension === 'date' ? dateGroups : projectGroups
+        const chartGroups = useMemo(() => sourceGroups.map((g) => ({ id: g.key, label: g.label, ids: g.atoms.map((ev) => ev.id) })), [sourceGroups])
+        const groups = useMemo(() => focus !== null && !chartGroups.some((g) => g.id === focus)
+          ? [...chartGroups, { id: focus, label: focus, ids: [] }] : chartGroups, [chartGroups, focus])
+        const hits = useMemo(() => search && !search.error ? new Set(search.hits.map((hit) => hit.id)) : null, [search])
+        const filtered = useMemo(() => M.filterGraph(graph, filters, neighbors ? 'neighbors' : 'only', onlyHits ? hits : null), [graph, filters, neighbors, hits, onlyHits])
+        const activeHits = useMemo(() => new Set(hits ? [...hits].filter((id) => filtered.matched.has(id)) : []), [hits, filtered])
+        const fittedEdges = useMemo(() => ({ edges: filtered.edges.filter((e) => e.kind === 'rel'), pairs: filtered.edges.filter((e) => e.kind === 'none') }), [filtered.edges])
+        const visibleIds = useMemo(() => {
+          const set = new Set(filtered.visible)
+          if (selection?.type === 'edge') {
+            const edge = graph.edgeByKey.get(selection.key)
+            if (edge) { set.add(edge.src); set.add(edge.dst) }
+          }
+          if (selection?.type === 'atom' && graph.byId.has(selection.id)) set.add(selection.id)
+          return set
+        }, [filtered, selection, graph])
+        const focusStats = useMemo(() => {
+          if (!focus) return null
+          const group = sourceGroups.find((g) => g.key === focus)
+          const ids = new Set(group?.atoms.filter((a) => visibleIds.has(a.id)).map((a) => a.id))
+          return { atoms: ids.size, edges: fittedEdges.edges.filter((e) => ids.has(e.src) && ids.has(e.dst)).length }
+        }, [focus, sourceGroups, visibleIds, fittedEdges])
+        const showStage = focus !== null, stageMounted = showStage || retainStage
+        const scene = useMemo(() => ({ events: graph.events, layoutEdges: graph.layoutEdges, groups, ...fittedEdges, positions, focusGroupId: focus,
+          visibleIds, showPairs: showPairs || filters.rels.includes('none'), showLabels,
+        }), [graph.events, graph.layoutEdges, groups, fittedEdges, positions, focus, visibleIds, showPairs, showLabels, filters.rels])
+
+        const clearSelection = useCallback(() => { setSelection(null); setHoverAnchor(null) }, [])
+        const patch = (change) => { setFilters((f) => ({ ...f, ...change })); clearSelection() }
+        const enter = useCallback((nextDimension, key) => {
+          setDimension(nextDimension); setFocus(key); clearSelection(); setCameraTarget(null)
+          if (nextDimension === 'date' && key) setMonth(key.slice(0, 7))
+          if (!showStage) entryFocusRef.current = true
+        }, [clearSelection, showStage])
+        useEffect(() => {
+          const seq = intent?.seq
+          if (!data || loading || !Number.isFinite(seq) || handledIntent.current === seq) return
+          handledIntent.current = seq
+          const next = resolveGraphIntent(intent, { graph, projectGroups, dimension, focus, filters, onlyHits, hits })
+          if (!next) return
+          ++searchRequest.current; setSearchBusy(false)
+          setFilters(next.filters); setOnlyHits(next.onlyHits)
+          enter(next.dimension, next.key)
+        }, [data, loading, intent, graph, projectGroups, dimension, focus, filters, onlyHits, hits, enter])
+        const back = (nextDimension = dimension) => {
+          if (showStage) setRetainStage(true)
+          setDimension(nextDimension); setFocus(null); clearSelection(); setCameraTarget(null)
+          entryFocusRef.current = true
+        }
+        useLayoutEffect(() => {
+          if (!entryFocusRef.current) return
+          entryFocusRef.current = false
+          if (showStage) exitRef.current?.focus()
+          else rootRef.current?.querySelector('.em-atlas-card[data-active="true"] .em-atlas-tab')?.focus()
+        }, [showStage, dimension])
+
+        const selectAtom = (id, inspect = true) => {
+          const ev = graph.byId.get(id)
+          if (!ev) return
+          const nextFocus = M.facetValue(ev, dimension)
+          if (nextFocus && nextFocus !== focus) enter(dimension, nextFocus)
+          if (inspect) setSelection({ type: 'atom', id })
+          setCameraTarget([id])
+        }
+        const selectEdge = (key, fly = true) => {
+          const e = graph.edgeByKey.get(key)
+          if (!e) return
+          if (fly) {
+            const nextFocus = M.facetValue(graph.byId.get(e.src), dimension)
+            if (nextFocus && nextFocus !== focus) enter(dimension, nextFocus)
+            setCameraTarget([e.src, e.dst])
+          }
+          setSelection((prev) => !fly && prev?.type === 'edge' && prev.key === key ? null : { type: 'edge', key })
+        }
+        const saveMoves = useCallback((changed) => {
+          if (!changed.length) return
+          ++positionVersion.current
+          setPositions((prev) => new Map([...prev, ...changed.map((p) => [p.id, p])]))
+          setActionError('')
+          moves.current = moves.current.then(() => api.savePositions({ positions: changed })).catch((err) => {
+            if (mounted.current) setActionError(String(err?.message || err))
+          })
+        }, [api])
+        const restore = async () => {
+          if (layoutBusy) return
+          setLayoutBusy(true); setActionError('')
+          try {
+            ++positionVersion.current
+            const pending = moves.current.then(() => api.clearPositions())
+            moves.current = pending.catch(() => {})
+            await pending
+            if (!mounted.current) return
+            setPositions(new Map()); clearSelection(); engineRef.current?.resetView()
+          } catch (err) { if (mounted.current) setActionError(String(err?.message || err)) }
+          finally { if (mounted.current) setLayoutBusy(false) }
+        }
+
+        const inheritTheme = themeMode != null
+        useLayoutEffect(() => observeGraphTheme(rootRef.current, { mode: theme, host, inherit: inheritTheme, onPalette(palette) {
+          paletteRef.current = palette; engineRef.current?.setPalette(palette)
+        } }), [theme, host, inheritTheme])
+        const engineCallbacks = useRef(null)
+        engineCallbacks.current = {
+          onSelect({ ids, primaryId }) {
+            if (!ids.length) clearSelection()
+            else if (ids.length === 1) setSelection({ type: 'atom', id: primaryId ?? ids[0] })
+            else setSelection({ type: 'batch', ids })
+          },
+          onHoverAnchor: setHoverAnchor,
+          onFocusGroup(key) { setFocus(key); clearSelection(); if (dimension === 'date') setMonth(key.slice(0, 7)) },
+          onSelectEdge: (edge) => selectEdge(edge.key, false),
+          onMove: saveMoves,
+        }
+        useLayoutEffect(() => {
+          if (!stageMounted || !canvasRef.current || !paletteRef.current) return
+          const relay = (key) => (...args) => engineCallbacks.current[key](...args)
+          const hud = Object.fromEntries(['context', 'command', 'back', 'dock'].map(name =>
+            [name, rootRef.current.querySelector(`:scope > .em-atlas-${name}`)]))
+          const engine = createGraphCanvas(canvasRef.current, { palette: paletteRef.current, hud, animateEntrance: true,
+            onSelect: relay('onSelect'), onFocusGroup: relay('onFocusGroup'), onSelectEdge: relay('onSelectEdge'), onMove: relay('onMove'), onHoverAnchor: relay('onHoverAnchor') })
+          engineRef.current = engine
+          return () => { engineRef.current = null; engine.dispose() }
+        }, [stageMounted])
+        useLayoutEffect(() => { if (showStage) engineRef.current?.setScene(scene) }, [showStage, scene])
+        useLayoutEffect(() => {
+          if (!stageMounted) return
+          engineRef.current?.setDepth(showStage)
+          if (showStage) return
+          // Use the actual CSS fade instead of a timeout. With reduced motion (or
+          // if React reverses before a fade starts) the canvas can go immediately.
+          const animations = stageRef.current?.getAnimations?.() || []
+          if (!animations.length) { setRetainStage(false); return }
+          let current = true
+          void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+            if (current) setRetainStage(false)
+          })
+          return () => { current = false }
+        }, [showStage, stageMounted])
+        useLayoutEffect(() => {
+          if (!showStage) return
+          const edge = selection?.type === 'edge' ? graph.edgeByKey.get(selection.key) : null
+          const ids = edge ? [edge.src, edge.dst] : selection?.type === 'batch' ? selection.ids : selection?.type === 'atom' ? [selection.id] : []
+          engineRef.current?.setSelection({ ids, primaryId: edge?.src ?? (selection?.type === 'atom' ? selection.id : undefined), anchorIds: edge ? ids : undefined, semanticIds: activeHits })
+        }, [showStage, selection, graph.edgeByKey, activeHits])
+        useLayoutEffect(() => { if (cameraTarget?.length) engineRef.current?.focusIds(cameraTarget) }, [showStage, cameraTarget])
+
+        const clearSearch = () => { ++searchRequest.current; setQuery(''); setSearch(null); setSearchBusy(false); setOnlyHits(false); setCameraTarget(null) }
+        const runSearch = async (event) => {
+          event.preventDefault()
+          const q = query.trim()
+          if (!q) { clearSearch(); return }
+          const seq = ++searchRequest.current
+          const spec = M.parseIdSpec(q)
+          setSearchBusy(true)
+          try {
+            let result
+            if (spec.numeric) {
+              const ids = [...spec.ids].filter((id) => graph.byId.has(id))
+              result = { q, hits: ids.map((id) => ({ id })), missing: spec.ids.size - ids.length, bad: spec.bad }
+            } else {
+              const raw = await api.semantic({ q, top: Math.max(1, Math.min(200, parseInt(limit, 10) || 16)) })
+              result = { ...raw, q, hits: (raw.hits || []).map((hit) => ({ id: Number(hit.id), score: Number(hit.score) })).filter((hit) => Number.isSafeInteger(hit.id)) }
+            }
+            if (!mounted.current || seq !== searchRequest.current) return
+            setSearch(result)
+            const scoped = result.hits.filter((hit) => filtered.matched.has(hit.id))
+            if (scoped.length) {
+              const group = M.facetValue(graph.byId.get(scoped[0].id), dimension)
+              if (group) enter(dimension, group)
+              setCameraTarget(scoped.map((hit) => hit.id))
+            }
+          } catch (err) {
+            if (mounted.current && seq === searchRequest.current) setSearch({ q, error: String(err?.message || err), hits: [] })
+          } finally {
+            if (mounted.current && seq === searchRequest.current) setSearchBusy(false)
+          }
+        }
+        const clearAll = () => { setFilters(M.freshFilters()); setNeighbors(false); clearSearch(); clearSelection() }
+        const saved = async (next) => { await load(true); if (mounted.current && next !== undefined) setSelection(next) }
+        const allLabel = { 会话: '全部会话', 项目: '全部项目', 日期: '全部日期' }
+        function facetOptions(key, label) {
+          const map = filtered.facets[key]
+          const ordered = [...map].sort((a, b) => key === 'project' ? a[0].localeCompare(b[0]) : b[1].last - a[1].last)
+          const value = filters[key]
+          if (value && !map.has(value)) ordered.unshift([value, { n: 0 }])
+          return [{ value: '', label: t(allLabel[label]) }, ...ordered.map(([v, row]) => ({ value: v, label: `${key === 'session' ? M.shortSession(v) : v} · ${row.n}`, title: v }))]
+        }
+        const peek = !selection && hoverAnchor && visibleIds.has(hoverAnchor.id) ? graph.byId.get(hoverAnchor.id) : null
+        const stats = focusStats || { atoms: filtered.visible.size, edges: fittedEdges.edges.length }
+        const icon = (name, label, onClick, extra = {}) => btn(svg(name, name === 'back' ? 22 : 16), {
+          className: 'em-atlas-icon', title: t(label), 'aria-label': t(label), onClick, ...extra,
+        })
+        const clear = icon('close', '清除检索', clearSearch)
+        const scope = (close) => h(React.Fragment, null,
+          h('span', { className: 'em-atlas-caption' }, t('跨星系筛选；不改变当前探索维度')),
+          h(Choice, { t, label: t('项目'), value: filters.project, options: facetOptions('project', '项目'), onChange: (project) => patch({ project }), searchable: true }),
+          h(Choice, { t, label: t('日期'), value: filters.date, options: facetOptions('date', '日期'), onChange: (date) => patch({ date }), searchable: true }),
+          btn(t('清空筛选'), { onClick: () => { clearAll(); close() } }))
+        const scoped = Boolean(filters.project || filters.date)
+        const inspectorSelection = selection?.type === 'edge' && !graph.edgeByKey.has(selection.key) ? null : selection
+
+        return h('div', { className: 'em-atlas', ref: rootRef, 'data-em-host': host, 'data-view': showStage ? 'chart' : 'entry', 'aria-label': t('记忆图谱'),
+          onKeyDown: (event) => { if (event.key === 'Escape' && selection) { event.stopPropagation(); clearSelection() } } },
+          h('style', null, contents),
+          h('div', { className: 'em-atlas-stage', 'aria-hidden': !showStage, ref: (el) => {
+            stageRef.current = el
+            el?.toggleAttribute('inert', !showStage)
+          } }, stageMounted && h('canvas', { ref: canvasRef, tabIndex: 0, 'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
+            showStage && !focusStats?.atoms && h('p', { className: 'em-atlas-status em-atlas-empty' }, t('这个星系没有符合当前筛选的原子。'))),
+          h(Entrance, { t, ready: Boolean(data), active: Boolean(data) && !showStage, dimension, setDimension, month, setMonth, dateGroups, projectGroups, facets: filtered.facets, enter }),
+          icon('back', '返回入口', () => back(), { hidden: !showStage, ref: exitRef, className: 'em-atlas-icon em-atlas-back' }),
+          h('div', { className: 'em-atlas-context' },
+            h(Pop, { label: `${t(DIM_TITLE[dimension])}${showStage ? ` · ${sourceGroups.find((g) => g.key === focus)?.label || focus}` : ''} ⌄`,
+              title: t('切换日期或项目'), className: 'em-atlas-breadcrumb', active: showStage && scoped }, (close) => h(React.Fragment, null,
+              menuItem(t('按日期探索'), { 'aria-pressed': dimension === 'date', onClick: () => { back('date'); close(false) } }),
+              menuItem(t('按项目探索'), { 'aria-pressed': dimension === 'project', onClick: () => { back('project'); close(false) } }),
+              showStage && h(Pop, { label: scoped ? t('范围') + ' •' : t('范围'), title: t('项目与日期筛选'), active: scoped }, () => scope(close)),
+              showStage && h(ChoiceItems, { t, label: t('切换焦点星系'), searchable: true, value: focus, close,
+                options: sourceGroups.map((g) => ({ value: g.key, label: g.label })), onChange: (key) => enter(dimension, key) }))),
+            h(Choice, { t, label: t('会话'), compactLabel: showStage ? t('会话') : undefined, value: filters.session,
+              options: facetOptions('session', '会话'), onChange: (session) => patch({ session }), searchable: true }),
+            !showStage && h(Pop, { label: scoped ? t('范围') + ' •' : t('范围'), title: t('项目与日期筛选'), active: scoped }, scope)),
+          h('form', { className: 'em-atlas-command', onSubmit: runSearch, role: 'search' },
+            h('span', { className: 'em-atlas-search-symbol', 'aria-hidden': true }, svg('search')),
+            h('input', { className: 'em-atlas-query', type: 'text', value: query, onChange: (e) => setQuery(e.target.value),
+              placeholder: t('搜索记忆或输入 #编号 / 30-42'), 'aria-label': t('语义检索或序号直达') }),
+            h('label', { className: 'em-atlas-limit', title: t('语义命中条数') },
+              h('input', { type: 'number', min: 1, max: 200, value: limit, 'aria-label': t('语义命中条数'), onChange: (e) => setLimit(e.target.value),
+                onBlur: () => setLimit(String(Math.max(1, Math.min(200, parseInt(limit, 10) || 16)))) }), t('条')),
+            h('button', { className: 'em-atlas-btn em-atlas-icon', type: 'submit', title: t('检索'), 'aria-label': t('检索'), disabled: !data || searchBusy }, searchBusy ? '…' : svg('submit')),
+            search && h('div', { className: 'em-atlas-result', role: 'status' },
+              search.error || h(Pop, { label: `${activeHits.size}${activeHits.size !== search.hits.length ? ` / ${search.hits.length}` : ''} ${t('命中')} ⌄`, title: t('查看检索结果') }, (close) => h(React.Fragment, null,
+                search.scanned != null && h('span', { className: 'em-atlas-caption' }, `${t('扫描')} ${search.scanned} · ${t('跳过')} ${search.skipped || 0}`),
+                search.bad?.length > 0 && h('span', { className: 'em-atlas-caption' }, `${t('无法识别')}：${search.bad.join('、')}`),
+                search.missing > 0 && h('span', { className: 'em-atlas-caption' }, `${search.missing} ${t('个编号不在库里')}`),
+                menuItem(t('仅显示命中'), { 'aria-pressed': onlyHits, onClick: () => { setOnlyHits(!onlyHits); clearSelection() } }),
+                search.hits.map((hit) => menuItem(`#${hit.id}${Number.isFinite(hit.score) ? ' · ' + hit.score.toFixed(3) : ''}`, {
+                  key: hit.id, disabled: !activeHits.has(hit.id), onClick: () => { selectAtom(hit.id); close() },
+                })))), clear)),
+          h('div', { className: 'em-atlas-dock', role: 'group', 'aria-label': t('图例与图谱工具') },
+            h('div', { className: 'em-atlas-kinds' }, kinds.map((kind) => btn([
+              h('span', { key: 'dot', className: 'em-atlas-dot', 'data-kind': KIND_SLUG[M.KINDS.indexOf(kind)], 'aria-hidden': true }), t(kind),
+            ], { key: kind, 'aria-pressed': !filters.kinds || filters.kinds.includes(kind), onClick: () => {
+              const active = M.flip(filters.kinds || kinds, kind)
+              patch({ kinds: active.length === kinds.length ? null : active })
+            } }))),
+            h('div', { className: 'em-atlas-tools' },
+              h(Pop, { label: `${t('关系')}${filters.rels.length ? ' · ' + filters.rels.length : ''} ⌄`, side: 'up', active: Boolean(filters.rels.length) }, () => h(React.Fragment, null,
+                [...rels, 'none'].map((rel) => menuItem(t(rel === 'none' ? '无' : rel), { key: rel, 'aria-pressed': filters.rels.includes(rel), onClick: () => patch({ rels: M.flip(filters.rels, rel) }) })),
+                menuItem(t('包含一跳邻居'), { 'aria-pressed': neighbors, onClick: () => { setNeighbors(!neighbors); clearSelection() } }),
+                menuItem(t('清空关系筛选'), { onClick: () => patch({ rels: [] }) }))),
+              btn(t('灰边'), { 'aria-pressed': showPairs || filters.rels.includes('none'), title: t('显示灰边'), onClick: () => {
+                if (filters.rels.includes('none')) { patch({ rels: filters.rels.filter((rel) => rel !== 'none') }); setShowPairs(false) }
+                else setShowPairs(!showPairs)
+              } }),
+              btn(t('关系名'), { 'aria-pressed': showLabels, title: t('显示关系名'), onClick: () => setShowLabels(!showLabels) })),
+            h('div', { className: 'em-atlas-actions' },
+              h('span', { className: 'em-atlas-stats', title: `${graph.events.length} ${t('原子')} · ${graph.explicit} ${t('显式边')} · ${graph.edges.length - graph.explicit} ${t('灰边')}` },
+                `${stats.atoms} ${t('原子')} · ${stats.edges} ${t('边')}`),
+              icon('reset', '重置视角', () => engineRef.current?.resetView(), { disabled: !showStage }),
+              icon('restore', '复原布局', restore, { disabled: !data || layoutBusy }),
+              icon('refresh', '刷新数据', () => load(), { disabled: loading }),
+              (!themeMode || onCycleTheme) && icon(theme, MODE_TITLE[theme], cycleTheme))),
+          (loadError || actionError || !data && loading) && h('div', { className: 'em-atlas-status', role: loadError || actionError ? 'alert' : 'status' },
+            loadError || actionError || t('载入记忆图谱…'), loadError && btn(t('重试'), { onClick: load })),
+          showStage && (inspectorSelection ? h('div', { className: 'em-atlas-inspector' }, h(Inspector, { t, api, graph, projects, selection: inspectorSelection,
+            onSelectAtom: selectAtom, onSelectEdge: selectEdge, onClose: clearSelection, onSaved: saved, kinds, rels }))
+            : peek && h(StarPreview, { key: peek.id, atom: peek, anchor: hoverAnchor, graph, t, rootRef, canvasRef })))
+      }
+
+      // The inspector renders the same Choice, so expose both for the layout probe
+      // that mounts the real components instead of a handwritten copy.
+      Object.defineProperty(GraphPage, '__parts', { value: { Choice, Inspector } })
+      return GraphPage
+    }
+
+    module.exports = { createGraphPage, fitMenu }
+    return module.exports
+  })()
+  return modules['./page']
+})()
+/* END GENERATED GRAPH MODULES */
 
 window.__ModuleLoader__.load({
   id: 'dsh-eventmem',
   factory(require) {
     const React = require('react')
+    const { ConsoleSpaces, Dialog, Select } = eventmemTheme['./spaces'].createSpaces(React)
     const h = React.createElement
     const { useCallback, useEffect, useMemo, useRef, useState } = React
 
@@ -27,6 +4203,7 @@ window.__ModuleLoader__.load({
     /** English UI strings; Chinese keys double as the lookup keys. */
     const EN = {
       '记忆后台': 'Memory console',
+      '显示模式：{0}。点击切换。': 'Appearance: {0}. Activate to change.',
       '概览': 'Overview',
       '后端': 'Backends',
       '模型': 'Models',
@@ -259,6 +4436,59 @@ window.__ModuleLoader__.load({
       '重置视角': 'Reset view',
       '复原布局': 'Reset layout',
       '载入记忆图谱…': 'Loading the graph…',
+      '写入成功，刷新失败：': 'Saved, but refresh failed: ',
+      '相关关系链': 'Related chains',
+      '无会话': 'No session',
+      '模型原判：': 'Original model choice: ',
+      '跨项目': 'Cross-project',
+      '查找…': 'Find…',
+      '没有符合条件的选项': 'No matching options',
+      '上个月': 'Previous month',
+      '下个月': 'Next month',
+      '暂无项目': 'No projects yet',
+      '选择探索维度': 'Choose how to explore',
+      '星图画布：拖动平移、滚轮缩放，按住 Shift 框选': 'Star chart: drag to pan, scroll to zoom, or Shift-drag to select',
+      '这个星系没有符合当前筛选的原子。': 'No atoms in this galaxy match the current filters.',
+      '切换日期或项目': 'Switch date or project',
+      '按日期探索': 'Explore by date',
+      '按项目探索': 'Explore by project',
+      '切换焦点星系': 'Switch galaxy',
+      '从一天出发，沿记忆的关系漫游。': 'Start with a day and follow its connections.',
+      '从一个项目出发，探索它的记忆星系。': 'Start with a project and explore its memories.',
+      '返回入口': 'Back to explorer',
+      '范围': 'Scope',
+      '项目与日期筛选': 'Filter by project or date',
+      '跨星系筛选；不改变当前探索维度': 'Filter across galaxies without changing how they are grouped',
+      '全部项目': 'All projects',
+      '全部日期': 'All dates',
+      '全部会话': 'All sessions',
+      '搜索记忆或输入 #编号 / 30-42': 'Search memories or enter #ID / 30-42',
+      '语义检索或序号直达': 'Search memories or go to an ID',
+      '语义命中条数': 'Semantic search limit',
+      '查看检索结果': 'View search results',
+      '扫描': 'Scanned',
+      '无法识别': 'Unrecognized',
+      '个编号不在库里': 'IDs not in the database',
+      '仅显示命中': 'Show matches only',
+      '清除检索': 'Clear search',
+      '图例与图谱工具': 'Legend and graph tools',
+      '包含一跳邻居': 'Include one-hop neighbors',
+      '清空关系筛选': 'Clear relation filters',
+      '显示灰边': 'Show gray edges',
+      '显示关系名': 'Show relation names',
+      '显式边': 'explicit edges',
+      '刷新数据': 'Refresh data',
+      '跟随宿主': 'Follow host theme',
+      '浅色': 'Light theme',
+      '暗黑': 'Dark theme',
+      '条显式关联': 'explicit relations',
+      '编辑记忆': 'Edit memory',
+      '收起编辑': 'Close editor',
+      '上游关联': 'Upstream',
+      '下游关联': 'Downstream',
+      '纸白星图': 'Astronomical Atlas',
+      '曜石暗空': 'Obsidian Star Chart',
+      '一': 'Mon', '二': 'Tue', '三': 'Wed', '四': 'Thu', '五': 'Fri', '六': 'Sat', '日': 'Sun',
       '图谱渲染失败': 'The graph failed to render',
       '读不到 eventmem 图谱': 'Cannot read the eventmem graph',
       '确认 daemon 在跑（/api/health 通）再重试。': 'Check that the daemon is up (GET /api/health) and retry.',
@@ -408,6 +4638,7 @@ window.__ModuleLoader__.load({
       '因为': 'Because',
       '细化': 'Refine',
     }
+    Object.assign(EN, eventmemTheme['./spaces'].translations)
     const ZH = Object.fromEntries(Object.keys(EN).map((key) => [key, key]))
 
     // ---------------------------------------------------------------- data
@@ -447,135 +4678,157 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------- style
 
     const CSS = `
-.emc{height:100%;min-height:0;display:flex;flex-direction:column;box-sizing:border-box;
-  background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:13.5px}
-.emc-head{flex:none;padding:28px clamp(24px,4vw,48px) 0}
-[data-platform=darwin] .emc-head{padding-top:calc(28px + var(--dsh-frame-top-clearance,0px))}
-.emc-head-in{max-width:none;margin:0;display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap;justify-content:space-between}
-.emc-title{margin:0;font-size:20px;font-weight:500;line-height:28px}
-.emc-intro{margin:4px 0 0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
-.emc-head-side{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex:none;padding-top:2px}
-.emc-restart-status{max-width:260px;text-align:right;color:var(--dsw-alias-label-secondary);font-size:12px}
-.emc-tabs{max-width:none;margin:16px 0 0;display:flex;gap:22px;border-bottom:.5px solid var(--dsw-alias-border-l3)}
-.emc-tab{appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;
-  font-size:13.5px;line-height:20px;padding:8px 0 10px;cursor:pointer;position:relative;white-space:nowrap}
-.emc-tab:hover{color:var(--dsw-alias-label-primary)}
-.emc-tab.on{color:var(--dsw-alias-label-primary);font-weight:500}
-.emc-tab:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));
-  outline-offset:2px;border-radius:4px}
-.emc-tab.on:after{content:"";position:absolute;left:0;right:0;bottom:-.5px;height:2px;border-radius:2px;
-  background:var(--dsw-alias-state-business-primary)}
+.emc.em-console{height:100%;min-height:0;display:flex;flex-direction:column;box-sizing:border-box;
+  background:var(--em-canvas-bg);color:var(--em-text-primary);font:13.5px var(--em-sans)}
+.emc-head{flex:none;padding:24px clamp(16px,4vw,48px) 0}
+[data-platform=darwin] .emc-head{padding-top:calc(24px + var(--dsh-frame-top-clearance,0px))}
+.emc-head-in{display:flex;align-items:flex-start;gap:12px 20px;flex-wrap:wrap;justify-content:space-between}
+.emc-head-copy{flex:1 1 270px;min-width:0}
+.emc-eyebrow{margin:0 0 6px;color:var(--em-text-secondary);font:600 10px/1.4 var(--em-mono);
+  letter-spacing:.12em;text-transform:uppercase}
+.emc-title{margin:0;font-size:24px;font-weight:620;line-height:1.2;letter-spacing:-.025em}
+.emc-intro{margin:5px 0 0;color:var(--em-text-secondary);font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.emc-head-side{display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:100%}
+.emc-head-actions{display:flex;justify-content:flex-end;align-items:center;gap:6px;flex-wrap:wrap;max-width:100%}
+.emc-head-actions .emc-btn{height:28px;padding:0 9px;font-size:12px}
+.emc-head-actions .emc-btn:hover:not(:disabled){border-color:var(--em-border-hover)}
+.emc-head-actions svg{width:14px;height:14px;flex:none}
+.emc-head .em-console-status{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;
+  border:1px solid var(--em-border);border-radius:var(--em-radius-pill);color:var(--em-text-secondary);
+  background:var(--em-panel);font:11px/1.35 var(--em-mono);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.emc-head .em-console-status i{width:6px;height:6px;border-radius:50%;background:var(--em-text-weak);flex:none}
+.emc-head .em-console-status[data-status=online] i{background:var(--em-success)}
+.emc-head .em-console-status[data-status=offline] i{background:var(--em-danger)}
+.emc-restart-status{max-width:min(100%,320px);text-align:end;color:var(--em-text-secondary);font-size:12px;overflow-wrap:anywhere}
+.emc-tabs{margin:11px 0 0;padding:2px 2px 6px;display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin;
+  border-bottom:1px solid var(--em-border)}
+.emc-tab{flex:none;appearance:none;border:1px solid transparent;border-radius:var(--em-radius-pill);
+  background:transparent;color:var(--em-text-secondary);font:500 12px/20px var(--em-sans);
+  padding:3px 10px;cursor:pointer;white-space:nowrap}
+.emc-tab:hover{color:var(--em-text-primary);background:var(--em-hover)}
+.emc-tab.on{color:var(--em-text-primary);background:var(--em-selected);border-color:var(--em-border);font-weight:620}
+.emc-tab:focus-visible,.emc-head .emc-btn:focus-visible{outline:1px solid var(--em-accent);outline-offset:1px}
+@media (max-width:550px){.emc-head-side{align-items:flex-start}.emc-head-actions{justify-content:flex-start}
+  .emc-restart-status{text-align:start}}
 .emc-body{flex:1;min-height:0;overflow:hidden auto;scrollbar-gutter:stable;
   padding:20px clamp(24px,4vw,48px) 56px}
 .emc-body-in{max-width:none;margin:0;display:flex;flex-direction:column;gap:16px}
-.emc-card{border:.5px solid var(--dsw-alias-settings-card-stroke);background:var(--dsw-alias-settings-card-fill);
-  border-radius:var(--dsw-radius-lg);padding:14px 16px;box-sizing:border-box}
+.emc-card{border:.5px solid var(--em-border);background:var(--em-panel);
+  border-radius:var(--em-radius-card);padding:14px 16px;box-sizing:border-box}
 .emc-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
-.emc-card-head h3{margin:0;font-size:13px;font-weight:500;color:var(--dsw-alias-label-secondary)}
-.emc-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-@media (max-width:640px){.emc-tiles{grid-template-columns:1fr}}
-.emc-tile{border:.5px solid var(--dsw-alias-settings-card-stroke);background:var(--dsw-alias-settings-card-fill);
-  border-radius:var(--dsw-radius-lg);padding:14px 16px}
-.emc-tile .k{font-size:12px;color:var(--dsw-alias-label-secondary);line-height:18px}
-.emc-tile .v{font-size:26px;line-height:34px;font-weight:500;font-variant-numeric:tabular-nums}
-.emc-tile .s{font-size:11.5px;color:var(--dsw-alias-label-tertiary);line-height:16px;margin-top:2px;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.emc-card-head h3{margin:0;font-size:13px;font-weight:500;color:var(--em-text-secondary)}
+.emc-overview .emc-eyebrow{margin-bottom:7px}
+.emc-overview .emc-card{padding:20px 22px;border-width:1px}
+.emc-overview .emc-card-head h3{font-weight:600;color:var(--em-text-primary)}
+.emc-overview .emc-table .sub{color:var(--em-text-secondary);font-family:var(--em-mono);font-variant-numeric:tabular-nums}
+.emc-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--em-border);
+  background:var(--em-panel);border-radius:var(--em-radius-card)}
+.emc-tile{min-width:0;padding:12px 16px}
+.emc-tile:not(:first-child){border-inline-start:1px solid var(--em-border)}
+.emc-tile .k{font-size:12px;color:var(--em-text-secondary);line-height:18px}
+.emc-tile .v{margin:3px 0;font:580 26px/1.2 var(--em-mono);font-variant-numeric:tabular-nums;letter-spacing:-.045em}
+.emc-tile .s{font-size:11px;color:var(--em-text-secondary);line-height:1.5;overflow-wrap:anywhere}
+.emc-overview .emc-table .n,.emc-overview .emc-time{font-family:var(--em-mono);font-variant-numeric:tabular-nums}
+.emc-overview .emc-bar.kind{height:4px;border-radius:2px}
+.emc-overview .emc-bar.kind > i{border-radius:2px;background:var(--emc-kind-bar,var(--em-text-weak))}
+@media (max-width:550px){.emc-tiles{grid-template-columns:1fr}
+  .emc-tile:not(:first-child){border-inline-start:0;border-block-start:1px solid var(--em-border)}}
 .emc-table{width:100%;border-collapse:collapse;font-size:13px}
-.emc-table th{font-weight:400;color:var(--dsw-alias-label-tertiary);text-align:left;padding:0 10px 6px 0;font-size:12px}
-.emc-table td{padding:7px 10px 7px 0;border-top:.5px solid var(--dsw-alias-border-l2);vertical-align:middle;
+.emc-table th{font-weight:400;color:var(--em-text-weak);text-align:left;padding:0 10px 6px 0;font-size:12px}
+.emc-table td{padding:7px 10px 7px 0;border-top:.5px solid var(--em-border);vertical-align:middle;
   overflow-wrap:anywhere}
 .emc-table tr:first-child td{border-top:0}
 .emc-table .n{text-align:right;font-variant-numeric:tabular-nums}
-.emc-table .sub{color:var(--dsw-alias-label-tertiary)}
-.emc-bar{height:6px;border-radius:3px;background:var(--dsw-alias-bg-layer-2);overflow:hidden}
-.emc-bar > i{display:block;height:100%;border-radius:3px;background:var(--dsw-alias-brand-primary)}
+.emc-table .sub{color:var(--em-text-weak)}
+.emc-bar{height:6px;border-radius:3px;background:var(--em-surface);overflow:hidden}
+.emc-bar > i{display:block;height:100%;border-radius:3px;background:var(--em-accent)}
 .emc-btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:30px;
-  padding:0 12px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l3);
-  background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;cursor:pointer;
+  padding:0 12px;border-radius:var(--em-radius-control);border:.5px solid var(--em-border);
+  background:transparent;color:var(--em-text-primary);font:inherit;font-size:13px;cursor:pointer;
   white-space:nowrap}
-.emc-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.emc-btn:hover{background:var(--em-hover)}
 .emc-btn:disabled{opacity:.5;cursor:default;background:transparent}
-.emc-btn.primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);
+.emc-btn.primary{background:var(--em-primary-bg);color:var(--em-primary-fg);
   border-color:transparent}
-.emc-btn.primary:hover{background:var(--dsw-alias-button-primary-hover)}
-.emc-btn.danger{color:var(--dsw-alias-state-error-primary)}
-.emc-btn.danger:hover{background:var(--dsw-alias-interactive-bg-hover-danger)}
-.emc-btn.ghost{border-color:transparent;color:var(--dsw-alias-label-secondary)}
+.emc-btn.primary:hover{background:color-mix(in srgb,var(--em-primary-bg) 90%,var(--em-primary-fg))}
+.emc-btn.danger{color:var(--em-danger)}
+.emc-btn.danger:hover{background:var(--em-hover)}
+.emc-btn.ghost{border-color:transparent;color:var(--em-text-secondary)}
 .emc-btn.sm{height:26px;padding:0 9px;font-size:12.5px}
 .emc-input,.emc-select,.emc-area{box-sizing:border-box;width:100%;height:32px;padding:0 9px;font:inherit;
-  font-size:13px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);
-  border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);outline:none}
-.emc-input:focus,.emc-select:focus,.emc-area:focus{border-color:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+  font-size:13px;color:var(--em-text-primary);background:var(--em-panel);
+  border:.5px solid var(--em-border);border-radius:var(--em-radius-control);outline:none}
+.emc-input:focus,.emc-select:focus,.emc-area:focus{border-color:var(--em-accent)}
 .emc-area{height:auto;min-height:120px;padding:8px 9px;resize:vertical;
-  font-family:var(--dsw-font-mono,var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace));
+  font-family:var(--em-mono);
   font-size:12px;line-height:1.6}
 .emc-field{display:flex;flex-direction:column;gap:5px;min-width:0}
-.emc-field > span{font-size:11.5px;color:var(--dsw-alias-label-secondary)}
+.emc-field > span{font-size:11.5px;color:var(--em-text-secondary)}
 .emc-grid{display:grid;gap:12px 14px}
 .emc-grid.c2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .emc-grid.c3{grid-template-columns:repeat(3,minmax(0,1fr))}
 @media (max-width:720px){.emc-grid.c2,.emc-grid.c3{grid-template-columns:1fr}}
 .emc-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .emc-row .emc-input,.emc-row .emc-select{width:auto;min-width:160px;flex:1}
-.emc-hint{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;margin:8px 0 0}
+.emc-hint{color:var(--em-text-weak);font-size:12px;line-height:18px;margin:8px 0 0}
 .emc-pill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:999px;
-  border:.5px solid var(--dsw-alias-border-l3);color:var(--dsw-alias-label-secondary);font-size:11.5px;
+  border:.5px solid var(--em-border);color:var(--em-text-secondary);font-size:11.5px;
   font-variant-numeric:tabular-nums;white-space:nowrap}
-.emc-pill.ok{color:var(--dsw-alias-state-success-primary)}
-.emc-pill.bad{color:var(--dsw-alias-state-error-primary)}
+.emc-pill.ok{color:var(--em-success)}
+.emc-pill.bad{color:var(--em-danger)}
 .emc-pill i{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block}
 .emc-chain{display:flex;flex-wrap:wrap;gap:6px}
-.emc-chip{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 4px 0 9px;border-radius:var(--dsw-radius-sm);
-  border:.5px solid var(--dsw-alias-border-l3);font-size:12px;background:var(--dsw-alias-bg-layer-1)}
-.emc-chip .n{color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
-.emc-chip button{appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);
+.emc-chip{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 4px 0 9px;border-radius:var(--em-radius-control);
+  border:.5px solid var(--em-border);font-size:12px;background:var(--em-panel)}
+.emc-chip .n{color:var(--em-text-weak);font-variant-numeric:tabular-nums}
+.emc-chip button{appearance:none;border:0;background:transparent;color:var(--em-text-weak);
   cursor:pointer;font:inherit;line-height:1;padding:3px 4px;border-radius:4px}
-.emc-chip button:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.emc-pack{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);padding:10px 12px;margin-top:10px}
+.emc-chip button:hover{background:var(--em-hover);color:var(--em-text-primary)}
+.emc-pack{border:.5px solid var(--em-border);border-radius:var(--em-radius-control);padding:10px 12px;margin-top:10px}
 .emc-pack:first-of-type{margin-top:0}
 .emc-pack-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .emc-pack-name{font-weight:500}
-.emc-tag{font-size:11px;color:var(--dsw-alias-label-tertiary);border:.5px solid var(--dsw-alias-border-l2);
+.emc-tag{font-size:11px;color:var(--em-text-weak);border:.5px solid var(--em-border);
   border-radius:4px;padding:1px 5px;line-height:15px}
-.emc-tag.up{color:var(--dsw-alias-state-success-primary)}
-.emc-tag.down{color:var(--dsw-alias-state-warn-primary)}
-.emc-meta{color:var(--dsw-alias-label-tertiary);font-size:11.5px;line-height:17px;margin-top:5px;
+.emc-tag.up{color:var(--em-success)}
+.emc-tag.down{color:var(--em-warning)}
+.emc-meta{color:var(--em-text-weak);font-size:11.5px;line-height:17px;margin-top:5px;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .emc-pack details{margin-top:8px}
-.emc-pack summary{cursor:pointer;color:var(--dsw-alias-label-secondary);font-size:12px}
-.emc-log{margin:0;padding:10px 12px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);
-  border:.5px solid var(--dsw-alias-border-l2);
-  font-family:var(--dsw-font-mono,var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace));
+.emc-pack summary{cursor:pointer;color:var(--em-text-secondary);font-size:12px}
+.emc-log{margin:0;padding:10px 12px;border-radius:var(--em-radius-control);background:var(--em-panel);
+  border:.5px solid var(--em-border);
+  font-family:var(--em-mono);
   font-size:12.5px;line-height:1.7;white-space:pre-wrap;word-break:break-word;
   max-height:calc(100vh - 300px);overflow:auto;scrollbar-gutter:stable}
-.emc-log .w{color:var(--dsw-alias-state-warn-primary)}
-.emc-log .e{color:var(--dsw-alias-state-error-primary)}
-.emc-log .d{color:var(--dsw-alias-label-tertiary)}
-.emc-empty{color:var(--dsw-alias-label-tertiary);font-size:12.5px;padding:4px 0}
-.emc-banner{display:flex;align-items:flex-start;gap:10px;border:.5px solid var(--dsw-alias-state-warn-primary);
-  border-radius:var(--dsw-radius-md);padding:10px 12px;font-size:12.5px;line-height:18px;
-  color:var(--dsw-alias-label-primary);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 6%,transparent)}
-.emc-banner.err{border-color:var(--dsw-alias-state-error-primary);
-  background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 6%,transparent)}
+.emc-log .w{color:var(--em-warning)}
+.emc-log .e{color:var(--em-danger)}
+.emc-log .d{color:var(--em-text-weak)}
+.emc-empty{color:var(--em-text-weak);font-size:12.5px;padding:4px 0}
+.emc-banner{display:flex;align-items:flex-start;gap:10px;border:.5px solid var(--em-warning);
+  border-radius:var(--em-radius-control);padding:10px 12px;font-size:12.5px;line-height:18px;
+  color:var(--em-text-primary);background:color-mix(in srgb,var(--em-warning) 6%,transparent)}
+.emc-banner.err{border-color:var(--em-danger);
+  background:color-mix(in srgb,var(--em-danger) 6%,transparent)}
 .emc-banner .grow{flex:1;min-width:0}
 .emc-banner b{font-weight:500}
 .emc-modal-backdrop{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;
-  padding:24px;background:color-mix(in srgb,#000 32%,transparent)}
-.emc-modal{width:min(420px,100%);box-sizing:border-box;border-radius:var(--dsw-radius-lg);
-  padding:18px 20px 16px;background:var(--dsw-alias-bg-layer-3);
-  border:.5px solid var(--dsw-alias-border-l3);box-shadow:var(--dsw-elevation-prominent)}
+  padding:24px;background:var(--em-overlay)}
+.emc-modal{width:min(420px,100%);box-sizing:border-box;border-radius:var(--em-radius-card);
+  padding:18px 20px 16px;background:var(--em-panel);
+  border:.5px solid var(--em-border);box-shadow:var(--em-shadow)}
 .emc-modal p{margin:0 0 16px;font-size:13.5px;line-height:21px;white-space:pre-wrap}
 .emc-modal .acts{display:flex;justify-content:flex-end;gap:8px}
 .emc-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;max-width:min(560px,80vw);
-  padding:8px 14px;border-radius:999px;font-size:12.5px;line-height:18px;color:var(--dsw-alias-label-primary);
-  background:var(--dsw-alias-bg-layer-3);border:.5px solid var(--dsw-alias-border-l3);
-  box-shadow:var(--dsw-elevation-prominent)}
-.emc-toast.err{border-color:var(--dsw-alias-state-error-primary)}
+  padding:8px 14px;border-radius:999px;font-size:12.5px;line-height:18px;color:var(--em-text-primary);
+  background:var(--em-panel);border:.5px solid var(--em-border);
+  box-shadow:var(--em-shadow)}
+.emc-toast.err{border-color:var(--em-danger)}
 .emc-progress{display:flex;align-items:center;gap:10px;margin-top:8px}
 .emc-progress .emc-bar{flex:1}
-.emc-progress .n{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);font-size:11.5px;white-space:nowrap}
-.emc-check{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary);cursor:pointer}
-.emc-check input{accent-color:var(--dsw-alias-brand-primary);margin:0}
+.emc-progress .n{font-variant-numeric:tabular-nums;color:var(--em-text-secondary);font-size:11.5px;white-space:nowrap}
+.emc-check{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--em-text-secondary);cursor:pointer}
+.emc-check input{accent-color:var(--em-accent);margin:0}
 /* ---------------------------------------------------------- digits + live bar */
 /* 数字翻页：每一位一扇小窗，值变了就由旧数字翻出去、新数字翻进来；千分位逗号不动。 */
 .emc-flip{display:inline-flex;align-items:baseline;font-variant-numeric:tabular-nums}
@@ -588,226 +4841,52 @@ window.__ModuleLoader__.load({
 @keyframes emc-flip-in{from{transform:rotateX(92deg);opacity:0}to{transform:rotateX(0);opacity:1}}
 @media (prefers-reduced-motion:reduce){.emc-flip-cell .out{animation:none;opacity:0}
   .emc-flip-cell .to{animation:none}}
-.emc-live{flex:none;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
-  margin:14px clamp(24px,4vw,48px) 0;padding:7px 12px;box-sizing:border-box;font-size:12px;
-  border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);
-  background:color-mix(in srgb,var(--dsw-alias-brand-primary) 4%,transparent)}
-.emc-live.on{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 9%,transparent)}
+.emc-live{flex:none;display:flex;align-items:center;gap:7px 10px;flex-wrap:wrap;
+  padding:5px clamp(16px,4vw,48px);box-sizing:border-box;font-size:12px;
+  border-bottom:1px solid var(--em-border);background:var(--em-canvas-bg)}
+.emc-runtime{display:inline-flex;align-items:center;gap:6px;min-width:0;padding:3px 8px;
+  border:1px solid var(--em-border);border-radius:var(--em-radius-pill);
+  font:11px/1.35 var(--em-mono);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.emc-live > .emc-hint,.emc-live .counts .emc-hint{font-family:var(--em-mono);font-variant-numeric:tabular-nums}
 .emc-live .dot{width:7px;height:7px;border-radius:50%;flex:none;
-  background:var(--dsw-alias-label-tertiary)}
-.emc-live .dot.on{background:var(--dsw-alias-state-success-primary);animation:emc-pulse 1.9s ease-out infinite}
-@keyframes emc-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--dsw-alias-state-success-primary) 55%,transparent)}
+  background:var(--em-text-weak)}
+.emc-live .dot.on{background:var(--em-success);animation:emc-pulse 1.9s ease-out infinite}
+@keyframes emc-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--em-success) 55%,transparent)}
   70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}
-.emc-live .state{color:var(--dsw-alias-label-secondary)}
+.emc-live .state{color:var(--em-text-secondary)}
 .emc-live .backend{font-weight:600;
-  font-family:var(--dsw-font-mono,var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace))}
+  font-family:var(--em-mono)}
 .emc-live .grow{flex:1;min-width:8px}
 .emc-live .counts{display:flex;align-items:center;gap:8px;font-variant-numeric:tabular-nums}
 .emc-live .count{display:inline-flex;align-items:baseline;gap:3px;padding:1px 9px;border-radius:999px;
-  border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}
+  border:.5px solid var(--em-border);background:var(--em-panel)}
 .emc-live .count .emc-flip{font-weight:600;font-size:13px;
-  font-family:var(--dsw-font-mono,var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace))}
+  font-family:var(--em-mono)}
 .emc-live .flash{width:40px;flex:none;text-align:right;font-weight:600;font-size:12px;
-  color:var(--dsw-alias-state-success-primary);
-  font-family:var(--dsw-font-mono,var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace))}
+  color:var(--em-success);
+  font-family:var(--em-mono)}
 .emc-live .flash span{display:inline-block;animation:emc-float 1s ease-out forwards}
 @keyframes emc-float{0%{opacity:0;transform:translateY(5px)}25%{opacity:1;transform:translateY(0)}
   100%{opacity:0;transform:translateY(-10px)}}
 @media (prefers-reduced-motion:reduce){.emc-live .dot.on{animation:none}.emc-live .flash span{animation:none}}
-/* --------------------------------------------------------------- graph page */
-.emc-body-in.wide{max-width:none}
 .emc-body.bare{padding:0;overflow:auto;display:block;min-height:0}
-.emc-body.bare .emc-g{height:calc(100vh - 140px);min-height:380px;border:0;border-radius:0}
-.emc-g-atom[data-hit="0"] .emc-g-body{pointer-events:none}
-.emc-g{position:relative;height:calc(100vh - 262px);min-height:460px;overflow:hidden;
-  border:.5px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-lg);
-  background:var(--dsw-alias-bg-base);user-select:none;touch-action:none;cursor:grab}
-.emc-g:active{cursor:grabbing}
-.emc-g-stage{position:absolute;inset:0;overflow:hidden;
-  background:radial-gradient(circle at 50% 42%,color-mix(in srgb,var(--dsw-alias-brand-primary) 7%,transparent),transparent 64%),
-             radial-gradient(circle at 50% 50%,transparent 38%,color-mix(in srgb,var(--dsw-alias-bg-base) 62%,transparent) 100%)}
-.emc-g-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.emc-g-back{z-index:1}
-.emc-g-front{z-index:25000}
-.emc-g-atoms{position:absolute;inset:0;pointer-events:none}
-.emc-g-atom{position:absolute;left:0;top:0;width:168px;height:54px;pointer-events:none;
-  contain:layout style paint}
-.emc-g-body{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);overflow:hidden;box-sizing:border-box;
-  pointer-events:auto;cursor:pointer;
-  width:calc((18px - 12px * var(--f,0)) + 150px * var(--m,0));
-  height:calc((18px - 12px * var(--f,0)) + 36px * var(--m,0));
-  border-radius:calc(9px - var(--m,0) * 1px);
-  background:color-mix(in srgb,var(--em-kind,var(--dsw-alias-label-secondary)) calc(var(--f,0) * 100%),var(--dsw-alias-bg-layer-1));
-  border-style:solid;border-width:1px;
-  border-color:color-mix(in srgb,var(--em-kind,var(--dsw-alias-label-secondary)) calc((1 - var(--m,0)) * 100%),var(--dsw-alias-border-l3));
-  border-left-width:calc(1px + 2px * var(--m,0));
-  border-left-color:var(--em-kind,var(--dsw-alias-label-secondary))}
-.emc-g-atom:hover .emc-g-body{box-shadow:0 6px 18px color-mix(in srgb,#000 26%,transparent)}
-.emc-g-atom[data-sel="1"] .emc-g-body{box-shadow:0 0 0 1.5px var(--dsw-alias-state-business-primary),
-  0 10px 26px color-mix(in srgb,#000 32%,transparent)}
-.emc-g-atom[data-multi="1"] .emc-g-body{outline:2px dashed var(--dsw-alias-state-business-primary);
-  outline-offset:2px}
-.emc-g-atom[data-edited="1"] .emc-g-body::after{content:'';position:absolute;inset:-1px;border-radius:inherit;
-  padding:2px;pointer-events:none;
-  background:conic-gradient(from 0deg,#ff5f6d,#ffc371,#a8e063,#56ccf2,#9b73ff,#ff5f6d);
-  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
-  -webkit-mask-composite:xor;mask-composite:exclude;animation:emc-g-hue 7s linear infinite}
-@keyframes emc-g-hue{to{filter:hue-rotate(360deg)}}
-.emc-g-num{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;
-  font:700 8px/1 var(--dsw-font-mono,var(--ds-font-family-code,ui-monospace,monospace));
-  color:var(--dsw-alias-label-secondary);
-  opacity:calc((1 - var(--m,0)) * (1 - var(--f,0)));pointer-events:none}
-.emc-g-card{position:absolute;left:50%;top:50%;width:164px;height:52px;box-sizing:border-box;padding:5px 8px;
-  pointer-events:none;transform:translate(-50%,-50%) scale(var(--sc,1));transform-origin:50% 50%;
-  opacity:clamp(0,calc((var(--m,0) - 0.34) * 1.8),1)}
-/* The card scales with the box, so its text is scaled too. Without its own layer Chrome
-   re-rasterizes that text on every frame of the animation; on its own layer the scale is
-   a compositor transform. Promoted only while the card actually shows (m > 0.3): promoting
-   all 500+ cards would cost more memory than it saves. */
-.emc-g-atom[data-card="1"] .emc-g-card{will-change:transform;backface-visibility:hidden}
-.emc-g-chead{display:flex;align-items:center;gap:5px;font-size:9px;line-height:1.25;letter-spacing:.01em}
-.emc-g-cid{font-family:var(--dsw-font-mono,var(--ds-font-family-code,ui-monospace,monospace));
-  font-weight:700;color:var(--dsw-alias-label-primary)}
-.emc-g-ckind{font-weight:600;color:var(--em-kind,var(--dsw-alias-label-secondary))}
-.emc-g-ctime{margin-left:auto;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}
-.emc-g-ctext{margin-top:3px;font-size:9.5px;line-height:1.4;color:var(--dsw-alias-label-secondary);
-  word-break:break-word;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.emc-g-lasso{position:absolute;display:none;z-index:30000;pointer-events:none;
-  border:1px dashed var(--dsw-alias-state-business-primary);
-  background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent)}
-.emc-g-top{position:absolute;inset:0;z-index:40000;pointer-events:none}
-.emc-g-top > *{pointer-events:auto}
-.emc-g-bar{position:absolute;left:10px;right:10px;top:10px;z-index:40000;display:flex;flex-wrap:wrap;
-  align-items:center;gap:6px;padding:6px 8px;border-radius:var(--dsw-radius-md);pointer-events:auto;
-  background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 86%,transparent);
-  border:.5px solid var(--dsw-alias-border-l3);backdrop-filter:blur(12px)}
-.emc-g-brand{font-weight:600;letter-spacing:.02em;margin-right:2px}
-.emc-g-seg{display:inline-flex;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);overflow:hidden}
-.emc-g-seg-btn{font-size:11px;padding:3px 8px;line-height:1.35;color:var(--dsw-alias-label-secondary);
-  background:transparent;border:0;cursor:pointer;font-family:inherit}
-.emc-g-seg-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.emc-g-seg-btn[data-on="1"]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 20%,transparent);
-  color:var(--dsw-alias-label-primary)}
-.emc-g-input{height:24px;box-sizing:border-box;font:inherit;font-size:11.5px;padding:0 7px;
-  border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);
-  color:var(--dsw-alias-label-primary);border:.5px solid var(--dsw-alias-border-l3);outline:none}
-.emc-g-input:focus{border-color:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
-.emc-g-sem{display:flex;align-items:center;gap:4px}
-.emc-g-seminput{width:190px}
-.emc-g-semtag{display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--dsw-alias-label-secondary);
-  border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;padding:1px 4px 1px 7px;max-width:200px;
-  overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.emc-g-semtag button{appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);
-  cursor:pointer;font:inherit;line-height:1;padding:2px 3px;border-radius:4px}
-.emc-g-semtag button:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.emc-g-count{font-size:11.5px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}
-.emc-g-spacer{flex:1 1 auto}
-.emc-g-fbtn{appearance:none;display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;
-  font:inherit;font-size:11.5px;border-radius:var(--dsw-radius-sm);
-  border:.5px solid var(--dsw-alias-border-l3);background:transparent;color:var(--dsw-alias-label-secondary);
-  cursor:pointer;white-space:nowrap}
-.emc-g-fbtn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.emc-g-fbtn[data-on="1"]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 20%,transparent);
-  color:var(--dsw-alias-label-primary)}
-.emc-g-fbadge{display:inline-flex;align-items:center;justify-content:center;min-width:14px;height:14px;
-  padding:0 4px;border-radius:999px;font-size:10px;line-height:1;
-  background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary-foreground)}
-.emc-g-panel{position:absolute;left:10px;top:52px;z-index:40000;width:min(380px,calc(100% - 20px));
-  max-height:calc(100% - 62px);overflow:auto;overscroll-behavior:contain;box-sizing:border-box;padding:12px 14px;
-  border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);
-  border:.5px solid var(--dsw-alias-border-l3);box-shadow:var(--dsw-elevation-prominent);
-  display:flex;flex-direction:column;gap:10px}
-.emc-g-panel h4{margin:0;font-size:11.5px;font-weight:500;color:var(--dsw-alias-label-secondary)}
-.emc-g-chips{display:flex;flex-wrap:wrap;gap:5px}
-.emc-g-chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;font:inherit;font-size:11.5px;
-  border-radius:999px;border:.5px solid var(--dsw-alias-border-l3);background:transparent;
-  color:var(--dsw-alias-label-secondary);cursor:pointer;white-space:nowrap}
-.emc-g-chip:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.emc-g-chip[data-on="1"]{background:color-mix(in srgb,var(--dsw-alias-label-primary) 10%,transparent);
-  color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-label-tertiary)}
-.emc-g-chip .dot{width:7px;height:7px;border-radius:50%;flex:none}
-.emc-g-chip .line{width:12px;height:2px;border-radius:1px;flex:none}
-.emc-g-legend{position:absolute;left:10px;bottom:10px;z-index:40000;display:flex;flex-wrap:wrap;align-items:center;
-  gap:10px;padding:5px 9px;border-radius:var(--dsw-radius-md);pointer-events:none;
-  background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 80%,transparent);
-  border:.5px solid var(--dsw-alias-border-l2);font-size:11px;color:var(--dsw-alias-label-secondary)}
-.emc-g-legend span.item{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
-.emc-g-legend .dot{width:7px;height:7px;border-radius:50%}
-.emc-g-legend .line{width:12px;height:2px;border-radius:1px}
-.emc-g-insp{position:absolute;right:10px;top:52px;bottom:10px;z-index:40000;width:min(344px,calc(100% - 20px));
-  box-sizing:border-box;display:flex;flex-direction:column;gap:10px;padding:12px 14px;overflow:auto;
-  border-radius:var(--dsw-radius-md);background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 96%,transparent);
-  border:.5px solid var(--dsw-alias-border-l3);box-shadow:var(--dsw-elevation-prominent)}
-.emc-g-insp-head{display:flex;align-items:center;gap:8px}
-.emc-g-insp-title{font-size:14px;font-weight:500}
-.emc-g-insp-sub{font-size:11.5px;color:var(--dsw-alias-label-tertiary)}
-.emc-g-x{appearance:none;margin-left:auto;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);
-  font:inherit;font-size:13px;line-height:1;padding:3px 5px;border-radius:4px;cursor:pointer}
-.emc-g-x:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.emc-g-meta{display:flex;flex-direction:column;gap:3px;font-size:11.5px;line-height:17px;
-  color:var(--dsw-alias-label-tertiary)}
-.emc-g-edited{color:var(--dsw-alias-state-business-primary)}
-.emc-g-field{display:flex;flex-direction:column;gap:4px;font-size:11.5px}
-.emc-g-field > span{color:var(--dsw-alias-label-secondary)}
-.emc-g-textarea{box-sizing:border-box;width:100%;min-height:96px;padding:7px 8px;resize:vertical;font:inherit;
-  font-size:12.5px;line-height:1.55;color:var(--dsw-alias-label-primary);
-  background:var(--dsw-alias-bg-layer-2);border:.5px solid var(--dsw-alias-border-l3);
-  border-radius:var(--dsw-radius-sm);outline:none}
-.emc-g-textarea:focus{border-color:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
-.emc-g-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.emc-g-note{font-size:11.5px;line-height:17px;color:var(--dsw-alias-label-secondary);
-  background:var(--dsw-alias-bg-layer-2);border-radius:var(--dsw-radius-sm);padding:6px 8px}
-.emc-g-err{font-size:11.5px;line-height:17px;color:var(--dsw-alias-state-error-primary)}
-.emc-g-section{display:flex;flex-direction:column;gap:6px;border-top:.5px solid var(--dsw-alias-border-l2);
-  padding-top:8px;margin-top:2px}
-.emc-g-section-title{font-size:11.5px;color:var(--dsw-alias-label-secondary)}
-.emc-g-edges{display:flex;flex-direction:column;gap:2px}
-.emc-g-edge-row{appearance:none;display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box;
-  padding:4px 5px;border:0;border-radius:4px;background:transparent;color:var(--dsw-alias-label-primary);
-  font:inherit;font-size:11.5px;text-align:left;cursor:pointer}
-.emc-g-edge-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.emc-g-edge-row .dot{width:7px;height:7px;border-radius:50%;flex:none}
-.emc-g-edge-row .rel{font-weight:500}
-.emc-g-edge-row .id{margin-left:auto;color:var(--dsw-alias-label-tertiary);
-  font-family:var(--dsw-font-mono,var(--ds-font-family-code,ui-monospace,monospace))}
-.emc-g-endpoint{appearance:none;display:flex;flex-direction:column;gap:2px;width:100%;box-sizing:border-box;
-  text-align:left;padding:6px 8px;border-radius:var(--dsw-radius-sm);cursor:pointer;font:inherit;
-  border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);
-  color:var(--dsw-alias-label-primary)}
-.emc-g-endpoint:hover{border-color:var(--dsw-alias-border-l3)}
-.emc-g-endpoint .head{display:flex;align-items:center;gap:6px;font-size:11px}
-.emc-g-endpoint .id{font-family:var(--dsw-font-mono,var(--ds-font-family-code,ui-monospace,monospace);
-  font-weight:600}
-.emc-g-endpoint .role{margin-left:auto;color:var(--dsw-alias-label-tertiary)}
-.emc-g-endpoint .text{font-size:11.5px;line-height:16px;color:var(--dsw-alias-label-secondary);
-  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.emc-g-prob{display:flex;flex-direction:column;gap:3px;font-size:11px}
-.emc-g-prob-title{color:var(--dsw-alias-label-secondary)}
-.emc-g-prob-row{display:grid;grid-template-columns:52px 1fr 42px;align-items:center;gap:6px}
-.emc-g-prob-row[data-hi="1"]{color:var(--dsw-alias-label-primary);font-weight:500}
-.emc-g-prob-row .track{height:4px;border-radius:2px;background:var(--dsw-alias-bg-layer-2);overflow:hidden}
-.emc-g-prob-row .fill{display:block;height:100%;border-radius:2px}
-.emc-g-prob-row .num{text-align:right;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
-.emc-g-center{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center}
-.emc-g-msg{display:flex;flex-direction:column;align-items:center;gap:10px;max-width:420px}
-.emc-g-msg .t{font-size:14px;font-weight:500}
-.emc-g-msg .b{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);word-break:break-word}
-.emc-btn.on{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.emc-body.bare .em-atlas{height:100%;min-height:390px}
+.emc-btn.on{border-color:var(--em-accent);background:var(--em-hover);color:var(--em-text-primary)}
 .emc-setup{display:flex;flex-direction:column;gap:12px;max-width:760px}
-.emc-setup-checks{display:flex;flex-direction:column;gap:1px;border:.5px solid var(--dsw-alias-border-l2);
-  border-radius:var(--dsw-radius-sm);overflow:hidden;background:var(--dsw-alias-border-l2)}
+.emc-setup-checks{display:flex;flex-direction:column;gap:1px;border:.5px solid var(--em-border);
+  border-radius:var(--em-radius-control);overflow:hidden;background:var(--em-border)}
 .emc-setup-check{display:grid;grid-template-columns:8px 116px 1fr;align-items:start;gap:8px;
-  padding:7px 9px;background:var(--dsw-alias-bg-layer-2);font-size:11.5px;line-height:17px}
-.emc-setup-check .dot{width:7px;height:7px;border-radius:50%;margin-top:5px;background:var(--dsw-alias-label-tertiary)}
-.emc-setup-check.ok .dot{background:var(--dsw-alias-state-success-primary,var(--dsw-alias-state-business-primary))}
-.emc-setup-check.warn .dot{background:var(--dsw-alias-state-warning-primary,var(--dsw-alias-label-tertiary))}
-.emc-setup-check.bad .dot{background:var(--dsw-alias-state-error-primary)}
+  padding:7px 9px;background:var(--em-surface);font-size:11.5px;line-height:17px}
+.emc-setup-check .dot{width:7px;height:7px;border-radius:50%;margin-top:5px;background:var(--em-text-weak)}
+.emc-setup-check.ok .dot{background:var(--em-success,var(--em-accent))}
+.emc-setup-check.warn .dot{background:var(--em-warning,var(--em-text-weak))}
+.emc-setup-check.bad .dot{background:var(--em-danger)}
 .emc-setup-check .label{font-weight:500}
-.emc-setup-check .detail{color:var(--dsw-alias-label-secondary);word-break:break-word}
+.emc-setup-check .detail{color:var(--em-text-secondary);word-break:break-word}
 .emc-setup-form{display:flex;flex-direction:column;gap:10px}
 .emc-setup-seg{display:flex;gap:6px;flex-wrap:wrap}
-.emc-setup-code{font-family:var(--dsw-font-mono,var(--ds-font-family-code,ui-monospace,monospace));
-  font-size:11.5px;line-height:17px;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
+.emc-setup-code{font-family:var(--em-mono);
+  font-size:11.5px;line-height:17px;white-space:pre-wrap;word-break:break-word;color:var(--em-text-secondary)}
 `
 
     // ------------------------------------------------------------- widgets
@@ -825,17 +4904,22 @@ window.__ModuleLoader__.load({
       return h('label', { className: 'emc-field' }, h('span', null, label), children)
     }
 
-    function Card({ title, actions, children }) {
+    function Card({ title, actions, eyebrow, children }) {
       return h('section', { className: 'emc-card' },
+        eyebrow ? h('div', { className: 'emc-eyebrow', 'aria-hidden': true }, eyebrow) : null,
         title || actions
           ? h('div', { className: 'emc-card-head' }, h('h3', null, title), actions || null)
           : null,
         children)
     }
 
-    function Bar({ ratio }) {
+    const KIND_COLOR = Object.freeze({ 决定: 'decision', 尝试: 'attempt', 结果: 'result', 变更: 'change', 教训: 'lesson' })
+
+    function Bar({ ratio, kind }) {
       const width = Math.max(0, Math.min(1, Number(ratio) || 0)) * 100
-      return h('div', { className: 'emc-bar' }, h('i', { style: { width: width + '%' } }))
+      const color = Object.hasOwn(KIND_COLOR, kind) ? `var(--em-kind-${KIND_COLOR[kind]})` : undefined
+      return h('div', { className: 'emc-bar' + (kind ? ' kind' : ''), style: color ? { '--emc-kind-bar': color } : undefined },
+        h('i', { style: { width: width + '%' } }))
     }
 
     /**
@@ -844,35 +4928,6 @@ window.__ModuleLoader__.load({
      * the comma alone. The tile stays one inline run, so baseline and font-size are the
      * host's.
      */
-    function FlipDigits({ value }) {
-      const text = typeof value === 'number' ? value.toLocaleString('en-US') : NI(value)
-      const shown = useRef(text)
-      const [flip, setFlip] = useState(null)
-
-      useEffect(() => {
-        const before = shown.current
-        shown.current = text
-        if (before === text) return undefined
-        const width = Math.max(before.length, text.length)
-        const a = before.padStart(width, ' ')
-        const b = text.padStart(width, ' ')
-        const cells = []
-        for (let index = 0; index < width; index += 1) {
-          if (b[index] === ' ') continue
-          cells.push({ to: b[index], from: a[index] === b[index] ? '' : (a[index] === ' ' ? '' : a[index]) })
-        }
-        setFlip({ cells, at: Date.now() })
-        const timer = window.setTimeout(() => setFlip(null), 460)
-        return () => window.clearTimeout(timer)
-      }, [text])
-
-      const cells = flip ? flip.cells : [...text].map((character) => ({ to: character, from: '' }))
-      return h('span', { className: 'emc-flip' },
-        cells.map((cell, index) => h('span', { key: index, className: 'emc-flip-cell' },
-          cell.from ? h('span', { className: 'out' }, cell.from) : null,
-          h('span', { className: 'to' }, cell.to))))
-    }
-
     function Empty({ children }) {
       return h('div', { className: 'emc-empty' }, children)
     }
@@ -895,271 +4950,14 @@ window.__ModuleLoader__.load({
       return [toast, notify, t]
     }
 
-    /**
-     * Host-styled confirmation. A native `window.confirm` freezes the renderer and ignores
-     * the theme, so destructive actions use this modal (Escape cancels, Enter confirms).
-     */
     function useConfirm(t) {
       const [ask, setAsk] = useState(null)
-      const confirm = useCallback((message) => new Promise((resolve) => {
-        setAsk({ message, resolve })
-      }), [])
-      const settle = useCallback((answer) => {
-        setAsk((current) => {
-          if (current) current.resolve(answer)
-          return null
-        })
-      }, [])
-      useEffect(() => {
-        if (!ask) return undefined
-        const onKey = (event) => {
-          if (event.key === 'Escape') { event.preventDefault(); settle(false) }
-          if (event.key === 'Enter') { event.preventDefault(); settle(true) }
-        }
-        window.addEventListener('keydown', onKey, true)
-        return () => window.removeEventListener('keydown', onKey, true)
-      }, [ask, settle])
-      const dialog = ask
-        ? h('div', { className: 'emc-modal-backdrop', onClick: () => settle(false) },
-            h('div', {
-              className: 'emc-modal', role: 'dialog', 'aria-modal': true, 'aria-label': t('确认操作'),
-              onClick: (event) => event.stopPropagation(),
-            },
-            h('p', null, ask.message),
-            h('div', { className: 'acts' },
-              h(Btn, { onClick: () => settle(false), autoFocus: true }, t('取消')),
-              h(Btn, { kind: 'danger', onClick: () => settle(true) }, t('确认')))))
-        : null
+      const confirm = useCallback(message => new Promise(resolve => setAsk({ message, resolve })), [])
+      const settle = answer => { setAsk(null); ask.resolve(answer) }
+      const dialog = ask ? h(Dialog, { title:t('确认操作'), center:true, eyebrow:'ENGINE / CONFIRM', closeLabel:t('取消'), close:() => settle(false) },
+        h('p', null, ask.message), h('div', { className:'ems-dialog-actions' },
+          h(Btn, { onClick:() => settle(false) }, t('取消')), h(Btn, { kind:'danger', onClick:() => settle(true) }, t('确认')))) : null
       return [confirm, dialog]
-    }
-
-    // ------------------------------------------------------------- live strip
-
-    /**
-     * The pass's own ticker, on every tab: which backend is answering, how many pairs it
-     * has judged in *this* pass, and how long it has been at it. Each answered pair
-     * flashes `+N` — N is the increment since the previous poll, so a slow poll shows
-     * `+2` instead of lying about `+1`.
-     */
-    function LiveBar({ t, status, notify }) {
-      const live = (status && status.live) || null
-      const busy = Boolean(live) || Boolean(status && status.busy)
-      const paused = Boolean(status && status.paused)
-      const pairs = live ? live.pairs || 0 : 0
-      const edges = live ? live.edges || 0 : 0
-      const pairNow = live ? live.pairs || 0 : null
-      const previous = useRef(null)
-      const [flash, setFlash] = useState(null)
-
-      useEffect(() => {
-        const before = previous.current
-        previous.current = pairNow
-        if (before === null || pairNow === null || pairNow <= before) return undefined
-        setFlash({ n: pairNow - before, at: Date.now() })
-        const timer = window.setTimeout(() => setFlash(null), 1000)
-        return () => window.clearTimeout(timer)
-      }, [pairNow])
-
-      const packs = (status && status.backends) || []
-      const active = packs.find((pack) => pack.name === ((live && live.backend) || '')) || null
-      const runs = (status && status.runs) || []
-      const last = runs[runs.length - 1] || null
-      const elapsed = live && live.since ? Math.max(0, Date.now() / 1000 - live.since) : 0
-
-      const switchBackend = async () => {
-        try {
-          await api('switch', {})
-          notify(t('已应用切换：当前轮结束后排队重算'))
-        } catch (error) {
-          notify(error.message, 'err')
-        }
-      }
-
-      return h('div', { className: 'emc-live' + (busy ? ' on' : '') },
-        h('span', { className: 'dot' + (busy ? ' on' : '') }),
-        h('span', { className: 'state' },
-          paused ? (busy ? t('正在暂停…') : t('已暂停')) : busy ? t('正在使用') : t('空闲')),
-        h('span', { className: 'backend' }, (live && live.backend) || (last && last.backend) || '—'),
-        active ? h('span', { className: 'emc-tag' }, active.kind) : null,
-        paused ? h('span', { className: 'emc-tag down' }, t('暂停中')) : null,
-        h('span', { className: 'grow' }),
-        busy
-          ? h('span', { className: 'counts' },
-              // A fixed slot: the flash comes and goes, the numbers must not move.
-              h('span', { className: 'flash' }, flash ? h('span', { key: flash.at }, '+' + flash.n) : null),
-              h('span', { className: 'count' }, h(FlipDigits, { value: pairs }), ' ' + t('对')),
-              h('span', { className: 'count' }, h(FlipDigits, { value: edges }), ' ' + t('边')),
-              h('span', { className: 'emc-hint', style: { margin: 0 } }, dur(elapsed)))
-          : h('span', { className: 'emc-hint', style: { margin: 0 } },
-              last
-                ? fill(t, '上次 {0} · {1} · {2} 对 / {3} 边', last.backend || '—', when(last.ts), num(last.pairs), num(last.edges))
-                : t('还没跑过')),
-        h(Btn, { kind: 'sm', disabled: !status, onClick: switchBackend }, t('应用切换并排队重算')))
-    }
-
-    // ------------------------------------------------------------- overview
-
-    function Overview({ t, status, notify }) {
-      const [stats, setStats] = useState(null)
-      const [config, setConfig] = useState(null)
-      const [error, setError] = useState('')
-      const [confirm, confirmDialog] = useConfirm(t)
-      const live = Boolean(status && status.live)
-
-      const load = useCallback(async () => {
-        try {
-          const [nextStats, nextConfig] = await Promise.all([api('stats'), api('config')])
-          setStats(nextStats)
-          setConfig(nextConfig)
-          setError('')
-        } catch (e) {
-          setError(e.message)
-        }
-      }, [])
-
-      useEffect(() => {
-        let alive = true
-        let timer = null
-        const tick = async () => {
-          await load()
-          if (alive) timer = setTimeout(tick, live ? 2000 : 5000)
-        }
-        tick()
-        return () => { alive = false; if (timer) clearTimeout(timer) }
-      }, [load, live])
-
-      const clearNotices = async () => {
-        try {
-          const r = await api('notices/clear', {})
-          notify(t('已清除 {n} 条抽取失败警告', { n: r.cleared || 0 }))
-          load()
-        } catch (e) { notify(e.message, 'err') }
-      }
-      const clearEdges = async () => {
-        if (!(await confirm(t('确认清空全部边和判过的对？') + '\n' + t('删除后不可恢复。')))) return
-        try {
-          const r = await api('edges/clear', {})
-          notify(t('已清空 {edges} 条边、{pairs} 对判定记录，游标归零', {
-            edges: num(r.edges), pairs: num(r.pairs),
-          }))
-          load()
-        } catch (e) { notify(e.message, 'err') }
-      }
-
-      if (!stats) {
-        return h('div', { className: 'emc-body-in' },
-          error ? h(Notice, { text: error, kind: 'err' }) : h(Empty, null, '…'))
-      }
-
-      const kinds = stats.kinds || {}
-      const kindEntries = Object.entries(kinds)
-      const kindMax = Math.max(1, ...kindEntries.map(([, n]) => n))
-      const kindTotal = kindEntries.reduce((sum, [, n]) => sum + n, 0) || 1
-      const failures = stats.failures || { count: 0, last: [] }
-      const cursor = (status && status.cursor) || {}
-      const runs = ((status && status.runs) || []).slice().reverse()
-      const chain = (config && config.effective && config.effective.decision && config.effective.decision.backends) || []
-
-      // 待判 = 本轮预计要问的对数 − 已问。planned 在这一轮开始时只读算出来（见 nightly.plan），
-      // 写边会退休链头，真实数量只会更少，所以标「预计」。没有 pass 在跑时退回游标口径。
-      const run = (status && status.live) || null
-      const planned = run && typeof run.pairs_planned === 'number' ? run.pairs_planned : null
-      const pendingLeft = run ? (planned === null ? null : Math.max(0, planned - (run.pairs || 0))) : null
-      const walked = run ? run.event_index || 0 : 0
-      const walkTotal = run ? run.events_total || 0 : 0
-      const pendingSub = run
-        ? planned === null
-          ? (walkTotal
-              ? fill(t, '第 {0}/{1} 个事件 · 正在数这一轮还要问多少对…', walked, walkTotal)
-              : t('正在准备这一轮…'))
-          : fill(t, '第 {0}/{1} 个事件 · 已判 {2} 对（预计）', walked, walkTotal, num(run.pairs))
-        : (cursor.behind === null || cursor.behind === undefined)
-          ? t('无游标')
-          : fill(t, '空闲 · 游标落后 {0} 个事件', num(cursor.events))
-
-      return h('div', { className: 'emc-body-in' },
-        error ? h(Notice, { text: error, kind: 'err' }) : null,
-
-        h('div', { className: 'emc-tiles' },
-          h('div', { className: 'emc-tile' },
-            h('div', { className: 'k' }, t('事件')),
-            h('div', { className: 'v' }, h(FlipDigits, { value: stats.events })),
-            h('div', { className: 's' }, stats.newest ? `${t('最新')} ${when(stats.newest)}` : t('空库'))),
-          h('div', { className: 'emc-tile' },
-            h('div', { className: 'k' }, `${t('边')} / ${t('对已判')}`),
-            h('div', { className: 'v' }, h(FlipDigits, { value: stats.edges })),
-            h('div', { className: 's' }, `${num(stats.pairs)} ${t('对已判')}`)),
-          h('div', { className: 'emc-tile' },
-            h('div', { className: 'k' }, t('待判')),
-            h('div', { className: 'v' }, h(FlipDigits, { value: pendingLeft })),
-            h('div', { className: 's' }, pendingSub))),
-
-        failures.count
-          ? h(Card, {
-              title: `${t('回合记忆抽取失败')} (${failures.count})`,
-              actions: h(Btn, { kind: 'sm', onClick: clearNotices }, t('清除')),
-            },
-            h('p', { className: 'emc-hint', style: { marginTop: 0 } },
-              t('这些回合没有写进任何记忆：抽取模型没给出可用的 0–3 条事件，系统不会再用机械摘要兜底。修好模型后点「清除」。')),
-            h('table', { className: 'emc-table' },
-              h('tbody', null, (failures.last || []).map((row, index) =>
-                h('tr', { key: index },
-                  h('td', { className: 'sub' }, when(row.ts)),
-                  h('td', null, row.reason === 'unparsable' ? t('输出无法解析') : t('调用失败')),
-                  h('td', { className: 'sub' }, row.detail || '—'),
-                  h('td', { className: 'sub' }, String(row.session || '—').slice(0, 12)))))))
-          : null,
-
-        h('div', { className: 'emc-grid c2', style: { alignItems: 'start' } },
-          h(Card, { title: t('kind 分布') },
-            kindEntries.length
-              ? h('table', { className: 'emc-table' }, h('tbody', null, kindEntries.map(([kind, n]) =>
-                h('tr', { key: kind },
-                  h('td', { style: { width: '38%' } }, kind),
-                  h('td', null, h(Bar, { ratio: n / kindMax })),
-                  h('td', { className: 'n' }, num(n)),
-                  h('td', { className: 'n sub' }, Math.round((n / kindTotal) * 100) + '%')))))
-              : h(Empty, null, t('还没有事件'))),
-          h(Card, { title: t('项目（按事件数）') },
-            (stats.projects || []).length
-              ? h('table', { className: 'emc-table' }, h('tbody', null, (stats.projects || []).map((project) =>
-                h('tr', { key: project.name },
-                  h('td', null, project.name),
-                  h('td', { className: 'n' }, num(project.events)),
-                  h('td', { className: 'n sub' }, when(project.last))))))
-              : h(Empty, null, t('还没有项目')))),
-
-        h(Card, { title: t('最近几轮 pass') },
-          runs.length
-            ? h('table', { className: 'emc-table' },
-                h('thead', null, h('tr', null,
-                  h('th', null, ''),
-                  h('th', null, ''),
-                  h('th', { className: 'n' }, t('已判')),
-                  h('th', { className: 'n' }, t('边')),
-                  h('th', null, t('后端')))),
-                h('tbody', null, runs.map((run, index) =>
-                  h('tr', { key: index },
-                    h('td', { className: 'sub' }, when(run.ts)),
-                    h('td', null, run.skipped ? String(run.skipped) : t('完成')),
-                    h('td', { className: 'n' }, run.pairs === undefined ? '—' : num(run.pairs)),
-                    h('td', { className: 'n' }, run.edges === undefined ? '—' : num(run.edges)),
-                    h('td', { className: 'sub' }, run.backend || '')))))
-            : h(Empty, null, t('这一进程还没跑过 pass'))),
-
-        h(Card, { title: t('后端链路') },
-          h('div', { className: 'emc-chain' },
-            chain.length
-              ? chain.map((name, index) => h('span', { className: 'emc-chip', key: name },
-                  h('span', { className: 'n' }, index + 1 + '.'), name))
-              : h('span', { className: 'emc-hint', style: { margin: 0 } }, t('空（用 decision.url 单端点）'))),
-          h('p', { className: 'emc-hint' }, t('顺序即回退顺序：一轮开始时逐项探活，第一个活着的负责整轮。'))),
-
-        h(Card, { title: t('连边数据') },
-          h('p', { className: 'emc-hint', style: { marginTop: 0 } },
-            t('清空会删掉全部边和「判过的对」并把游标归零：下一轮 pass 从最早的事件重新判。')),
-          h('div', { className: 'emc-row' }, h(Btn, { kind: 'danger', onClick: clearEdges }, t('清空连边并重跑')))),
-        confirmDialog)
     }
 
     // --------------------------------------------------------------- setup
@@ -1268,7 +5066,7 @@ window.__ModuleLoader__.load({
       'local': '# 自己托管：daemon 有活时才拉起 llama-server\nprotocol: systemone\nmodel: lev\nweights: ../../models/lev/lev-Q4_K_M.gguf\nlaunch: auto\nport: 0\nlicense: apache-2.0\n',
     }
 
-    function PackCard({ t, pack, notify, onChanged }) {
+    function PackCard({ t, pack, notify, onChanged, configChanged, expanded = false }) {
       const [text, setText] = useState(pack.config || '')
       const [dirty, setDirty] = useState(false)
       const [busy, setBusy] = useState(false)
@@ -1301,6 +5099,7 @@ window.__ModuleLoader__.load({
         try {
           const data = await api(`packs/${encodeURIComponent(pack.name)}/config`, { text })
           setDirty(false)
+          configChanged()
           notify(`${t('保存成功')} ${pack.name}` + (data.warnings && data.warnings.length ? '\n' + data.warnings.join('\n') : ''))
           onChanged()
         } catch (e) {
@@ -1326,6 +5125,7 @@ window.__ModuleLoader__.load({
           if (!(await confirm(e.message + '\n' + t('删除后不可恢复。')))) { setBusy(false); return }
           try {
             await api(`packs/${encodeURIComponent(pack.name)}/delete`, { force: true })
+            configChanged()
             notify(`${t('已删除')} ${pack.name}`)
             onChanged()
           } catch (inner) {
@@ -1357,7 +5157,7 @@ window.__ModuleLoader__.load({
           h(Btn, { kind: 'danger sm', disabled: busy, onClick: remove }, t('删除'))),
         h('div', { className: 'emc-meta' },
           [pack.protocol, pack.model || '?', pack.url || pack.weights || '', pack.license].filter(Boolean).join(' · ')),
-        h('details', null,
+        h('details', { open:expanded || undefined },
           h('summary', null, 'config.yaml'),
           h('textarea', {
             className: 'emc-area',
@@ -1372,7 +5172,7 @@ window.__ModuleLoader__.load({
         confirmDialog)
     }
 
-    function Backends({ t, notify }) {
+    function Backends({ t, notify, configChanged, packName }) {
       const [packs, setPacks] = useState(null)
       const [chain, setChain] = useState([])
       const [error, setError] = useState('')
@@ -1410,6 +5210,7 @@ window.__ModuleLoader__.load({
         setBusy(true)
         try {
           await api('config', { decision: { backends: chain } })
+          configChanged()
           dirty.current = false
           notify(t('保存成功'))
           load()
@@ -1438,6 +5239,12 @@ window.__ModuleLoader__.load({
         }
       }
 
+      if (packName) {
+        const pack = packs?.packs?.find(item => item.name === packName)
+        return h('div', { className:'emc-body-in' }, error ? h(Notice, { text:error, kind:'err' }) : pack
+          ? h(PackCard, { t, pack, notify, onChanged:load, configChanged, expanded:true })
+          : h(Empty, null, packs ? t('暂无') : '…'))
+      }
       return h('div', { className: 'emc-body-in' },
         error ? h(Notice, { text: error, kind: 'err' }) : null,
 
@@ -1471,12 +5278,8 @@ window.__ModuleLoader__.load({
                   }, '✕')))
               : h('span', { className: 'emc-hint', style: { margin: 0 } }, t('空（用 decision.url 单端点）'))),
           h('div', { className: 'emc-row', style: { marginTop: 10 } },
-            h('select', {
-              className: 'emc-select',
-              value: addPick,
-              onChange: (event) => setAddPick(event.target.value),
-            }, h('option', { value: '' }, available.length ? '—' : t('暂无')),
-              available.map((packName) => h('option', { key: packName, value: packName }, packName))),
+            h(Select, { label:t('后端'), value:addPick, onChange:setAddPick,
+              options:[{ value:'', label:available.length ? '—' : t('暂无') }, ...available.map(value => ({ value, label:value }))] }),
             h(Btn, {
               onClick: () => {
                 if (addPick && !chain.includes(addPick)) { updateChain([...chain, addPick]); setAddPick('') }
@@ -1487,14 +5290,9 @@ window.__ModuleLoader__.load({
 
         h(Card, { title: t('新建后端') },
           h('div', { className: 'emc-row' },
-            h('select', {
-              className: 'emc-select',
-              value: template,
-              onChange: (event) => { setTemplate(event.target.value); setText(TEMPLATES[event.target.value] || '') },
-            },
-              h('option', { value: 'cloud' }, t('云端 API（System One 协议）')),
-              h('option', { value: 'lmstudio' }, t('LM Studio / 已装好的本地服务')),
-              h('option', { value: 'local' }, t('本地 GGUF（自己托管，daemon 负责启动）'))),
+            h(Select, { label:t('新建后端'), value:template,
+              onChange:value => { setTemplate(value); setText(TEMPLATES[value] || '') },
+              options:[{ value:'cloud', label:t('云端 API（System One 协议）') }, { value:'lmstudio', label:t('LM Studio / 已装好的本地服务') }, { value:'local', label:t('本地 GGUF（自己托管，daemon 负责启动）') }] }),
             h('input', {
               className: 'emc-input', value: name, placeholder: t('名字，例如 typesafe / lev'),
               onChange: (event) => setName(event.target.value),
@@ -1512,13 +5310,13 @@ window.__ModuleLoader__.load({
           !packs || !(packs.packs || []).length
             ? h(Empty, null, `${(packs && packs.dir) || ''} — ${t('暂无')}`)
             : packs.packs.map((pack) => h(PackCard, {
-                key: pack.name, t, pack, notify, onChanged: load,
+                key: pack.name, t, pack, notify, onChanged: load, configChanged,
               }))))
     }
 
     // --------------------------------------------------------------- models
 
-    function Models({ t, notify }) {
+    function Models({ t, notify, model: selectedModel, configChanged }) {
       const [models, setModels] = useState(null)
       const [job, setJob] = useState(null)
       const [error, setError] = useState('')
@@ -1597,6 +5395,7 @@ window.__ModuleLoader__.load({
             if (!chain.includes(trimmed)) {
               chain.push(trimmed)
               await api('config', { decision: { backends: chain } })
+              configChanged()
               notify(t('装完自动加入链路'))
             }
           } catch (e) {
@@ -1614,6 +5413,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'emc-body-in' },
         error ? h(Notice, { text: error, kind: 'err' }) : null,
 
+        selectedModel ? h(Card, { title:selectedModel.file }, h('div', { className:'emc-meta' }, selectedModel.repo, ' · ', gb(selectedModel.size))) : null,
         h('div', { className: 'emc-grid c2' },
           h(Card, { title: t('运行时') },
             llama.build
@@ -1981,12 +5781,10 @@ window.__ModuleLoader__.load({
         },
         h('div', { className: 'emc-grid c3' },
           h(Field, { label: t('什么时候算') },
-            h('select', { className: 'emc-select', value: form.schedule, onChange: setField('schedule') },
-              h('option', { value: 'immediate' }, t('新事件到达后立即执行')),
-              h('option', { value: 'interval' }, t('每 N 分钟检查一次（有新事件才跑）')),
-              h('option', { value: 'daily' }, t('每天固定时间')),
-              h('option', { value: 'weekly' }, t('每周固定一天')),
-              h('option', { value: 'off' }, t('关闭自动运行（只用按钮）')))),
+            h(Select, { label:t('什么时候算'), value:form.schedule, onChange:value => setField('schedule')({ target:{ value } }), options:[
+              { value:'immediate', label:t('新事件到达后立即执行') }, { value:'interval', label:t('每 N 分钟检查一次（有新事件才跑）') },
+              { value:'daily', label:t('每天固定时间') }, { value:'weekly', label:t('每周固定一天') }, { value:'off', label:t('关闭自动运行（只用按钮）') },
+            ] })),
           form.schedule === 'interval'
             ? h(Field, { label: t('间隔（秒）') },
                 h('input', {
@@ -2000,11 +5798,8 @@ window.__ModuleLoader__.load({
                 })),
           form.schedule === 'weekly'
             ? h(Field, { label: t('星期') },
-                h('select', {
-                  className: 'emc-select', value: String(form.schedule_weekday),
-                  onChange: setField('schedule_weekday'),
-                }, WEEKDAYS.map((label, index) =>
-                  h('option', { key: label, value: String(index) }, t(label)))))
+                h(Select, { label:t('星期'), value:String(form.schedule_weekday), onChange:value => setField('schedule_weekday')({ target:{ value } }),
+                  options:WEEKDAYS.map((label, index) => ({ value:String(index), label:t(label) })) }))
             : null),
         h('p', { className: 'emc-hint' },
           t('暂停后任何模式都不再开新的一轮：正在跑的那一轮会在当前这一对结束后停下，暂停状态存在数据库里，重启 daemon 也不会自己恢复，直到点「继续判断」。')),
@@ -2099,2563 +5894,49 @@ window.__ModuleLoader__.load({
 
     // ----------------------------------------------------------------- logs
 
-    function Logs({ t }) {
-      const [logs, setLogs] = useState(null)
-      const [error, setError] = useState('')
-      const [follow, setFollow] = useState(true)
-      const preRef = useRef(null)
-
-      const load = useCallback(async () => {
-        try {
-          const data = await api('logs')
-          setLogs(data.logs || [])
-          setError('')
-        } catch (e) {
-          setError(e.message)
-        }
-      }, [])
-
-      useEffect(() => {
-        load()
-        const timer = setInterval(load, 3000)
-        return () => clearInterval(timer)
-      }, [load])
-
-      useEffect(() => {
-        const node = preRef.current
-        if (!node || !follow) return
-        node.scrollTop = node.scrollHeight
-      }, [logs, follow])
-
-      const entries = logs || []
-      return h('div', { className: 'emc-body-in' },
-        error ? h(Notice, { text: error, kind: 'err' }) : null,
-        h(Card, {
-          title: t('本进程日志最近条'),
-          actions: h('div', { className: 'emc-row', style: { gap: 10 } },
-            h('label', { className: 'emc-check' },
-              h('input', { type: 'checkbox', checked: follow, onChange: (event) => setFollow(event.target.checked) }),
-              t('跟随最新')),
-            h(Btn, { kind: 'ghost sm', onClick: load }, t('刷新'))),
-        },
-        h('pre', { className: 'emc-log', ref: preRef },
-          entries.length
-            ? entries.map((entry, index) => {
-                const level = String(entry.level || '')
-                const cls = level === 'ERROR' ? 'e' : level === 'WARNING' ? 'w' : level === 'DEBUG' ? 'd' : ''
-                return h('span', { key: index, className: cls },
-                  `${when(entry.ts)} ${level.slice(0, 1)} ${String(entry.name || '').split('.').pop()}  ${entry.message}\n`)
-              })
-            : h('span', { className: 'd' }, t('（还没有日志）')))))
+    // BEGIN GENERATED GRAPH ADAPTER
+    // Host adapter from shared/graph/dsh-entry.js
+    const Graph = createGraphPage(React)
+    const graphApi = {
+      read: () => api('mem/graph'),
+      semantic: (body) => api('mem/graph/semantic', body),
+      updateEvent: (body) => api('mem/graph/event', body),
+      updateEvents: (body) => api('mem/graph/events', body),
+      putEdge: (body) => api('mem/graph/edge', body),
+      deleteEdge: (body) => api('mem/graph/edge/delete', body),
+      savePositions: (body) => api('mem/graph/positions', body),
+      clearPositions: () => api('mem/graph/positions/clear', {}),
     }
-
-    // ------------------------------------------------------------- graph tab
-    // Ported from the Hermes 记忆图谱: the lattice layout, camera basis and projection math
-    // are unchanged (that is what makes it feel the same); every frame element (bar, panel,
-    // inspector) is a dsh control and every chrome color a --dsw token. The kind/relation
-    // palette stays hex because it is data encoding, not chrome.
-
-    const G_KINDS = ['决定', '尝试', '结果', '变更', '教训']
-    const G_RELS = ['改变', '否定', '重复', '因为', '细化']
-    const KIND_COLORS = {
-      决定: '#7ea9e0', 尝试: '#68c3ba', 结果: '#79c08c', 变更: '#d7a35f', 教训: '#d97c92',
-    }
-    const REL_COLORS = {
-      改变: '#d9a05b', 否定: '#d0707f', 重复: '#6fae9c', 因为: '#a08ad8', 细化: '#6f9fd8',
-    }
-    const NONE_COLOR = '#5f6672'
-    const EDITED_COLOR = '#c58bff'
-    const AXIS_LABELS = ['重复', '改变', '否定', '都不是']
-    const DETAIL_LABELS = ['因为', '细化', '都不是']
-    const LASSO_HOLD_MS = 320
-    const START_DIST = 3.5
-    const FOCUS_DIST = 2.4
-    const SCALE_REF = 2.4
-    const PULL_IN = 0.7
-    const FOV_DEG = 26
-    const FOV = (FOV_DEG * Math.PI) / 180
-    const CARD_BUDGET = 46
-
-    const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
-    const smoothstep = (e0, e1, x) => {
-      const t = clamp((x - e0) / (e1 - e0), 0, 1)
-      return t * t * (3 - 2 * t)
-    }
-    // 远景收缩：eye 到原子的距离 / 参考视距。rel 小 = 很远。0 → 彩色点，1 → 正常小球。
-    const farFactor = (rel) => 1 - smoothstep(0.12, 0.28, rel)
-    const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
-
-    /** 屏幕矩形框选：只挑当前真的看得见的原子（相机前方、没被筛选压掉）。 */
-    const lassoPick = (positions, rect) => {
-      const ids = []
-      for (const [id, p] of positions) {
-        if (!p || !p.el) continue
-        if (!(p.visibility > 0.5) || !(p.depth > 0.35) || !p.clickable) continue
-        if (p.x < rect.x0 || p.x > rect.x1 || p.y < rect.y0 || p.y > rect.y1) continue
-        ids.push(id)
-      }
-      return ids.sort((a, b) => a - b)
-    }
-
-    const pad2 = (n) => String(n).padStart(2, '0')
-    const gTime = (ts) => {
-      const d = new Date(ts * 1000)
-      return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
-    }
-    const gFull = (ts) => {
-      const d = new Date(ts * 1000)
-      const date = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
-      return `${date} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
-    }
-    const dayKey = (ts) => {
-      const d = new Date(ts * 1000)
-      return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
-    }
-    const shortSession = (sid) => {
-      if (!sid) return '无会话'
-      const m = /^(\d{8})_(\d{6})/.exec(sid)
-      if (!m) return sid
-      return `${m[1].slice(4, 6)}-${m[1].slice(6, 8)} ${m[2].slice(0, 2)}:${m[2].slice(2, 4)}:${m[2].slice(4, 6)}`
-    }
-
-    /** 序号输入：12 / #12 / 30-42 / 12, 30-42, #56。范围上限 2000，手滑打 1-999999 不会卡死。 */
-    function parseIdSpec(text) {
-      const ids = new Set()
-      const bad = []
-      for (const raw of String(text || '').split(/[\s,，、;；]+/)) {
-        if (!raw) continue
-        const token = raw.replace(/^#/, '')
-        if (!token) { bad.push(raw); continue }
-        const range = /^(\d+)\s*[-~–—]\s*(\d+)$/.exec(token)
-        if (range) {
-          let a = Number(range[1])
-          let b = Number(range[2])
-          if (a > b) { const t = a; a = b; b = t }
-          if (b - a > 2000) { bad.push(raw); continue }
-          for (let i = a; i <= b; i += 1) ids.add(i)
-          continue
-        }
-        if (/^\d+$/.test(token)) { ids.add(Number(token)); continue }
-        bad.push(raw)
-      }
-      return { ids, bad }
-    }
-
-    function atomPasses(ev, filters, idSet, semIds, semActive) {
-      if (filters.project && (ev.project || '未归类') !== filters.project) return false
-      if (filters.session && ev.session !== filters.session) return false
-      if (filters.date && dayKey(ev.ts) !== filters.date) return false
-      if (filters.kinds.length && !filters.kinds.includes(ev.kind)) return false
-      if (idSet && idSet.size && !idSet.has(ev.id)) return false
-      if (semActive && !(semIds && semIds.has(ev.id))) return false
-      return true
-    }
-
-    const edgeRelKey = (e) => (e.kind === 'none' ? 'none' : e.rel)
-    const FACET_VALUE = {
-      project: (ev) => ev.project || '未归类',
-      session: (ev) => ev.session || '',
-      date: (ev) => dayKey(ev.ts),
-    }
-
-    /**
-     * 分面计数：每个下拉只列「其它条件都满足的事件里真的存在」的值。
-     * 算某个维度时把它自己排除，否则选完会话，别的会话就全从列表里消失了。
-     */
-    function facetCounts(events, filters, idSet, semIds, semActive, pool) {
-      const out = { project: new Map(), session: new Map(), date: new Map() }
-      for (const facet of ['project', 'session', 'date']) {
-        const scoped = { ...filters, [facet]: '' }
-        const pick = FACET_VALUE[facet]
-        const counts = out[facet]
-        for (const ev of events) {
-          if (!atomPasses(ev, scoped, idSet, semIds, semActive)) continue
-          if (pool && !pool.has(ev.id)) continue
-          const value = pick(ev)
-          if (!value) continue
-          const row = counts.get(value) || { n: 0, last: 0 }
-          row.n += 1
-          if (ev.ts > row.last) row.last = ev.ts
-          counts.set(value, row)
-        }
-      }
-      return out
-    }
-
-    /** 所有筛选条件同时生效（AND）：原子维度决定命中集，关系维度决定哪些边参与。 */
-    function computeFilterInfo({ events, edges, filters, idSet, semIds, semActive, mode, pulled }) {
-      const relSet = filters.rels.length ? new Set(filters.rels) : null
-      const atomActive = Boolean(
-        filters.project || filters.session || filters.date || filters.kinds.length
-        || (idSet && idSet.size) || semActive,
-      )
-      if (!atomActive && !relSet) {
-        return { active: false, match: new Set(), focus: new Set(), promo: new Set(),
-          count: 0, edgeCount: 0, atomActive: false, relActive: false }
-      }
-      const pool = new Set()
-      if (relSet) {
-        for (const e of edges) {
-          if (!relSet.has(edgeRelKey(e))) continue
-          pool.add(e.src)
-          pool.add(e.dst)
-        }
-      }
-      const match = new Set()
-      for (const ev of events) {
-        if (!atomPasses(ev, filters, idSet, semIds, semActive)) continue
-        if (relSet && !pool.has(ev.id)) continue
-        match.add(ev.id)
-      }
-      const focus = new Set(match)
-      if (mode === 'neighbors') {
-        for (const e of edges) {
-          if (relSet && !relSet.has(edgeRelKey(e))) continue
-          if (match.has(e.src) || match.has(e.dst)) {
-            focus.add(e.src)
-            focus.add(e.dst)
-          }
-        }
-      }
-      if (pulled) for (const id of pulled) focus.add(id)
-      let edgeCount = 0
-      for (const e of edges) {
-        if (relSet && !relSet.has(edgeRelKey(e))) continue
-        if (focus.has(e.src) && focus.has(e.dst)) edgeCount += 1
-      }
-      return {
-        active: true,
-        match,
-        focus,
-        promo: new Set([...focus].filter((id) => !match.has(id))),
-        count: match.size,
-        edgeCount,
-        atomActive,
-        relActive: Boolean(relSet),
-      }
-    }
-
-    const toggleValue = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v])
-
-    /**
-     * 选中一颗原子后的「焦点邻域」：它自己、全部一跳邻居，以及按舞台预算挑出的最多
-     * 16 颗二跳原子（和舞台上排位置的那批一致）。一跳全部点亮；舞台上被摆到 2.8 半径
-     * 的是前 16 颗一跳，被摆到 5 的是那批二跳。
-     *
-     * 这份结果同时决定三件事，所以只能有一处算法：
-     *   - 画面上哪些原子被点亮（ring），其余原子淡出；
-     *   - 选中后哪些边被高亮（edges）：只有与中心相连的关系边；
-     *   - 高亮的东西哪些可以直接点中（ring / edges 的成员）——不必先退出再点。
-     * 灰色「判过、无关系」的对不是关系边，永远不进这里。
-     */
-    function atomFocusRing(scene, id) {
-      const center = scene.byId.get(id)
-      if (!center) return null
-      const adjacency = new Map()
-      for (const e of scene.edges) {
-        if (e.kind !== 'rel') continue
-        if (!adjacency.has(e.src)) adjacency.set(e.src, new Set())
-        if (!adjacency.has(e.dst)) adjacency.set(e.dst, new Set())
-        adjacency.get(e.src).add(e.dst)
-        adjacency.get(e.dst).add(e.src)
-      }
-      const direct = [...(adjacency.get(id) || [])]
-        .filter((other) => scene.byId.has(other)).sort((x, y) => x - y)
-      const directSet = new Set(direct)
-      const first = direct.slice(0, 16)
-      const second = new Set()
-      for (const other of first) {
-        for (const mate of adjacency.get(other) || []) {
-          if (mate !== id && !directSet.has(mate) && scene.byId.has(mate)) second.add(mate)
-        }
-      }
-      const secondList = [...second].sort((x, y) => x - y).slice(0, 16)
-      const ring = new Set([id, ...direct, ...secondList])
-      const edges = new Set()
-      for (const e of scene.edges) {
-        if (e.kind !== 'rel') continue
-        if (e.src === id || e.dst === id) edges.add(e.key)
-      }
-      return { center, direct, first, second: secondList, ring, edges }
-    }
-
-    const IN_GRAPH_STAGE = (target) => Boolean(
-      target && target.closest && target.closest('.emc-g-stage'),
-    )
-
-    /**
-     * Atoms live on a 3D lattice: the newest memory sits at the centre and older ones fill
-     * outward shells, so the cloud "grows" from the middle and looks the same from any angle.
-     * `pos` (id → {x,y,z}) carries positions the user has dragged and that we saved.
-     */
-    function buildScene(data, pos) {
-      const events = data.events || []
-      const N = Math.max(1, events.length)
-      const side = Math.max(1, Math.ceil(Math.cbrt(N)))
-      const nx = side
-      const nz = side
-      const ny = Math.max(1, Math.ceil(N / (nx * nz)))
-      const cells = []
-      for (let i = 0; i < nx; i += 1) {
-        for (let j = 0; j < ny; j += 1) {
-          for (let k = 0; k < nz; k += 1) {
-            const x = i - (nx - 1) / 2
-            const y = j - (ny - 1) / 2
-            const z = k - (nz - 1) / 2
-            cells.push({ x, y, z, d: x * x + y * y * 1.2 + z * z, tie: ((i * 73 + j * 131 + k * 197) % 977) / 977 })
-          }
-        }
-      }
-      // 从中心向外一层层铺，最新的原子占最中间的格子。
-      cells.sort((a, b) => a.d - b.d || a.tie - b.tie)
-
-      const order = [...events].sort((a, b) => b.ts - a.ts || b.id - a.id)
-      const atoms = []
-      order.forEach((ev, idx) => {
-        const c = cells[idx % cells.length]
-        const j1 = (((ev.id * 2654435761) % 997) / 997 - 0.5) * 0.1
-        const j2 = (((ev.id * 40503 + 17) % 977) / 977 - 0.5) * 0.1
-        const j3 = (((ev.id * 7919 + 41) % 983) / 983 - 0.5) * 0.1
-        const home = { x: c.x + j1, y: c.y + j2, z: c.z + j3 }
-        const saved = pos && pos.get(ev.id)
-        atoms.push({
-          ...ev,
-          project: ev.project || '未归类',
-          home,
-          x: saved ? saved.x : home.x,
-          y: saved ? saved.y : home.y,
-          z: saved ? saved.z : home.z,
-        })
-      })
-
-      const byId = new Map(atoms.map((a) => [a.id, a]))
-      const pairKeys = new Set((data.edges || []).map((e) => `${e.src}-${e.dst}`))
-      const edges = []
-      for (const e of data.edges || []) {
-        if (!byId.has(e.src) || !byId.has(e.dst)) continue
-        edges.push({
-          key: `r|${e.src}|${e.dst}|${e.rel}`,
-          kind: 'rel',
-          src: e.src,
-          dst: e.dst,
-          rel: e.rel,
-          conf: e.conf,
-          cross: Boolean(e.cross),
-          probs: e.probs || null,
-          edited: Boolean(e.edited_ts),
-          manual: e.decided_by === 'human',
-          decidedBy: e.decided_by,
-        })
-      }
-      for (const p of data.pairs || []) {
-        if (!byId.has(p.src) || !byId.has(p.dst)) continue
-        if (pairKeys.has(`${p.src}-${p.dst}`)) continue
-        edges.push({
-          key: `p|${p.src}|${p.dst}`,
-          kind: 'none',
-          src: p.src,
-          dst: p.dst,
-          rel: null,
-          conf: 0,
-          cross: false,
-          probs: null,
-          pair: p,
-          edited: Boolean(p.edited_ts),
-          manual: false,
-        })
-      }
-
-      // 每条边都给一段可见的弧（同一对之间的多条边左右错开），不要画成直线。
-      const byPair = new Map()
-      for (const e of edges) {
-        const key = `${Math.min(e.src, e.dst)}-${Math.max(e.src, e.dst)}`
-        if (!byPair.has(key)) byPair.set(key, [])
-        byPair.get(key).push(e)
-      }
-      for (const list of byPair.values()) {
-        list.forEach((e, i) => {
-          let h = 0
-          for (let j = 0; j < e.key.length; j += 1) h = (h * 31 + e.key.charCodeAt(j)) % 997
-          const amp = 0.14 + ((h % 9) / 9) * 0.14
-          const sign = i % 2 === 0 ? 1 : -1
-          e.bow = clamp(sign * (amp + Math.floor(i / 2) * 0.16), -0.62, 0.62)
-        })
-      }
-
-      let radius = 1.4
-      for (const a of atoms) radius = Math.max(radius, Math.hypot(a.x, a.y, a.z))
-
-      const seed = order[0]
-      return {
-        atoms,
-        byId,
-        edges,
-        radius,
-        newestId: seed ? seed.id : null,
-        projects: [...new Set(atoms.map((a) => a.project))].sort(),
-      }
-    }
-
-    function placeEdgeLabels(labels) {
-      const kept = []
-      const sorted = [...labels].sort(
-        (a, b) => Number(Boolean(b.selected)) - Number(Boolean(a.selected)),
-      )
-      for (const label of sorted) {
-        const width = Math.max(18, label.text.length * label.size) + 8
-        const overlap = kept.some((other) => Math.abs(other.x - label.x) < (other.width + width) / 2
-          && Math.abs(other.y - label.y) < (other.size + label.size) / 2 + 5)
-        if (!overlap || label.selected) kept.push({ ...label, width })
-      }
-      return kept
-    }
-
-    function fitDistance(radius, aspect, fovDeg = FOV_DEG) {
-      const half = ((fovDeg / 2) * Math.PI) / 180
-      const horizontal = Math.atan(Math.tan(half) * Math.max(0.45, aspect))
-      return (radius * 1.12) / Math.sin(Math.min(half, horizontal))
-    }
-
-    function animateCamera(cam, patch, ms = 520, delay = 0) {
-      const to = {
-        yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist,
-        fx: cam.fx, fy: cam.fy, fz: cam.fz,
-        panX: cam.panX || 0, panY: cam.panY || 0,
-        ...patch,
-      }
-      cam.anim = {
-        t0: performance.now() + delay,
-        ms,
-        from: {
-          yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist,
-          fx: cam.fx, fy: cam.fy, fz: cam.fz,
-          panX: cam.panX || 0, panY: cam.panY || 0,
-        },
-        to,
-      }
-      cam.dirty = true
-    }
-
-    /** Eye position + orthonormal camera basis (forward / right / up) for a camera state. */
-    function cameraBasis(cam) {
-      const cp = Math.cos(cam.pitch)
-      const sp = Math.sin(cam.pitch)
-      const cy = Math.cos(cam.yaw)
-      const sy = Math.sin(cam.yaw)
-      const ex = cam.fx + cam.dist * cp * sy
-      const ey = cam.fy + cam.dist * sp
-      const ez = cam.fz + cam.dist * cp * cy
-      let fx = cam.fx - ex
-      let fy = cam.fy - ey
-      let fz = cam.fz - ez
-      const fl = Math.hypot(fx, fy, fz) || 1
-      fx /= fl
-      fy /= fl
-      fz /= fl
-      let rx = -fz
-      let rz = fx
-      const rl = Math.hypot(rx, rz) || 1
-      rx /= rl
-      rz /= rl
-      return {
-        ex, ey, ez, fx, fy, fz, rx, ry: 0, rz,
-        ux: -rz * fy, uy: rz * fx - rx * fz, uz: rx * fy,
-      }
-    }
-
-
-    // ----------------------------------------------------------------- stage
-
-    function GraphStage({
-      scene, focusInfo, sel, multi, focusReq, showLabels, camRef, posRef, onMoved, focusRing,
-      onSelectAtom, onSelectEdge, onBackground, onLasso,
-    }) {
-      const stageRef = useRef(null)
-      const sizeRef = useRef({ w: 0, h: 0 })
-      const atomEls = useRef(new Map())
-      const backRef = useRef(null)
-      const frontRef = useRef(null)
-      const lassoElRef = useRef(null)
-      // 上一帧每颗原子的屏幕位置：框选就用它做命中，和画出来的东西是同一份数据。
-      const screenRef = useRef(new Map())
-      const haloRef = useRef('#111315')
-      const visRef = useRef({ key: '', fi: null, scene: null, set: null })
-      // 选中的原子 → 它的两层邻域。父组件用 sel 算好传下来，舞台这一帧就能直接用，
-      // 不必等 focusReq 的副作用跑完（否则换选时会有几帧亮错人）。
-      const focusRingRef = useRef(focusRing)
-      focusRingRef.current = focusRing
-      const retreatEndRef = useRef(0)
-      const fadeRef = useRef({ key: null, scene: null, values: new Map(), from: new Map(), t: 0 })
-      const avoidRef = useRef(null)
-      const hitRef = useRef([])
-      const dragRef = useRef(null)
-      const movedRef = useRef(0)
-      const atomAnims = useRef(new Map())
-      const flightRef = useRef({ velocity: 0, last: null })
-      // Idle bookkeeping: the drift is a 0.025-unit float, so a full-scene repaint for it
-      // at 60fps buys nothing. While nothing but drift is moving we draw at ~30fps and skip
-      // the morph pass entirely (the camera did not move, so --m/--f cannot have changed).
-      const lastInputRef = useRef(0)
-      const lastDrawRef = useRef(0)
-      const fadeBusyRef = useRef(false)
-      // How many edges were on screen last frame: drives the adaptive edge stride. The
-      // scene has ~5k edges but at most a couple of thousand are visible at once, and the
-      // stroke cost (not the JS loop) is what makes the canvas expensive.
-      const edgeLoadRef = useRef(0)
-      const frontDirtyRef = useRef(false)
-      // The morph pass must run at least once with the scene it belongs to, even if the
-      // camera is parked (otherwise the first paint has no --m/--f and everything is a dot).
-      const morphReadyRef = useRef(false)
-      const morphSceneRef = useRef(null)
-      const lastReqRef = useRef(0)
-      const sceneRef = useRef(scene)
-      sceneRef.current = scene
-      const handlersRef = useRef({})
-      handlersRef.current = { onSelectAtom, onSelectEdge, onBackground, onLasso, onMoved }
-      const multiRef = useRef(multi)
-      multiRef.current = multi
-      const lassoRef = useRef({ timer: 0, armed: false, x0: 0, y0: 0, pointerId: 0, box: null })
-      const focusRef = useRef(focusInfo)
-      focusRef.current = focusInfo
-      const selRef = useRef(sel)
-      selRef.current = sel
-      const labelsRef = useRef(showLabels)
-      labelsRef.current = showLabels
-
-      // Bench-only introspection: the harness needs to tell "atom is outside the frustum"
-      // apart from "the focus fade never reached it". Off unless the page opts in.
-      if (typeof window !== 'undefined' && window.__EM_GRAPH_DEBUG) {
-        window.__emGraphState = () => {
-          const fade = fadeRef.current
-          return {
-            fadeKey: fade.key,
-            fadeShown: fade.shown ? fade.shown.size : null,
-            fadeT: Math.round(fade.t),
-            visKey: visRef.current.key,
-            visSet: visRef.current.set ? visRef.current.set.size : null,
-            fiFocus: focusRef.current && focusRef.current.focus ? focusRef.current.focus.size : null,
-            els: atomEls.current.size,
-            screen: screenRef.current.size,
-            camDist: +camRef.current.dist.toFixed(2),
-            camFit: +camRef.current.fit.toFixed(2),
-            now: Math.round(performance.now()),
-            // 边命中表只会在「选中原子」时非空；这组字段同时用于回归验收。
-            hitEdges: hitRef.current.length,
-            hitKeys: hitRef.current.map((seg) => seg.key),
-            ring: focusRingRef.current ? [...focusRingRef.current.ring] : null,
-          }
-        }
-        // 高亮边的几何：验收脚本要按真实曲线点中一条边。
-        window.__emEdgeHits = () => hitRef.current.map((seg) => ({
-          key: seg.key, src: seg.edge.src, dst: seg.edge.dst,
-          rel: seg.edge.rel, kind: seg.edge.kind,
-          x1: seg.x1, y1: seg.y1, cx: seg.cx, cy: seg.cy, x2: seg.x2, y2: seg.y2,
-        }))
-        // 焦点邻域的层次：第一层（全部一跳）与第二层（舞台上挨着的那 16 颗）分开给出。
-        window.__emRingLayers = () => {
-          const ring = focusRingRef.current
-          if (!ring) return null
-          return {
-            id: ring.center.id,
-            direct: [...ring.direct],
-            first: [...ring.first],
-            second: [...ring.second],
-          }
-        }
-        window.__emAtomState = (ids) => ids.map((id) => {
-          const p = screenRef.current.get(id)
-          const alpha = fadeRef.current.values.get(id)
-          const el = atomEls.current.get(id)
-          const dom = document.querySelector('[data-id="' + id + '"]')
-          const base = {
-            id, alpha: alpha === undefined ? null : +alpha.toFixed(3),
-            same: el === dom,
-            disp: el ? el.style.display : null,
-            domDisp: dom ? dom.style.display : null,
-            connected: el ? el.isConnected : null,
-          }
-          if (!p) return { ...base, culled: true }
-          return {
-            ...base,
-            x: Math.round(p.x), y: Math.round(p.y),
-            depth: +p.depth.toFixed(2), visibility: +p.visibility.toFixed(3),
-          }
-        })
-      }
-
-      useEffect(() => {
-        camRef.current.dirty = true
-      }, [focusInfo, sel, camRef])
-
-      // Closing an active inspector relinquishes its scheduled pull, without cancelling
-      // unrelated reset-view camera animations when no inspector was open.
-      const previousSelRef = useRef(sel)
-      useEffect(() => {
-        const previous = previousSelRef.current
-        previousSelRef.current = sel
-        if (sel || !previous) return
-        const ids = [...atomAnims.current].filter(([, anim]) => anim.changed).map(([id]) => id)
-        atomAnims.current.clear()
-        camRef.current.anim = null
-        if (ids.length) handlersRef.current.onMoved(ids)
-      }, [sel, camRef])
-
-      const setAtomEl = useCallback((id, el) => {
-        if (el) atomEls.current.set(id, el)
-        else atomEls.current.delete(id)
-      }, [])
-
-      useEffect(() => {
-        const live = new Set(scene.atoms.map((a) => a.id))
-        for (const id of [...atomEls.current.keys()]) if (!live.has(id)) atomEls.current.delete(id)
-        camRef.current.dirty = true
-      }, [scene, camRef])
-
-      // Size tracking + opening camera: sit a few cells away from the newest atom.
-      useEffect(() => {
-        const el = stageRef.current
-        if (!el) return undefined
-        const measure = () => {
-          const rect = el.getBoundingClientRect()
-          const w = Math.max(1, Math.round(rect.width))
-          const h = Math.max(1, Math.round(rect.height))
-          if (w === sizeRef.current.w && h === sizeRef.current.h) return
-          sizeRef.current = { w, h }
-          const cam = camRef.current
-          cam.fit = fitDistance(scene.radius, w / h)
-          cam.min = Math.max(0.8, cam.fit * 0.16)
-          cam.max = cam.fit * 2.8
-          if (!cam.ready) {
-            cam.ready = true
-            cam.startDist = START_DIST
-            cam.dist = START_DIST
-            const seed = scene.byId.get(scene.newestId)
-            const b = cameraBasis(cam)
-            cam.fx = (seed ? seed.x : 0) + b.fx * cam.dist
-            cam.fy = (seed ? seed.y : 0) + b.fy * cam.dist
-            cam.fz = (seed ? seed.z : 0) + b.fz * cam.dist
-          }
-          const cs = getComputedStyle(document.documentElement)
-          haloRef.current = cs.getPropertyValue('--dsw-alias-bg-base').trim() || '#111315'
-          cam.dirty = true
-        }
-        measure()
-        const ro = new ResizeObserver(measure)
-        ro.observe(el)
-        return () => ro.disconnect()
-      }, [scene, camRef])
-
-      // One rAF loop; React never re-renders for camera/atom motion.
-      useEffect(() => {
-        let raf = 0
-        const tick = (now) => {
-          raf = requestAnimationFrame(tick)
-          const cam = camRef.current
-          const flight = flightRef.current
-          const dt = flight.last === null ? 0.016 : clamp((now - flight.last) / 1000, 0, 0.05)
-          flight.last = now
-          if (Math.abs(flight.velocity) > 0.0001) {
-            const b = cameraBasis(cam)
-            const decay = Math.exp(-dt / 0.18)
-            const distance = flight.velocity * 0.18 * (1 - decay)
-            cam.fx += b.fx * distance
-            cam.fy += b.fy * distance
-            cam.fz += b.fz * distance
-            flight.velocity *= decay
-            cam.dirty = true
-          } else flight.velocity = 0
-          if (cam.anim) {
-            const { t0, ms, from, to } = cam.anim
-            const t = clamp((now - t0) / ms, 0, 1)
-            const e = easeInOut(t)
-            for (const k of ['yaw', 'pitch', 'dist', 'fx', 'fy', 'fz', 'panX', 'panY']) {
-              if (to[k] !== undefined && from[k] !== undefined) cam[k] = from[k] + (to[k] - from[k]) * e
-            }
-            if (t >= 1) cam.anim = null
-            cam.dirty = true
-          }
-
-          const anims = atomAnims.current
-          if (anims.size) {
-            const t = performance.now()
-            const done = []
-            for (const [id, a] of anims) {
-              const atom = scene.byId.get(id)
-              if (!atom) { anims.delete(id); continue }
-              const p = clamp((t - a.t0) / a.ms, 0, 1)
-              const e = easeInOut(p)
-              atom.x = a.from.x + (a.to.x - a.from.x) * e
-              atom.y = a.from.y + (a.to.y - a.from.y) * e
-              atom.z = a.from.z + (a.to.z - a.from.z) * e
-              if (p > 0 && Math.hypot(atom.x - a.from.x, atom.y - a.from.y, atom.z - a.from.z) > 1e-8) {
-                a.changed = true
-                posRef.current.set(id, { x: atom.x, y: atom.y, z: atom.z })
-              }
-              if (p >= 1) {
-                if (a.changed) done.push(id)
-                anims.delete(id)
-              }
-            }
-            cam.dirty = true
-            if (done.length) handlersRef.current.onMoved(done)
-          }
-
-          // Display drift requires continuous redraw, but never changes stored positions.
-          const busy = Boolean(cam.anim) || flight.velocity !== 0 || anims.size > 0
-            || Boolean(dragRef.current) || fadeBusyRef.current
-            || now - lastInputRef.current < 320
-          const idle = !busy
-          if (idle && now - lastDrawRef.current < 32) return
-          cam.dirty = false
-          lastDrawRef.current = now
-          draw(now, cam, idle)
-        }
-
-        const draw = (now, cam, idle) => {
-          const { w, h } = sizeRef.current
-          if (!w || !h) return
-          const b = cameraBasis(cam)
-          const focal = h / 2 / Math.tan(FOV / 2)
-          const startDist = SCALE_REF
-          const fi = focusRef.current
-          const active = fi.active
-          const selNow = selRef.current
-          const panX = cam.panX || 0
-          const panY = cam.panY || 0
-
-          const project = (atom) => {
-            const vx = atom.x - b.ex
-            const vy = atom.y - b.ey
-            const vz = atom.z - b.ez
-            // Clamp at the near plane instead of returning null: a point that slides behind the
-            // camera then projects far off-screen, so the edge to it exits the view smoothly.
-            const depth = vx * b.fx + vy * b.fy + vz * b.fz
-            const zc = Math.max(depth, 0.35)
-            const xc = vx * b.rx + vz * b.rz
-            const yc = vx * b.ux + vy * b.uy + vz * b.uz
-            const unit = focal / zc
-            return {
-              x: w / 2 + xc * unit + panX,
-              y: h / 2 - yc * unit + panY,
-              z: zc,
-              depth,
-              distance: Math.hypot(vx, vy, vz),
-              unit,
-              k: clamp(startDist / zc, 0.3, 1.55),
-            }
-          }
-
-          // ---- which atoms are on stage -----------------------------------------
-          const vis = visRef.current
-          const wantKey = selNow ? (selNow.type === 'atom' ? `a:${selNow.id}` : `e:${selNow.key}`) : active ? 'filter' : 'all'
-          if (vis.key !== wantKey || vis.fi !== fi || vis.scene !== scene) {
-            vis.key = wantKey
-            vis.fi = fi
-            vis.scene = scene
-            if (wantKey === 'all') vis.set = null
-            else if (wantKey === 'filter') vis.set = new Set(fi.focus)
-            else {
-              const set = new Set()
-              if (selNow.type === 'atom') {
-                set.add(selNow.id)
-                // 父组件按同一颗原子算好的两层邻域；拿不到时退回一跳邻居。
-                const ring = focusRingRef.current
-                if (ring && ring.center.id === selNow.id) for (const id of ring.ring) set.add(id)
-                else {
-                  for (const e of scene.edges) {
-                    if (e.kind !== 'rel') continue
-                    if (e.src === selNow.id) set.add(e.dst)
-                    else if (e.dst === selNow.id) set.add(e.src)
-                  }
-                }
-              } else {
-                const found = scene.edges.find((x) => x.key === selNow.key)
-                if (found) { set.add(found.src); set.add(found.dst) }
-              }
-              vis.set = set
-            }
-          }
-          const shown = vis.set
-          const fade = fadeRef.current
-          const fresh = fade.scene !== scene
-          const targetAlpha = (id) => {
-            if (!shown || shown.has(id)) return 1
-            const target = selNow && !active ? 0.28 : 0
-            if (selNow && selNow.type === 'atom') {
-              return 1 + (target - 1) * smoothstep(0, 450, now - retreatEndRef.current)
-            }
-            return target
-          }
-          if (fresh || fade.key !== wantKey || fade.shown !== shown) {
-            const previous = fade.values
-            fade.from = new Map(scene.atoms.map((atom) => [
-              atom.id, fresh ? targetAlpha(atom.id) : (previous.get(atom.id) ?? 0),
-            ]))
-            fade.scene = scene
-            fade.key = wantKey
-            fade.shown = shown
-            fade.t = now
-          }
-          const fadeT = clamp((now - fade.t) / 450, 0, 1)
-          fadeBusyRef.current = fadeT < 1
-          if (fadeT < 1) cam.dirty = true
-          const alphaFor = (id) => {
-            const target = targetAlpha(id)
-            const from = fade.from.get(id) ?? target
-            const alpha = from + (target - from) * smoothstep(0, 1, fadeT)
-            fade.values.set(id, alpha)
-            return alpha
-          }
-
-          const selectedCenter = selNow && selNow.type === 'atom' ? scene.byId.get(selNow.id) : null
-          if (selectedCenter) avoidRef.current = { x: selectedCenter.x, y: selectedCenter.y, z: selectedCenter.z }
-          const avoidCenter = selectedCenter || (!selNow && !active && fadeT < 1 ? avoidRef.current : null)
-          const world = new Map()
-          const stableWorld = new Map()
-          for (const atom of scene.atoms) {
-            let x = atom.x
-            let y = atom.y
-            let z = atom.z
-            if (avoidCenter && (!shown || !shown.has(atom.id))) {
-              const dx = atom.x - avoidCenter.x
-              const dy = atom.y - avoidCenter.y
-              const dz = atom.z - avoidCenter.z
-              const d = Math.hypot(dx, dy, dz)
-              if (d > 0.001 && d < 7) {
-                const amount = (1 - smoothstep(0, 7, d)) * 1.5 * (1 - alphaFor(atom.id)) / 0.72 / d
-                x += dx * amount
-                y += dy * amount
-                z += dz * amount
-              }
-            }
-            stableWorld.set(atom.id, { x, y, z })
-            const phase = atom.id * 2.399963
-            const seconds = now / 1000
-            const distance = Math.hypot(x - b.ex, y - b.ey, z - b.ez)
-            const drift = 0.025 * (1 / 3 + 2 / 3 * smoothstep(SCALE_REF / 0.72, 12, distance))
-            world.set(atom.id, {
-              x: x + drift * Math.sin(seconds * 0.47 + phase),
-              y: y + drift * Math.sin(seconds * 0.39 + phase * 1.7),
-              z: z + drift * Math.cos(seconds * 0.43 + phase),
-            })
-          }
-
-          const positions = new Map()
-          // Per-atom write cache. It must be the single source of truth for what was last
-          // written: hiding an atom through any path has to go through it too, otherwise the
-          // next frame computes `display: ''`, sees the cache already saying `''`, skips the
-          // write, and the atom stays hidden for good.
-          const cacheFor = (el) => el.__em || (el.__em = {
-            tx: '', ty: '', op: '', z: null, hit: null, sel: null, multi: null, disp: '',
-            m: null, f: null, sc: null, w: 18, h: 18,
-          })
-          const hide = (el) => {
-            if (!el) return
-            if (el.style.display !== 'none') el.style.display = 'none'
-            cacheFor(el).disp = 'none'
-          }
-          for (const atom of scene.atoms) {
-            const el = atomEls.current.get(atom.id)
-            const visibility = alphaFor(atom.id)
-            if (visibility <= 0.001) {
-              positions.set(atom.id, null)
-              hide(el)
-              continue
-            }
-            const p = project(world.get(atom.id))
-            const stable = project(stableWorld.get(atom.id))
-            if (stable.x < -4000 || stable.x > w + 4000 || stable.y < -4000 || stable.y > h + 4000) {
-              positions.set(atom.id, null)
-              hide(el)
-              continue
-            }
-            const isSelAtom = Boolean(selNow && selNow.type === 'atom' && selNow.id === atom.id)
-            const entry = {
-              x: p.x, y: p.y, z: p.z, depth: p.depth, distance: stable.distance,
-              stable, k: p.k, el, isSelAtom, visibility, w: 18, h: 18,
-            }
-            positions.set(atom.id, entry)
-            if (!el) continue
-            // Per-atom write cache: the loop runs for every visible atom on every frame, and
-            // rewriting identical inline styles is pure overhead (and re-invalidates style
-            // for the whole 168x54 subtree). Compare first, write only on a real change.
-            const cache = cacheFor(el)
-            entry.w = cache.w
-            entry.h = cache.h
-            const nearOpacity = smoothstep(0.05, 0.65, stable.depth)
-            const opacity = nearOpacity * visibility
-            const disp = opacity > 0.001 ? '' : 'none'
-            if (cache.disp !== disp) { el.style.display = disp; cache.disp = disp }
-            const opText = opacity.toFixed(2)
-            if (cache.op !== opText) { el.style.opacity = opText; cache.op = opText }
-            const clickable = opacity > 0.5 && (!shown || shown.has(atom.id)
-              || (selNow && selNow.type === 'atom' && visibility > 0.5))
-            const hit = clickable ? '1' : '0'
-            if (cache.hit !== hit) { el.dataset.hit = hit; cache.hit = hit }
-            const tx = p.x.toFixed(1)
-            const ty = p.y.toFixed(1)
-            if (cache.tx !== tx || cache.ty !== ty) {
-              el.style.transform = `translate3d(${tx}px, ${ty}px, 0) translate(-50%, -50%)`
-              cache.tx = tx
-              cache.ty = ty
-            }
-            const selFlag = isSelAtom ? '1' : '0'
-            if (cache.sel !== selFlag) { el.dataset.sel = selFlag; cache.sel = selFlag }
-            const multiFlag = multiRef.current && multiRef.current.has(atom.id) ? '1' : '0'
-            if (cache.multi !== multiFlag) { el.dataset.multi = multiFlag; cache.multi = multiFlag }
-            const z = isSelAtom ? 34000 : Math.round(20000 - p.z * 100)
-            if (cache.z !== z) { el.style.zIndex = String(z); cache.z = z }
-            entry.clickable = clickable
-          }
-
-          // 卡片预算：钻进云团时把最近的一批变成卡片，更远的继续当小球。
-          screenRef.current = positions
-          // While the camera is parked, --m/--f/--sc cannot change (only the drift moves,
-          // by ~0.02 units), so skip the whole morph pass and reuse the cached geometry.
-          const morphDirty = !idle || !morphReadyRef.current || morphSceneRef.current !== scene
-          if (morphDirty) {
-            morphReadyRef.current = true
-            morphSceneRef.current = scene
-            const ranked = []
-            for (const [, p] of positions) {
-              if (!p || !p.el) continue
-              if (p.stable.depth > 0.35 && p.stable.x >= -88 && p.stable.x <= w + 88
-                && p.stable.y >= -28 && p.stable.y <= h + 28) ranked.push(p)
-              else writeMorph(p, 0, farFactor(startDist / Math.max(p.distance, 0.01)))
-            }
-            ranked.sort((a, b2) => a.distance - b2.distance)
-            for (let i = 0; i < ranked.length; i += 1) {
-              const p = ranked[i]
-              p.far = farFactor(startDist / Math.max(p.distance, 0.01))
-              p.baseMorph = smoothstep(0.3, 0.72, clamp(startDist / Math.max(p.distance, 0.01), 0.26, 1.06))
-              if (i >= CARD_BUDGET) p.baseMorph *= 1 - smoothstep(1, 1.6, i / CARD_BUDGET)
-            }
-            // 只有真的会画成卡片的邻居才参与「让位」计算：几百颗远处的点不该每帧比一遍。
-            const near = ranked.filter((p) => p.baseMorph >= 0.1)
-            for (const p of ranked) {
-              let m = p.baseMorph
-              for (const q of near) {
-                if (q === p) continue
-                const separation = Math.max(
-                  Math.abs(p.stable.x - q.stable.x) / 168,
-                  Math.abs(p.stable.y - q.stable.y) / 54,
-                )
-                const priority = smoothstep(-0.3, 0.3, p.distance - q.distance)
-                m *= 1 - priority * smoothstep(0.1, 0.5, q.baseMorph) * (1 - smoothstep(0.55, 1.08, separation))
-              }
-              writeMorph(p, m, p.far)
-            }
-          }
-
-          /**
-           * Body geometry for one atom, plus the card's uniform scale. The card keeps its
-           * 164x52 layout and is scaled down to the body's content box, so the text scales
-           * with the box instead of being clipped by it (the old fixed 9px text in a
-           * shrinking box was what looked cut off mid-word).
-           */
-          function writeMorph(p, m, far) {
-            const el = p.el
-            const cache = cacheFor(el)
-            const base = 18 - 12 * far
-            const bodyW = base + 150 * m
-            const bodyH = base + 36 * m
-            const contentW = bodyW - 2 - 2 * m
-            const contentH = bodyH - 2
-            const sc = clamp(Math.min(contentW / 164, contentH / 52), 0.04, 1)
-            p.w = bodyW
-            p.h = bodyH
-            p.m = m
-            cache.w = bodyW
-            cache.h = bodyH
-            const mText = m.toFixed(3)
-            const fText = far.toFixed(3)
-            const scText = sc.toFixed(3)
-            if (cache.m !== mText) { el.style.setProperty('--m', mText); cache.m = mText }
-            if (cache.f !== fText) { el.style.setProperty('--f', fText); cache.f = fText }
-            if (cache.sc !== scText) { el.style.setProperty('--sc', scText); cache.sc = scText }
-            // Layer promotion only for cards that are actually on screen; the 0.05 band is
-            // hysteresis so a card hovering at the threshold cannot thrash its layer.
-            const cardOn = cache.card === '1' ? m > 0.28 : m > 0.33
-            const cardFlag = cardOn ? '1' : '0'
-            if (cache.card !== cardFlag) { el.dataset.card = cardFlag; cache.card = cardFlag }
-          }
-
-          // ---- edges, on canvas -------------------------------------------------
-          // One Path2D per (color, opacity, width) bucket: thousands of edges collapse into a
-          // few dozen stroke() calls, and nothing in this loop touches the DOM.
-          // The canvas is capped at 1.25x even on 2x displays: these are 1px, low-opacity
-          // hairlines, and at 2x the stroke fill is the single most expensive thing on the
-          // page (hiding the canvas doubles the frame rate at 2560x1440). DOM text stays at
-          // the real DPR, so nothing legible loses sharpness.
-          const dpr = Math.min(1.25, window.devicePixelRatio || 1)
-          const prep = (el) => {
-            if (!el) return null
-            const pw = Math.round(w * dpr)
-            const ph = Math.round(h * dpr)
-            if (el.width !== pw || el.height !== ph) {
-              el.width = pw
-              el.height = ph
-            }
-            const c = el.getContext('2d')
-            c.setTransform(dpr, 0, 0, dpr, 0, 0)
-            c.clearRect(0, 0, w, h)
-            return c
-          }
-          const back = prep(backRef.current)
-          // The front canvas carries selection/hover highlights and labels. Preparing it
-          // clears a full-viewport bitmap; with no selection that is pure waste, so it is
-          // prepared lazily below (and cleared once after the last highlight disappears).
-          let front = null
-          let frontDirty = frontDirtyRef.current
-
-          const anchorOn = (p, dirX, dirY) => {
-            const hw = p.w / 2
-            const hh = p.h / 2
-            const ax = Math.abs(dirX) || 1e-6
-            const ay = Math.abs(dirY) || 1e-6
-            const t = Math.min(hw / ax, hh / ay)
-            return { x: p.x + dirX * t, y: p.y + dirY * t }
-          }
-
-          const screenEdges = []
-          const selKey = selNow && selNow.type === 'edge' ? selNow.key : null
-          const labelsOn = labelsRef.current
-          const zoomOut = cam.dist / (cam.fit || cam.dist)
-          const coarse = zoomOut > 1.6
-          const midCoarse = !coarse && zoomOut > 0.95
-          const sampleEdge = (e, n) => (e.key.length + e.key.charCodeAt(0) + e.key.charCodeAt(e.key.length - 1)) % n === 0
-          // Edge stride follows how many edges are actually on screen, not the zoom level:
-          // the opening camera sits inside the cloud at a "close" zoom and used to stroke all
-          // ~5.3k curves. Relation edges keep priority; the grey "judged, no relation" haze
-          // (3.7k of them) is thinned twice as hard — it is background texture, not data.
-          const load = edgeLoadRef.current
-          const baseStride = load > 2400 ? 3 : load > 1400 ? 2 : 1
-          let onScreen = 0
-          const buckets = new Map()
-          const labels = []
-          const hotEdges = []
-          let selEdge = null
-
-          for (const edge of scene.edges) {
-            let a = positions.get(edge.src)
-            let c = positions.get(edge.dst)
-            if (!a || !c || (a.depth <= 0.35 && c.depth <= 0.35)) continue
-            // Clip the world-space segment at the near plane before projecting; clamping a
-            // behind-eye endpoint independently invents a false line across the viewport.
-            if (a.depth < 0.35 || c.depth < 0.35) {
-              const aa = world.get(edge.src)
-              const cc = world.get(edge.dst)
-              const t = (0.35 - a.depth) / (c.depth - a.depth)
-              const clipped = project({
-                x: aa.x + (cc.x - aa.x) * t,
-                y: aa.y + (cc.y - aa.y) * t,
-                z: aa.z + (cc.z - aa.z) * t,
-              })
-              const point = { ...clipped, w: 0, h: 0, visibility: Math.min(a.visibility, c.visibility) }
-              if (a.depth < 0.35) a = point
-              else c = point
-            }
-            const edgeVisibility = Math.min(a.visibility, c.visibility)
-            const isSel = selKey === edge.key
-            const hot = Boolean(selNow && selNow.type === 'atom' && edge.kind === 'rel'
-              && (edge.src === selNow.id || edge.dst === selNow.id))
-            const offP = (p) => p.x < -80 || p.x > w + 80 || p.y < -80 || p.y > h + 80
-            if (!isSel && offP(a) && offP(c)) continue
-            onScreen += 1
-            const stride = edge.kind === 'none' ? Math.min(8, baseStride * 2) : baseStride
-            if (!isSel && !hot && stride > 1 && !sampleEdge(edge, stride)) continue
-
-            const dx = c.x - a.x
-            const dy = c.y - a.y
-            const len = Math.hypot(dx, dy) || 1
-            const bow = isSel ? 0.1 : edge.bow || 0.16
-            const ctlX = (a.x + c.x) / 2 + (-dy / len) * bow * len
-            const ctlY = (a.y + c.y) / 2 + (dx / len) * bow * len
-            const la = Math.hypot(ctlX - a.x, ctlY - a.y) || 1
-            const lc = Math.hypot(ctlX - c.x, ctlY - c.y) || 1
-            const A = anchorOn(a, (ctlX - a.x) / la, (ctlY - a.y) / la)
-            const C = anchorOn(c, (ctlX - c.x) / lc, (ctlY - c.y) / lc)
-
-            const color = edge.edited ? EDITED_COLOR
-              : edge.kind === 'none' ? NONE_COLOR : REL_COLORS[edge.rel] || NONE_COLOR
-            const crossFade = edge.cross ? 0.45 : 1
-            const depthFade = clamp(1.45 - Math.max(a.z, c.z) / (startDist * 1.85), 0.16, 1)
-            const far = coarse || midCoarse
-            const k = clamp(startDist / Math.min(a.z, c.z), 0.45, 1.65)
-            const width = far ? Math.max(0.9, 1.15 * (edge.cross ? 0.8 : 1) * k)
-              : 1.15 * (edge.cross ? 0.8 : 1) * k
-            const baseOpacity = far
-              ? Math.max(0.16 * crossFade, coarse ? 0.12 : 0.09)
-              : 0.17 * crossFade * depthFade
-
-            // 边平常只是背景纹理，不进命中表：必须先点中一颗原子，之后只有与它相连、
-            // 画面上被点亮（hot）的那几条边才能点。这样点空白处永远不会“误中”一条边。
-            const clickableEndpoint = (p) => p.depth > 0.35 && p.visibility > 0.5 && p.clickable
-            if (hot && edgeVisibility > 0.5 && clickableEndpoint(a) && clickableEndpoint(c)) {
-              screenEdges.push({ key: edge.key, edge, x1: A.x, y1: A.y, x2: C.x, y2: C.y, cx: ctlX, cy: ctlY })
-            }
-
-            if (isSel) {
-              selEdge = { color, x1: A.x, y1: A.y, cx: ctlX, cy: ctlY, x2: C.x, y2: C.y, width }
-            } else if (hot) {
-              hotEdges.push({ color, x1: A.x, y1: A.y, cx: ctlX, cy: ctlY, x2: C.x, y2: C.y,
-                width: Math.max(width, 1.4), visibility: edgeVisibility })
-            } else if (back) {
-              const op = Math.round(baseOpacity * edgeVisibility * 100) / 100
-              const wd = Math.round(width * 2) / 2
-              const bucketKey = `${color}|${op}|${wd}`
-              let bucket = buckets.get(bucketKey)
-              if (!bucket) {
-                bucket = { color, op, wd, path: new Path2D() }
-                buckets.set(bucketKey, bucket)
-              }
-              bucket.path.moveTo(A.x, A.y)
-              bucket.path.quadraticCurveTo(ctlX, ctlY, C.x, C.y)
-            }
-
-            const incident = Boolean(selNow && selNow.type === 'atom' && edge.kind === 'rel'
-              && (edge.src === selNow.id || edge.dst === selNow.id))
-            const visible = isSel || (incident && len < 460) || (labelsOn && len > 120)
-            if (!visible) continue
-            labels.push({
-              text: edge.kind === 'none' ? '无' : edge.rel,
-              color,
-              x: 0.25 * A.x + 0.5 * ctlX + 0.25 * C.x,
-              y: 0.25 * A.y + 0.5 * ctlY + 0.25 * C.y,
-              size: (isSel ? 11 : 9.5) * clamp(k, 0.8, 1.2),
-              alpha: isSel ? 1 : 0.7,
-              selected: isSel,
-            })
-          }
-          // Smoothed so a strafing camera does not flicker between two strides.
-          edgeLoadRef.current = Math.round(load * 0.7 + onScreen * 0.3)
-
-          // Only touch the front canvas when it has something to hold (or has to be wiped).
-          if (selEdge || hotEdges.length || labels.length || frontDirty) {
-            front = prep(frontRef.current)
-            frontDirty = Boolean(selEdge || hotEdges.length || labels.length)
-            frontDirtyRef.current = frontDirty
-          }
-
-          if (back) {
-            back.lineCap = 'round'
-            for (const bucket of buckets.values()) {
-              back.globalAlpha = bucket.op
-              back.strokeStyle = bucket.color
-              back.lineWidth = bucket.wd
-              back.stroke(bucket.path)
-            }
-            back.globalAlpha = 1
-          }
-
-          if (front && hotEdges.length) {
-            front.lineCap = 'round'
-            for (const hot of hotEdges) {
-              const path = new Path2D()
-              path.moveTo(hot.x1, hot.y1)
-              path.quadraticCurveTo(hot.cx, hot.cy, hot.x2, hot.y2)
-              front.strokeStyle = hot.color
-              front.globalAlpha = 0.18 * hot.visibility
-              front.lineWidth = hot.width * 3.6
-              front.stroke(path)
-              front.globalAlpha = 0.95 * hot.visibility
-              front.lineWidth = hot.width
-              front.stroke(path)
-            }
-            front.globalAlpha = 1
-          }
-
-          if (front && selEdge) {
-            const path = new Path2D()
-            path.moveTo(selEdge.x1, selEdge.y1)
-            path.quadraticCurveTo(selEdge.cx, selEdge.cy, selEdge.x2, selEdge.y2)
-            front.lineCap = 'round'
-            front.strokeStyle = selEdge.color
-            front.globalAlpha = 0.34
-            front.lineWidth = selEdge.width * 4.4
-            front.stroke(path)
-            front.globalAlpha = 1
-            front.lineWidth = selEdge.width + 2
-            front.stroke(path)
-          }
-
-          if (front && labels.length) {
-            const halo = haloRef.current
-            front.textAlign = 'center'
-            front.textBaseline = 'alphabetic'
-            front.lineJoin = 'round'
-            for (const lb of placeEdgeLabels(labels)) {
-              front.font = `600 ${lb.size.toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`
-              front.globalAlpha = 0.9
-              front.lineWidth = 3
-              front.strokeStyle = halo
-              front.strokeText(lb.text, lb.x, lb.y - 6)
-              front.fillStyle = lb.color
-              front.globalAlpha = lb.alpha
-              front.fillText(lb.text, lb.x, lb.y - 6)
-            }
-            front.globalAlpha = 1
-          }
-
-          hitRef.current = screenEdges
-        }
-
-        raf = requestAnimationFrame(tick)
-        return () => cancelAnimationFrame(raf)
-      }, [scene, camRef, posRef])
-
-      // Select an atom: highlight, retreat to fit all direct neighbors, then expand layers.
-      useEffect(() => {
-        const req = focusReq
-        if (!req || !scene) return
-        if (req.seq === lastReqRef.current) return
-        const { w, h } = sizeRef.current
-        if (!w || !h) return
-        lastReqRef.current = req.seq
-        const cam = camRef.current
-        flightRef.current.velocity = 0
-        const interrupted = [...atomAnims.current].filter(([, anim]) => anim.changed).map(([id]) => id)
-        atomAnims.current.clear()
-        if (interrupted.length) handlersRef.current.onMoved(interrupted)
-        const b = cameraBasis(cam)
-        const focal = h / 2 / Math.tan(FOV / 2)
-        const usableW = Math.max(320, w - 364)
-        // 检查器占右边：把投影中心左移，焦点才落在「真正可用」的画面中间。
-        const panX = usableW / 2 - w / 2
-        const D = FOCUS_DIST
-        const startAnim = (atom, to, delay = 0) => atomAnims.current.set(atom.id, {
-          from: { x: atom.x, y: atom.y, z: atom.z }, to, t0: performance.now() + delay, ms: 720,
-        })
-
-        if (req.mode === 'atom') {
-          // 舞台排布用这份邻域；点亮/可点集合是父组件用同一函数算好传下来的 focusRing，
-          // 两边同源，不会各算一套。
-          const ring = atomFocusRing(scene, req.id)
-          if (!ring) return
-          const a = ring.center
-          const to = { x: a.x, y: a.y, z: a.z }
-          let retreat = Math.max(FOCUS_DIST, fitDistance(5, usableW / h))
-          for (const id of ring.direct) {
-            const mate = scene.byId.get(id)
-            const dx = mate.x - to.x
-            const dy = mate.y - to.y
-            const dz = mate.z - to.z
-            const forward = dx * b.fx + dy * b.fy + dz * b.fz
-            const horizontal = Math.abs(dx * b.rx + dy * b.ry + dz * b.rz)
-            const vertical = Math.abs(dx * b.ux + dy * b.uy + dz * b.uz)
-            retreat = Math.max(retreat, 0.75 - forward,
-              focal * horizontal / Math.max(1, usableW / 2 - 30) - forward,
-              focal * vertical / Math.max(1, h / 2 - 30) - forward)
-          }
-          animateCamera(cam, { fx: to.x, fy: to.y, fz: to.z, dist: retreat, panX, panY: 0 }, 800, 250)
-          retreatEndRef.current = performance.now() + 1050
-          const levels = new Map([[a.id, 0]])
-          for (const id of ring.first) levels.set(id, 1)
-          for (const id of ring.second) levels.set(id, 2)
-          for (const [id, depth] of levels) {
-            if (!depth) continue
-            const mate = scene.byId.get(id)
-            const layer = depth === 1 ? ring.first : ring.second
-            const index = layer.indexOf(id)
-            const angle = index * 2.399963229728653 + depth * 0.7
-            const z = 1 - 2 * (index + 0.5) / layer.length
-            const r = Math.sqrt(1 - z * z)
-            const target = depth === 1 ? 2.8 : 5
-            const x = r * Math.cos(angle)
-            const y = r * Math.sin(angle)
-            startAnim(mate, {
-              x: to.x + target * (b.rx * x + b.ux * y + b.fx * z),
-              y: to.y + target * (b.ry * x + b.uy * y + b.fy * z),
-              z: to.z + target * (b.rz * x + b.uz * y + b.fz * z),
-            }, depth === 1 ? 1050 : 1450)
-          }
-        } else {
-          const a = scene.byId.get(req.src)
-          const c = scene.byId.get(req.dst)
-          if (!a || !c) return
-          const mid = { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2, z: (a.z + c.z) / 2 }
-          const focus = { x: mid.x + b.fx * PULL_IN, y: mid.y + b.fy * PULL_IN, z: mid.z + b.fz * PULL_IN }
-          const half = ((usableW * 0.25) * D) / focal
-          startAnim(a, { x: focus.x - b.rx * half, y: focus.y - b.ry * half, z: focus.z - b.rz * half })
-          startAnim(c, { x: focus.x + b.rx * half, y: focus.y + b.ry * half, z: focus.z + b.rz * half })
-          animateCamera(cam, { fx: focus.x, fy: focus.y, fz: focus.z, dist: D, panX, panY: 0 }, 820)
-        }
-        cam.dirty = true
-      }, [focusReq, scene, camRef])
-
-      const stopMotion = useCallback(() => {
-        const cam = camRef.current
-        cam.anim = null
-        flightRef.current.velocity = 0
-        const ids = [...atomAnims.current].filter(([, anim]) => anim.changed).map(([id]) => id)
-        atomAnims.current.clear()
-        if (ids.length) handlersRef.current.onMoved(ids)
-      }, [camRef])
-
-      // 框选的矩形只是纯视觉：直接写 style，不走 React state，免得每帧重渲染。
-      const paintLasso = (x0, y0, x1, y1) => {
-        const el = lassoElRef.current
-        if (!el) return
-        el.style.display = 'block'
-        el.style.left = `${Math.min(x0, x1)}px`
-        el.style.top = `${Math.min(y0, y1)}px`
-        el.style.width = `${Math.abs(x1 - x0)}px`
-        el.style.height = `${Math.abs(y1 - y0)}px`
-      }
-      const hideLasso = () => {
-        const el = lassoElRef.current
-        if (el) el.style.display = 'none'
-      }
-
-      // 边命中只在选中原子后的那几条高亮边上存在（见绘制循环），所以这里最多几十段，
-      // 点击与悬停光标共用同一份几何。
-      const pickEdgeAt = useCallback((x, y) => {
-        let best = null
-        let bestDist = 10
-        for (const seg of hitRef.current) {
-          let px = seg.x1
-          let py = seg.y1
-          for (let i = 1; i <= 12; i += 1) {
-            const t = i / 12
-            const mt = 1 - t
-            const qx = mt * mt * seg.x1 + 2 * mt * t * seg.cx + t * t * seg.x2
-            const qy = mt * mt * seg.y1 + 2 * mt * t * seg.cy + t * t * seg.y2
-            const dx = qx - px
-            const dy = qy - py
-            const len2 = dx * dx + dy * dy || 1
-            const tt = clamp(((x - px) * dx + (y - py) * dy) / len2, 0, 1)
-            const d = Math.hypot(x - (px + dx * tt), y - (py + dy * tt))
-            if (d < bestDist) { bestDist = d; best = seg }
-            px = qx
-            py = qy
-          }
-        }
-        return best
-      }, [])
-
-      const onPointerDown = useCallback((e) => {
-        // 左键拖空白 = 平移相机；中键拖 = 转视角；左键按在原子 = 拖那颗原子；右键长按 = 框选。
-        lastInputRef.current = performance.now()
-        if (stageRef.current) stageRef.current.style.cursor = ''
-        const rotate = e.button === 1
-        if (e.button !== 0 && !rotate && e.button !== 2) return
-        e.preventDefault()
-        const cam = camRef.current
-        movedRef.current = 0
-
-        if (e.button === 2) {
-          const lasso = lassoRef.current
-          clearTimeout(lasso.timer)
-          lasso.armed = false
-          lasso.box = null
-          lasso.x0 = e.clientX
-          lasso.y0 = e.clientY
-          lasso.pointerId = e.pointerId
-          lasso.timer = setTimeout(() => {
-            lasso.timer = 0
-            const stage = stageRef.current
-            if (!stage) return
-            const box = stage.getBoundingClientRect()
-            lasso.box = box
-            lasso.armed = true
-            dragRef.current = { mode: 'lasso', x0: lasso.x0 - box.left, y0: lasso.y0 - box.top }
-            try { stage.setPointerCapture(lasso.pointerId) } catch { /* ignore */ }
-            paintLasso(lasso.x0 - box.left, lasso.y0 - box.top, lasso.x0 - box.left, lasso.y0 - box.top)
-          }, LASSO_HOLD_MS)
-          return
-        }
-
-        const card = e.button === 0 && e.target && e.target.closest ? e.target.closest('.emc-g-atom') : null
-        if (card && card.dataset.id) {
-          const id = Number(card.dataset.id)
-          const atom = sceneRef.current.byId.get(id)
-          if (atom) {
-            const b = cameraBasis(cam)
-            const h = sizeRef.current.h || 1
-            const focal = h / 2 / Math.tan(FOV / 2)
-            const zc = Math.max(0.15,
-              (atom.x - b.ex) * b.fx + (atom.y - b.ey) * b.fy + (atom.z - b.ez) * b.fz)
-            dragRef.current = {
-              mode: 'atom', id, pointerId: e.pointerId, x: e.clientX, y: e.clientY,
-              base: { x: atom.x, y: atom.y, z: atom.z }, b, scale: zc / focal, captured: false,
-            }
-            return
-          }
-        }
-        dragRef.current = {
-          mode: rotate ? 'rotate' : 'pan', x: e.clientX, y: e.clientY,
-          yaw: cam.yaw, pitch: cam.pitch, panX: cam.panX || 0, panY: cam.panY || 0,
-        }
-        // Capture retargets the following `click` at the stage, which would swallow every card
-        // click. Background drags capture; a drag that starts on a card keeps the card's click.
-        if (!rotate) {
-          try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
-        }
-      }, [camRef])
-
-      const onPointerMove = useCallback((e) => {
-        const lasso = lassoRef.current
-        if (!dragRef.current && !lasso.timer) {
-          // 悬停在可点的高亮边上时给手型光标；没有选中原子时命中表是空的，这段几乎零成本。
-          const stage = stageRef.current
-          if (!stage) return
-          if (hitRef.current.length) {
-            const box = stage.getBoundingClientRect()
-            const over = pickEdgeAt(e.clientX - box.left, e.clientY - box.top)
-            const want = over ? 'pointer' : ''
-            if (stage.style.cursor !== want) stage.style.cursor = want
-          } else if (stage.style.cursor) stage.style.cursor = ''
-          return
-        }
-        lastInputRef.current = performance.now()
-        if (lasso.timer && !lasso.armed
-          && Math.hypot(e.clientX - lasso.x0, e.clientY - lasso.y0) > 4) {
-          clearTimeout(lasso.timer)
-          lasso.timer = 0
-        }
-        const drag = dragRef.current
-        if (!drag) return
-        if (drag.mode === 'lasso') {
-          if (!lasso.box) return
-          paintLasso(drag.x0, drag.y0, e.clientX - lasso.box.left, e.clientY - lasso.box.top)
-          return
-        }
-        const dx = e.clientX - drag.x
-        const dy = e.clientY - drag.y
-        movedRef.current = Math.max(movedRef.current, Math.hypot(dx, dy))
-        const cam = camRef.current
-        if (!drag.interrupted && movedRef.current > 4) {
-          drag.interrupted = true
-          stopMotion()
-          if (drag.mode === 'atom') {
-            const atom = sceneRef.current.byId.get(drag.id)
-            if (atom) drag.base = { x: atom.x, y: atom.y, z: atom.z }
-          } else if (drag.mode === 'pan') {
-            drag.base = { x: cam.fx, y: cam.fy, z: cam.fz }
-            drag.b = cameraBasis(cam)
-            drag.scale = cam.dist / ((sizeRef.current.h || 1) / 2 / Math.tan(FOV / 2))
-          }
-        }
-        if (drag.mode === 'atom') {
-          if (movedRef.current <= 4) return
-          if (!drag.captured) {
-            drag.captured = true
-            atomAnims.current.delete(drag.id)
-            try { e.currentTarget.setPointerCapture(drag.pointerId) } catch { /* ignore */ }
-          }
-          const atom = sceneRef.current.byId.get(drag.id)
-          if (atom) {
-            atom.x = drag.base.x + (drag.b.rx * dx - drag.b.ux * dy) * drag.scale
-            atom.y = drag.base.y + (drag.b.ry * dx - drag.b.uy * dy) * drag.scale
-            atom.z = drag.base.z + (drag.b.rz * dx - drag.b.uz * dy) * drag.scale
-            posRef.current.set(drag.id, { x: atom.x, y: atom.y, z: atom.z })
-            cam.dirty = true
-          }
-        } else if (drag.mode === 'pan') {
-          if (!drag.base) return
-          cam.fx = drag.base.x + (-drag.b.rx * dx + drag.b.ux * dy) * drag.scale
-          cam.fy = drag.base.y + (-drag.b.ry * dx + drag.b.uy * dy) * drag.scale
-          cam.fz = drag.base.z + (-drag.b.rz * dx + drag.b.uz * dy) * drag.scale
-          cam.dirty = true
-        } else {
-          cam.yaw = drag.yaw - dx * 0.006
-          cam.pitch = clamp(drag.pitch + dy * 0.006, -1.36, 1.36)
-          cam.dirty = true
-        }
-      }, [camRef, posRef, stopMotion, pickEdgeAt])
-
-      const onPointerUp = useCallback((e) => {
-        const lasso = lassoRef.current
-        if (lasso.timer) {
-          clearTimeout(lasso.timer)
-          lasso.timer = 0
-        }
-        const drag = dragRef.current
-        dragRef.current = null
-        if (drag && drag.mode === 'lasso') {
-          hideLasso()
-          const box = lasso.box
-          if (box && lasso.armed) {
-            const x = e.clientX - box.left
-            const y = e.clientY - box.top
-            const rect = {
-              x0: Math.min(drag.x0, x), x1: Math.max(drag.x0, x),
-              y0: Math.min(drag.y0, y), y1: Math.max(drag.y0, y),
-            }
-            // 太小的框是误触：不当成「全不选」，直接不动选区。
-            if (rect.x1 - rect.x0 > 3 && rect.y1 - rect.y0 > 3) {
-              handlersRef.current.onLasso(lassoPick(screenRef.current, rect))
-            }
-          }
-          lasso.armed = false
-          lasso.box = null
-          try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
-          return
-        }
-        if (drag && drag.mode === 'atom' && movedRef.current > 4) handlersRef.current.onMoved([drag.id])
-        try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
-      }, [])
-
-      const onWheel = useCallback((e) => {
-        e.preventDefault()
-        lastInputRef.current = performance.now()
-        const cam = camRef.current
-        if (cam.anim || atomAnims.current.size) stopMotion()
-        const b = cameraBasis(cam)
-        let nearest = Infinity
-        for (const atom of sceneRef.current.atoms) {
-          nearest = Math.min(nearest, Math.hypot(atom.x - b.ex, atom.y - b.ey, atom.z - b.ez))
-        }
-        const scale = clamp(Number.isFinite(nearest) ? nearest / 4 : 3, 0.35, 40)
-        const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? (sizeRef.current.h || 800) : 1)
-        flightRef.current.velocity = clamp(
-          flightRef.current.velocity - clamp(pixels, -1600, 1600) * 0.025 * scale, -480, 480,
-        )
-        cam.dirty = true
-      }, [camRef, stopMotion])
-
-      useEffect(() => {
-        const el = stageRef.current
-        if (!el) return undefined
-        const handler = (e) => onWheel(e)
-        el.addEventListener('wheel', handler, { passive: false })
-        return () => el.removeEventListener('wheel', handler)
-      }, [onWheel])
-
-      const atomsTree = useMemo(() => scene.atoms.map((a) => h('div', {
-        key: a.id,
-        ref: (el) => setAtomEl(a.id, el),
-        className: 'emc-g-atom',
-        'data-id': a.id,
-        'data-kind': a.kind,
-        'data-sel': '0',
-        'data-multi': '0',
-        'data-hit': '0',
-        'data-edited': a.edited_ts ? '1' : '0',
-        title: `${a.text}\n\n${gFull(a.ts)} · ${a.project || '未归类'}`,
-        onClick: (e) => {
-          e.stopPropagation()
-          if (movedRef.current > 5) return
-          handlersRef.current.onSelectAtom(a.id)
-        },
-      }, h('div', { className: 'emc-g-body', style: { '--em-kind': KIND_COLORS[a.kind] || NONE_COLOR } },
-        h('span', { className: 'emc-g-num' }, String(a.id)),
-        h('div', { className: 'emc-g-card' },
-          h('div', { className: 'emc-g-chead' },
-            h('span', { className: 'emc-g-cid' }, '#' + a.id),
-            h('span', { className: 'emc-g-ckind', style: { color: KIND_COLORS[a.kind] || 'inherit' } }, a.kind),
-            h('span', { className: 'emc-g-ctime' }, gTime(a.ts))),
-          h('div', { className: 'emc-g-ctext' }, a.text),
-          a.edited_ts ? h('span', { className: 'emc-g-edited', title: '人工改过' }, '✎') : null)))), [scene, setAtomEl])
-
-      return h('div', {
-        ref: stageRef,
-        className: 'emc-g-stage',
-        onPointerDown,
-        onPointerMove,
-        onPointerUp,
-        onPointerCancel: onPointerUp,
-        onMouseDown: (e) => { if (e.button === 1) e.preventDefault() },
-        onAuxClick: (e) => e.preventDefault(),
-        // 右键是框选手势，不能弹出上下文菜单。
-        onContextMenu: (e) => e.preventDefault(),
-        onClick: (e) => {
-          if (movedRef.current > 5) return
-          if (e.target !== e.currentTarget) return
-          const rect = stageRef.current.getBoundingClientRect()
-          const best = pickEdgeAt(e.clientX - rect.left, e.clientY - rect.top)
-          if (best) handlersRef.current.onSelectEdge(best.edge)
-          else handlersRef.current.onBackground()
-        },
-        onPointerLeave: () => {
-          const stage = stageRef.current
-          if (stage && stage.style.cursor) stage.style.cursor = ''
-        },
-      },
-      h('div', { className: 'emc-g-atoms' }, atomsTree),
-      h('canvas', { ref: backRef, className: 'emc-g-canvas emc-g-back' }),
-      h('canvas', { ref: frontRef, className: 'emc-g-canvas emc-g-front' }),
-      h('div', { ref: lassoElRef, className: 'emc-g-lasso' }))
-    }
-
-    // ------------------------------------------------------------- inspectors
-
-    function ProbBlock({ title, probs, chosen, t }) {
-      if (!probs || !Object.keys(probs).length) {
-        return h('div', { className: 'emc-hint' }, t('（这一问没有留档）'))
-      }
-      const entries = Object.entries(probs).sort((a, b) => Number(b[1]) - Number(a[1]))
-      const max = Math.max(...entries.map((e) => Number(e[1])), 0.0001)
-      return h('div', { className: 'emc-g-prob' },
-        h('div', { className: 'emc-g-prob-title' }, title),
-        entries.map(([label, p]) => h('div', {
-          key: label, className: 'emc-g-prob-row', 'data-hi': label === chosen ? '1' : '0',
-        },
-        h('span', null, label),
-        h('span', { className: 'track' }, h('span', {
-          className: 'fill',
-          style: {
-            width: Math.max(1, Math.round((Number(p) / max) * 100)) + '%',
-            background: REL_COLORS[label] || (label === '都不是' ? NONE_COLOR : '#8a8f99'),
-          },
-        })),
-        h('span', { className: 'num' }, Number(p).toFixed(3)))))
-    }
-
-    function EndpointCard({ atom, onSelect, role }) {
-      if (!atom) return null
-      return h('button', {
-        type: 'button', className: 'emc-g-endpoint', onClick: () => onSelect(atom.id),
-      },
-      h('span', { className: 'head' },
-        h('span', { className: 'id' }, '#' + atom.id),
-        h('span', { style: { color: KIND_COLORS[atom.kind] || 'inherit' } }, atom.kind),
-        h('span', { className: 'role' }, role)),
-      h('span', { className: 'text' }, atom.text))
-    }
-
-    function AtomInspector({ atom, scene, projects, t, onSaved, onSelectEdge, onClose }) {
-      const [text, setText] = useState(atom.text)
-      const [kind, setKind] = useState(atom.kind)
-      const [project, setProject] = useState(atom.project || '未归类')
-      const [busy, setBusy] = useState(false)
-      const [err, setErr] = useState('')
-      const [note, setNote] = useState('')
-
-      useEffect(() => {
-        setText(atom.text)
-        setKind(atom.kind)
-        setProject(atom.project || '未归类')
-        setErr('')
-        setNote('')
-      }, [atom.id, atom.text, atom.kind, atom.project])
-
-      const projectOptions = [
-        { value: '未归类', label: '未归类' },
-        ...(projects || []).filter((p) => p.status !== 'archived').map((p) => ({ value: p.name, label: p.name })),
-      ]
-      const dirty = text.trim() !== atom.text || kind !== atom.kind || project !== (atom.project || '未归类')
-      const mine = scene.edges.filter((e) => e.src === atom.id || e.dst === atom.id)
-
-      const save = async () => {
-        setBusy(true)
-        setErr('')
-        setNote('')
-        try {
-          // 只发真的改了的字段：后端按「出现即改」处理，发全量会让一次改正文也触发候选重选。
-          const body = { id: atom.id }
-          if (text.trim() !== atom.text) body.text = text
-          if (kind !== atom.kind) body.kind = kind
-          if (project !== (atom.project || '未归类')) body.project = project === '未归类' ? null : project
-          const res = await api('mem/graph/event', body)
-          // 后端会连同 Embedding 向量一起重算；编码器不可用时只有正文落下，必须说出来。
-          const base = res && res.vector === 'updated'
-            ? t('已保存，Embedding 向量已重算（{n} 维）').replace('{n}', String(res.dim))
-            : t('已保存；向量没有更新：') + ((res && res.note) || t('未知原因'))
-          setNote(base + (res && res.reseat ? t('。项目/类型变了：下一轮连边会从这条之前重选候选，判过的对不再问，已有的边一条不删') : ''))
-          await onSaved()
-        } catch (e) {
-          setErr(e && e.message ? e.message : String(e))
-        } finally {
-          setBusy(false)
-        }
-      }
-
-      return h('div', { className: 'emc-g-insp', role: 'dialog', 'aria-label': '#' + atom.id },
-        h('div', { className: 'emc-g-insp-head' },
-          h('span', { className: 'emc-g-insp-title' }, '#' + atom.id),
-          h('span', { className: 'emc-g-insp-sub' }, atom.kind),
-          h('button', { type: 'button', className: 'emc-g-x', onClick: onClose, title: t('关闭') }, '✕')),
-        h('div', { className: 'emc-g-meta' },
-          h('div', null, gFull(atom.ts)),
-          h('div', null, t('会话：') + shortSession(atom.session)),
-          atom.edited_ts
-            ? h('div', { className: 'emc-g-edited' }, t('✎ 人工修改于 ') + gTime(atom.edited_ts) + t('（彩虹描边）'))
-            : null),
-        h('label', { className: 'emc-g-field' },
-          h('span', null, t('类型')),
-          h('select', {
-            className: 'emc-select', value: kind, onChange: (e) => setKind(e.target.value),
-          }, G_KINDS.map((k) => h('option', { key: k, value: k }, k)))),
-        h('label', { className: 'emc-g-field' },
-          h('span', null, t('所属项目')),
-          h('select', {
-            className: 'emc-select', value: project, onChange: (e) => setProject(e.target.value),
-          }, projectOptions.map((o) => h('option', { key: o.value, value: o.value }, o.label)))),
-        h('label', { className: 'emc-g-field' },
-          h('span', null, t('正文')),
-          h('textarea', {
-            className: 'emc-g-textarea', rows: 5, value: text,
-            onChange: (e) => setText(e.target.value),
-          })),
-        err ? h('div', { className: 'emc-g-err' }, err) : null,
-        note ? h('div', { className: 'emc-g-note' }, note) : null,
-        h('div', { className: 'emc-g-actions' },
-          h(Btn, { kind: 'primary sm', disabled: busy || !dirty || !text.trim(), onClick: save },
-            busy ? t('保存中…') : t('保存并更新向量')),
-          h('span', { className: 'emc-hint', style: { margin: 0 } },
-            dirty ? t('保存会重算这条的 Embedding 向量（彩虹描边）') : t('未改动'))),
-        h('div', { className: 'emc-g-section' },
-          h('div', { className: 'emc-g-section-title' }, t('连着的边') + `（${mine.length}）`),
-          mine.length === 0
-            ? h('div', { className: 'emc-hint', style: { margin: 0 } }, t('没有边'))
-            : h('div', { className: 'emc-g-edges' }, mine.map((e) => {
-              const other = e.src === atom.id ? e.dst : e.src
-              const dir = e.src === atom.id ? '←' : '→'
-              return h('button', {
-                key: e.key, type: 'button', className: 'emc-g-edge-row',
-                onClick: () => onSelectEdge(e),
-              },
-              h('span', {
-                className: 'dot',
-                style: { background: e.kind === 'none' ? NONE_COLOR : REL_COLORS[e.rel] || NONE_COLOR },
-              }),
-              h('span', { className: 'rel' }, e.kind === 'none' ? t('无') : e.rel),
-              h('span', { className: 'id' }, `${dir} #${other}`))
-            }))))
-    }
-
-    function BatchPanel({ ids, projects, t, onDone, onClose }) {
-      const [project, setProject] = useState('')
-      const [kind, setKind] = useState('')
-      const [busy, setBusy] = useState(false)
-      const [err, setErr] = useState('')
-      const [note, setNote] = useState('')
-      const options = [
-        { value: '', label: t('— 不改项目 —') },
-        { value: '__none__', label: t('未归类（清空项目）') },
-        ...(projects || []).filter((p) => p.status !== 'archived').map((p) => ({ value: p.name, label: p.name })),
-      ]
-      const dirty = Boolean(project || kind)
-
-      const apply = async () => {
-        if (!dirty || busy) return
-        setBusy(true)
-        setErr('')
-        setNote('')
-        try {
-          const body = { ids }
-          if (project) body.project = project === '__none__' ? null : project
-          if (kind) body.kind = kind
-          const res = await api('mem/graph/events', body)
-          const v = (res && res.vector) || {}
-          const bits = [t('已改 {n} 条').replace('{n}', String((res && res.updated) || ids.length))]
-          if (v.updated || v.skipped) {
-            bits.push(v.skipped
-              ? t('向量 {a} 条重算 / {b} 条跳过（').replace('{a}', String(v.updated)).replace('{b}', String(v.skipped)) + (v.note || t('未知原因')) + '）'
-              : t('向量 {n} 条已重算').replace('{n}', String(v.updated)))
-          }
-          if (res && res.cross) bits.push(t('跨项目标记 {n} 条已修正').replace('{n}', String(res.cross)))
-          bits.push(res && res.reseat
-            ? t('已标记重算候选边：下一轮连边会从最早的这条之前开始，判过的对不再问')
-            : t('候选边不用重算：游标已经在这批事件之前'))
-          if (res && res.missing && res.missing.length) {
-            bits.push(t('{n} 条不存在，已跳过').replace('{n}', String(res.missing.length)))
-          }
-          setNote(bits.join(' · '))
-          setProject('')
-          setKind('')
-          await onDone()
-        } catch (e) {
-          setErr(e && e.message ? e.message : String(e))
-        } finally {
-          setBusy(false)
-        }
-      }
-
-      return h('div', { className: 'emc-g-insp', role: 'dialog', 'aria-label': t('批量编辑') },
-        h('div', { className: 'emc-g-insp-head' },
-          h('span', { className: 'emc-g-insp-title' }, t('批量编辑')),
-          h('span', { className: 'emc-g-insp-sub' }, ids.length + t(' 个原子')),
-          h('button', { type: 'button', className: 'emc-g-x', onClick: onClose, title: t('取消选择') }, '✕')),
-        h('label', { className: 'emc-g-field' },
-          h('span', null, t('所属项目')),
-          h('select', {
-            className: 'emc-select', value: project, onChange: (e) => setProject(e.target.value),
-          }, options.map((o) => h('option', { key: o.value, value: o.value }, o.label)))),
-        h('label', { className: 'emc-g-field' },
-          h('span', null, t('类型')),
-          h('select', {
-            className: 'emc-select', value: kind, onChange: (e) => setKind(e.target.value),
-          }, [{ value: '', label: t('— 不改类型 —') }]
-            .concat(G_KINDS.map((k) => ({ value: k, label: k })))
-            .map((o) => h('option', { key: o.value, value: o.value }, o.label)))),
-        err ? h('div', { className: 'emc-g-err' }, err) : null,
-        note ? h('div', { className: 'emc-g-note' }, note) : null,
-        h('div', { className: 'emc-g-actions' },
-          h(Btn, { kind: 'primary sm', disabled: busy || !dirty, onClick: apply },
-            busy ? t('应用中…') : t('应用')),
-          h('span', { className: 'emc-hint', style: { margin: 0 } },
-            dirty ? t('改项目会重算向量与跨项目标记；已有的边一条不删') : t('选项目或类型后应用'))),
-        h('div', { className: 'emc-hint', style: { margin: 0 } },
-          t('编号：') + ids.slice(0, 12).join('、') + (ids.length > 12 ? ' …' : '')))
-    }
-
-    function EdgeInspector({ edge, scene, data, t, onSaved, onSelectAtom, onClose }) {
-      const [rel, setRel] = useState(edge.rel || '')
-      const [busy, setBusy] = useState(false)
-      const [err, setErr] = useState('')
-
-      useEffect(() => {
-        setRel(edge.rel || '')
-        setErr('')
-      }, [edge.key, edge.rel])
-
-      const src = scene.byId.get(edge.src)
-      const dst = scene.byId.get(edge.dst)
-      const pair = edge.pair
-        || (data.pairs || []).find((p) => p.src === edge.src && p.dst === edge.dst)
-        || null
-      const ownAxis = edge.probs && Object.keys(edge.probs).length >= 4 ? edge.probs : null
-      const ownDetail = edge.probs && Object.keys(edge.probs).length === 3 ? edge.probs : null
-      const axisProbs = (pair && pair.axis_probs) || ownAxis
-      const detailProbs = (pair && pair.detail_probs) || ownDetail
-
-      const save = async () => {
-        if (!rel) return
-        setBusy(true)
-        setErr('')
-        try {
-          await api('mem/graph/edge', {
-            src: edge.src, dst: edge.dst, rel,
-            old_rel: edge.kind === 'rel' ? edge.rel : null,
-            conf: edge.conf,
-          })
-          await onSaved()
-        } catch (e) {
-          setErr(e && e.message ? e.message : String(e))
-        } finally {
-          setBusy(false)
-        }
-      }
-
-      const remove = async () => {
-        if (edge.kind !== 'rel') return
-        setBusy(true)
-        setErr('')
-        try {
-          await api('mem/graph/edge/delete', { src: edge.src, dst: edge.dst, rel: edge.rel })
-          await onSaved()
-        } catch (e) {
-          setErr(e && e.message ? e.message : String(e))
-        } finally {
-          setBusy(false)
-        }
-      }
-
-      return h('div', { className: 'emc-g-insp', role: 'dialog', 'aria-label': t('关系') },
-        h('div', { className: 'emc-g-insp-head' },
-          h('span', {
-            className: 'emc-g-insp-title',
-            style: { color: edge.kind === 'none' ? 'var(--dsw-alias-label-secondary)' : REL_COLORS[edge.rel] },
-          }, edge.kind === 'none' ? t('判定：无关系') : edge.rel),
-          h('span', { className: 'emc-g-insp-sub' }, `${edge.src} → ${edge.dst}`),
-          h('button', { type: 'button', className: 'emc-g-x', onClick: onClose, title: t('关闭') }, '✕')),
-        h('div', { className: 'emc-g-meta' },
-          h('div', null, `#${edge.src}（后） → #${edge.dst}（前）`),
-          edge.kind === 'rel'
-            ? h('div', null, t('置信 ') + Number(edge.conf).toFixed(3) + ' · '
-              + (edge.decidedBy === 'human' ? t('人工') : edge.decidedBy === 'jev' ? t('模型判定') : edge.decidedBy))
-            : h('div', null, t('这一对问过模型，但没有过 margin —— 没有连边')),
-          edge.edited ? h('div', { className: 'emc-g-edited' }, t('✎ 人工改过（彩虹描边）')) : null),
-        h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
-          h(EndpointCard, { atom: src, role: t('后'), onSelect: onSelectAtom }),
-          h(EndpointCard, { atom: dst, role: t('前'), onSelect: onSelectAtom })),
-        h(ProbBlock, { title: t('问题一 · 后一条相对前一条'), probs: axisProbs,
-          chosen: (pair && pair.axis_label) || edge.rel, t }),
-        h(ProbBlock, {
-          title: t('问题二 · 补充关系'),
-          probs: detailProbs,
-          chosen: (pair && pair.detail_label) || (detailProbs === edge.probs ? edge.rel : null),
-          t,
-        }),
-        h('label', { className: 'emc-g-field' },
-          h('span', null, edge.kind === 'rel' ? t('改这条边的关系') : t('人工连一条边')),
-          h('select', {
-            className: 'emc-select', value: rel, onChange: (e) => setRel(e.target.value),
-          }, [{ value: '', label: t('— 选一个关系 —') }]
-            .concat(G_RELS.map((r) => ({ value: r, label: r })))
-            .map((o) => h('option', { key: o.value, value: o.value }, o.label)))),
-        err ? h('div', { className: 'emc-g-err' }, err) : null,
-        h('div', { className: 'emc-g-actions' },
-          h(Btn, { kind: 'primary sm', disabled: busy || !rel || rel === edge.rel, onClick: save },
-            busy ? t('保存中…') : edge.kind === 'rel' ? t('保存关系') : t('连上')),
-          edge.kind === 'rel'
-            ? h(Btn, { kind: 'sm danger', disabled: busy, onClick: remove }, t('断开'))
-            : null,
-          h('span', { className: 'emc-hint', style: { margin: 0 } }, t('人工改过的边会蒙上彩虹光'))))
-    }
-
-    // ------------------------------------------------------------- filter panel
-
-    function GraphFilters({
-      filters, patch, projectOptions, sessionOptions, dateOptions, idSpec, idUnknown,
-      sem, semTop, setSemTop, vectorCount, activeCount, onClearAll, onSelectHit, onClearSemantic, t,
-    }) {
-      const pick = (key, options) => h('select', {
-        className: 'emc-select', value: filters[key], onChange: (e) => patch({ [key]: e.target.value }),
-      }, options.map((o) => h('option', { key: o.value, value: o.value }, o.label)))
-
-      return h('div', { className: 'emc-g-panel' },
-        h('h4', null, t('项目')),
-        pick('project', projectOptions),
-        h('h4', null, t('会话')),
-        pick('session', sessionOptions),
-        h('h4', null, t('日期')),
-        pick('date', dateOptions),
-        h('h4', null, t('类型')),
-        h('div', { className: 'emc-g-chips' }, G_KINDS.map((k) => h('button', {
-          key: k, type: 'button', className: 'emc-g-chip',
-          'data-on': filters.kinds.includes(k) ? '1' : '0',
-          onClick: () => patch({ kinds: toggleValue(filters.kinds, k) }),
-        }, h('span', { className: 'dot', style: { background: KIND_COLORS[k] } }), k))),
-        h('h4', null, t('关系')),
-        h('div', { className: 'emc-g-chips' }, G_RELS.map((r) => h('button', {
-          key: r, type: 'button', className: 'emc-g-chip',
-          'data-on': filters.rels.includes(r) ? '1' : '0',
-          onClick: () => patch({ rels: toggleValue(filters.rels, r) }),
-        }, h('span', { className: 'line', style: { background: REL_COLORS[r] } }), r)),
-        h('button', {
-          type: 'button', className: 'emc-g-chip',
-          'data-on': filters.rels.includes('none') ? '1' : '0',
-          onClick: () => patch({ rels: toggleValue(filters.rels, 'none') }),
-        }, h('span', { className: 'line', style: { borderTop: '1px dashed ' + NONE_COLOR } }), t('无'))),
-        h('h4', null, t('序号')),
-        h('input', {
-          className: 'emc-g-input', value: filters.ids, placeholder: '12 / 30-42 / #56',
-          'aria-label': t('序号'),
-          onChange: (e) => patch({ ids: e.target.value }),
-        }),
-        idSpec.bad.length
-          ? h('div', { className: 'emc-g-err' }, t('看不懂：') + idSpec.bad.join('、'))
-          : null,
-        idUnknown
-          ? h('div', { className: 'emc-hint', style: { margin: 0 } },
-            t('{n} 个编号不在库里').replace('{n}', String(idUnknown)))
-          : null,
-        h('h4', null, t('语义')),
-        h('div', { className: 'emc-g-sem' },
-          h('input', {
-            className: 'emc-g-input', type: 'number', min: 1, max: 200, value: semTop,
-            style: { width: '64px' }, 'aria-label': t('语义命中数'),
-            onChange: (e) => setSemTop(Number(e.target.value) || 16),
-          }),
-          h('span', { className: 'emc-g-count' }, t('条')),
-          sem && sem.hits && sem.hits.length
-            ? h('span', { className: 'emc-g-count' },
-              t('扫描 ') + String(sem.scanned ?? '—') + (sem.skipped ? ` · ${t('跳过')} ${sem.skipped}` : ''))
-            : null),
-        sem && sem.q
-          ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
-            sem.hits.slice(0, 12).map((hit) => h('button', {
-              key: hit.id, type: 'button', className: 'emc-g-edge-row',
-              onClick: () => onSelectHit(hit.id),
-            }, h('span', { className: 'rel' }, '#' + hit.id),
-            h('span', { className: 'id' }, Number(hit.score).toFixed(3)))),
-            sem.error ? h('div', { className: 'emc-g-err' }, sem.error) : null)
-          : h('div', { className: 'emc-hint', style: { margin: 0 } },
-            vectorCount ? t('在上面输入一句描述，回车检索') : t('库里还没有事件向量')),
-        h('div', { className: 'emc-g-actions' },
-          activeCount
-            ? h(Btn, { kind: 'sm', onClick: onClearAll }, t('清空筛选'))
-            : null,
-          sem && sem.q ? h(Btn, { kind: 'sm ghost', onClick: onClearSemantic }, t('清除语义')) : null))
-    }
-
-    /**
-     * A render error inside the graph must not take the whole console down: the daemon is
-     * still reachable, and the other five tabs have nothing to do with canvas/geometry.
-     */
-    const GraphBoundary = React.Component ? class GraphBoundary extends React.Component {
-      constructor(props) {
-        super(props)
-        this.state = { error: null }
-      }
-
-      static getDerivedStateFromError(error) {
-        return { error }
-      }
-
+    // A graph-only render failure must not take the other Console tabs down.
+    const GraphBoundary = React.Component ? class extends React.Component {
+      constructor(props) { super(props); this.state = { error: null } }
+      static getDerivedStateFromError(error) { return { error } }
       render() {
-        const t = this.props.t
-        if (this.state.error) {
-          const message = String((this.state.error && this.state.error.message) || this.state.error)
-          return h('div', { className: 'emc-g' },
-            h('div', { className: 'emc-g-center' },
-              h('div', { className: 'emc-g-msg' },
-                h('div', { className: 't' }, t('图谱渲染失败')),
-                h('div', { className: 'b' }, message),
-                h(Btn, { onClick: () => this.setState({ error: null }) }, t('重试')))))
-        }
-        return this.props.children
+        if (!this.state.error) return this.props.children
+        const { t } = this.props
+        return h('div', { className: 'emc-section', role: 'alert' },
+          h('p', null, t('图谱渲染失败'), '：', String(this.state.error.message || this.state.error)),
+          h(Btn, { onClick: () => this.setState({ error: null }) }, t('重试')))
       }
     } : null
-
-    // ---------------------------------------------------------------- graph page
-
-    function Graph({ t, notify }) {
-      const [data, setData] = useState(null)
-      const [error, setError] = useState('')
-      const [loading, setLoading] = useState(true)
-      const [filters, setFilters] = useState({ project: '', session: '', date: '', kinds: [], rels: [], ids: '' })
-      const [mode, setMode] = useState('only')
-      const [showLabels, setShowLabels] = useState(false)
-      const [panelOpen, setPanelOpen] = useState(false)
-      const [semQ, setSemQ] = useState('')
-      const [semTop, setSemTop] = useState(16)
-      const [sem, setSem] = useState(null)
-      const [semBusy, setSemBusy] = useState(false)
-      const [pulled, setPulled] = useState(() => new Set())
-      const [sel, setSel] = useState(null)
-      const [multi, setMulti] = useState(() => new Set())
-      const [focusReq, setFocusReq] = useState(null)
-      const [layoutEpoch, setLayoutEpoch] = useState(0)
-      const seqRef = useRef(0)
-      // 用户拖过/拉过的位置：本地权威，落库前也不回弹。
-      const posRef = useRef(new Map())
-      const seededRef = useRef(false)
-      const pendingRef = useRef(new Set())
-      const saveTimer = useRef(0)
-      const barRef = useRef(null)
-      // 筛选面板是浮在图谱上面的一层：按下它外面时先关面板，这一下不再穿透到画布
-      // 去选中原子/边；第二次点才真正生效。这里存的是「这一下要吞掉」的时间戳。
-      const panelGuardRef = useRef(0)
-      const camRef = useRef({
-        yaw: 0.55, pitch: 0.26, dist: START_DIST, fx: 0, fy: 0, fz: 0,
-        panX: 0, panY: 0, fit: 40, min: 6, max: 300, anim: null, dirty: true, ready: false,
-      })
-
-      const load = useCallback(async () => {
-        try {
-          const next = await api('mem/graph')
-          setData(next)
-          setError('')
-        } catch (e) {
-          setError(e && e.message ? e.message : String(e))
-        } finally {
-          setLoading(false)
-        }
-      }, [])
-
-      useEffect(() => { load() }, [load])
-      useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current) }, [])
-
-      const rawScene = useMemo(() => {
-        if (!data) return null
-        if (!seededRef.current) {
-          seededRef.current = true
-          for (const p of data.positions || []) posRef.current.set(p.id, { x: p.x, y: p.y, z: p.z })
-        }
-        return buildScene(data, posRef.current)
-      }, [data, layoutEpoch])
-
-      // 关系筛选直接裁剪边表：被筛掉的边既不画、也进不了命中表。
-      const scene = useMemo(() => {
-        if (!rawScene) return null
-        if (!filters.rels.length) return rawScene
-        const keep = new Set(filters.rels)
-        return { ...rawScene, edges: rawScene.edges.filter((e) => keep.has(edgeRelKey(e))) }
-      }, [rawScene, filters.rels])
-
-      const totals = useMemo(() => {
-        if (!rawScene) return { atoms: 0, rel: 0, none: 0 }
-        let rel = 0
-        let none = 0
-        for (const e of rawScene.edges) {
-          if (e.kind === 'none') none += 1
-          else rel += 1
-        }
-        return { atoms: rawScene.atoms.length, rel, none }
-      }, [rawScene])
-
-      const idSpec = useMemo(() => parseIdSpec(filters.ids), [filters.ids])
-      const idUnknown = useMemo(() => {
-        if (!data || !idSpec.ids.size) return 0
-        const known = new Set(data.events.map((ev) => ev.id))
-        let missing = 0
-        for (const id of idSpec.ids) if (!known.has(id)) missing += 1
-        return missing
-      }, [data, idSpec])
-
-      const semActive = Boolean(sem && sem.q && !sem.error)
-      const semIds = useMemo(() => (semActive ? new Set(sem.hits.map((h) => h.id)) : null), [semActive, sem])
-      const relPool = useMemo(() => {
-        if (!filters.rels.length) return null
-        const ids = new Set()
-        for (const e of (scene && scene.edges) || []) {
-          ids.add(e.src)
-          ids.add(e.dst)
-        }
-        return ids
-      }, [filters.rels, scene])
-
-      const facets = useMemo(
-        () => facetCounts((data && data.events) || [], filters, idSpec.ids, semIds, semActive, relPool),
-        [data, filters, idSpec, semIds, semActive, relPool],
-      )
-
-      const optionList = (map, emptyLabel, format, selected, sort) => {
-        const list = [...map.entries()].sort(sort).map(([value, row]) => ({
-          value, label: format(value, row),
-        }))
-        if (selected && !map.has(selected)) {
-          list.unshift({ value: selected, label: format(selected, { n: 0 }) })
-        }
-        return [{ value: '', label: emptyLabel }, ...list]
-      }
-      const projectOptions = optionList(facets.project, t('项目：不限'),
-        (v, r) => `${v} · ${r.n} ${t('条')}`, filters.project,
-        (a, b) => String(a[0]).localeCompare(String(b[0]), 'zh'))
-      const sessionOptions = optionList(facets.session, t('会话：不限'),
-        (v, r) => `${shortSession(v)} · ${r.n} ${t('条')}`, filters.session,
-        (a, b) => b[1].last - a[1].last)
-      const dateOptions = optionList(facets.date, t('日期：不限'),
-        (v, r) => `${v} · ${r.n} ${t('条')}`, filters.date,
-        (a, b) => (a[0] < b[0] ? 1 : -1))
-
-      const activeCount = [
-        filters.project, filters.session, filters.date,
-        filters.kinds.length ? 1 : 0, filters.rels.length ? 1 : 0,
-        idSpec.ids.size ? 1 : 0, semActive ? 1 : 0,
-      ].filter(Boolean).length
-
-      const filterInfo = useMemo(() => {
-        if (!scene) {
-          return { active: false, match: new Set(), focus: new Set(), promo: new Set(),
-            count: 0, edgeCount: 0, atomActive: false, relActive: false }
-        }
-        return computeFilterInfo({
-          events: (data && data.events) || [],
-          edges: scene.edges,
-          filters,
-          idSet: idSpec.ids,
-          semIds: semActive ? new Set(sem.hits.map((h) => h.id)) : null,
-          semActive,
-          mode,
-          pulled,
-        })
-      }, [data, scene, filters, idSpec, sem, semActive, mode, pulled])
-
-      const filterKey = JSON.stringify([
-        filters.project, filters.session, filters.date, filters.kinds, filters.rels, filters.ids,
-        (sem && sem.q) || '', (sem && sem.error) || '', ((sem && sem.hits) || []).map((h) => h.id), mode,
-      ])
-      useEffect(() => { setPulled(new Set()) }, [filterKey])
-
-      // 筛完之后命中的原子可能全在镜头外（默认镜头贴着最新原子），命中集变化时把镜头收拢。
-      const fittedRef = useRef('')
-      useEffect(() => {
-        if (!filterInfo.active) {
-          fittedRef.current = ''
-          return undefined
-        }
-        if (!scene || sel || !filterInfo.focus.size) return undefined
-        if (fittedRef.current === filterKey) return undefined
-        const timer = setTimeout(() => {
-          fittedRef.current = filterKey
-          const atoms = []
-          let n = 0
-          let cx = 0
-          let cy = 0
-          let cz = 0
-          for (const id of filterInfo.focus) {
-            const a = scene.byId.get(id)
-            if (!a) continue
-            atoms.push(a)
-            cx += a.x
-            cy += a.y
-            cz += a.z
-            n += 1
-          }
-          if (!n) return
-          cx /= n
-          cy /= n
-          cz /= n
-          let radius = 1.5
-          for (const a of atoms) radius = Math.max(radius, Math.hypot(a.x - cx, a.y - cy, a.z - cz))
-          const cam = camRef.current
-          const sinHalf = Math.min(0.95, Math.max(0.06, ((scene.radius || 1) * 1.12) / Math.max(1e-6, cam.fit)))
-          const dist = Math.max(cam.min, Math.min(cam.max, (radius * 1.12) / sinHalf))
-          animateCamera(cam, { dist, fx: cx, fy: cy, fz: cz, panX: 0, panY: 0 }, 620)
-        }, 260)
-        return () => clearTimeout(timer)
-      }, [filterInfo, filterKey, scene, sel, camRef])
-
-      useEffect(() => {
-        if (!panelOpen) return undefined
-        const outside = (e) => {
-          if (barRef.current && barRef.current.contains(e.target)) return
-          // 点在图谱舞台上：这次按下只负责关掉面板，同一个点击不能穿透去选中东西。
-          if (IN_GRAPH_STAGE(e.target)) panelGuardRef.current = performance.now()
-          setPanelOpen(false)
-        }
-        const escape = (e) => {
-          if (e.key === 'Escape') {
-            setPanelOpen(false)
-            setSel(null)
-          }
-        }
-        document.addEventListener('mousedown', outside)
-        document.addEventListener('keydown', escape)
-        return () => {
-          document.removeEventListener('mousedown', outside)
-          document.removeEventListener('keydown', escape)
-        }
-      }, [panelOpen])
-
-      // 常驻的捕获阶段监听：门卫只挡「关面板的那一次点击」。每次新的按下先清门卫，
-      // 这样按下后拖开（不产生 click）不会把门卫留到下一次点击；时间戳再兜一层底。
-      useEffect(() => {
-        const press = () => { panelGuardRef.current = 0 }
-        const swallow = (e) => {
-          if (!panelGuardRef.current) return
-          const age = performance.now() - panelGuardRef.current
-          panelGuardRef.current = 0
-          if (age > 900 || !IN_GRAPH_STAGE(e.target)) return
-          e.stopPropagation()
-          e.preventDefault()
-        }
-        document.addEventListener('pointerdown', press, true)
-        document.addEventListener('click', swallow, true)
-        return () => {
-          document.removeEventListener('pointerdown', press, true)
-          document.removeEventListener('click', swallow, true)
-        }
-      }, [])
-
-      const patch = useCallback((update) => {
-        setFilters((prev) => ({ ...prev, ...update }))
-        setSel(null)
-        setMulti(new Set())
-      }, [])
-
-      const clearAll = useCallback(() => {
-        setFilters({ project: '', session: '', date: '', kinds: [], rels: [], ids: '' })
-        setSem(null)
-        setSemQ('')
-        setMode('only')
-        setPulled(new Set())
-        setSel(null)
-        setMulti(new Set())
-      }, [])
-
-      const clearSemantic = useCallback(() => {
-        setSem(null)
-        setSemQ('')
-      }, [])
-
-      const runSemantic = useCallback(async () => {
-        const q = semQ.trim()
-        if (!q) {
-          setSem(null)
-          return
-        }
-        setSemBusy(true)
-        setPanelOpen(true)
-        try {
-          const res = await api('mem/graph/semantic', { q, top: semTop })
-          const hits = Array.isArray(res && res.hits)
-            ? res.hits.map((x) => ({ id: Number(x.id), score: Number(x.score) }))
-              .filter((x) => Number.isFinite(x.id) && Number.isFinite(x.score))
-            : []
-          setSem({
-            q, hits,
-            scanned: Number.isFinite(Number(res && res.scanned)) ? Number(res.scanned) : null,
-            skipped: Number(res && res.skipped) || 0,
-            error: '',
-          })
-        } catch (e) {
-          setSem({ q, hits: [], scanned: null, skipped: 0, error: e && e.message ? e.message : String(e) })
-        } finally {
-          setSemBusy(false)
-        }
-      }, [semQ, semTop])
-
-      const sceneRef = useRef(scene)
-      sceneRef.current = scene
-
-      // 与舞台高亮同一份邻域数据：哪两颗原子/哪几条边被点亮，就归哪一批可以一次点中。
-      const selRing = useMemo(
-        () => (scene && sel && sel.type === 'atom' ? atomFocusRing(scene, sel.id) : null),
-        [scene, sel],
-      )
-      // 选中一条边时，亮着的是它的两端：点这两颗也是直接换选，不必先退出。
-      const selEdgeEnds = useMemo(() => {
-        if (!scene || !sel || sel.type !== 'edge') return null
-        const edge = scene.edges.find((e) => e.key === sel.key)
-        return edge ? new Set([edge.src, edge.dst]) : null
-      }, [scene, sel])
-
-      const selectAtom = useCallback((id, force) => {
-        // 有焦点时：点自己 = 退出；点被点亮的两层邻域（或选中边的两端）= 直接换选；
-        // 点别处仍然只退出（第二下才选中），保留原来防误点的规矩。
-        if (sel && !force) {
-          if (sel.type === 'atom' && sel.id === id) {
-            setSel(null)
-            return
-          }
-          const lit = (selRing && selRing.ring.has(id)) || (selEdgeEnds && selEdgeEnds.has(id))
-          if (!lit) {
-            setSel(null)
-            return
-          }
-        }
-        setSel({ type: 'atom', id })
-        seqRef.current += 1
-        setFocusReq({ seq: seqRef.current, mode: 'atom', id })
-      }, [sel, selRing, selEdgeEnds])
-
-      const selectEdge = useCallback((edge, force) => {
-        // 平常边不可点（舞台命中表是空的）；能走到这里的边来自「选中原子」后的高亮集合，
-        // 或者检查器里的明确点名。再点一次当前选中的边 = 退出。
-        if (sel && !force) {
-          if (sel.type === 'edge' && sel.key === edge.key) {
-            setSel(null)
-            return
-          }
-          if (!(selRing && selRing.edges.has(edge.key))) {
-            setSel(null)
-            return
-          }
-        }
-        if (filterInfo.active) {
-          setPulled((prev) => {
-            const next = new Set(prev)
-            next.add(edge.src)
-            next.add(edge.dst)
-            return next
-          })
-        }
-        setSel({ type: 'edge', key: edge.key })
-        seqRef.current += 1
-        setFocusReq({ seq: seqRef.current, mode: 'edge', src: edge.src, dst: edge.dst })
-      }, [sel, selRing, filterInfo])
-
-      const resetView = useCallback(() => {
-        const cam = camRef.current
-        const seed = rawScene && rawScene.newestId != null ? rawScene.byId.get(rawScene.newestId) : null
-        const direction = cameraBasis({ ...cam, yaw: 0.55, pitch: 0.26 })
-        animateCamera(cam, {
-          yaw: 0.55,
-          pitch: 0.26,
-          dist: START_DIST,
-          fx: (seed ? seed.x : 0) + direction.fx * START_DIST,
-          fy: (seed ? seed.y : 0) + direction.fy * START_DIST,
-          fz: (seed ? seed.z : 0) + direction.fz * START_DIST,
-          panX: 0,
-          panY: 0,
-        })
-      }, [rawScene])
-
-      const flushPositions = useCallback(() => {
-        const ids = [...pendingRef.current]
-        pendingRef.current.clear()
-        if (!ids.length) return
-        const positions = ids.map((id) => {
-          const p = posRef.current.get(id)
-          return p ? { id, x: p.x, y: p.y, z: p.z } : null
-        }).filter(Boolean)
-        if (!positions.length) return
-        api('mem/graph/positions', { positions }).catch(() => {})
-      }, [])
-
-      // 位置落库是防抖的：连续拖动/连点只在停下来 450ms 后写一次。
-      const onMoved = useCallback((ids) => {
-        for (const id of ids) pendingRef.current.add(id)
-        if (saveTimer.current) clearTimeout(saveTimer.current)
-        saveTimer.current = setTimeout(flushPositions, 450)
-      }, [flushPositions])
-
-      const resetLayout = useCallback(async () => {
-        try {
-          await api('mem/graph/positions/clear', {})
-        } catch {
-          /* 后端不在也照样回到默认网格 */
-        }
-        posRef.current = new Map()
-        pendingRef.current.clear()
-        setSel(null)
-        setMulti(new Set())
-        setLayoutEpoch((e) => e + 1)
-        camRef.current.ready = false
-      }, [])
-
-      const selectedAtom = sel && sel.type === 'atom' && scene ? scene.byId.get(sel.id) : null
-      const selectedEdge = sel && sel.type === 'edge' && scene
-        ? scene.edges.find((e) => e.key === sel.key)
-          || ((rawScene && rawScene.edges.find((e) => e.key === sel.key)) || null)
-        : null
-      const multiIds = [...multi].filter((id) => scene && scene.byId.has(id)).sort((a, b) => a - b)
-      const vectorCount = Number((data && data.vectors && data.vectors.events) || 0)
-
-      if (!data && loading) {
-        return h('div', { className: 'emc-g' },
-          h('div', { className: 'emc-g-center' },
-            h('div', { className: 'emc-g-msg' }, h('div', { className: 'b' }, t('载入记忆图谱…')))))
-      }
-      if (error && !data) {
-        return h('div', { className: 'emc-g' },
-          h('div', { className: 'emc-g-center' },
-            h('div', { className: 'emc-g-msg' },
-              h('div', { className: 't' }, t('读不到 eventmem 图谱')),
-              h('div', { className: 'b' }, error),
-              h('div', { className: 'b' }, t('确认 daemon 在跑（/api/health 通）再重试。')),
-              h(Btn, { onClick: load }, t('重试')))))
-      }
-      if (!scene || scene.atoms.length === 0) {
-        return h('div', { className: 'emc-g' },
-          h('div', { className: 'emc-g-center' },
-            h('div', { className: 'emc-g-msg' },
-              h('div', { className: 't' }, t('还没有记忆原子')),
-              h('div', { className: 'b' }, t('eventmem 里写过事件之后这里才有东西。')))))
-      }
-
-      return h('div', { className: 'emc-g' },
-        h(GraphStage, {
-          scene,
-          focusInfo: filterInfo,
-          sel,
-          multi,
-          focusReq,
-          showLabels,
-          camRef,
-          posRef,
-          onMoved,
-          focusRing: selRing,
-          onSelectAtom: selectAtom,
-          onSelectEdge: selectEdge,
-          onLasso: (ids) => {
-            setSel(null)
-            setMulti(new Set(ids))
-          },
-          onBackground: () => {
-            setSel(null)
-            setMulti(new Set())
-          },
-        }),
-
-        // The bar and the filter panel must not live inside one another: `backdrop-filter`
-        // on the bar makes it the containing block for absolute children, which shrank the
-        // panel to the bar's height. The overlay wrapper keeps both anchored to `.emc-g`.
-        h('div', { className: 'emc-g-top', ref: barRef },
-          h('div', { className: 'emc-g-bar' },
-          h('span', { className: 'emc-g-brand' }, t('记忆图谱')),
-          h('button', {
-            type: 'button', className: 'emc-g-fbtn', 'data-on': panelOpen ? '1' : '0',
-            onClick: () => setPanelOpen((v) => !v),
-            title: t('筛选：项目 / 会话 / 日期 / 类型 / 序号 / 关系 / 语义'),
-          }, t('筛选'), activeCount ? h('span', { className: 'emc-g-fbadge' }, String(activeCount)) : null),
-          h('div', { className: 'emc-g-sem' },
-            h('input', {
-              className: 'emc-g-input emc-g-seminput',
-              value: semQ,
-              placeholder: vectorCount ? t('语义检索：描述你要找的记忆…') : t('语义检索：库里还没有事件向量'),
-              'aria-label': t('语义检索'),
-              onChange: (e) => setSemQ(e.target.value),
-              onKeyDown: (e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  runSemantic()
-                }
-              },
-            }),
-            h(Btn, { kind: 'sm ghost', disabled: semBusy || !vectorCount, onClick: runSemantic },
-              semBusy ? t('检索中…') : t('检索')),
-            sem ? h('span', {
-              className: 'emc-g-semtag',
-              title: sem.error || `${sem.q} · Top ${semTop}`,
-            }, sem.error ? t('语义不可用') : `${t('语义')} ${sem.hits.length}`,
-            h('button', {
-              type: 'button', title: t('清除语义筛选'), onClick: clearSemantic,
-            }, '✕')) : null),
-          filterInfo.active
-            ? h('div', { className: 'emc-g-seg', title: t('焦点范围') },
-              [['only', t('仅命中')], ['neighbors', t('含一跳邻居')]].map(([k, label]) => h('button', {
-                key: k, type: 'button', className: 'emc-g-seg-btn',
-                'data-on': mode === k ? '1' : '0', onClick: () => setMode(k),
-              }, label)))
-            : null,
-          h('label', { className: 'emc-check' },
-            h('input', {
-              type: 'checkbox', checked: showLabels,
-              onChange: (e) => setShowLabels(e.target.checked),
-            }),
-            '  ' + t('关系名')),
-          h('span', { className: 'emc-g-count' },
-            `${totals.atoms} ${t('原子')} · ${totals.rel} ${t('边')}`
-            + (totals.none ? ` · ${totals.none} ${t('灰边')}` : '')
-            + (filterInfo.active ? ` · ${t('命中')} ${filterInfo.count} / ${filterInfo.edgeCount}` : '')),
-          h('span', { className: 'emc-g-spacer' }),
-          h(Btn, { kind: 'sm ghost', onClick: resetView }, t('重置视角')),
-          h(Btn, { kind: 'sm ghost', onClick: resetLayout }, t('复原布局')),
-          h(Btn, { kind: 'sm ghost', onClick: () => load() }, t('刷新'))),
-          panelOpen
-            ? h(GraphFilters, {
-              filters, patch, projectOptions, sessionOptions, dateOptions,
-              idSpec, idUnknown, sem, semTop, setSemTop, vectorCount, activeCount,
-              onClearAll: clearAll, onClearSemantic: clearSemantic,
-              onSelectHit: (id) => { if (scene.byId.has(id)) selectAtom(id, true) },
-              t,
-            })
-            : null),
-
-        h('div', { className: 'emc-g-legend' },
-          G_KINDS.map((k) => h('span', { key: k, className: 'item' },
-            h('span', { className: 'dot', style: { background: KIND_COLORS[k] } }), k)),
-          G_RELS.map((r) => h('span', { key: r, className: 'item' },
-            h('span', { className: 'line', style: { background: REL_COLORS[r] } }), r)),
-          h('span', { className: 'item' },
-            h('span', { className: 'line', style: { borderTop: '1px dashed ' + NONE_COLOR } }), t('无'))),
-
-        selectedAtom
-          ? h(AtomInspector, {
-            atom: selectedAtom,
-            scene,
-            projects: data.projects || [],
-            t,
-            onSaved: load,
-            onSelectEdge: (e) => selectEdge(e, true),
-            onClose: () => setSel(null),
-          })
-          : null,
-        multiIds.length
-          ? h(BatchPanel, {
-            ids: multiIds,
-            projects: data.projects || [],
-            t,
-            onDone: load,
-            onClose: () => setMulti(new Set()),
-          })
-          : null,
-        selectedEdge
-          ? h(EdgeInspector, {
-            edge: selectedEdge,
-            scene,
-            data,
-            t,
-            onSaved: load,
-            onSelectAtom: (id) => selectAtom(id, true),
-            onClose: () => setSel(null),
-          })
-          : null)
-    }
-
+    // END GENERATED GRAPH ADAPTER
 
     function Console({ tr }) {
       const t = tr
-      const [tab, setTab] = useState('overview')
+      const rootRef = useRef(null)
+      const { mode, cycleTheme } = useConsoleTheme(React, rootRef, 'dsh')
+      const [configVersion, setConfigVersion] = useState(0)
+      const configChanged = useCallback(() => setConfigVersion(version => version + 1), [])
       const [health, setHealth] = useState(null)
       const [status, setStatus] = useState(null)
       const [offline, setOffline] = useState(false)
       const [restartState, setRestartState] = useState('')
       const [restartPending, setRestartPending] = useState(false)
-      const [confirmRestart, setConfirmRestart] = useState(false)
       const restartRef = useRef(null)
       const [setup, setSetup] = useState(null)
       const [setupBusy, setSetupBusy] = useState('')
       const [setupMessage, setSetupMessage] = useState('')
       const [testResult, setTestResult] = useState(null)
-      const startedOnSetup = useRef(false)
       const [toast, notify] = useToast(t)
 
       const loadSetup = useCallback(async () => {
@@ -4667,18 +5948,6 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => { loadSetup() }, [loadSetup])
-      useEffect(() => {
-        // A fresh plugin activation with no daemon (or a blocking identity/token problem)
-        // should land on the explanation, not on an empty overview. Only do it once; later
-        // failures leave the operator's tab alone.
-        const blocked = Boolean(setup && Array.isArray(setup.checks)
-          && setup.checks.some((item) => item.state === 'bad'))
-        if (!startedOnSetup.current && (offline || blocked)) {
-          startedOnSetup.current = true
-          setTab('setup')
-        }
-      }, [offline, setup])
-
       const testSetup = async (draft) => {
         setSetupBusy('test')
         setTestResult(null)
@@ -4747,7 +6016,6 @@ window.__ModuleLoader__.load({
       }, [])
 
       const requestRestart = async () => {
-        setConfirmRestart(false)
         if (restartPending || !health || !health.instance_id) return
         const pending = { instanceId: health.instance_id }
         restartRef.current = pending
@@ -4777,73 +6045,20 @@ window.__ModuleLoader__.load({
       }
       useEffect(() => () => { restartRef.current = null }, [])
 
-      const tabs = [
-        ['overview', t('概览')],
-        ['setup', t('连接')],
-        ['backends', t('后端')],
-        ['models', t('模型')],
-        ['schedule', t('调度')],
-        ['logs', t('日志')],
-        ['graph', t('图谱')],
-      ]
-
-      const setupPage = h(Setup, {
-        t,
-        setup,
-        testResult,
-        busy: setupBusy,
-        message: setupMessage,
-        onTest: testSetup,
-        onSave: saveSetupDraft,
-        onRefresh: loadSetup,
-      })
-
-      return h('div', { className: 'emc' },
-        h('style', null, CSS),
-        h('div', { className: 'emc-head' },
-          h('div', { className: 'emc-head-in' },
-            h('div', null,
-              h('h1', { className: 'emc-title' }, t('记忆后台')),
-              h('p', { className: 'emc-intro' }, t('eventmem daemon 的记忆运维台：概览、后端链路、模型、连边调度与日志。'))),
-            h('div', { className: 'emc-head-side' },
-              h(Pill, { ok: !!health && !offline },
-                offline ? t('daemon 不可达') : !health ? t('连接中…')
-                  : `ok${health.schema !== undefined ? ' · schema ' + health.schema : ''}${health.pid ? ' · pid ' + health.pid : ''}`),
-              h(Btn, { disabled: offline || !health || !health.instance_id || restartPending,
-                onClick: () => setConfirmRestart(true) }, t('重启服务')),
-              restartState ? h('div', { className: 'emc-restart-status', role: 'status', 'aria-live': 'polite' }, restartState) : null)),
-          confirmRestart ? h('div', { className: 'emc-modal-backdrop', onClick: () => setConfirmRestart(false) },
-            h('div', { className: 'emc-modal', role: 'dialog', 'aria-modal': true,
-              'aria-label': t('重启服务'), onClick: (event) => event.stopPropagation(),
-              onKeyDown: (event) => { if (event.key === 'Escape') setConfirmRestart(false) } },
-              h('p', null, t('重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。')),
-              h('div', { className: 'acts' },
-                h('button', { type: 'button', className: 'emc-btn', autoFocus: true,
-                  onClick: () => setConfirmRestart(false) }, t('取消')),
-                h('button', { type: 'button', className: 'emc-btn danger', onClick: requestRestart }, t('重启服务'))))) : null,
-          h('div', { className: 'emc-tabs', role: 'tablist', 'aria-label': t('记忆后台') },
-            tabs.map(([key, label]) =>
-              h('button', {
-                key, type: 'button', role: 'tab', 'aria-selected': tab === key,
-                className: 'emc-tab' + (tab === key ? ' on' : ''),
-                onClick: () => setTab(key),
-              }, label))),
-        ),
-        tab === 'graph'
-          ? h('div', { className: 'emc-body bare' },
-            GraphBoundary
-              ? h(GraphBoundary, { t }, h(Graph, { t, notify }))
-              : h(Graph, { t, notify }))
-          : h('div', { style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } },
-            h(LiveBar, { t, status, notify }),
-            h('div', { className: 'emc-body' },
-              h('div', { className: 'emc-body-in' },
-                tab === 'overview' ? (health ? h(Overview, { t, status, notify }) : setupPage) : null,
-                tab === 'setup' ? setupPage : null,
-                tab === 'backends' ? h(Backends, { t, notify }) : null,
-                tab === 'models' ? h(Models, { t, notify }) : null,
-                tab === 'schedule' ? h(Schedule, { t, notify, status, setStatus }) : null,
-                tab === 'logs' ? h(Logs, { t }) : null))),
+      const renderControl = drawer => {
+        if (drawer.id === 'connection') return h(Setup, { t, setup, testResult, busy:setupBusy, message:setupMessage, onTest:testSetup, onSave:saveSetupDraft, onRefresh:loadSetup })
+        if (drawer.id === 'schedule') return h(Schedule, { t, notify, status, setStatus })
+        if (drawer.id === 'backends' || drawer.pack) return h(Backends, { t, notify, packName:drawer.pack?.name, configChanged })
+        return h(Models, { t, notify, model:drawer.model, configChanged })
+      }
+      const renderGraph = intent => {
+        const graph = h(Graph, { t, api:graphApi, host:'dsh', themeMode:mode, intent })
+        return GraphBoundary ? h(GraphBoundary, { t }, graph) : graph
+      }
+      const setupNeeded = offline || setup?.checks?.some(item => item.state === 'bad')
+      return h('div', { className: 'emc em-console', ref: rootRef },
+        h('style', null, CONSOLE_THEME_CSS + CSS + eventmemTheme['./spaces-css']),
+        h(ConsoleSpaces, { api, t, host:'dsh', mode, cycleTheme, health, status, offline, restart:requestRestart, restartPending, restartState, notify, setupNeeded, configVersion, renderControl, renderGraph }),
         toast ? h('div', { className: 'emc-toast' + (toast.kind === 'err' ? ' err' : ''), role: 'status', 'aria-live': 'polite' }, toast.text) : null)
     }
 

@@ -21,7 +21,7 @@ Windows (DSH)                                          daemon host
 **Installing this bundle installs only the DSH client, not the eventmem daemon, database,
 models, or worker.** First install and start the separate daemon, then add the client. The
 diagram above illustrates the optional remote SSH setup, not a prerequisite for
-single-machine use. Open **记忆后台 → 连接** after installing: it shows which parts are
+single-machine use. Open **记忆后台 → 引擎 → 服务连接** after installing: it shows which parts are
 working and which are optional, and it can test and save the connection settings.
 
 1. Install DSH, Git, and Python 3.11+ on Windows. SQLite must include FTS5 and its trigram
@@ -56,7 +56,7 @@ working and which are optional, and it can test and save the connection settings
    Installing the row is enough for the default single-machine setup: `mode: local`,
    `baseUrl: http://127.0.0.1:9123`, no SSH. The defaults contain no private host name.
 
-   Open **记忆后台 → 连接** to see the dependency status and change the connection:
+   Open **记忆后台 → 引擎 → 服务连接** to see the dependency status and change the connection:
    choose **本机记忆** or **远程记忆**, fill the daemon address (and an SSH alias for remote),
    click **测试连接**, then **保存并重新加载**. The page writes through DSH's profile config
    editor, so you do not edit YAML by hand. It also shows the optional arms separately:
@@ -91,7 +91,7 @@ memory console to configure one or download a model. See
 
 ### Profile configuration example
 
-Prefer **记忆后台 → 连接**. If you must edit the profile by hand, back up the **active
+Prefer **记忆后台 → 引擎 → 服务连接**. If you must edit the profile by hand, back up the **active
 profile's** `cordis.patch.yml` first. DSH stores it under
 `<DSH_HOME>/profiles/<profile>/cordis.patch.yml`; on Windows `DSH_HOME` defaults to
 `%USERPROFILE%\.dsh` unless the `DSH_HOME` environment variable is set. `desktop` is an
@@ -200,7 +200,7 @@ loopback-only. See the [data-plane API](https://github.com/wackyju2-beep/eventme
 
 Three rules the code never bends:
 
-1. every write carries `"agent": "dsh"` (the configurable `agent` name);
+1. every write carries `"agent": "dsh"` (fixed; legacy `agent` settings are ignored);
 2. every session id is `dsh:<session id>` — the daemon's per-session dedupe and the
    project stickiness table are keyed by it;
 3. `reset: true` only at real boundaries (first recall of an agent, after compaction),
@@ -229,43 +229,24 @@ turn ends normally, and the only trace is one line in the log.
 
 ## The memory console
 
-The sidebar entry **记忆后台** sits directly under 插件 and opens the daemon's operator
-console as a native DSH page: 概览 / 后端 / 模型 / 调度 / 日志 / 图谱. It is deliberately not an
-iframe — the browser calls `/api/eventmem?path=…` on the DSH origin, and `lib/console.js`
-proxies only the console's own routes to the daemon over the tunnel this adapter already
-owns, so the daemon's loopback stays on the daemon machine and the page follows the host theme,
-type scale and locale. The sidebar glyph is the host's own `database-outline` icon
-(16 px, 1 px stroke), so the row reads as part of the built-in navigation.
+The native **记忆后台** page shares its three spaces, neutral paper/obsidian theme and
+star chart with the Hermes desktop console. The browser calls `/api/eventmem?path=…` on
+the DSH origin; the adapter forwards only allowlisted requests to the daemon. The top
+status badge shows the database, process ID and restart control.
 
-Two things it does the way Hermes does them, because they are the parts an operator
-actually watches:
-
-- **A live strip on every tab.** It names the backend the pass is using, counts the pairs
-  and edges of *this* pass, and flashes `+N` after a poll in which N pairs were judged
-  (a 1.5 s poll during a pass, 5 s when idle). The 待判 tile counts down
-  `planned − judged`, and every number on the page flips digit by digit instead of
-  snapping — unchanged digits stay put.
-- **A schedule page, not a settings form.** 自动运行 (mode, interval/time, pause — the only
-  pause switch), 预设, 候选选择与成本, 关系接受条件 (margin + the five per-relation minimum
-  confidences, with its own save), 历史关系重校准, 历史候选补算, 说明. A history action never
-  writes future settings, and saving future settings never starts a history job — the
-  preview's token is bound to the exact parameters, so changing a box invalidates it.
-
-### 图谱 (the 3D graph)
-
-The last tab is the Hermes memory graph, rendered natively: atoms live on a 3D lattice
-(newest at the centre), drag orbits/pans, a drag on an atom moves it, a long right-press
-lassoes a selection, wheel flies the camera, and clicking an atom opens its inspector.
-Edges are background texture until an atom is selected: selecting one lights up its two
-neighbourhood layers plus the edges incident to it, and those can then be clicked directly
-to walk the graph (an edge click opens the relation inspector). A click anywhere else only
-drops the focus. The filter panel floats above the canvas, so the first click outside it
-only closes the panel — the next click does the selection. Filters are facets (project /
-session / date / kind / relation / ids) plus an optional embedding search, and every human
-correction — text, kind, project, relations — is written back through `/api/mem/graph/*`,
-so the daemon re-embeds the vector, re-marks `edges.cross`, and leaves a reseat marker for
-the next link pass. The kind/relation palette is data encoding and stays fixed; everything
-around the canvas (bar, filter panel, inspectors, legend) is DSH markup and `--dsw-*` tokens.
+- **档案 / Archive** reads permanent preferences, project metadata and recent session
+  activity from `GET /api/mem/archive`. Session activity is an event aggregation, not a
+  summary. Project counts include secondary memberships; the star chart groups by primary
+  project. Project tiles and memory kind tiles open the corresponding star chart view.
+- **星图 / Star chart** starts with the date/project card stack. Inside the chart, drag to
+  pan, scroll to zoom around the pointer, and Shift-drag to box select. The chart retains
+  the event and edge inspectors, facets, and semantic search. Corrections still use
+  `/api/mem/graph/*`.
+- **引擎 / Engine** shows the active backend, dispatch status, recent passes and live logs.
+  The hardware tiles open connection, backend and model editors. **配置与历史重算**
+  contains schedule, pause, candidate policy, relation thresholds, historical recalibration
+  and backfill. Saving future settings does not apply a historical job; history apply
+  needs a preview token bound to the exact parameters.
 
 ## The tunnel follows the Harness
 
@@ -277,7 +258,7 @@ around the canvas (bar, filter panel, inspectors, legend) is DSH markup and `--d
   existing forward (autossh, manual `ssh -N`, or a leftover) is accepted; a different
   service that happens to answer on the port is not;
 - otherwise it spawns `ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o
-  ServerAliveInterval=30 -o ServerAliveCountMax=3 -L <local>:127.0.0.1:<remote> <host>`,
+  ServerAliveInterval=30 -o ServerAliveCountMax=3 -L 127.0.0.1:<local>:127.0.0.1:<remote> <host>`,
   re-probes with the same identity check, and respawns with bounded backoff if ssh exits;
 - on plugin unload (disable, uninstall, reload) the ssh **it started** is terminated. An
   adopted tunnel is left alone, because it is not ours.
@@ -311,8 +292,8 @@ installer was run with `-RequireToken`, open the 连接 page and set `tokenFile`
 | Field | Default | Meaning |
 |---|---|---|
 | `mode` | `local` | `local` = no SSH; `remote` = own the SSH forwarding (older rows may use `tunnel` alone) |
-| `baseUrl` | `http://127.0.0.1:9123` | local daemon endpoint, or the local end of the SSH tunnel; never bind the daemon to `0.0.0.0` |
-| `agent` | `dsh` | the `agent` written on every event, and the session prefix |
+| `baseUrl` | `http://127.0.0.1:9123` | loopback-only daemon endpoint or local end of an SSH tunnel; never bind the daemon to `0.0.0.0` |
+| `agent` | `dsh` | legacy field; identity and session prefix are always fixed to `dsh` |
 | `lang` | `zh` | tool descriptions / extractor prompt language (`zh` or `en`) |
 | `timeoutMs` | `8000` | per-request write/read timeout |
 | `recallTimeoutMs` | `10000` | prefetch budget for one turn |
@@ -320,7 +301,7 @@ installer was run with `-RequireToken`, open the 连接 page and set `tokenFile`
 | `auxMaxTokens` | `800` | extraction output cap (reasoning tokens count toward it; one automatic retry at double the cap if the first attempt is capped with no text) |
 | `budgetTokens` | `600` | recall injection budget |
 | `maxEventsPerCall` | `3` | `evt_add` batch cap and extraction cap |
-| `prefetch` / `extract` / `reminder` / `projectHint` | `true` | switch each piece off independently |
+| `prefetch` / `extract` / `reminder` | `true` | switch each piece off independently; a recall always preserves the daemon's project hint |
 | `auxProvider` / `auxModel` | — | only needed when the session has no model selection |
 | `logFile` | `%TEMP%\dsh-eventmem.log` | local notice log (rotation at 256 KiB); `""` disables the file and keeps the Harness logger |
 | `token` / `tokenFile` | — | bearer token for a token-protected daemon; `tokenFile` keeps the secret out of configuration |
@@ -343,9 +324,9 @@ therefore re-injects full text once, which is the safe direction.
 
 ## Known gaps (by design, not bugs)
 
-- **No edge writes.** The data plane mirrors `add_event` only; there is no link endpoint.
-  `evt_add` still validates `links` (direction: only earlier events; index inside the
-  batch) and reports them as skipped — the nightly worker links by session/artifact.
+- **No automatic edge writes.** The event endpoint does not accept `links`; `evt_add`
+  validates and reports them as skipped. The daemon's worker handles relations. Its graph
+  API separately supports manual corrections, but `evt_add` does not call that API.
 - **Recall blocks carry no source label.** `agent` is visible through `expand(#id)`; the
   rendered block format is the user's contract and is not decorated here.
 - **No second worker.** This adapter never starts a daemon and never calls

@@ -1,0 +1,569 @@
+'use strict'
+
+const M = require('./model')
+const GAP = 8
+// A menu inside the inspector opens either down or up, whichever side has room
+// inside the scrolling body, and never grows past that room: the drawer clips
+// at its rounded edge, so capping the menu is what keeps every option reachable.
+function fitMenu(trigger, panel, gap = GAP) {
+  const below = panel.bottom - trigger.bottom - gap
+  const above = trigger.top - panel.top - gap
+  const side = below >= 160 || below >= above ? 'down' : 'up'
+  const space = side === 'down' ? below : above
+  return { side, maxHeight: Math.min(320, Math.max(0, Math.floor(space))) }
+}
+const { createGraphCanvas } = require('./canvas')
+const { ATLAS_CSS, observeGraphTheme } = require('./theme')
+const { nextThemeMode } = require('../theme/mode')
+const { LAYOUT_CSS } = require('./styles')
+const { createInspector, INSPECTOR_CSS } = require('./inspector')
+
+const KIND_SLUG = ['decision', 'attempt', 'result', 'change', 'lesson']
+const MODE_TITLE = { host: '跟随宿主', paper: '浅色', obsidian: '暗黑' }
+const ICON_PATH = {
+  back: 'M19 12H5m6-6-6 6 6 6',
+  reset: 'M12 8v8M8 12h8m5 0h2M1 12h2m9-11v2m0 18v2m-3-3H7a3 3 0 0 1-3-3v-2m16 0v2a3 3 0 0 1-3 3h-2M4 9V7a3 3 0 0 1 3-3h2m6 0h2a3 3 0 0 1 3 3v2',
+  restore: 'M9 14 4 9l5-5M4 9h10a5 5 0 0 1 0 10h-3',
+  refresh: 'M20 7v5h-5m5 0a8 8 0 1 0-2 5.3',
+  host: 'M12 5a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm0 0v14',
+  paper: 'M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8Zm0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19',
+  obsidian: 'M20.7 14.2A8.7 8.7 0 0 1 9.8 3.3a8.7 8.7 0 1 0 10.9 10.9Z',
+  search: 'M10.5 4.5a6 6 0 1 1 0 12 6 6 0 0 1 0-12ZM15 15l4.5 4.5',
+  submit: 'M19 7v4a3 3 0 0 1-3 3H5m4-4-4 4 4 4',
+  close: 'm6 6 12 12M18 6 6 18',
+}
+const DIM_TITLE = { date: '日期', project: '项目' }
+const EMPTY_GRAPH = M.indexGraph({})
+const EMPTY_LIST = []
+
+// Both the anchor and the result are in root CSS pixels, independent of canvas DPR.
+function placePreview(x, y, width, height, cardWidth, cardHeight) {
+  const inset = 10, gap = 16
+  const fit = (v, extent, size) => Math.max(inset, Math.min(v, extent - size - inset))
+  const right = x + gap, left = x - cardWidth - gap
+  if (right + cardWidth + inset <= width || left >= inset) {
+    return { left: right + cardWidth + inset <= width ? right : left,
+      top: fit(y - 24, height, cardHeight) }
+  }
+  const below = y + gap, above = y - cardHeight - gap
+  const top = below + cardHeight + inset <= height ? below : above >= inset ? above
+    : height - y > y ? below : above
+  return { left: fit(x - cardWidth / 2, width, cardWidth), top: fit(top, height, cardHeight) }
+}
+
+function resolveGraphIntent(intent, { graph, projectGroups, dimension, focus, filters, onlyHits, hits }) {
+  const kind = typeof intent.kind === 'string' && intent.kind
+  const project = intent.project
+  const byId = project?.id != null && projectGroups.find((group) => group.project?.id != null && String(group.project.id) === String(project.id))
+  const projectKey = byId?.key || (typeof project?.name === 'string' && project.name.trim())
+  if (!projectKey && !kind) return null
+
+  const nextDimension = projectKey ? 'project' : dimension
+  const nextFilters = { ...filters }
+  if (kind) nextFilters.kinds = [kind]
+  if (projectKey && nextFilters.project !== projectKey) nextFilters.project = ''
+  const atoms = projectKey ? projectGroups.find((group) => group.key === projectKey)?.atoms || EMPTY_LIST : graph.events
+  const visible = M.filterGraph(graph, nextFilters, 'only', onlyHits ? hits : null).visible
+  const latest = (items) => items.reduce((best, atom) => !best || atom.ts > best.ts || atom.ts === best.ts && atom.id > best.id ? atom : best, null)
+  const inScope = atoms.filter((atom) => visible.has(atom.id))
+  const local = inScope.filter((atom) => focus != null && M.facetValue(atom, nextDimension) === focus)
+  const atom = latest(local) || latest(inScope) || latest(kind ? atoms.filter((item) => item.kind === kind) : atoms)
+  // Keep existing controls wherever possible. If their intersection would make
+  // a nonempty deep link look empty, relax only controls that exclude its anchor.
+  if (atom && !visible.has(atom.id)) {
+    for (const facet of ['project', 'date', 'session']) {
+      if (nextFilters[facet] && nextFilters[facet] !== M.facetValue(atom, facet)) nextFilters[facet] = ''
+    }
+    if (nextFilters.kinds && !nextFilters.kinds.includes(atom.kind)) nextFilters.kinds = null
+    if (nextFilters.rels.length && !graph.adjacency.get(atom.id)?.some((edge) => nextFilters.rels.includes(M.relKey(edge)))) nextFilters.rels = []
+    if (hits && !hits.has(atom.id)) onlyHits = false
+  }
+  const fallback = focus ?? M.facetValue(latest(graph.events) || {}, nextDimension)
+  const key = projectKey || (atom && M.facetValue(atom, nextDimension)) || fallback || (nextDimension === 'project' ? M.UNFILED : M.dayKey(Date.now() / 1000))
+  return { dimension: nextDimension, key, filters: nextFilters, onlyHits }
+}
+
+function createGraphPage(React) {
+  const h = React.createElement
+  const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useId } = React
+  const btn = (text, props = {}) => h('button', { type: 'button', ...props, className: `em-atlas-btn${props.className ? ' ' + props.className : ''}` }, text)
+  const menuItem = (text, props) => btn(text, { ...props, className: 'em-atlas-menu-item' })
+  const mono = (text) => h('span', { className: 'em-atlas-mono' }, text)
+  const svg = (name, size = 16) => h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+    stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: 'false' },
+  h('path', { d: ICON_PATH[name] }))
+  const contents = [ATLAS_CSS, LAYOUT_CSS, INSPECTOR_CSS].join('\n')
+
+  function Pop({ label, children, side = 'down', className = '', disabled = false, title, active, fit = false }) {
+    const [open, setOpen] = useState(false)
+    const [fitted, setFitted] = useState(null)
+    const wrap = useRef(null), trigger = useRef(null), menu = useRef(null)
+    const id = useId()
+    useLayoutEffect(() => {
+      if (!open || !fit) { setFitted(null); return }
+      const triggerEl = trigger.current
+      const bodyEl = triggerEl?.closest('.em-ins-body')
+      const drawerEl = triggerEl?.closest('.em-ins-drawer')
+      if (!triggerEl || !bodyEl || !drawerEl) return
+      const measure = () => {
+        const body = bodyEl.getBoundingClientRect(), drawer = drawerEl.getBoundingClientRect()
+        const panel = { top: Math.max(body.top, drawer.top), bottom: Math.min(body.bottom, drawer.bottom) }
+        const next = fitMenu(triggerEl.getBoundingClientRect(), panel)
+        setFitted((prev) => prev && prev.side === next.side && prev.maxHeight === next.maxHeight ? prev : next)
+      }
+      measure()
+      window.addEventListener('resize', measure)
+      document.addEventListener('scroll', measure, true)
+      return () => {
+        window.removeEventListener('resize', measure)
+        document.removeEventListener('scroll', measure, true)
+      }
+    }, [open, fit])
+    const dismiss = (restore = true) => { setOpen(false); if (restore) trigger.current?.focus() }
+    useEffect(() => {
+      if (!open) return
+      menu.current?.querySelector('input, button:not([disabled])')?.focus()
+      function outside(e) { if (!wrap.current?.contains(e.target)) setOpen(false) }
+      document.addEventListener('pointerdown', outside, true)
+      document.addEventListener('focusin', outside, true)
+      return () => {
+        document.removeEventListener('pointerdown', outside, true)
+        document.removeEventListener('focusin', outside, true)
+      }
+    }, [open])
+    return h('div', { ref: wrap, className: `em-atlas-pop ${className}`, onKeyDown: (e) => {
+      if (open && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dismiss() }
+    } },
+    btn(label, { ref: trigger, disabled, title, 'aria-expanded': open, 'aria-controls': open ? id : undefined,
+      'data-active': active ? 'true' : undefined, onClick: () => setOpen((v) => !v) }),
+    open && h('div', { ref: menu, id, className: 'em-atlas-menu', 'data-side': fitted?.side || side,
+      style: fitted ? { maxBlockSize: `${fitted.maxHeight}px` } : undefined }, children(dismiss)))
+  }
+
+  function Choice({ label, compactLabel, value, options, onChange, disabled, side, searchable, fit, t = (x) => x }) {
+    const selected = options.find((item) => item.value === value)
+    return h(Pop, { label: [h('span', { key: 'label', className: 'em-atlas-choice-label' }, compactLabel ?? selected?.label ?? label), h('span', { key: 'chevron', 'aria-hidden': true }, '⌄')],
+      title: compactLabel && value && selected ? `${label} · ${selected.title || selected.label}` : label, side, disabled, active: Boolean(value), fit },
+      (close) => h(ChoiceItems, { label, value, options, onChange, close, searchable, t }))
+  }
+  function ChoiceItems({ label, value, options, onChange, close, searchable, t }) {
+    const [query, setQuery] = useState('')
+    const shown = query ? options.filter((item) => `${item.label} ${item.value}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())) : options
+    return h(React.Fragment, null,
+      searchable && h('input', { className: 'em-atlas-menu-search', value: query, 'aria-label': label, placeholder: t('查找…'), onChange: (e) => setQuery(e.target.value) }),
+      shown.map((item) => menuItem(item.label, { key: item.value, title: item.title, 'aria-pressed': item.value === value, onClick: () => { onChange(item.value); close() } })),
+      !shown.length && h('span', { className: 'em-atlas-caption' }, t('没有符合条件的选项')))
+  }
+  const Inspector = createInspector(React, Choice)
+
+  function StarPreview({ atom, anchor, graph, t, rootRef, canvasRef }) {
+    const cardRef = useRef(null)
+    useLayoutEffect(() => {
+      const root = rootRef.current, canvas = canvasRef.current, card = cardRef.current
+      if (!root || !canvas || !card) return
+      const r = root.getBoundingClientRect(), c = canvas.getBoundingClientRect()
+      const placement = placePreview(c.left - r.left + anchor.x, c.top - r.top + anchor.y,
+        root.clientWidth, root.clientHeight, card.offsetWidth, card.offsetHeight)
+      card.style.left = `${placement.left}px`; card.style.top = `${placement.top}px`
+    }, [anchor, atom, rootRef, canvasRef])
+    const related = (graph.adjacency.get(atom.id) || []).filter((edge) => edge.kind === 'rel').length
+    return h('div', { className: 'em-atlas-preview', ref: cardRef, 'aria-hidden': true,
+      'data-kind': KIND_SLUG[M.KINDS.indexOf(atom.kind)] },
+    h('div', { className: 'em-atlas-preview-meta' }, h('i'),
+      h('strong', { className: 'em-atlas-mono' }, `#${atom.id}`),
+      h('span', { className: 'em-atlas-preview-kind' }, t(atom.kind)),
+      h('time', { className: 'em-atlas-mono' }, M.stamp(atom.ts))),
+    h('p', { className: 'em-atlas-preview-body' }, atom.text),
+    h('div', { className: 'em-atlas-preview-foot' }, mono(related), ' ', t('条显式关联')))
+  }
+
+  function Entrance({ t, ready, active: entryActive, dimension, setDimension, month, setMonth, facets, dateGroups, projectGroups, enter }) {
+    const [year, m] = month.split('-')
+    const months = [M.monthKey(M.monthDate(month, -1)), M.monthKey(M.monthDate(month, 1))]
+    const totals = new Map(dateGroups.map((g) => [g.key, g.atoms.length]))
+    const dateCount = (day) => facets.date.get(day)?.n || 0
+    const calendar = h(React.Fragment, null,
+      h('div', { className: 'em-atlas-month' },
+        btn('‹', { 'aria-label': t('上个月'), onClick: () => setMonth(months[0]) }),
+        h('span', { className: 'em-atlas-mono' }, `${year} / ${m}`),
+        btn('›', { 'aria-label': t('下个月'), onClick: () => setMonth(months[1]) })),
+      h('div', { className: 'em-atlas-calendar' },
+        ['一', '二', '三', '四', '五', '六', '日'].map((d) => h('span', { key: d, className: 'em-atlas-weekday' }, t(d))),
+        M.calendarDays(month).map(({ day, n, inMonth }) => {
+          const count = dateCount(day), total = totals.get(day) || 0
+          return h('button', { key: day, type: 'button', className: 'em-atlas-day', disabled: !total,
+            'data-out': !inMonth, 'data-level': !count ? 0 : Math.min(4, Math.floor(Math.log2(count)) + 1),
+            title: `${day} · ${count} ${t('原子')}${count !== total ? ` / ${total}` : ''}`,
+            'aria-label': `${day} · ${count} ${t('原子')}`, onClick: () => enter('date', day),
+          }, h('span', { className: 'em-atlas-mono' }, n), count > 0 && h('span', { className: 'em-atlas-day-count' }, count))
+        })))
+    const projects = h('div', { className: 'em-atlas-projects' }, projectGroups.length ? projectGroups.map((group) => {
+      const project = group.project || {}, count = facets.project.get(group.key)?.n || 0
+      const line = project.description
+      const intro = project.intro
+      return h('button', { key: group.key, type: 'button', className: 'em-atlas-project', onClick: () => enter('project', group.key),
+        title: `${group.label} · ${count} ${t('原子')}`, 'aria-label': `${group.label} · ${count} ${t('原子')}` },
+      h('span', { className: 'em-atlas-project-count' }, count),
+      h('strong', { className: 'em-atlas-project-name' }, group.label),
+      M.dayKey(project.created_ts) && h('time', { className: 'em-atlas-project-date', dateTime: M.dayKey(project.created_ts) }, M.dayKey(project.created_ts)),
+      line && h('span', { className: 'em-atlas-project-line' }, line),
+      intro && intro !== line && h('span', { className: 'em-atlas-project-intro' }, intro))
+    }) : h('div', { className: 'em-atlas-caption' }, t('暂无项目')))
+    const card = (key, title, kicker, hint, body) => {
+      const active = key === dimension
+      return h('article', { className: 'em-atlas-card', key, 'data-active': active },
+        h('button', { className: 'em-atlas-tab', type: 'button', 'aria-pressed': active, onClick: () => setDimension(key) },
+          h('span', { className: 'em-atlas-kicker' }, kicker), h('span', null, t(title))),
+        h('div', { className: 'em-atlas-card-body', ref: (el) => el?.toggleAttribute('inert', !active), 'aria-hidden': !active },
+          h('h2', { className: 'em-atlas-title' }, t(title)),
+          h('p', { className: 'em-atlas-subtitle' }, t(hint)), body))
+    }
+    return h('section', { className: 'em-atlas-entry', hidden: !ready, 'aria-label': t('选择探索维度'), 'aria-hidden': !entryActive,
+      ref: (el) => el?.toggleAttribute('inert', !entryActive) },
+      h('div', { className: 'em-atlas-stack' },
+        card('date', '按日期探索', '01 / CALENDAR', '从一天出发，沿记忆的关系漫游。', calendar),
+        card('project', '按项目探索', '02 / PROJECTS', '从一个项目出发，探索它的记忆星系。', projects)))
+  }
+
+  function GraphPage({ api, t = (x) => x, host, themeMode, onCycleTheme, intent }) {
+    const [data, setData] = useState(null)
+    const [loadError, setLoadError] = useState('')
+    const [loading, setLoading] = useState(true)
+    const [localTheme, setLocalTheme] = useState('host')
+    const theme = themeMode ?? localTheme
+    const cycleTheme = onCycleTheme ?? (() => setLocalTheme(nextThemeMode))
+    const [dimension, setDimension] = useState('date')
+    const [focus, setFocus] = useState(null)
+    const [retainStage, setRetainStage] = useState(false)
+    const [month, setMonth] = useState(() => M.monthKey(new Date()))
+    const [filters, setFilters] = useState(M.freshFilters)
+    const [neighbors, setNeighbors] = useState(false)
+    const [showPairs, setShowPairs] = useState(false)
+    const [showLabels, setShowLabels] = useState(false)
+    const [query, setQuery] = useState('')
+    const [limit, setLimit] = useState('16')
+    const [search, setSearch] = useState(null)
+    const [searchBusy, setSearchBusy] = useState(false)
+    const [onlyHits, setOnlyHits] = useState(false)
+    const [selection, setSelection] = useState(null)
+    const [hoverAnchor, setHoverAnchor] = useState(null)
+    const [cameraTarget, setCameraTarget] = useState(null)
+    const [positions, setPositions] = useState(() => new Map())
+    const [actionError, setActionError] = useState('')
+    const [layoutBusy, setLayoutBusy] = useState(false)
+    const rootRef = useRef(null), canvasRef = useRef(null), engineRef = useRef(null), paletteRef = useRef(null)
+    const stageRef = useRef(null), exitRef = useRef(null), entryFocusRef = useRef(false)
+    const mounted = useRef(false), initial = useRef(true), request = useRef(0), searchRequest = useRef(0), handledIntent = useRef()
+    const moves = useRef(Promise.resolve()), positionVersion = useRef(0)
+
+    const load = useCallback(async (propagate = false) => {
+      const id = ++request.current, version = positionVersion.current
+      setLoading(true)
+      try {
+        await moves.current
+        const next = await api.read()
+        if (!mounted.current || id !== request.current) return
+        setData(next)
+        setLoadError('')
+        if (version === positionVersion.current) setPositions(new Map((next.positions || []).map((p) => [p.id, p])))
+        if (initial.current) {
+          initial.current = false
+          const latest = (next.events || []).reduce((max, ev) => Math.max(max, Number(ev.ts) || 0), 0)
+          if (latest) setMonth(M.monthKey(new Date(latest * 1000)))
+        }
+      } catch (err) {
+        if (mounted.current && id === request.current) setLoadError(String(err?.message || err))
+        if (propagate === true) throw err
+      } finally {
+        if (mounted.current && id === request.current) setLoading(false)
+      }
+    }, [api])
+    useEffect(() => {
+      mounted.current = true; load()
+      return () => { mounted.current = false; ++request.current; ++searchRequest.current }
+    }, [load])
+
+    const graph = useMemo(() => data ? M.indexGraph(data) : EMPTY_GRAPH, [data])
+    const projects = data?.projects || EMPTY_LIST
+    const kinds = data?.kinds?.length ? data.kinds : M.KINDS
+    const rels = data?.rels?.length ? data.rels : M.RELS
+    const dateGroups = useMemo(() => M.makeGroups(graph, 'date'), [graph])
+    const projectGroups = useMemo(() => M.makeGroups(graph, 'project', projects), [graph, projects])
+    const sourceGroups = dimension === 'date' ? dateGroups : projectGroups
+    const chartGroups = useMemo(() => sourceGroups.map((g) => ({ id: g.key, label: g.label, ids: g.atoms.map((ev) => ev.id) })), [sourceGroups])
+    const groups = useMemo(() => focus !== null && !chartGroups.some((g) => g.id === focus)
+      ? [...chartGroups, { id: focus, label: focus, ids: [] }] : chartGroups, [chartGroups, focus])
+    const hits = useMemo(() => search && !search.error ? new Set(search.hits.map((hit) => hit.id)) : null, [search])
+    const filtered = useMemo(() => M.filterGraph(graph, filters, neighbors ? 'neighbors' : 'only', onlyHits ? hits : null), [graph, filters, neighbors, hits, onlyHits])
+    const activeHits = useMemo(() => new Set(hits ? [...hits].filter((id) => filtered.matched.has(id)) : []), [hits, filtered])
+    const fittedEdges = useMemo(() => ({ edges: filtered.edges.filter((e) => e.kind === 'rel'), pairs: filtered.edges.filter((e) => e.kind === 'none') }), [filtered.edges])
+    const visibleIds = useMemo(() => {
+      const set = new Set(filtered.visible)
+      if (selection?.type === 'edge') {
+        const edge = graph.edgeByKey.get(selection.key)
+        if (edge) { set.add(edge.src); set.add(edge.dst) }
+      }
+      if (selection?.type === 'atom' && graph.byId.has(selection.id)) set.add(selection.id)
+      return set
+    }, [filtered, selection, graph])
+    const focusStats = useMemo(() => {
+      if (!focus) return null
+      const group = sourceGroups.find((g) => g.key === focus)
+      const ids = new Set(group?.atoms.filter((a) => visibleIds.has(a.id)).map((a) => a.id))
+      return { atoms: ids.size, edges: fittedEdges.edges.filter((e) => ids.has(e.src) && ids.has(e.dst)).length }
+    }, [focus, sourceGroups, visibleIds, fittedEdges])
+    const showStage = focus !== null, stageMounted = showStage || retainStage
+    const scene = useMemo(() => ({ events: graph.events, layoutEdges: graph.layoutEdges, groups, ...fittedEdges, positions, focusGroupId: focus,
+      visibleIds, showPairs: showPairs || filters.rels.includes('none'), showLabels,
+    }), [graph.events, graph.layoutEdges, groups, fittedEdges, positions, focus, visibleIds, showPairs, showLabels, filters.rels])
+
+    const clearSelection = useCallback(() => { setSelection(null); setHoverAnchor(null) }, [])
+    const patch = (change) => { setFilters((f) => ({ ...f, ...change })); clearSelection() }
+    const enter = useCallback((nextDimension, key) => {
+      setDimension(nextDimension); setFocus(key); clearSelection(); setCameraTarget(null)
+      if (nextDimension === 'date' && key) setMonth(key.slice(0, 7))
+      if (!showStage) entryFocusRef.current = true
+    }, [clearSelection, showStage])
+    useEffect(() => {
+      const seq = intent?.seq
+      if (!data || loading || !Number.isFinite(seq) || handledIntent.current === seq) return
+      handledIntent.current = seq
+      const next = resolveGraphIntent(intent, { graph, projectGroups, dimension, focus, filters, onlyHits, hits })
+      if (!next) return
+      ++searchRequest.current; setSearchBusy(false)
+      setFilters(next.filters); setOnlyHits(next.onlyHits)
+      enter(next.dimension, next.key)
+    }, [data, loading, intent, graph, projectGroups, dimension, focus, filters, onlyHits, hits, enter])
+    const back = (nextDimension = dimension) => {
+      if (showStage) setRetainStage(true)
+      setDimension(nextDimension); setFocus(null); clearSelection(); setCameraTarget(null)
+      entryFocusRef.current = true
+    }
+    useLayoutEffect(() => {
+      if (!entryFocusRef.current) return
+      entryFocusRef.current = false
+      if (showStage) exitRef.current?.focus()
+      else rootRef.current?.querySelector('.em-atlas-card[data-active="true"] .em-atlas-tab')?.focus()
+    }, [showStage, dimension])
+
+    const selectAtom = (id, inspect = true) => {
+      const ev = graph.byId.get(id)
+      if (!ev) return
+      const nextFocus = M.facetValue(ev, dimension)
+      if (nextFocus && nextFocus !== focus) enter(dimension, nextFocus)
+      if (inspect) setSelection({ type: 'atom', id })
+      setCameraTarget([id])
+    }
+    const selectEdge = (key, fly = true) => {
+      const e = graph.edgeByKey.get(key)
+      if (!e) return
+      if (fly) {
+        const nextFocus = M.facetValue(graph.byId.get(e.src), dimension)
+        if (nextFocus && nextFocus !== focus) enter(dimension, nextFocus)
+        setCameraTarget([e.src, e.dst])
+      }
+      setSelection((prev) => !fly && prev?.type === 'edge' && prev.key === key ? null : { type: 'edge', key })
+    }
+    const saveMoves = useCallback((changed) => {
+      if (!changed.length) return
+      ++positionVersion.current
+      setPositions((prev) => new Map([...prev, ...changed.map((p) => [p.id, p])]))
+      setActionError('')
+      moves.current = moves.current.then(() => api.savePositions({ positions: changed })).catch((err) => {
+        if (mounted.current) setActionError(String(err?.message || err))
+      })
+    }, [api])
+    const restore = async () => {
+      if (layoutBusy) return
+      setLayoutBusy(true); setActionError('')
+      try {
+        ++positionVersion.current
+        const pending = moves.current.then(() => api.clearPositions())
+        moves.current = pending.catch(() => {})
+        await pending
+        if (!mounted.current) return
+        setPositions(new Map()); clearSelection(); engineRef.current?.resetView()
+      } catch (err) { if (mounted.current) setActionError(String(err?.message || err)) }
+      finally { if (mounted.current) setLayoutBusy(false) }
+    }
+
+    const inheritTheme = themeMode != null
+    useLayoutEffect(() => observeGraphTheme(rootRef.current, { mode: theme, host, inherit: inheritTheme, onPalette(palette) {
+      paletteRef.current = palette; engineRef.current?.setPalette(palette)
+    } }), [theme, host, inheritTheme])
+    const engineCallbacks = useRef(null)
+    engineCallbacks.current = {
+      onSelect({ ids, primaryId }) {
+        if (!ids.length) clearSelection()
+        else if (ids.length === 1) setSelection({ type: 'atom', id: primaryId ?? ids[0] })
+        else setSelection({ type: 'batch', ids })
+      },
+      onHoverAnchor: setHoverAnchor,
+      onFocusGroup(key) { setFocus(key); clearSelection(); if (dimension === 'date') setMonth(key.slice(0, 7)) },
+      onSelectEdge: (edge) => selectEdge(edge.key, false),
+      onMove: saveMoves,
+    }
+    useLayoutEffect(() => {
+      if (!stageMounted || !canvasRef.current || !paletteRef.current) return
+      const relay = (key) => (...args) => engineCallbacks.current[key](...args)
+      const hud = Object.fromEntries(['context', 'command', 'back', 'dock'].map(name =>
+        [name, rootRef.current.querySelector(`:scope > .em-atlas-${name}`)]))
+      const engine = createGraphCanvas(canvasRef.current, { palette: paletteRef.current, hud, animateEntrance: true,
+        onSelect: relay('onSelect'), onFocusGroup: relay('onFocusGroup'), onSelectEdge: relay('onSelectEdge'), onMove: relay('onMove'), onHoverAnchor: relay('onHoverAnchor') })
+      engineRef.current = engine
+      return () => { engineRef.current = null; engine.dispose() }
+    }, [stageMounted])
+    useLayoutEffect(() => { if (showStage) engineRef.current?.setScene(scene) }, [showStage, scene])
+    useLayoutEffect(() => {
+      if (!stageMounted) return
+      engineRef.current?.setDepth(showStage)
+      if (showStage) return
+      // Use the actual CSS fade instead of a timeout. With reduced motion (or
+      // if React reverses before a fade starts) the canvas can go immediately.
+      const animations = stageRef.current?.getAnimations?.() || []
+      if (!animations.length) { setRetainStage(false); return }
+      let current = true
+      void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+        if (current) setRetainStage(false)
+      })
+      return () => { current = false }
+    }, [showStage, stageMounted])
+    useLayoutEffect(() => {
+      if (!showStage) return
+      const edge = selection?.type === 'edge' ? graph.edgeByKey.get(selection.key) : null
+      const ids = edge ? [edge.src, edge.dst] : selection?.type === 'batch' ? selection.ids : selection?.type === 'atom' ? [selection.id] : []
+      engineRef.current?.setSelection({ ids, primaryId: edge?.src ?? (selection?.type === 'atom' ? selection.id : undefined), anchorIds: edge ? ids : undefined, semanticIds: activeHits })
+    }, [showStage, selection, graph.edgeByKey, activeHits])
+    useLayoutEffect(() => { if (cameraTarget?.length) engineRef.current?.focusIds(cameraTarget) }, [showStage, cameraTarget])
+
+    const clearSearch = () => { ++searchRequest.current; setQuery(''); setSearch(null); setSearchBusy(false); setOnlyHits(false); setCameraTarget(null) }
+    const runSearch = async (event) => {
+      event.preventDefault()
+      const q = query.trim()
+      if (!q) { clearSearch(); return }
+      const seq = ++searchRequest.current
+      const spec = M.parseIdSpec(q)
+      setSearchBusy(true)
+      try {
+        let result
+        if (spec.numeric) {
+          const ids = [...spec.ids].filter((id) => graph.byId.has(id))
+          result = { q, hits: ids.map((id) => ({ id })), missing: spec.ids.size - ids.length, bad: spec.bad }
+        } else {
+          const raw = await api.semantic({ q, top: Math.max(1, Math.min(200, parseInt(limit, 10) || 16)) })
+          result = { ...raw, q, hits: (raw.hits || []).map((hit) => ({ id: Number(hit.id), score: Number(hit.score) })).filter((hit) => Number.isSafeInteger(hit.id)) }
+        }
+        if (!mounted.current || seq !== searchRequest.current) return
+        setSearch(result)
+        const scoped = result.hits.filter((hit) => filtered.matched.has(hit.id))
+        if (scoped.length) {
+          const group = M.facetValue(graph.byId.get(scoped[0].id), dimension)
+          if (group) enter(dimension, group)
+          setCameraTarget(scoped.map((hit) => hit.id))
+        }
+      } catch (err) {
+        if (mounted.current && seq === searchRequest.current) setSearch({ q, error: String(err?.message || err), hits: [] })
+      } finally {
+        if (mounted.current && seq === searchRequest.current) setSearchBusy(false)
+      }
+    }
+    const clearAll = () => { setFilters(M.freshFilters()); setNeighbors(false); clearSearch(); clearSelection() }
+    const saved = async (next) => { await load(true); if (mounted.current && next !== undefined) setSelection(next) }
+    const allLabel = { 会话: '全部会话', 项目: '全部项目', 日期: '全部日期' }
+    function facetOptions(key, label) {
+      const map = filtered.facets[key]
+      const ordered = [...map].sort((a, b) => key === 'project' ? a[0].localeCompare(b[0]) : b[1].last - a[1].last)
+      const value = filters[key]
+      if (value && !map.has(value)) ordered.unshift([value, { n: 0 }])
+      return [{ value: '', label: t(allLabel[label]) }, ...ordered.map(([v, row]) => ({ value: v, label: `${key === 'session' ? M.shortSession(v) : v} · ${row.n}`, title: v }))]
+    }
+    const peek = !selection && hoverAnchor && visibleIds.has(hoverAnchor.id) ? graph.byId.get(hoverAnchor.id) : null
+    const stats = focusStats || { atoms: filtered.visible.size, edges: fittedEdges.edges.length }
+    const icon = (name, label, onClick, extra = {}) => btn(svg(name, name === 'back' ? 22 : 16), {
+      className: 'em-atlas-icon', title: t(label), 'aria-label': t(label), onClick, ...extra,
+    })
+    const clear = icon('close', '清除检索', clearSearch)
+    const scope = (close) => h(React.Fragment, null,
+      h('span', { className: 'em-atlas-caption' }, t('跨星系筛选；不改变当前探索维度')),
+      h(Choice, { t, label: t('项目'), value: filters.project, options: facetOptions('project', '项目'), onChange: (project) => patch({ project }), searchable: true }),
+      h(Choice, { t, label: t('日期'), value: filters.date, options: facetOptions('date', '日期'), onChange: (date) => patch({ date }), searchable: true }),
+      btn(t('清空筛选'), { onClick: () => { clearAll(); close() } }))
+    const scoped = Boolean(filters.project || filters.date)
+    const inspectorSelection = selection?.type === 'edge' && !graph.edgeByKey.has(selection.key) ? null : selection
+
+    return h('div', { className: 'em-atlas', ref: rootRef, 'data-em-host': host, 'data-view': showStage ? 'chart' : 'entry', 'aria-label': t('记忆图谱'),
+      onKeyDown: (event) => { if (event.key === 'Escape' && selection) { event.stopPropagation(); clearSelection() } } },
+      h('style', null, contents),
+      h('div', { className: 'em-atlas-stage', 'aria-hidden': !showStage, ref: (el) => {
+        stageRef.current = el
+        el?.toggleAttribute('inert', !showStage)
+      } }, stageMounted && h('canvas', { ref: canvasRef, tabIndex: 0, 'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
+        showStage && !focusStats?.atoms && h('p', { className: 'em-atlas-status em-atlas-empty' }, t('这个星系没有符合当前筛选的原子。'))),
+      h(Entrance, { t, ready: Boolean(data), active: Boolean(data) && !showStage, dimension, setDimension, month, setMonth, dateGroups, projectGroups, facets: filtered.facets, enter }),
+      icon('back', '返回入口', () => back(), { hidden: !showStage, ref: exitRef, className: 'em-atlas-icon em-atlas-back' }),
+      h('div', { className: 'em-atlas-context' },
+        h(Pop, { label: `${t(DIM_TITLE[dimension])}${showStage ? ` · ${sourceGroups.find((g) => g.key === focus)?.label || focus}` : ''} ⌄`,
+          title: t('切换日期或项目'), className: 'em-atlas-breadcrumb', active: showStage && scoped }, (close) => h(React.Fragment, null,
+          menuItem(t('按日期探索'), { 'aria-pressed': dimension === 'date', onClick: () => { back('date'); close(false) } }),
+          menuItem(t('按项目探索'), { 'aria-pressed': dimension === 'project', onClick: () => { back('project'); close(false) } }),
+          showStage && h(Pop, { label: scoped ? t('范围') + ' •' : t('范围'), title: t('项目与日期筛选'), active: scoped }, () => scope(close)),
+          showStage && h(ChoiceItems, { t, label: t('切换焦点星系'), searchable: true, value: focus, close,
+            options: sourceGroups.map((g) => ({ value: g.key, label: g.label })), onChange: (key) => enter(dimension, key) }))),
+        h(Choice, { t, label: t('会话'), compactLabel: showStage ? t('会话') : undefined, value: filters.session,
+          options: facetOptions('session', '会话'), onChange: (session) => patch({ session }), searchable: true }),
+        !showStage && h(Pop, { label: scoped ? t('范围') + ' •' : t('范围'), title: t('项目与日期筛选'), active: scoped }, scope)),
+      h('form', { className: 'em-atlas-command', onSubmit: runSearch, role: 'search' },
+        h('span', { className: 'em-atlas-search-symbol', 'aria-hidden': true }, svg('search')),
+        h('input', { className: 'em-atlas-query', type: 'text', value: query, onChange: (e) => setQuery(e.target.value),
+          placeholder: t('搜索记忆或输入 #编号 / 30-42'), 'aria-label': t('语义检索或序号直达') }),
+        h('label', { className: 'em-atlas-limit', title: t('语义命中条数') },
+          h('input', { type: 'number', min: 1, max: 200, value: limit, 'aria-label': t('语义命中条数'), onChange: (e) => setLimit(e.target.value),
+            onBlur: () => setLimit(String(Math.max(1, Math.min(200, parseInt(limit, 10) || 16)))) }), t('条')),
+        h('button', { className: 'em-atlas-btn em-atlas-icon', type: 'submit', title: t('检索'), 'aria-label': t('检索'), disabled: !data || searchBusy }, searchBusy ? '…' : svg('submit')),
+        search && h('div', { className: 'em-atlas-result', role: 'status' },
+          search.error || h(Pop, { label: `${activeHits.size}${activeHits.size !== search.hits.length ? ` / ${search.hits.length}` : ''} ${t('命中')} ⌄`, title: t('查看检索结果') }, (close) => h(React.Fragment, null,
+            search.scanned != null && h('span', { className: 'em-atlas-caption' }, `${t('扫描')} ${search.scanned} · ${t('跳过')} ${search.skipped || 0}`),
+            search.bad?.length > 0 && h('span', { className: 'em-atlas-caption' }, `${t('无法识别')}：${search.bad.join('、')}`),
+            search.missing > 0 && h('span', { className: 'em-atlas-caption' }, `${search.missing} ${t('个编号不在库里')}`),
+            menuItem(t('仅显示命中'), { 'aria-pressed': onlyHits, onClick: () => { setOnlyHits(!onlyHits); clearSelection() } }),
+            search.hits.map((hit) => menuItem(`#${hit.id}${Number.isFinite(hit.score) ? ' · ' + hit.score.toFixed(3) : ''}`, {
+              key: hit.id, disabled: !activeHits.has(hit.id), onClick: () => { selectAtom(hit.id); close() },
+            })))), clear)),
+      h('div', { className: 'em-atlas-dock', role: 'group', 'aria-label': t('图例与图谱工具') },
+        h('div', { className: 'em-atlas-kinds' }, kinds.map((kind) => btn([
+          h('span', { key: 'dot', className: 'em-atlas-dot', 'data-kind': KIND_SLUG[M.KINDS.indexOf(kind)], 'aria-hidden': true }), t(kind),
+        ], { key: kind, 'aria-pressed': !filters.kinds || filters.kinds.includes(kind), onClick: () => {
+          const active = M.flip(filters.kinds || kinds, kind)
+          patch({ kinds: active.length === kinds.length ? null : active })
+        } }))),
+        h('div', { className: 'em-atlas-tools' },
+          h(Pop, { label: `${t('关系')}${filters.rels.length ? ' · ' + filters.rels.length : ''} ⌄`, side: 'up', active: Boolean(filters.rels.length) }, () => h(React.Fragment, null,
+            [...rels, 'none'].map((rel) => menuItem(t(rel === 'none' ? '无' : rel), { key: rel, 'aria-pressed': filters.rels.includes(rel), onClick: () => patch({ rels: M.flip(filters.rels, rel) }) })),
+            menuItem(t('包含一跳邻居'), { 'aria-pressed': neighbors, onClick: () => { setNeighbors(!neighbors); clearSelection() } }),
+            menuItem(t('清空关系筛选'), { onClick: () => patch({ rels: [] }) }))),
+          btn(t('灰边'), { 'aria-pressed': showPairs || filters.rels.includes('none'), title: t('显示灰边'), onClick: () => {
+            if (filters.rels.includes('none')) { patch({ rels: filters.rels.filter((rel) => rel !== 'none') }); setShowPairs(false) }
+            else setShowPairs(!showPairs)
+          } }),
+          btn(t('关系名'), { 'aria-pressed': showLabels, title: t('显示关系名'), onClick: () => setShowLabels(!showLabels) })),
+        h('div', { className: 'em-atlas-actions' },
+          h('span', { className: 'em-atlas-stats', title: `${graph.events.length} ${t('原子')} · ${graph.explicit} ${t('显式边')} · ${graph.edges.length - graph.explicit} ${t('灰边')}` },
+            `${stats.atoms} ${t('原子')} · ${stats.edges} ${t('边')}`),
+          icon('reset', '重置视角', () => engineRef.current?.resetView(), { disabled: !showStage }),
+          icon('restore', '复原布局', restore, { disabled: !data || layoutBusy }),
+          icon('refresh', '刷新数据', () => load(), { disabled: loading }),
+          (!themeMode || onCycleTheme) && icon(theme, MODE_TITLE[theme], cycleTheme))),
+      (loadError || actionError || !data && loading) && h('div', { className: 'em-atlas-status', role: loadError || actionError ? 'alert' : 'status' },
+        loadError || actionError || t('载入记忆图谱…'), loadError && btn(t('重试'), { onClick: load })),
+      showStage && (inspectorSelection ? h('div', { className: 'em-atlas-inspector' }, h(Inspector, { t, api, graph, projects, selection: inspectorSelection,
+        onSelectAtom: selectAtom, onSelectEdge: selectEdge, onClose: clearSelection, onSaved: saved, kinds, rels }))
+        : peek && h(StarPreview, { key: peek.id, atom: peek, anchor: hoverAnchor, graph, t, rootRef, canvasRef })))
+  }
+
+  // The inspector renders the same Choice, so expose both for the layout probe
+  // that mounts the real components instead of a handwritten copy.
+  Object.defineProperty(GraphPage, '__parts', { value: { Choice, Inspector } })
+  return GraphPage
+}
+
+module.exports = { createGraphPage, fitMenu }

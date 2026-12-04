@@ -31,7 +31,10 @@ export function makeSticky({ net, cfg, book, tag, warn }) {
       const state = book.get(raw)
       // A write that failed earlier is pushed again before anything else, so a transient
       // tunnel outage cannot roll the session back to its old project.
-      if (state.projectDirty) await this.save(raw, state.project)
+      if (state.projectDirty) {
+        await this.save(raw, state.project)
+        if (state.projectDirty) return state.project
+      }
       if (state.projectLoaded) return state.project
       state.projectLoaded = true
       try {

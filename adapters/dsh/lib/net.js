@@ -61,6 +61,9 @@ function normalizeBaseUrl(raw) {
   try {
     const parsed = new URL(value || 'http://127.0.0.1:9123')
     if (!['http:', 'https:'].includes(parsed.protocol)) return { baseUrl: value, error: 'baseUrl must be http(s)' }
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)) {
+      return { baseUrl: value, error: 'baseUrl must be loopback; use an SSH tunnel for a remote daemon' }
+    }
     if (parsed.username || parsed.password) return { baseUrl: value, error: 'baseUrl must not carry credentials' }
     if (parsed.search || parsed.hash) return { baseUrl: value, error: 'baseUrl must not carry a query or fragment' }
     return { baseUrl: value.replace(/\/+$/, ''), error: '' }
@@ -92,6 +95,7 @@ export class Net {
     /** The daemon says its API requires a token but this adapter has none. */
     this.lastAuthRequired = false
     this.lastHealth = null
+    this.healthPending = null
   }
 
   url(path) {
@@ -116,8 +120,14 @@ export class Net {
    * @param {{timeoutMs?: number, retry?: number, signal?: AbortSignal}} [options]
    */
   async request(method, path, body, options = {}) {
-    // A probe that proved this endpoint is not the intended eventmem blocks writes. Health
-    // itself stays callable so a later probe can recover without reloading the plugin.
+    // Do not race the asynchronous warm-up: every data request must follow a successful
+    // identity probe. On failure, a later request probes again so recovery is automatic.
+    if (path !== '/api/health' && !this.lastHealth) {
+      const health = await this.health()
+      if (!health) throw new MemError(this.identityError || this.lastHealthError || 'daemon health unavailable', {
+        kind: this.identityError ? 'identity' : 'unavailable',
+      })
+    }
     if (this.identityError && path !== '/api/health') {
       throw new MemError(this.identityError, { kind: 'identity' })
     }
@@ -132,6 +142,7 @@ export class Net {
       try {
         const response = await fetch(this.url(path), {
           method,
+          redirect: 'error',
           headers: this.headers(body),
           body: body === undefined ? undefined : JSON.stringify(body),
           signal,
@@ -158,6 +169,7 @@ export class Net {
         // Transport or timeout: the next attempt (if any) starts with a fresh deadline.
       }
     }
+    if (path !== '/api/health') this.lastHealth = null
     throw new MemError(describe(last), { kind: 'unavailable', cause: last })
   }
 
@@ -192,7 +204,7 @@ export class Net {
       this.identityError = `daemon speaks API ${String(data.api || 'missing')}, this adapter expects ${API_VERSION}`
       return null
     }
-    if (!Number.isFinite(Number(data.schema))) {
+    if (typeof data.schema !== 'number' || !Number.isInteger(data.schema) || data.schema < 1) {
       this.identityError = 'daemon health does not report a schema version'
       return null
     }
@@ -209,7 +221,14 @@ export class Net {
    * Liveness + identity probe; never throws. Returns null when unreachable, unauthenticated
    * in a way that hides health, or not the expected daemon.
    */
-  async health(options = {}) {
+  health(options = {}) {
+    if (!this.healthPending) {
+      this.healthPending = this.probeHealth(options).finally(() => { this.healthPending = null })
+    }
+    return this.healthPending
+  }
+
+  async probeHealth(options = {}) {
     try {
       const data = await this.get('/api/health', { timeoutMs: 3000, ...options })
       const verified = this.verifyHealth(data)

@@ -55,6 +55,10 @@ jobs:
         run: node tests/test_dsh_adapter.mjs
       - name: adapter host integration (real HTTP stub)
         run: node tests/test_dsh_host.mjs
+      - name: graph source, generation and renderer contracts
+        run: |
+          node tools/build-graph.mjs --check
+          node --test tests/test_graph_canvas.cjs tests/test_graph_geometry.cjs tests/test_graph_filters.cjs tests/test_graph_page.cjs tests/test_graph_theme.cjs
       - name: syntax check
         run: |
           node --check adapters/dsh/index.js

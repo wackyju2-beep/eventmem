@@ -1,6 +1,7 @@
 // DSH adapter contract tests: defaults, package metadata, daemon identity, token, setup.
 // Run: node tests/test_dsh_adapter.mjs   (no dependencies; Node 20+)
 import assert from 'node:assert/strict'
+import spaces from '../shared/theme/spaces.js'
 import { createServer } from 'node:http'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,6 +12,7 @@ import {
   ADAPTER_VERSION, DEFAULTS, normalizeDraft, publicConfig, resolveConfig,
 } from '../adapters/dsh/lib/config.js'
 import { Net } from '../adapters/dsh/lib/net.js'
+import { apply } from '../adapters/dsh/index.js'
 import { saveSetup, setupSnapshot, testDraft } from '../adapters/dsh/lib/setup.js'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
@@ -89,6 +91,22 @@ await test('draft validation rejects non-http and secret-bearing URLs', () => {
     'http://127.0.0.1:9123')
 })
 
+await test('setup and Net reject non-loopback base URLs in local and remote modes', async () => {
+  for (const baseUrl of ['http://192.168.1.2:9123', 'http://example.com:9123', 'http://0.0.0.0:9123']) {
+    for (const mode of ['local', 'remote']) {
+      const result = normalizeDraft({ mode, baseUrl, tunnelHost: 'box' })
+      assert.equal(result.ok, false, `${mode}: ${baseUrl}`)
+      assert.match(result.error, /loopback/i)
+    }
+    const net = new Net({ baseUrl })
+    await assert.rejects(() => net.post('/api/mem/events', { text: 'must not send' }), /loopback/i)
+  }
+  for (const baseUrl of ['http://127.0.0.1:9123', 'http://localhost:9123', 'http://[::1]:9123']) {
+    assert.equal(normalizeDraft({ mode: 'local', baseUrl }).ok, true, baseUrl)
+    assert.equal(new Net({ baseUrl }).baseUrlError, '', baseUrl)
+  }
+})
+
 await test('public config never exposes a token', () => {
   const shown = publicConfig({ mode: 'local', baseUrl: 'http://x', tunnel: false, tunnelHost: '',
     expectDbId: '', tokenFile: 'C:/t', token: 'secret' })
@@ -101,7 +119,7 @@ await test('every literal UI string has an English entry', () => {
   const start = client.indexOf('const EN = {')
   const end = client.indexOf('const ZH =')
   assert.ok(start > 0 && end > start, 'EN dictionary is present')
-  const dictionary = new Set()
+  const dictionary = new Set(Object.keys(spaces.translations))
   for (const match of client.slice(start, end).matchAll(/^\s*'((?:[^'\\]|\\.)*)':/gm)) {
     dictionary.add(match[1].replace(/\\'/g, "'"))
   }
@@ -155,17 +173,16 @@ await test('Net accepts only the expected daemon identity', async () => {
 })
 
 await test('a different service on the port is rejected and blocks writes', async () => {
-  let hits = 0
+  const paths = []
   await withServer((req, res) => {
-    hits += 1
+    paths.push(req.url)
     json(res, 200, healthFor({ service: 'some-other-service' }))
   }, async (baseUrl) => {
     const net = new Net({ baseUrl })
     assert.equal(await net.health(), null)
     assert.match(net.identityError, /not eventmem-daemon/)
-    const before = hits
     await assert.rejects(() => net.get('/api/mem/projects'), (error) => error.kind === 'identity')
-    assert.equal(hits, before, 'no write request may leave after an identity failure')
+    assert.ok(paths.every((path) => path === '/api/health'), 're-probing is allowed, but no data request may leave')
   })
 })
 
@@ -298,6 +315,371 @@ await test('setup/save explains when the profile cannot be edited', async () => 
   assert.equal(result.ok, false)
   assert.equal(result.status, 409)
   assert.match(result.error, /cordis\.patch\.yml/)
+})
+
+// ------------------------------------------------------------------ data-plane safety and Host contracts
+
+await test('first GET and POST validate health before any non-health request', async () => {
+  const paths = []
+  await withServer((req, res) => {
+    paths.push(req.url)
+    return json(res, 200, req.url === '/api/health' ? healthFor() : { ok: true })
+  }, async (baseUrl) => {
+    await new Net({ baseUrl }).get('/api/mem/projects')
+    assert.deepEqual(paths, ['/api/health', '/api/mem/projects'])
+    paths.length = 0
+    await new Net({ baseUrl }).post('/api/mem/events', { text: 'test' })
+    assert.deepEqual(paths, ['/api/health', '/api/mem/events'])
+  })
+})
+
+await test('failed first health probe sends no write and a later probe can recover', async () => {
+  const paths = []
+  let healthy = false
+  await withServer((req, res) => {
+    paths.push(req.url)
+    if (req.url === '/api/health') {
+      return json(res, 200, healthy ? healthFor() : healthFor({ service: 'wrong-service' }))
+    }
+    return json(res, 200, { id: 1 })
+  }, async (baseUrl) => {
+    const net = new Net({ baseUrl })
+    await assert.rejects(() => net.post('/api/mem/events', { text: 'blocked' }))
+    assert.deepEqual(paths, ['/api/health'], 'invalid daemon must receive no event write')
+    healthy = true
+    assert.ok(await net.health(), 'an explicit later health probe can clear the failure')
+    await net.post('/api/mem/events', { text: 'after recovery' })
+    assert.deepEqual(paths, ['/api/health', '/api/health', '/api/mem/events'])
+  })
+})
+
+await test('unavailable first health probe cannot permit a write', async () => {
+  const paths = []
+  await withServer((req, res) => {
+    paths.push(req.url)
+    return req.url === '/api/health' ? json(res, 503, { error: 'unavailable' }) : json(res, 200, { id: 1 })
+  }, async (baseUrl) => {
+    const net = new Net({ baseUrl })
+    await assert.rejects(() => net.post('/api/mem/events', { text: 'blocked' }))
+    assert.ok(paths.length > 0)
+    assert.ok(paths.every((path) => path === '/api/health'), 'no data-plane request after health failure')
+  })
+})
+
+// Mount the actual plugin and exercise its public hooks/tools against a loopback daemon.
+// A server-side promise drains the plugin's asynchronous warm-up before each test body.
+async function withHost(fn, options = {}) {
+  const calls = []
+  const hooks = new Map()
+  const tools = new Map()
+  const projectBySession = new Map(options.sessionProjects || [])
+  const projectRows = [{ id: 1, name: 'demo', status: 'active', event_count: 3 }]
+  const storedEvents = new Map([[42, { id: 42, text: 'stored', artifact: 'full original\ntext' }]])
+  let eventAttempt = 0
+  let recallAttempt = 0
+  let warm
+  const warmed = new Promise((resolve) => { warm = resolve })
+  await withServer(async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    const body = raw ? JSON.parse(raw) : null
+    calls.push({ method: req.method, path: req.url, body })
+    if (req.url === '/api/health') return json(res, 200, healthFor())
+    if (req.url === '/api/mem/front/user') return json(res, 200, { system_prompt: '' })
+    if (req.url === '/api/mem/projects' && req.method === 'GET') {
+      warm()
+      return json(res, 200, { projects: projectRows })
+    }
+    if (req.url === '/api/mem/projects' && req.method === 'POST') {
+      let project = projectRows.find((row) => row.name === body.name)
+      const existed = Boolean(project)
+      if (!project) {
+        project = { id: projectRows.length + 1, name: body.name, status: 'active' }
+        projectRows.push(project)
+      }
+      return json(res, 200, { project: { ...project, existed } })
+    }
+    if (req.url === '/api/mem/neighbors') {
+      if (!storedEvents.has(body.event_id)) return json(res, 404, { error: 'not found' })
+      return json(res, 200, { event_id: body.event_id, neighbors: [{ id: 41, rel: '因为' }] })
+    }
+    const eventPath = /^\/api\/mem\/events\/(\d+)(\/forget)?$/.exec(req.url)
+    if (eventPath) {
+      const id = Number(eventPath[1])
+      if (eventPath[2] && req.method === 'POST') {
+        // The real endpoint is idempotent even when the event is absent.
+        storedEvents.delete(id)
+        return json(res, 200, { removed: true })
+      }
+      if (req.method === 'GET' && storedEvents.has(id)) return json(res, 200, storedEvents.get(id))
+      return json(res, 404, { error: 'not found' })
+    }
+    if (req.url === '/api/mem/session/project') {
+      if ('project' in body) projectBySession.set(body.session, body.project)
+      return json(res, 200, { project: projectBySession.get(body.session) || '' })
+    }
+    if (req.url === '/api/mem/recall') {
+      recallAttempt += 1
+      if (options.failRecallAt === recallAttempt) return json(res, 503, { error: 'simulated recall failure' })
+      return json(res, 200, { block: 'the recall block', hint: 'the daemon hint', count: 7, stateless: false })
+    }
+    if (req.url === '/api/mem/events') {
+      eventAttempt += 1
+      if (options.failEventAt === eventAttempt) return json(res, 500, { error: 'simulated write failure' })
+      return json(res, 200, { id: 100 + eventAttempt })
+    }
+    return json(res, 404, { error: 'not found' })
+  }, async (baseUrl) => {
+    const ctx = {
+      logger: { warn() {}, debug() {}, info() {} },
+      on(name, handler) {
+        const previous = hooks.get(name)
+        if (!previous) hooks.set(name, handler)
+        else if (name === 'agent/pre-step') hooks.set(name, (payload, next) => previous(payload, () => handler(payload, next)))
+        else hooks.set(name, (...args) => { previous(...args); return handler(...args) })
+        return () => {}
+      },
+      inject() {}, effect(fn) { return fn() }, get() {},
+      systemPrompt: { section() { return () => {} } },
+      tools: { register(tool) { tools.set(tool.name, tool); return () => {} } },
+    }
+    const dispose = apply(ctx, {
+      baseUrl, agent: 'custom-agent', prefetch: true, extract: false, reminder: true,
+      projectHint: false, timeoutMs: 2000, logFile: '',
+    })
+    try {
+      await warmed
+      const invoke = async (name, args, agent) => JSON.parse(await tools.get(name).execute(args, { agent }))
+      const prefetch = async (agent) => hooks.get('agent/pre-step')({ agent, step: 1 }, async () => ({
+        kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: 'query' }] }],
+      }))
+      await fn({ calls, hooks, tools, invoke, prefetch, projectBySession })
+    } finally {
+      dispose()
+    }
+  })
+}
+
+await test('writes and recall use fixed dsh identity and always prefix the raw session', async () => {
+  await withHost(async ({ calls, invoke, prefetch }) => {
+    for (const id of ['plain', 'dsh:already']) {
+      const agent = { session: { id } }
+      const result = await invoke('evt_add', { events: [{ kind: '结果', text: 'written' }] }, agent)
+      assert.equal(result.ok, true, JSON.stringify(result))
+      await prefetch(agent)
+      const write = calls.filter((call) => call.path === '/api/mem/events').at(-1).body
+      const recall = calls.filter((call) => call.path === '/api/mem/recall').at(-1).body
+      assert.equal(write.agent, 'dsh')
+      assert.equal(write.session, 'dsh:' + id)
+      assert.equal(recall.session, 'dsh:' + id)
+    }
+  })
+})
+
+await test('mem_recall carries the session and returns every daemon field without loss', async () => {
+  await withHost(async ({ calls, invoke }) => {
+    const agent = { session: { id: 'recall' } }
+    const result = await invoke('mem_recall', { query: 'hello', budget_tokens: 900 }, agent)
+    const request = calls.filter((call) => call.path === '/api/mem/recall').at(-1).body
+    assert.equal(request.session, 'dsh:recall')
+    assert.equal(request.query, 'hello')
+    assert.equal(request.budget_tokens, 900)
+    assert.equal(result.block, 'the recall block')
+    assert.equal(result.hint, 'the daemon hint')
+    assert.equal(result.count, 7)
+    assert.equal(result.stateless, false)
+  })
+})
+
+await test('mem_recall rejects a missing session without sending a stateless recall', async () => {
+  await withHost(async ({ calls, invoke }) => {
+    const result = await invoke('mem_recall', { query: 'hello' }, {})
+    assert.ok(result.error, JSON.stringify(result))
+    assert.equal(calls.filter((call) => call.path === '/api/mem/recall').length, 0)
+  })
+})
+
+await test('tool and prefetch share first-call reset and compaction boundaries', async () => {
+  await withHost(async ({ calls, hooks, invoke, prefetch }) => {
+    const agent = { session: { id: 'boundary' } }
+    const getResets = () => calls.filter((call) => call.path === '/api/mem/recall').map((call) => call.body.reset)
+    await invoke('mem_recall', { query: 'first' }, agent)
+    await prefetch(agent)
+    hooks.get('session/event')(agent.session, { type: 'turn/start' })
+    await invoke('mem_recall', { query: 'ordinary turn' }, agent)
+    hooks.get('session/event')(agent.session, { type: 'compaction/end' })
+    await prefetch(agent)
+    await invoke('mem_recall', { query: 'after compaction' }, agent)
+    assert.deepEqual(getResets(), [true, false, false, true, false])
+  })
+})
+
+await test('prefetch first consumes reset for subsequent tool recall', async () => {
+  await withHost(async ({ calls, invoke, prefetch }) => {
+    const agent = { session: { id: 'prefetch-first' } }
+    await prefetch(agent)
+    await invoke('mem_recall', { query: 'second' }, agent)
+    const requests = calls.filter((call) => call.path === '/api/mem/recall').map((call) => call.body)
+    assert.deepEqual(requests.map((body) => body.reset), [true, false])
+  })
+})
+
+await test('failed first recall retains reset for retry, independently per session', async () => {
+  await withHost(async ({ calls, invoke }) => {
+    const one = { session: { id: 'one' } }
+    const two = { session: { id: 'two' } }
+    const failedRecall = await invoke('mem_recall', { query: 'first fails' }, one)
+    assert.ok(failedRecall.error)
+    await invoke('mem_recall', { query: 'retry' }, one)
+    await invoke('mem_recall', { query: 'other session' }, two)
+    await invoke('mem_recall', { query: 'one again' }, one)
+    const requests = calls.filter((call) => call.path === '/api/mem/recall').map((call) => call.body)
+    assert.deepEqual(requests.map((body) => body.reset), [true, true, true, false])
+    assert.deepEqual(requests.map((body) => body.session), ['dsh:one', 'dsh:one', 'dsh:two', 'dsh:one'])
+  }, { failRecallAt: 1 })
+})
+
+await test('evt_add rejects a nonempty batch without a session before any write', async () => {
+  await withHost(async ({ calls, invoke }) => {
+    const result = await invoke('evt_add', { events: [{ kind: '结果', text: 'no session' }] }, {})
+    assert.ok(result.error, JSON.stringify(result))
+    assert.equal(calls.filter((call) => call.path === '/api/mem/events').length, 0)
+  })
+})
+
+await test('partial batch success preserves write state and last written project stickiness', async () => {
+  await withHost(async ({ calls, hooks, invoke, projectBySession }) => {
+    const agent = { session: { id: 'partial' } }
+    const result = await invoke('evt_add', { events: [
+      { kind: '结果', text: 'first', project: 'demo' },
+      { kind: '结果', text: 'second', project: 'unfiled' },
+    ] }, agent)
+    assert.ok(result.error, JSON.stringify(result))
+    assert.equal(result.written.length, 1)
+    assert.equal(result.written[0].project, 'demo')
+    assert.equal(projectBySession.get('dsh:partial'), 'demo')
+    const decision = await hooks.get('tools/post-execute')(
+      { name: 'write', arguments: {}, agent }, {}, async () => ({ kind: 'accept', content: [{ type: 'text', text: 'done' }] }),
+    )
+    assert.deepEqual(decision.content, [{ type: 'text', text: 'done' }], 'a successful partial write suppresses the reminder')
+    const next = await invoke('evt_add', { events: [{ kind: '结果', text: 'inherits' }] }, agent)
+    assert.equal(next.ok, true, JSON.stringify(next))
+    assert.equal(calls.filter((call) => call.path === '/api/mem/events').at(-1).body.project, 'demo')
+  }, { failEventAt: 2 })
+})
+
+await test('prefetch always displays daemon hint even when projectHint is false', async () => {
+  await withHost(async ({ prefetch }) => {
+    const result = await prefetch({ session: { id: 'hint' } })
+    assert.equal(result.messages.length, 2)
+    const text = result.messages.at(-1).content[0].text
+    assert.match(text, /the recall block/)
+    assert.match(text, /the daemon hint/)
+  })
+})
+
+await test('neighbors sends validated depth and rels over HTTP', async () => {
+  await withHost(async ({ calls, invoke }) => {
+    const result = await invoke('mem_neighbors', { event_id: 42, depth: 9, rels: ['因为', '改变'] })
+    assert.deepEqual(result, { event_id: 42, neighbors: [{ id: 41, rel: '因为' }] })
+    await invoke('mem_neighbors', { id: '42', depth: 0, rels: '因为/否定,改变' })
+    await invoke('mem_neighbors', { event_id: 42 })
+    const requests = calls.filter((call) => call.path === '/api/mem/neighbors')
+    assert.deepEqual(requests.map(({ method, body }) => ({ method, body })), [
+      { method: 'POST', body: { event_id: 42, depth: 3, rels: ['因为', '改变'] } },
+      { method: 'POST', body: { event_id: 42, depth: 1, rels: ['因为', '否定', '改变'] } },
+      { method: 'POST', body: { event_id: 42, depth: 1 } },
+    ])
+    assert.ok((await invoke('mem_neighbors', { event_id: 42, rels: ['invalid'] })).error)
+    assert.ok((await invoke('mem_neighbors', { event_id: 'bad' })).error)
+    assert.equal(calls.filter((call) => call.path === '/api/mem/neighbors').length, 3)
+    assert.ok((await invoke('mem_neighbors', { event_id: 999 })).error)
+  })
+})
+
+await test('expand preserves artifact and forget checks existence before deleting', async () => {
+  await withHost(async ({ calls, invoke }) => {
+    assert.deepEqual(await invoke('expand', { event_id: 42 }),
+      { id: 42, text: 'stored', artifact: 'full original\ntext' })
+    assert.deepEqual(await invoke('evt_forget', { event_id: 42 }), { ok: true, forgotten: 42 })
+    assert.ok((await invoke('expand', { event_id: 42 })).error)
+    assert.ok((await invoke('evt_forget', { event_id: 42 })).error)
+    assert.ok((await invoke('evt_forget', { event_id: 'bad' })).error)
+    assert.deepEqual(calls.filter((call) => call.path.startsWith('/api/mem/events/'))
+      .map(({ method, path, body }) => ({ method, path, body })), [
+      { method: 'GET', path: '/api/mem/events/42', body: null },
+      { method: 'GET', path: '/api/mem/events/42', body: null },
+      { method: 'POST', path: '/api/mem/events/42/forget', body: {} },
+      { method: 'GET', path: '/api/mem/events/42', body: null },
+      { method: 'GET', path: '/api/mem/events/42', body: null },
+    ])
+  })
+})
+
+await test('project list and add use HTTP and persist a session default', async () => {
+  await withHost(async ({ calls, invoke, projectBySession }) => {
+    const agent = { session: { id: 'creator' } }
+    const before = await invoke('proj_list', {}, agent)
+    assert.equal(before.count, 1)
+    assert.deepEqual(before.projects, [{ id: 1, name: 'demo', status: 'active', event_count: 3 }])
+    const added = await invoke('proj_add', { name: '  new   project  ' }, agent)
+    assert.deepEqual(added, { ok: true, id: 2, name: 'new project', existed: false, session_project: 'new project' })
+    assert.equal(projectBySession.get('dsh:creator'), 'new project')
+    const after = await invoke('proj_list', {}, agent)
+    assert.equal(after.count, 2)
+    assert.equal(after.projects[1].name, 'new project')
+    const existing = await invoke('proj_add', { name: 'demo' }, agent)
+    assert.equal(existing.existed, true)
+    assert.equal(projectBySession.get('dsh:creator'), 'demo')
+    assert.ok((await invoke('proj_add', { name: 'unfiled' }, agent)).error)
+    const projectCalls = calls.filter((call) => call.path === '/api/mem/projects' && call.method === 'POST')
+    assert.deepEqual(projectCalls.map((call) => call.body), [{ name: 'new project' }, { name: 'demo' }])
+    assert.deepEqual(calls.filter((call) => call.path === '/api/mem/session/project').map((call) => call.body), [
+      { session: 'dsh:creator', project: 'new project' }, { session: 'dsh:creator', project: 'demo' },
+    ])
+  })
+})
+
+await test('restored project is sticky per session and batch inheritance is ordered', async () => {
+  await withHost(async ({ calls, invoke, projectBySession }) => {
+    const one = { session: { id: 'resumed' } }
+    const two = { session: { id: 'other' } }
+    const first = await invoke('evt_add', { events: [
+      { kind: '结果', text: 'restored' },
+      { kind: '结果', text: 'explicit unfiled', project: 'unfiled' },
+      { kind: '结果', text: 'inherits after unfiled' },
+    ] }, one)
+    assert.equal(first.ok, true, JSON.stringify(first))
+    const second = await invoke('evt_add', { events: [
+      { kind: '结果', text: 'select', project: 'demo' },
+      { kind: '结果', text: 'inherits batch' },
+    ] }, two)
+    assert.equal(second.ok, true, JSON.stringify(second))
+    const writes = calls.filter((call) => call.path === '/api/mem/events').map((call) => call.body)
+    assert.deepEqual(writes.map((body) => body.project ?? null), ['demo', null, 'demo', 'demo', 'demo'])
+    assert.deepEqual(writes.map((body) => body.session), ['dsh:resumed', 'dsh:resumed', 'dsh:resumed', 'dsh:other', 'dsh:other'])
+    assert.equal(projectBySession.get('dsh:other'), 'demo')
+    const projectCalls = calls.filter((call) => call.path === '/api/mem/session/project').map((call) => call.body)
+    assert.deepEqual(projectCalls, [
+      { session: 'dsh:resumed' }, { session: 'dsh:other' }, { session: 'dsh:other', project: 'demo' },
+    ])
+  }, { sessionProjects: [['dsh:resumed', 'demo']] })
+})
+
+await test('unknown project or extra project rejects the entire batch before writes', async () => {
+  await withHost(async ({ calls, invoke }) => {
+    const agent = { session: { id: 'invalid-project' } }
+    for (const invalid of [{ project: 'missing' }, { extra_projects: ['missing'] }]) {
+      const result = await invoke('evt_add', { events: [
+        { kind: '结果', text: 'valid first', project: 'demo' },
+        { kind: '结果', text: 'invalid second', ...invalid },
+      ] }, agent)
+      assert.ok(result.error, JSON.stringify(result))
+      assert.deepEqual(result.known_projects, ['demo'])
+    }
+    assert.equal(calls.filter((call) => call.path === '/api/mem/events').length, 0)
+    assert.equal(calls.filter((call) => call.path === '/api/mem/session/project' && 'project' in call.body).length, 0)
+  })
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

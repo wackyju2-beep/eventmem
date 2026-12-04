@@ -34,7 +34,7 @@ async function call(method, route, body) {
 const allowed = [
   ['GET', 'health'], ['GET', 'status'], ['GET', 'stats'], ['GET', 'config'],
   ['GET', 'logs'], ['GET', 'packs'], ['GET', 'models'], ['GET', 'job'],
-  ['GET', 'mem/graph'],
+  ['GET', 'mem/graph'], ['GET', 'mem/archive'],
   ['POST', 'pause'], ['POST', 'stop'], ['POST', 'switch'], ['POST', 'restart'],
   ['POST', 'config'], ['POST', 'notices/clear'], ['POST', 'edges/clear'],
   ['POST', 'packs'], ['POST', 'packs/lev/config'], ['POST', 'packs/lev/delete'],
@@ -58,6 +58,7 @@ const denied = [
   ['POST', 'run-once'], ['POST', 'edges'], ['POST', 'packs/../config'],
   ['POST', 'packs/a/config/../../x'], ['POST', 'recalibrate/again'], ['POST', 'config/../config'],
   ['POST', 'mem/session/project'], ['GET', 'mem/graph?x=1'],
+  ['POST', 'mem/archive'], ['GET', 'mem/archive/extra'], ['GET', 'mem/front/user'],
 ]
 for (const [method, route] of denied) {
   calls.length = 0

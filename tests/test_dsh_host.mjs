@@ -32,6 +32,7 @@ const server = createServer(async (req, res) => {
   const body = raw ? JSON.parse(raw) : null
   calls.push({ method: req.method, path: url.pathname, body, auth: req.headers.authorization || '' })
   if (url.pathname === '/api/health') return json(res, 200, answers.health)
+  if (url.pathname === '/api/mem/front/user') return json(res, 200, { system_prompt: '' })
   if (url.pathname === '/api/mem/recall') {
     return json(res, 200, {
       block: '[eventmem] use expand(#id)\n[#7] result old decision',
@@ -74,6 +75,7 @@ const ctx = {
   on,
   effect: (fn) => { const dispose = fn(); return typeof dispose === 'function' ? dispose : () => {} },
   get: (name) => name === 'agents' ? { list: () => [agent] } : undefined,
+  systemPrompt: { section: () => () => {} },
   inject: (names, fn) => { if (names.includes('connection')) fn(sub) },
   tools: { register: (tool) => { tools.set(tool.name, tool); return () => tools.delete(tool.name) } },
   fiber: { entry: { id: 'eventmem' } },
@@ -94,14 +96,17 @@ function check(cond, message) {
 try {
   check(tools.size >= 7, `seven tools registered (got ${tools.size})`)
 
-  for (const fn of handlers.get('agent/created') || []) fn({ agent, source: 'test' })
+  for (const fn of handlers.get('agent/created') || []) await fn({ agent, source: 'test' })
 
-  const preStep = (handlers.get('agent/pre-step') || [])[0]
-  assert.ok(preStep, 'pre-step handler is registered')
-  const decision = await preStep({ agent, step: 1, signal: null }, async () => ({
+  const preSteps = handlers.get('agent/pre-step') || []
+  assert.ok(preSteps.length, 'pre-step handler is registered')
+  const payload = { agent, step: 1, signal: null }
+  let next = async () => ({
     kind: 'enter',
     messages: [{ role: 'user', content: [{ type: 'text', text: 'how did we choose the disk last time?' }] }],
-  }))
+  })
+  for (const fn of [...preSteps].reverse()) { const inner = next; next = () => fn(payload, inner) }
+  const decision = await next()
   const injected = decision.messages[decision.messages.length - 1]
   check(decision.messages.length === 2, 'recall injects one extra user-role message')
   check(injected.source && injected.source.kind === OUR_SOURCE_KIND, 'injected message is marked as adapter recall')

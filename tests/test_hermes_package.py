@@ -182,7 +182,8 @@ print("private core:", private.__file__)
 print("external core:", external.__file__)
 '''
             env = {k: v for k, v in os.environ.items() if k not in
-                   {"PYTHONPATH", "PYTHONHOME", "EVENTMEM_MODELS_ROOT", "EVENTMEM_DB", "HERMES_HOME"}}
+                   {"PYTHONPATH", "PYTHONHOME", "EVENTMEM_MODELS_ROOT", "EVENTMEM_DB",
+                    "EVENTMEM_LANG", "HERMES_HOME"}}
             env.update({"HERMES_HOME": str(home), "HOME": str(home), "USERPROFILE": str(home),
                         "PYTHONDONTWRITEBYTECODE": "1"})
             result = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(root), str(ROOT)],

@@ -17,9 +17,890 @@
  */
 
 import { ROUTES_AREA, STATUSBAR_AREAS, Tip, haptic, host } from '@hermes/plugin-sdk'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import * as React from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
+/* BEGIN GENERATED CONSOLE THEME */
+const eventmemTheme = (() => {
+  const modules = Object.create(null)
+  // shared/theme/tokens.js
+  modules["./tokens"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    // One palette for the console, the date/project cards and the Canvas palette.
+    const COMMON = Object.freeze({
+      sans: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      mono: 'ui-monospace, "Cascadia Mono", Consolas, monospace',
+      'radius-card': '14px', 'radius-control': '8px', 'radius-pill': '999px',
+    })
+
+    const LIGHT = Object.freeze({
+      'canvas-bg': '#f5f4f0', panel: '#faf9f6', surface: '#ffffff',
+      border: 'rgba(15, 23, 42, 0.08)', 'border-hover': 'rgba(15, 23, 42, 0.16)',
+      'text-primary': '#18181b', 'text-secondary': '#52525b', 'text-weak': '#71717a',
+      'primary-bg': '#18181b', 'primary-fg': '#fafafa', accent: '#52525b',
+      hover: 'rgba(24, 24, 27, 0.045)', selected: 'rgba(24, 24, 27, 0.08)',
+      shadow: '0 8px 24px rgba(24, 24, 27, 0.06)', overlay: 'rgba(24, 24, 27, 0.30)',
+      'glass-bg': 'rgba(250, 249, 246, 0.84)', blur: '12px',
+      'kind-decision': '#596d83', 'kind-attempt': '#8a6c41', 'kind-result': '#4a7468',
+      'kind-change': '#796683', 'kind-lesson': '#925b59',
+    })
+
+    const DARK = Object.freeze({
+      'canvas-bg': '#0e0e10', panel: '#141417', surface: '#1b1b1f',
+      border: 'rgba(255, 255, 255, 0.08)', 'border-hover': 'rgba(255, 255, 255, 0.16)',
+      'text-primary': '#f4f4f5', 'text-secondary': '#a1a1aa', 'text-weak': '#71717a',
+      'primary-bg': '#f4f4f5', 'primary-fg': '#09090b', accent: '#d4d4d8',
+      hover: 'rgba(244, 244, 245, 0.055)', selected: 'rgba(244, 244, 245, 0.10)',
+      shadow: '0 8px 24px rgba(0, 0, 0, 0.28)', overlay: 'rgba(0, 0, 0, 0.52)',
+      'glass-bg': 'rgba(27, 27, 31, 0.82)', blur: '14px',
+      'kind-decision': '#9baec5', 'kind-attempt': '#c5ad86', 'kind-result': '#86b1a3',
+      'kind-change': '#b2a0be', 'kind-lesson': '#c39895',
+    })
+
+    const KINDS = Object.freeze(['decision', 'attempt', 'result', 'change', 'lesson'])
+    const declarations = tokens => Object.entries(tokens).map(([name, value]) => `  --em-${name}: ${value};`).join('\n')
+    const darkSelector = selector => `${selector}[data-em-theme='dark']`
+    function themeCss(selectors) {
+      return `
+    ${selectors.join(',\n')} {
+      color-scheme: light;
+    ${declarations(COMMON)}
+    ${declarations(LIGHT)}
+      --em-success: var(--em-kind-result);
+      --em-warning: var(--em-kind-attempt);
+      --em-danger: var(--em-kind-lesson);
+      --em-info: var(--em-kind-decision);
+    }
+    ${selectors.map(darkSelector).join(',\n')} {
+      color-scheme: dark;
+    ${declarations(DARK)}
+    }
+    `
+    }
+
+    module.exports = { LIGHT, DARK, KINDS, declarations, themeCss }
+    return module.exports
+  })()
+  // shared/theme/mode.js
+  modules["./mode"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    const DARK_QUERY = '(prefers-color-scheme: dark)'
+    const THEME_ATTR = 'data-em-theme'
+    const MODE_ATTR = 'data-em-mode'
+    const HOST_MODE_ATTRS = ['class', 'style', 'data-theme', 'data-ds-theme-source', 'data-ds-dark-theme', 'data-hermes-mode']
+    const NUMBER = /^[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?%?$/i
+    const clamp = number => Math.max(0, Math.min(1, number))
+    const nextThemeMode = mode => mode === 'host' ? 'paper' : mode === 'paper' ? 'obsidian' : 'host'
+
+    // Legacy computed RGB and modern sRGB serializations can both describe a host background.
+    function readRgb(value) {
+      const match = /^(rgba?|color)\(\s*(.*?)\s*\)$/i.exec(value)
+      if (!match) return null
+      const modern = match[1].toLowerCase() === 'color'
+      if (modern && !/^srgb\s/i.test(match[2])) return null
+      const body = modern ? match[2].slice(4).trim() : match[2]
+      let channels, alpha
+      if (!modern && body.includes(',')) {
+        channels = body.split(',').map(part => part.trim())
+        if (channels.length === 4) alpha = channels.pop()
+        if (channels.some(part => part.endsWith('%') !== channels[0].endsWith('%'))) return null
+      } else {
+        const parts = body.split('/')
+        if (parts.length > 2) return null
+        channels = parts[0].trim().split(/\s+/)
+        alpha = parts[1]?.trim()
+      }
+      if (channels.length !== 3 || channels.some(part => !NUMBER.test(part)) ||
+          (alpha !== undefined && !NUMBER.test(alpha))) return null
+      const unit = (part, scale) => clamp(part.endsWith('%') ? Number(part.slice(0, -1)) / 100 : Number(part) / scale)
+      return [...channels.map(part => unit(part, modern ? 1 : 255)), alpha === undefined ? 1 : unit(alpha, 1)]
+    }
+
+    function ancestorsOf(el) {
+      const ancestors = new Set()
+      for (let node = el; (node = node.parentElement || node.getRootNode?.()?.host);) ancestors.add(node)
+      const doc = el.ownerDocument
+      if (doc?.body) ancestors.add(doc.body)
+      if (doc?.documentElement) ancestors.add(doc.documentElement)
+      return ancestors
+    }
+
+    function hostDark(doc, host) {
+      const root = doc?.documentElement
+      if (host === 'dsh') {
+        const source = root?.getAttribute('data-ds-theme-source')
+        // The body marker gives DSH's resolved mode, including system mode.
+        if (doc?.body?.hasAttribute('data-ds-dark-theme') || source === 'dark') return true
+        if (source === 'light' || (source === 'system' && doc?.body)) return false
+      } else if (host === 'hermes') {
+        const mode = root?.getAttribute('data-hermes-mode')
+        if (mode === 'light' || mode === 'dark') return mode === 'dark'
+        if (root?.classList.contains('dark')) return true
+      }
+      return undefined
+    }
+
+    function explicitDark(ancestors) {
+      for (const node of ancestors) {
+        const theme = node.getAttribute('data-theme')?.trim().toLowerCase()
+        if (theme === 'dark' || theme === 'light') return theme === 'dark'
+        const dark = node.classList.contains('dark'), light = node.classList.contains('light')
+        if (dark !== light) return Boolean(dark)
+      }
+      return undefined
+    }
+
+    function backgroundDark(ancestors, win, mediaDark) {
+      // Composite translucent ancestors; transparent panes give no mode evidence.
+      const rgb = [0, 0, 0]
+      let remaining = 1
+      for (const ancestor of ancestors) {
+        if (!win?.getComputedStyle) break
+        const parsed = readRgb(win.getComputedStyle(ancestor).backgroundColor || '')
+        if (!parsed || !parsed[3]) continue
+        const weight = remaining * parsed[3]
+        for (let i = 0; i < 3; i++) rgb[i] += parsed[i] * weight
+        remaining *= 1 - parsed[3]
+        if (!remaining) break
+      }
+      if (remaining === 1) return mediaDark
+      const linear = s => s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      const [r, g, b] = rgb.map(ch => linear(ch + (mediaDark ? 0 : remaining)))
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.179
+    }
+
+    /** Resolve just a mode. No host CSS variable or brand color enters the plugin. */
+    function observeThemeMode(containerEl, { mode = 'host', host, inherit = false, onMode } = {}) {
+      if (!containerEl) return () => {}
+      const doc = containerEl.ownerDocument, win = doc?.defaultView
+      const ancestors = ancestorsOf(containerEl)
+      const parent = mode === 'host' && inherit && [...ancestors].find(el => el.classList.contains('em-console'))
+      const media = mode === 'host' && !parent ? win?.matchMedia?.(DARK_QUERY) : undefined
+      let disposed = false, queued = false, current
+      const set = (key, value) => {
+        if (containerEl.getAttribute(key) !== value) containerEl.setAttribute(key, value)
+      }
+      function sync() {
+        const inherited = parent && parent.getAttribute(THEME_ATTR)
+        const dark = mode !== 'host' ? mode === 'obsidian'
+          : inherited === 'light' || inherited === 'dark' ? inherited === 'dark'
+            : hostDark(doc, host) ?? explicitDark(ancestors) ?? backgroundDark(ancestors, win, !!media?.matches)
+        const next = dark ? 'dark' : 'light'
+        set(THEME_ATTR, next)
+        if (next !== current) { current = next; onMode?.(next) }
+      }
+      function invalidate() {
+        if (queued || disposed) return
+        queued = true
+        queueMicrotask(() => {
+          queued = false
+          if (!disposed) sync()
+        })
+      }
+      set(MODE_ATTR, mode)
+      sync()
+      if (mode !== 'host') return () => {}
+      const observer = win?.MutationObserver && new win.MutationObserver(invalidate)
+      if (parent) observer?.observe(parent, { attributes: true, attributeFilter: [THEME_ATTR] })
+      else for (const ancestor of ancestors) observer?.observe(ancestor, { attributes: true, attributeFilter: HOST_MODE_ATTRS })
+      if (media?.addEventListener) media.addEventListener('change', invalidate)
+      else media?.addListener?.(invalidate)
+      return () => {
+        if (disposed) return
+        disposed = true
+        observer?.disconnect()
+        if (media?.removeEventListener) media.removeEventListener('change', invalidate)
+        else media?.removeListener?.(invalidate)
+      }
+    }
+
+    module.exports = { THEME_ATTR, readRgb, observeThemeMode, nextThemeMode }
+    return module.exports
+  })()
+  // shared/theme/console.js
+  modules["./console"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    const { themeCss } = require('./tokens')
+    const { nextThemeMode, observeThemeMode } = require('./mode')
+
+    const CONSOLE_THEME_CSS = themeCss(['.em-console', '.em-console-launcher'])
+
+    /** The console owns the manual preference; a graph tab receives it as a prop. */
+    function useConsoleTheme(React, rootRef, host) {
+      const [mode, setMode] = React.useState('host')
+      React.useLayoutEffect(() => observeThemeMode(rootRef.current, { mode, host }), [rootRef, mode, host])
+      const cycleTheme = React.useCallback(() => setMode(nextThemeMode), [])
+      return { mode, cycleTheme }
+    }
+
+    module.exports = { CONSOLE_THEME_CSS, useConsoleTheme }
+    return module.exports
+  })()
+  // shared/theme/spaces-css.js
+  modules["./spaces-css"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    module.exports = `
+    .ems-workspace {
+      --ems-grid: color-mix(in srgb, var(--em-text-primary) 4%, transparent);
+      --ems-faint: color-mix(in srgb, var(--em-text-primary) 2.6%, var(--em-surface));
+      --ems-inset: color-mix(in srgb, var(--em-canvas-bg) 88%, var(--em-text-primary));
+      --ems-gap: clamp(10px, 1.8vw, 22px);
+      --ems-ease: cubic-bezier(.22,1,.36,1);
+      flex: 1; min-width: 0; min-height: 0; display:flex; flex-direction:column; position:relative; isolation:isolate; container:ems-workspace / inline-size;
+      padding: var(--ems-gap); color:var(--em-text-primary); accent-color:var(--em-text-primary);
+      background: linear-gradient(to right,var(--ems-grid) 1px,transparent 1px) center / 30px 30px,
+        linear-gradient(to bottom,var(--ems-grid) 1px,transparent 1px) center / 30px 30px,var(--em-canvas-bg);
+      font: 13px/1.5 var(--em-sans);
+    }
+    .ems-workspace *, .ems-workspace *::before, .ems-workspace *::after {box-sizing:border-box}
+    .ems-workspace button {font:inherit; color:inherit}
+    .ems-workspace :focus-visible {outline:2px solid var(--em-accent); outline-offset:2px}
+    .ems-command {
+      position:relative; z-index:5; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:10px;
+      padding:6px clamp(6px,1.3vw,15px); min-height:49px; border:1px solid var(--em-border); border-radius:18px;
+      background:var(--em-panel); box-shadow:var(--em-shadow); flex:none;
+    }
+    .ems-identity,.ems-command-actions {display:flex; align-items:center; gap:8px; min-width:0}
+    .ems-command-actions {justify-content:flex-end}
+    .ems-brand {font:700 12px var(--em-mono); letter-spacing:.12em}
+    .ems-dot {display:inline-block; height:7px; width:7px; flex:none; border-radius:50%; background:var(--em-text-weak)}
+    .ems-dot[data-on] {background:var(--em-success); box-shadow:0 0 7px color-mix(in srgb,var(--em-success) 35%,transparent)}
+    @keyframes ems-breath {50% {box-shadow:0 0 0 4px color-mix(in srgb,var(--em-success) 15%,transparent)}}
+    .ems-dot[data-pulse] {animation:ems-breath 2.8s infinite ease-in-out}
+    .ems-button {appearance:none; display:inline-flex; align-items:center; justify-content:center; gap:6px; min-width:0; border:1px solid var(--em-border); border-radius:999px; background:var(--em-surface); padding:5px 10px; cursor:pointer; white-space:nowrap; transition:transform 150ms var(--ems-ease),background-color 150ms,border-color 150ms}
+    .ems-button:hover:not(:disabled) {border-color:var(--em-border-hover); background:var(--ems-faint); transform:translateY(-1.5px)}
+    .ems-button:active:not(:disabled) {transform:scale(.985)}
+    .ems-button:disabled {opacity:.5; cursor:default}
+    .ems-button.strong, .ems-button.strong:hover:not(:disabled) {background:var(--em-primary-bg); color:var(--em-primary-fg)}
+    .ems-button[aria-pressed='true'] {background:var(--em-selected); border-color:var(--em-border-hover)}
+    .ems-queue {overflow:hidden; text-overflow:ellipsis; animation:ems-appear 250ms var(--ems-ease) both; font-size:11px !important}
+    .ems-segments {position:relative; isolation:isolate; flex:none; display:grid; grid-template-columns:repeat(var(--ems-count),minmax(max-content,1fr)); padding:3px; border:1px solid var(--em-border); background:var(--em-canvas-bg); border-radius:999px; align-items:stretch}
+    .ems-segments > i {position:absolute; z-index:-1; pointer-events:none; top:3px; bottom:3px; left:3px; width:calc((100% - 6px) / var(--ems-count)); transform:translateX(calc(var(--ems-index) * 100%)); background:var(--em-primary-bg); border-radius:999px; transition:transform 280ms var(--ems-ease)}
+    .ems-segments > button {border:0; padding:4px 13px; border-radius:999px; background:none; white-space:nowrap; color:var(--em-text-secondary); cursor:pointer; transition:color 170ms,transform 140ms var(--ems-ease)}
+    .ems-segments > button[aria-pressed='true'] {color:var(--em-primary-fg)}
+    .ems-segments > button:active {transform:scale(.985)}
+    .ems-health-pop {position:absolute; top:calc(100% + 8px); left:0; width:min(330px,100%); padding:14px; display:grid; gap:8px; justify-items:start; border:1px solid var(--em-border-hover); border-radius:16px; background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-appear 220ms var(--ems-ease) both}
+    .ems-health-pop code {overflow-wrap:anywhere; font:12px var(--em-mono)}
+    .ems-restart {margin:7px 0 0; text-align:center; color:var(--em-text-secondary); font:11px var(--em-mono)}
+    .ems-stage {display:flex; flex:1; min-height:0; min-width:0; flex-direction:column; margin-top:var(--ems-gap)}
+    .ems-scroll {flex:1; min-height:0; overflow:auto; padding:1px 3px 9px; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-atlas {flex:1; min-height:0; display:flex; flex-direction:column; min-width:0}
+    .ems-atlas[hidden] {display:none}
+    .ems-atlas > * {flex:1; min-height:0}
+    .ems-bento {width:min(100%,1330px); margin-inline:auto; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:var(--ems-gap)}
+    .ems-card {min-width:0; padding:clamp(13px,2vw,23px); border:1px solid var(--em-border); border-radius:17px; background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-appear 245ms var(--ems-ease) calc(35ms * var(--ems-n,0)) backwards}
+    @keyframes ems-appear {from {opacity:0; transform:translateY(10px)} to {opacity:1; transform:translateY(0)}}
+    .ems-card-head,.ems-drawer-head {display:flex; gap:10px; align-items:center; justify-content:space-between; margin-bottom:12px; flex-wrap:wrap}
+    .ems-kicker {font:600 10px/1.3 var(--em-mono); letter-spacing:.16em; color:var(--em-text-secondary)}
+    .ems-card h2,.ems-drawer h2 {margin:4px 0 0; font-size:clamp(16px,1.6vw,21px); line-height:1.25; letter-spacing:-.02em; font-weight:650}
+    .ems-dim {color:var(--em-text-secondary); font-size:12px}
+    .ems-mono {font-family:var(--em-mono)}
+    .ems-full,.ems-pulse,.ems-activity,.ems-bento > .ems-error {grid-column:1/-1}
+    .ems-chips {display:flex; gap:5px; align-items:center; flex-wrap:wrap}
+    .ems-chips > .ems-dim {border:1px solid var(--em-border); padding:3px 8px; border-radius:999px}
+    .ems-preferences > .ems-chips {margin-top:8px; max-height:85px; overflow:auto}
+    .ems-note-stack,.ems-project-grid {max-height:clamp(160px,39vh,345px); overflow:auto; padding:4px; margin:7px -4px -4px; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-note-stack {display:grid; align-content:start; gap:6px}
+    .ems-tile {text-align:left; padding:10px; border:1px solid var(--em-border); background:var(--em-surface); border-radius:12px; min-width:0; box-shadow:0 2px 4px var(--em-border); cursor:pointer; transition:transform 155ms var(--ems-ease),border-color 155ms,box-shadow 155ms}
+    .ems-tile:hover {transform:translateY(-1.5px); border-color:var(--em-border-hover); box-shadow:0 5px 10px var(--em-border)}
+    .ems-tile:active {transform:scale(.985)}
+    .ems-pref {display:grid; gap:4px}
+    .ems-pref small,.ems-project small,.ems-brick small {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary); overflow-wrap:anywhere}
+    .ems-pref > span,.ems-project .ems-dim {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere}
+    .ems-project-grid,.ems-hardware-grid {display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); align-content:start}
+    .ems-project-grid {grid-template-columns:repeat(2,minmax(0,1fr)); container-type:inline-size; position:relative}
+    @media(min-width:1260px) {.ems-project-grid {grid-template-columns:repeat(3,minmax(0,1fr))}}
+    .ems-project {display:grid; align-content:start; gap:7px; background:color-mix(in srgb,var(--em-text-primary) calc(var(--ems-heat,0) * 4%),var(--em-surface))}
+    .ems-project-title {display:flex; align-items:start; justify-content:space-between; gap:5px; overflow-wrap:anywhere}
+    .ems-project-title b {flex:none; border:1px solid var(--em-border); background:var(--em-panel); border-radius:999px; padding:1px 5px; font:11px var(--em-mono)}
+    .ems-session {border:1px solid var(--em-border); background:var(--em-surface); border-radius:10px; padding:7px 9px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 8px; font:11px/1.55 var(--em-mono)}
+    .ems-session strong {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+    .ems-session .ems-dim {grid-column:1/-1}
+    .ems-metrics {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:0 0 14px}
+    .ems-metrics > div {min-width:0; padding:6px 0}
+    .ems-metrics strong {font:400 clamp(19px,3vw,36px)/1.1 var(--em-mono); font-variant-numeric:tabular-nums; overflow-wrap:anywhere}
+    .ems-metrics .ems-dim {margin-top:5px}
+    .ems-spectrum {display:flex; height:11px; width:100%; border-radius:999px; overflow:hidden; background:var(--em-selected)}
+    .ems-spectrum span {display:block; flex-basis:0; background:var(--ems-mineral); transition:filter 170ms,opacity 170ms,transform 170ms var(--ems-ease)}
+    .ems-spectrum[data-hot] span:not([data-active]) {opacity:.36}
+    .ems-spectrum span[data-active] {filter:brightness(1.18); transform:scaleX(1.025); z-index:1}
+    .ems-kind-grid {display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:7px; margin-top:9px}
+    .ems-kind {display:grid; gap:3px; font-variant-numeric:tabular-nums}
+    .ems-kind strong {font:400 clamp(14px,1.8vw,23px) var(--em-mono); overflow-wrap:anywhere}
+    .ems-kind small {font:11px var(--em-mono); color:var(--em-text-secondary)}
+    .ems-kind-name {display:flex; align-items:center; flex-wrap:wrap; gap:5px; font-size:12px; color:var(--em-text-secondary)}
+    .ems-kind-name i {width:7px; height:7px; border-radius:50%; background:var(--ems-mineral)}
+    .ems-engine {flex:1; min-height:0; display:flex; flex-direction:column; gap:10px; width:100%}
+    .ems-engine-switch {display:flex; justify-content:center; flex:none}
+    .ems-engine.logs {overflow:auto}
+    .ems-engine.logs .ems-terminal {flex:1 0 260px; min-height:260px}
+    .ems-engine-state {display:flex; gap:7px; align-items:center; flex-wrap:wrap; margin-bottom:12px; font-weight:600}
+    .ems-engine-state code,.ems-activity code {font:11px var(--em-mono); background:var(--em-selected); border-radius:999px; padding:3px 8px; overflow-wrap:anywhere}
+    .ems-runtime .ems-metrics strong {font-size:clamp(15px,2.2vw,26px)}
+    .ems-runtime > .ems-button {margin-top:8px}
+    .ems-brick {display:grid; gap:4px; align-content:start}
+    .ems-brick strong,.ems-brick .ems-dim {overflow-wrap:anywhere}
+    .ems-brick small {display:flex; align-items:center; justify-content:space-between; letter-spacing:.12em}
+    .ems-brick[data-on] {border-color:color-mix(in srgb,var(--em-success) 45%,var(--em-border)); box-shadow:0 3px 9px color-mix(in srgb,var(--em-success) 15%,transparent)}
+    .ems-activity ol,.ems-issues {padding:0; margin:0; display:grid; gap:5px; list-style:none}
+    .ems-activity li {border:1px solid var(--em-border); border-radius:12px; padding:7px 10px; display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; background:var(--em-surface); font:11px/1.5 var(--em-mono)}
+    .ems-activity li time {color:var(--em-text-secondary)}
+    .ems-activity li code {margin-left:auto}
+    .ems-pass-pairs,.ems-pass-edges {padding:2px 6px; border-radius:999px; background:var(--em-selected)}
+    .ems-pass-edges {color:var(--em-success)}
+    .ems-issues {margin-top:8px; font:11px/1.6 var(--em-mono); overflow-wrap:anywhere}
+    .ems-terminal {flex:1; min-height:0; width:min(100%,1330px); margin-inline:auto; display:flex; flex-direction:column; gap:8px}
+    .ems-terminal .ems-card-head {margin-bottom:0}
+    .ems-terminal-tools {display:flex; gap:6px; align-items:center; flex-wrap:wrap}
+    .ems-terminal-tools input {flex:1; min-width:min(100%,150px); font:inherit; color:inherit; background:var(--em-surface); border:1px solid var(--em-border); padding:5px 10px; border-radius:999px}
+    .ems-terminal-screen {flex:1; min-height:112px; overflow:auto; border-radius:12px; background:var(--ems-inset); box-shadow:inset 0 1px 5px var(--em-border); padding:11px; font:11px/1.6 var(--em-mono); scrollbar-color:var(--em-border-hover) transparent}
+    .ems-terminal-screen > div[data-level] {display:grid; grid-template-columns:auto 7ch minmax(0,1fr); gap:7px; padding:2px 0; overflow-wrap:anywhere; white-space:pre-wrap}
+    .ems-terminal-screen time,.ems-terminal-screen [data-level='DEBUG'] {color:var(--em-text-secondary)}
+    .ems-terminal-screen [data-level='WARNING'] b {color:var(--em-warning)}
+    .ems-terminal-screen [data-level='ERROR'] b,.ems-terminal-screen [data-level='CRITICAL'] b {color:var(--em-danger)}
+    .ems-error {display:flex; gap:8px; align-items:center; flex-wrap:wrap; border:1px solid var(--em-border); color:var(--em-danger); border-radius:12px; padding:8px; overflow-wrap:anywhere}
+    .ems-veil {position:absolute; inset:0; z-index:10; background:var(--em-overlay); display:flex; justify-content:flex-end}
+    .ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-glass-bg); backdrop-filter:blur(var(--em-blur)); box-shadow:var(--em-shadow); animation:ems-dock 280ms var(--ems-ease) both; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-drawer.wide {width:min(100%,760px)}
+    .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px}
+    .ems-veil.center > .ems-drawer {flex:none; height:auto; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
+    .ems-dialog-actions {display:flex; justify-content:flex-end; gap:7px}
+    @keyframes ems-dock {from {opacity:0;transform:translate3d(35px,0,0)} to {opacity:1;transform:none}}
+    .ems-drawer-head {border-bottom:1px solid var(--em-border); padding-bottom:10px}
+    .ems-drawer h3 {margin:12px 0 5px; font-size:13px}
+    .ems-document {background:var(--em-surface); border:1px solid var(--em-border); border-radius:12px; padding:10px 12px; margin:0 0 10px; white-space:pre-wrap; overflow-wrap:anywhere}
+    .ems-edit {display:grid; gap:10px; margin:12px 0}
+    .ems-edit label {display:grid; gap:5px; font-weight:600}
+    .ems-edit textarea {width:100%; min-width:0; resize:vertical; padding:10px 12px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-surface); color:var(--em-text-primary); font:13px/1.55 var(--em-mono); color-scheme:inherit}
+    .ems-edit-actions {display:flex; justify-content:flex-end; gap:7px; flex-wrap:wrap}
+    .ems-history {margin:10px 0; display:grid; gap:5px}
+    .ems-drawer .emc-body-in,.ems-drawer .emg-page {margin:0; padding:0; width:100%; max-width:none}
+    .ems-drawer .emc-section,.ems-drawer .emg-card {min-width:0}
+    .ems-drawer .emc-grid,.ems-drawer .emg-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
+    .ems-workspace .emc-modal-backdrop,.ems-workspace .emg-modal-backdrop {z-index:11}
+    .ems-select {position:relative; display:inline-block; color-scheme:inherit}
+    .ems-select > button {min-width:90px; justify-content:space-between}
+    .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:5px; border:1px solid var(--em-border-hover); background:var(--em-panel); border-radius:12px; box-shadow:var(--em-shadow); color-scheme:inherit}
+    .ems-select-list > button {border-radius:8px; justify-content:start; white-space:normal; text-align:left}
+    @container ems-workspace (max-width:900px) {.ems-brand {font-size:10px;letter-spacing:.06em}.ems-identity,.ems-command-actions {gap:4px}.ems-command {gap:5px}.ems-command-actions .ems-button {padding:4px 6px}.ems-theme-label {display:none}}
+    @container ems-workspace (max-width:620px) {.ems-bento {grid-template-columns:minmax(0,1fr)}.ems-card {border-radius:14px}.ems-brand {display:none}.ems-identity > .ems-button {padding:4px 6px;font-size:10px}.ems-segments > button {padding:4px 7px}.ems-queue {max-width:110px;white-space:normal;text-align:center;line-height:1.1}.ems-kind-grid {gap:3px}.ems-kind {padding:5px}.ems-kind-name {font-size:11px;gap:3px}}
+    @container ems-workspace (max-width:360px) {.ems-identity > .ems-button {white-space:normal;text-align:center;line-height:1.08}.ems-command {gap:3px}.ems-queue {font-size:9px !important}.ems-command-actions {gap:2px}}
+    @media(prefers-reduced-motion:reduce) {.ems-workspace *, .ems-workspace *::before,.ems-workspace *::after {animation-duration:.01ms !important; animation-delay:0ms !important; transition-duration:.01ms !important}}
+    `
+    return module.exports
+  })()
+  // shared/theme/spaces.js
+  modules["./spaces"] = (() => {
+    const module = { exports: {} }
+    const require = (id) => modules[id]
+    'use strict'
+
+    const { KINDS } = require('./tokens')
+
+    const EN = {
+      档案:'Archive', 星图:'Star chart', 引擎:'Engine', 关闭:'Close', 返回:'Back', 常驻用户偏好与画像:'Standing preferences & profile', 全部:'All',
+      常驻偏好:'Preferences', 项目档案:'Project archive', 记忆脉搏:'Memory pulse', 原子总数:'Atoms', 有效边数:'Edges', 已判对数:'Judged pairs',
+      会话活动:'Session activity', 会话记录:'Sessions', '按事件聚合的会话时间范围，并非会话摘要。':'Session ranges derived from events, not summaries.',
+      未分类:'Uncategorized', '此文件未设置逐条确认时间或事件溯源。':'This file has no per-entry confirmation timestamps or event provenance.',
+      '档案文件更新时间':'Archive file modified', '未配置前置记忆目录。':'No front-memory directory is configured.', '暂无可读取的常驻偏好。':'No readable standing preferences.',
+      '档案计入次要归属；星图按主项目显示星体。':'Archive counts secondary memberships; the chart groups stars by primary project.',
+      '暂无项目':'No projects', '暂无项目简介':'No project description', '暂无项目基本信息':'No project context', '暂无会话活动':'No session activity',
+      '在星图中探索 →':'Explore in star chart →', 最近活跃:'Last active', 创建时间:'Created', 未活跃:'No activity', 项目基本信息:'Project context', 项目简介:'Project description',
+      事件:'Events', 活跃:'Active', 归档:'Archived', 'kind 分布':'Kind distribution', 决定:'Decision', 尝试:'Attempt', 结果:'Result', 变更:'Change', 教训:'Lesson',
+      运行控制:'Run controls', 实时日志:'Live logs', 调度脉冲:'Schedule pulse', 硬件控制舱:'Hardware bay', '最近几轮 pass':'Recent passes', 本进程日志:'Process log',
+      当前轮:'This pass', 上次使用:'Last used', 待判事件:'Pending events', 待判对数:'Pairs remaining', 自动调度:'Schedule', 空闲:'Idle', 运行中:'Running', 已暂停:'Paused',
+      等待计算:'Calculating', 已判:'Judged', 边:'edges', 对:'pairs', 完成:'Completed', '暂无运行记录':'No passes yet', '已在队列中':'Queued',
+      后端链路:'Backend chain', 后端:'Backend', 模型:'Model', 模型与运行时:'Models & runtime', 连接:'Connection', '服务连接':'Service connection', '连接测试':'Test connection',
+      已配置:'Configured', 未连接:'Disconnected', '已加入链路':'In chain', '配置与历史重算':'Settings & historical recalculation', '清空连边并重跑':'Clear edges and rerun',
+      '确认清空全部边和判过的对？删除后不可恢复。':'Clear all edges and judged pairs? This cannot be undone.', '连边数据已清空，游标已归零。':'Edges and judged pairs cleared; cursor reset.',
+      '回合记忆抽取失败':'Memory extraction failures', '这些回合未写入记忆。修好抽取模型后可以清除记录。':'These turns were not saved to memory. Clear the notices after fixing extraction.',
+      '输出无法解析':'Invalid response', '调用失败':'Request failed', 清除:'Clear', 刷新:'Refresh', 重试:'Retry', 载入中:'Loading', '暂无日志':'No logs', '没有匹配的日志':'No matching logs',
+      '搜索日志':'Search logs', 跟随最新:'Follow tail', 日志级别:'Log level', '连接中…':'Connecting…', 'daemon 不可达':'Daemon unavailable',
+      重启服务:'Restart service', '应用切换并排队重算':'Apply switch & queue recalculation', '已应用切换：下一轮将按新链路运行。':'Switch applied: the next pass uses the updated chain.',
+      跟随宿主:'Follow host', 浅色:'Light', 暗黑:'Dark', 服务状态:'Service status', 日志:'Logs', '全部关闭':'Close all', 立即处理:'Immediate', 固定间隔:'Interval', 每天:'Daily', 每周:'Weekly',
+      编辑:'Edit', 保存:'Save', 取消:'Cancel', 保存中:'Saving…', 已保存:'Saved', '放弃修改':'Discard changes', '有未保存的修改，确定放弃吗？':'You have unsaved changes. Discard them?',
+      '偏好与项目基本信息不涉及向量；保存简介后会重算简介向量，不重算事件向量。':'Preferences and project context have no vectors. Saving a changed summary recalculates its vector; event vectors are unchanged.',
+      '简介必须是一行非空文本，最多 240 个字符。':'The summary must be a single nonempty line of at most 240 characters.',
+      '文件已被其他操作修改，保存未覆盖。请复制当前输入，关闭后刷新档案并重新编辑。':'The file was changed elsewhere; nothing was overwritten. Copy your draft, close, refresh the archive, and edit again.',
+      '当前服务未提供项目原文快照，不能安全编辑。':'The current service does not provide the raw project files; editing is unavailable.',
+      '保存失败':'Save failed', 'Markdown 正文':'Markdown content', '没有修改':'No changes',
+      '偏好修改不涉及向量。':'Editing preferences does not change vectors.',
+      '已保存，简介向量已更新。':'Saved; the summary vector has been updated.',
+      '已保存，但简介向量重算失败；后续项目匹配时将按需重试。':'Saved, but summary vector recalculation failed; it will be retried on a later project match.',
+      '已保存，但简介向量未重算；后续项目匹配时将按需尝试。':'Saved, but the summary vector was not recalculated; it will be attempted on a later project match.',
+      '已保存，但服务未确认简介向量是否更新。':'Saved, but the service did not confirm whether the summary vector was updated.',
+    }
+    const KIND_NAMES = { decision:'决定', attempt:'尝试', result:'结果', change:'变更', lesson:'教训' }
+    const LOG_LEVELS = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
+    const SCHEDULE_NAMES = { immediate:'立即处理', interval:'固定间隔', daily:'每天', weekly:'每周' }
+
+    function preferenceNotes(text) {
+      const source = String(text || '')
+      const notes = [], hierarchy = []
+      let note = null, fence = '', offset = 0
+      // Track offsets into the original document, not a reconstructed list. Delimiters,
+      // list markers, indentation and all other records remain untouched during a save.
+      for (const chunk of source.match(/[^\r\n]*(?:\r\n|\r|\n|$)/g) || []) {
+        if (!chunk) continue
+        const line = chunk.replace(/(?:\r\n|\r|\n)$/, '')
+        const lineEnd = offset + line.length
+        const code = line.match(/^[ \t]*(`{3,}|~{3,})/)
+        const heading = !fence && line.match(/^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/)
+        if (heading) {
+          hierarchy.length = heading[1].length - 1
+          hierarchy.push(heading[2])
+          note = null
+        } else if (!fence && !line.trim()) {
+          note = null
+        } else {
+          const item = !fence && line.match(/^[ \t]{0,3}(?:[-+*]|\d+[.)])[ \t]+/)
+          if (!note || item) {
+            const prefix = item ? item[0].length : (line.match(/^[ \t]*/) || [''])[0].length
+            note = { id:notes.length, category:hierarchy.filter(Boolean).join(' / '), start:offset + prefix, end:lineEnd }
+            notes.push(note)
+          } else note.end = lineEnd
+          if (code && (!fence || fence[0] === code[1][0] && code[1].length >= fence.length)) fence = fence ? '' : code[1]
+        }
+        offset += chunk.length
+      }
+      return notes.map(item => ({ ...item, text:source.slice(item.start, item.end) }))
+    }
+
+    function replacePreference(source, note, text) {
+      if (source.slice(note.start, note.end) !== note.text) throw new Error('stale preference range')
+      // A textarea normalizes its value to LF; use the edited note's original line style.
+      const newline = note.text.match(/\r\n|\r|\n/)?.[0] || source.match(/\r\n|\r|\n/)?.[0] || '\n'
+      const value = String(text).replace(/\r\n|\r|\n/g, newline)
+      return source.slice(0, note.start) + value + source.slice(note.end)
+    }
+
+    function kindShares(kinds) {
+      const entries = KINDS.map(kind => ({ kind, count: Math.max(0, Number(kinds?.[KIND_NAMES[kind]]) || 0) }))
+      const total = entries.reduce((sum, item) => sum + item.count, 0)
+      return entries.map(item => ({ ...item, ratio: total ? item.count / total : 0 }))
+    }
+
+    function createSpaces(React) {
+      const { createElement: h, useCallback, useEffect, useRef, useState, useMemo } = React
+      const button = (label, props) => h('button', { type:'button', className:'ems-button', ...props }, label)
+      const dim = (text, props = {}) => h('div', { className:'ems-dim', ...props }, text)
+      const statusDot = (on, pulse = false) => h('i', { className:'ems-dot', 'data-on':on || undefined, 'data-pulse':pulse || undefined, 'aria-hidden':true })
+      const guardDate = (ts, loc, withTime = true) => ts == null ? '—' : new Date(ts * 1000).toLocaleString(loc, withTime ? undefined : { year:'numeric', month:'short', day:'numeric' })
+      const number = (n, loc) => n == null ? '—' : Number(n).toLocaleString(loc)
+      function relative(ts, loc, t) {
+        if (ts == null) return t('未活跃')
+        const delta = ts - Date.now() / 1000
+        const [unit, seconds] = [['year',31536000],['month',2592000],['day',86400],['hour',3600],['minute',60]].find(([, n]) => Math.abs(delta) >= n) || ['second', 1]
+        return new Intl.RelativeTimeFormat(loc, { numeric:'auto' }).format(Math.trunc(delta / seconds), unit)
+      }
+      function useResource(api, path, version = '', interval = 0) {
+        const [view, setView] = useState({ data:null, error:'' })
+        const [revision, setRevision] = useState(0)
+        const reload = useCallback(() => setRevision(n => n + 1), [])
+        useEffect(() => {
+          let live = true, timer
+          const load = async () => {
+            try {
+              const data = await api(path)
+              if (live) setView({ data, error:'' })
+            } catch (error) { if (live) setView(previous => ({ ...previous, error:String(error.message || error) })) }
+            if (live && interval) timer = setTimeout(load, interval)
+          }
+          load()
+          return () => { live = false; clearTimeout(timer) }
+        }, [api, path, version, revision, interval])
+        return { ...view, reload }
+      }
+      function Card({ label, title, nth, className = '', action, children }) {
+        return h('section', { className:`ems-card ${className}`, style:{ '--ems-n':nth || 0 } },
+          h('header', { className:'ems-card-head' }, h('div', null, h('div', { className:'ems-kicker' }, label), h('h2', null, title)), action), children)
+      }
+      function Segments({ entries, value, change, label, groupRef }) {
+        const ix = Math.max(0, entries.findIndex(([key]) => key === value))
+        return h('div', { ref:groupRef, className:'ems-segments', role:'group', 'aria-label':label, style:{ '--ems-count':entries.length, '--ems-index':ix } },
+          h('i', { 'aria-hidden':true }), entries.map(([key, name]) => h('button', { type:'button', key, 'data-segment':key, 'aria-pressed':key === value, onClick:() => change(key) }, name)))
+      }
+      function Dialog({ title, close, closeLabel, eyebrow, children, wide, center, busy }) {
+        const panel = useRef(null)
+        const closeRef = useRef(close)
+        closeRef.current = close
+        useEffect(() => {
+          const before = document.activeElement
+          panel.current?.querySelector('button')?.focus()
+          return () => { if (before?.isConnected) before.focus() }
+        }, [])
+        const keys = event => {
+          if (event.key === 'Escape') { event.stopPropagation(); closeRef.current(); return }
+          if (event.key !== 'Tab') return
+          event.stopPropagation()
+          const visible = [...(panel.current?.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]') || [])].filter(el => el.closest('[role="dialog"]') === panel.current && el.getClientRects().length)
+          if (!visible.length) { event.preventDefault(); return }
+          const first = visible[0], last = visible[visible.length - 1]
+          if (event.shiftKey && event.target === first) { event.preventDefault(); last.focus() }
+          else if (!event.shiftKey && event.target === last) { event.preventDefault(); first.focus() }
+        }
+        return h('div', { className: center ? 'ems-veil center' : 'ems-veil', onClick:e => { e.stopPropagation(); close() } }, h('aside', { className:`ems-drawer${wide ? ' wide' : ''}`, ref:panel, role:'dialog', 'aria-modal':true, 'aria-label':title, onClick:e => e.stopPropagation(), onKeyDown:keys },
+          h('header', { className:'ems-drawer-head' }, h('div', null, h('div', { className:'ems-kicker' }, eyebrow), h('h2', null, title)), button('×', { onClick:close, disabled:busy, 'aria-label':closeLabel })), children))
+      }
+      function ErrorLine({ view, t }) {
+        return view.error ? h('div', { className:'ems-error', role:'alert' }, h('span', null, view.error), button(t('重试'), { onClick:view.reload })) : null
+      }
+      function Pulse({ stats, t, locale, jump }) {
+        const [hot, setHot] = useState(null)
+        const entries = kindShares(stats?.kinds)
+        return h(Card, { label:'03 / PULSE', title:t('记忆脉搏'), nth:2, className:'ems-pulse' },
+          h('div', { className:'ems-metrics' }, [['原子总数','events'],['有效边数','edges'],['已判对数','pairs']].map(([label,key]) => h('div', { key }, h('strong', null, number(stats?.[key], locale)), dim(t(label))))),
+          h('div', { className:'ems-spectrum', 'aria-hidden':true, 'data-hot':hot || undefined }, entries.filter(item => item.count).map(({kind, ratio}) => h('span', { key:kind, 'data-active':hot === kind || undefined, style:{ flexGrow:ratio, '--ems-mineral':`var(--em-kind-${kind})` } }))),
+          h('div', { className:'ems-kind-grid', 'aria-label':t('kind 分布') }, entries.map(({kind, ratio, count}) => h('button', {
+            key:kind, type:'button', className:'ems-tile ems-kind', style:{ '--ems-mineral':`var(--em-kind-${kind})` },
+            onMouseEnter:() => setHot(kind), onMouseLeave:() => setHot(null), onFocus:() => setHot(kind), onBlur:() => setHot(null), onClick:() => { setHot(null); jump({kind:KIND_NAMES[kind]}) },
+          }, h('span', { className:'ems-kind-name' }, h('i', { 'aria-hidden':true }), t(KIND_NAMES[kind])), h('strong', null, stats ? number(count, locale) : '—'), h('small', null, stats ? new Intl.NumberFormat(locale, { style:'percent', maximumFractionDigits:1 }).format(ratio) : '—')))))
+      }
+      function editError(error, t) {
+        const text = String(error?.message || error)
+        return error?.status === 409 || /\b409\b|\bconflict\b/i.test(text)
+          ? t('文件已被其他操作修改，保存未覆盖。请复制当前输入，关闭后刷新档案并重新编辑。')
+          : `${t('保存失败')}：${text}`
+      }
+      function NoteDetail({ note, original, fileTime, api, t, saved, editState, close }) {
+        const [editing, setEditing] = useState(false)
+        const [draft, setDraft] = useState(note.text.replace(/\r\n|\r/g, '\n'))
+        const [error, setError] = useState('')
+        const [busy, setBusy] = useState(false)
+        useEffect(() => { editState({ dirty:editing && draft !== note.text.replace(/\r\n|\r/g, '\n'), busy }) }, [editing, draft, busy, note, editState])
+        const save = async () => {
+          setError('')
+          editState({ dirty:true, busy:true })
+          setBusy(true)
+          try {
+            const text = replacePreference(original, note, draft)
+            if (text === original) { setEditing(false); return }
+            await api('mem/front/preferences', { text, expected:original })
+            saved()
+          } catch (error) { setError(editError(error, t)) }
+          finally { setBusy(false) }
+        }
+        return h(React.Fragment, null,
+          fileTime ? dim(fileTime) : null,
+          editing ? h('div', { className:'ems-edit' },
+            h('label', null, t('Markdown 正文'), h('textarea', { value:draft, onChange:e => setDraft(e.target.value), disabled:busy, rows:8, spellCheck:false })),
+            dim(t('偏好修改不涉及向量。')),
+            error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
+            h('div', { className:'ems-edit-actions' },
+              button(t('取消'), { disabled:busy, onClick:close }),
+              button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save })))
+            : h(React.Fragment, null, h('div', { className:'ems-document' }, note.text),
+              button(t('编辑'), { onClick:() => setEditing(true) })),
+          dim(t('此文件未设置逐条确认时间或事件溯源。')))
+      }
+      function ProjectDetail({ project:p, api, t, locale, jump, saved, editState, close }) {
+        const [editing, setEditing] = useState(false)
+        const originalSummary = p.summary
+        const originalContext = typeof p.context === 'string' ? p.context : ''
+        const [summary, setSummary] = useState(String(originalSummary ?? '').replace(/\r\n|\r/g, '\n'))
+        const [context, setContext] = useState(originalContext.replace(/\r\n|\r/g, '\n'))
+        const [error, setError] = useState('')
+        const [busy, setBusy] = useState(false)
+        useEffect(() => { editState({ dirty:editing && (summary !== String(originalSummary ?? '').replace(/\r\n|\r/g, '\n') || context !== originalContext.replace(/\r\n|\r/g, '\n')), busy }) }, [editing, summary, context, busy, originalSummary, originalContext, editState])
+        const restoreNewlines = (value, previous) => value.replace(/\r\n|\r|\n/g, previous.match(/\r\n|\r|\n/)?.[0] || '\n')
+        const save = async () => {
+          setError('')
+          const body = { project:p.name }
+          // A pre-existing multi-line summary stays untouched when editing context alone.
+          if (summary !== String(originalSummary ?? '').replace(/\r\n|\r/g, '\n')) {
+            const nonempty = summary.split(/\r\n|\r|\n/).map(line => line.trim()).filter(Boolean)
+            if (nonempty.length !== 1 || [...nonempty[0]].length > 240) {
+              setError(t('简介必须是一行非空文本，最多 240 个字符。')); return
+            }
+            body.summary = restoreNewlines(summary, originalSummary)
+            body.expected_summary = originalSummary
+          }
+          if (context !== originalContext.replace(/\r\n|\r/g, '\n')) {
+            body.context = restoreNewlines(context, originalContext)
+            body.expected_context = originalContext
+          }
+          if (!('summary' in body) && !('context' in body)) { setEditing(false); return }
+          editState({ dirty:true, busy:true })
+          setBusy(true)
+          try {
+            const result = await api('mem/front/project', body)
+            let message = t('已保存')
+            if ('summary' in body) {
+              const vector = result?.vector
+              const key = vector?.state === 'warm' ? '已保存，简介向量已更新。'
+                : vector?.state === 'failed' ? '已保存，但简介向量重算失败；后续项目匹配时将按需重试。'
+                  : vector?.state === 'skipped' ? '已保存，但简介向量未重算；后续项目匹配时将按需尝试。'
+                    : '已保存，但服务未确认简介向量是否更新。'
+              message = t(key) + (vector?.reason ? ` ${vector.reason}` : '')
+            }
+            saved(message)
+          } catch (error) { setError(editError(error, t)) }
+          finally { setBusy(false) }
+        }
+        return h(React.Fragment, null,
+          h('div', { className:'ems-chips' }, dim(`${t('创建时间')} · ${guardDate(p.created_ts, locale)}`), dim(`${t('最近活跃')} · ${guardDate(p.last, locale)}`), dim(`${number(p.events, locale)} ${t('事件')}`), dim(t(p.status === 'active' ? '活跃' : p.status === 'archived' ? '归档' : p.status))),
+          editing ? h('div', { className:'ems-edit' },
+            h('label', null, t('项目简介'), h('textarea', { value:summary, onChange:e => setSummary(e.target.value), disabled:busy, rows:3, spellCheck:false })),
+            h('label', null, t('项目基本信息'), h('textarea', { value:context, onChange:e => setContext(e.target.value), disabled:busy, rows:12, spellCheck:false })),
+            dim(t('偏好与项目基本信息不涉及向量；保存简介后会重算简介向量，不重算事件向量。')),
+            error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
+            h('div', { className:'ems-edit-actions' },
+              button(t('取消'), { disabled:busy, onClick:close }),
+              button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save })))
+            : h(React.Fragment, null,
+              h('h3', null, t('项目简介')), h('div', { className:'ems-document' }, p.summary || p.description || t('暂无项目简介')),
+              h('h3', null, t('项目基本信息')), h('div', { className:'ems-document' }, p.intro || t('暂无项目基本信息')),
+              typeof originalSummary === 'string' && typeof p.context === 'string' ? button(t('编辑'), { onClick:() => setEditing(true) }) : dim(t('当前服务未提供项目原文快照，不能安全编辑。')),
+              dim(t('档案计入次要归属；星图按主项目显示星体。')),
+              button(t('在星图中探索 →'), { className:'ems-button strong', onClick:() => jump({ project:{ id:p.id, name:p.name } }) })))
+      }
+      function Archive({ api, t, locale, version, jump }) {
+        const archive = useResource(api, 'mem/archive', version)
+        const stats = useResource(api, 'stats', version, 5000)
+        const [layer, setLayer] = useState('preferences')
+        const [category, setCategory] = useState(null)
+        const [detail, setDetail] = useState(null)
+        const detailRef = useRef(detail)
+        detailRef.current = detail
+        const [savedMessage, setSavedMessage] = useState('')
+        const [editor, setEditor] = useState({ dirty:false, busy:false })
+        const [confirmClose, setConfirmClose] = useState(false)
+        const editorRef = useRef(editor)
+        const editState = useCallback(value => { editorRef.current = value; setEditor(value) }, [])
+        const resetEditor = () => { editState({ dirty:false, busy:false }); setConfirmClose(false) }
+        const close = () => {
+          if (editorRef.current.busy) return
+          if (editorRef.current.dirty) { setConfirmClose(true); return }
+          resetEditor(); setDetail(null)
+        }
+        const saved = (snapshot, message) => {
+          if (detailRef.current === snapshot) {
+            setDetail(null); resetEditor(); setSavedMessage(message || t('已保存'))
+          }
+          archive.reload()
+        }
+        const data = archive.data
+        const projects = data?.projects || []
+        const max = Math.max(1, ...projects.map(p => p.events || 0))
+        const preferences = data?.preferences
+        const notes = useMemo(() => preferenceNotes(preferences?.text), [preferences?.text])
+        const cats = [...new Set(notes.map(note => note.category))]
+        const fileTime = preferences?.updated_ts == null ? '' : `${t('档案文件更新时间')} · ${guardDate(preferences.updated_ts, locale)}`
+        const p = detail?.project
+        return h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-archive' },
+          h(ErrorLine, { view:archive, t }), h(ErrorLine, { view:stats, t }),
+          savedMessage ? h('div', { className:'ems-dim ems-full', role:'status' }, savedMessage) : null,
+          h(Card, { label:'01 / PREFERENCES', title:t(layer === 'preferences' ? '常驻用户偏好与画像' : '会话活动'), className:'ems-preferences',
+            action:h(Segments, { label:t('会话记录'), entries:[['preferences',t('常驻偏好')],['sessions',t('会话活动')]], value:layer, change:setLayer }) },
+            layer === 'preferences' ? h(React.Fragment, null,
+              fileTime ? dim(fileTime, { className:'ems-dim ems-mono' }) : null,
+              cats.length > 1 ? h('div', { className:'ems-chips' }, [null,...cats].map(key => button(key === null ? t('全部') : key || t('未分类'), { key:key ?? '__all', 'aria-pressed':key === category, onClick:() => setCategory(key) }))) : null,
+              h('div', { className:'ems-note-stack', tabIndex:notes.length ? 0 : undefined, 'aria-label':t('常驻偏好') },
+                notes.length ? notes.filter(note => category === null || !cats.includes(category) || note.category === category).map(note => h('button', {
+                  type:'button', key:note.id, className:'ems-tile ems-pref', onClick:() => { setSavedMessage(''); setDetail({note, original:preferences.text, fileTime}) },
+                }, h('small', null, note.category || t('未分类')), h('span', null, note.text)))
+                  : dim(data ? t(preferences?.configured ? '暂无可读取的常驻偏好。' : '未配置前置记忆目录。') : archive.error ? '—' : t('载入中'))))
+              : h(React.Fragment, null, dim(t('按事件聚合的会话时间范围，并非会话摘要。')),
+                h('div', { className:'ems-note-stack', tabIndex:data?.sessions?.length ? 0 : undefined, 'aria-label':t('会话记录') }, data?.sessions?.length ? data.sessions.map(session => h('div', { className:'ems-session', key:session.id },
+                  h('strong', { title:session.id }, session.id), h('span', null, `${number(session.count, locale)} ${t('事件')}`), dim(`${guardDate(session.first, locale)} → ${guardDate(session.last, locale)}`))) : dim(t('暂无会话活动'))))),
+          h(Card, { label:'02 / PROJECTS', title:t('项目档案'), nth:1, className:'ems-projects', action:button(t('刷新'), { onClick:archive.reload }) },
+            projects.length ? h('div', { className:'ems-project-grid' }, projects.map(project => h('button', {
+              key:project.id, className:'ems-tile ems-project', type:'button', style:{ '--ems-heat':Math.sqrt(project.events / max || 0) }, onClick:() => { setSavedMessage(''); setDetail({project}) },
+            }, h('span', { className:'ems-project-title' }, h('strong', null, project.name), h('b', { title:t('事件') }, number(project.events, locale))),
+              dim(project.description || t('暂无项目简介')), h('small', { title:`${t('最近活跃')} · ${guardDate(project.last, locale)}` }, guardDate(project.created_ts, locale, false), ' · ', relative(project.last, locale, t)))))
+              : dim(data ? t('暂无项目') : archive.error ? '—' : t('载入中'))),
+          h(Pulse, { stats:stats.data, t, locale, jump })),
+          detail ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), eyebrow:p ? '02 / PROJECTS' : '01 / PREFERENCES', closeLabel:t('关闭'), close, busy:editor.busy },
+            p ? h(ProjectDetail, { project:p, api, t, locale, editState, close, saved:message => saved(detail, message), jump:target => { setDetail(null); jump(target) } })
+              : h(NoteDetail, { note:detail.note, original:detail.original, fileTime:detail.fileTime, api, t, editState, close, saved:() => saved(detail) })) : null,
+          confirmClose ? h(Dialog, { title:t('有未保存的修改，确定放弃吗？'), closeLabel:t('关闭'), center:true, close:() => setConfirmClose(false) },
+            h('div', { className:'ems-edit-actions' }, button(t('取消'), { onClick:() => setConfirmClose(false) }), button(t('放弃修改'), { className:'ems-button strong', onClick:() => { resetEditor(); setDetail(null) } }))) : null)
+      }
+      function Logs({ api, locale, t }) {
+        const view = useResource(api, 'logs', '', 3000)
+        const [level, setLevel] = useState('')
+        const [query, setQuery] = useState('')
+        const [follow, setFollow] = useState(true)
+        const area = useRef(null)
+        const needle = query.trim().toLocaleLowerCase()
+        const logs = view.data?.logs || []
+        const filtered = logs.filter(row => (!level || row.level === level) && (!needle || `${row.level} ${row.name} ${row.message}`.toLocaleLowerCase().includes(needle)))
+        useEffect(() => { if (follow && area.current) area.current.scrollTop = area.current.scrollHeight }, [view.data, level, query, follow])
+        return h(Card, { label:'04 / TERMINAL', title:t('本进程日志'), className:'ems-terminal' },
+          h(ErrorLine, { view, t }),
+          h('div', { className:'ems-terminal-tools' }, h('div', { className:'ems-chips', role:'group', 'aria-label':t('日志级别') }, ['',...LOG_LEVELS].map(name => button(name || t('全部'), { key:name, 'aria-pressed':level === name, onClick:() => setLevel(name) }))),
+            h('input', { type:'search', value:query, onChange:e => setQuery(e.target.value), placeholder:t('搜索日志'), 'aria-label':t('搜索日志') }),
+            button(t('跟随最新'), { 'aria-pressed':follow, onClick:() => setFollow(!follow) }), button(t('刷新'), { onClick:view.reload })),
+          h('div', { className:'ems-terminal-screen', ref:area, tabIndex:0, 'aria-label':t('实时日志') }, filtered.length ? filtered.map((row, index) => h('div', { key:`${row.ts}:${index}`, 'data-level':row.level },
+            h('time', null, guardDate(row.ts, locale)), h('b', null, row.level), h('span', null, `${row.name || ''}  ${row.message || ''}`)))
+            : dim(t(!view.data && !view.error ? '载入中' : logs.length ? '没有匹配的日志' : '暂无日志'))))
+      }
+      function Engine({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, openFirst, requestView }) {
+        const [sub, setSub] = useState('control')
+        const [drawer, setDrawer] = useState(openFirst || null)
+        useEffect(() => { if (requestView) { setSub('control'); setDrawer(requestView) } }, [requestView])
+        return h('div', { className:`ems-engine${sub === 'logs' ? ' logs' : ''}` },
+          h('div', { className:'ems-engine-switch' }, h(Segments, { entries:[['control',t('运行控制')],['logs',t('实时日志')]], value:sub, change:setSub, label:t('引擎') })),
+          sub === 'logs' ? h(Logs, { api, locale, t }) : h(EngineControls, { api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer }))
+      }
+      function EngineControls({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer }) {
+        const stats = useResource(api, 'stats', version, 5000)
+        const hardware = useResource(api, 'models', version)
+        const [busy, setBusy] = useState(false)
+        const packs = status?.backends || []
+        const runs = status?.runs || []
+        const live = status?.live, schedule = status?.schedule
+        const last = [...runs].reverse().find(run => run.backend)
+        const active = live?.backend || last?.backend
+        const failures = stats.data?.failures
+        const act = async (name, text) => {
+          setBusy(true)
+          try { await api(name, {}); notify(t(text)); stats.reload() }
+          catch (error) { notify(String(error.message || error), 'err') }
+          finally { setBusy(false) }
+        }
+        const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, onClick:() => setDrawer({ id, title, ...extra }) },
+          h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
+        return h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-engine-grid' },
+          h(Card, { label:'01 / SCHEDULER', title:t('调度脉冲'), className:'ems-runtime', action:button(t('配置与历史重算'), { onClick:() => setDrawer({id:'schedule',title:t('配置与历史重算')}) }) },
+            h('div', { className:'ems-engine-state' }, statusDot(Boolean(status) && !status.paused, Boolean(live)), t(!status ? '未连接' : status.paused ? '已暂停' : status.busy ? '运行中' : '空闲'), active ? h('code', null, active) : null, active ? dim(t(live ? '当前轮' : '上次使用')) : null),
+            h('div', { className:'ems-metrics' },
+              h('div', null, h('strong', null, number(status?.cursor?.events, locale)), dim(t('待判事件'))),
+              h('div', null, h('strong', null, live ? typeof live.pairs_planned === 'number' ? number(Math.max(0, live.pairs_planned - (live.pairs || 0)), locale) : '…' : '—'), dim(t('待判对数'))),
+              h('div', null, h('strong', null, schedule?.mode ? t(SCHEDULE_NAMES[schedule.mode] || schedule.mode) : '—'), dim(`${t('自动调度')}${schedule?.mode === 'interval' ? ` · ${schedule.poll_seconds}s` : ['daily','weekly'].includes(schedule?.mode) ? ` · ${schedule.at}` : ''}`))),
+            live ? dim(`${number(live.event_index, locale)}/${number(live.events_total, locale)} ${t('事件')} · ${t('已判')} ${number(live.pairs, locale)} ${t('对')} / ${number(live.edges, locale)} ${t('边')}`, { className:'ems-dim ems-mono' }) : null,
+            !queuePending ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { onClick:queue, disabled:queued || !health }) : null),
+          h(Card, { label:'02 / HARDWARE', title:t('硬件控制舱'), className:'ems-hardware', nth:1 },
+            h(ErrorLine, { view:hardware, t }), h('div', { className:'ems-hardware-grid' },
+              brick('connection','LINK', t('服务连接'), t(health ? '已配置' : '未连接'), Boolean(health)),
+              brick('backends','CHAIN', t('后端链路'), `${packs.filter(pack => pack.in_chain).length} / ${packs.length}`, false),
+              ...packs.map(pack => brick(`pack:${pack.name}`,'NODE', pack.name, [pack.protocol, pack.model].filter(Boolean).join(' · ') || pack.kind, pack.name === live?.backend || pack.running === true, { pack })),
+              brick('models','RUNTIME', t('模型与运行时'), hardware.data?.llama?.build || 'llama.cpp / GGUF', Boolean(hardware.data?.llama?.build)),
+              ...(hardware.data?.models || []).map(model => brick(`asset:${model.repo}/${model.file}`,'GGUF', model.file, model.repo, packs.some(pack => pack.in_chain && pack.weights && pack.weights.replace(/\\/g, '/').endsWith(`/${model.file}`)), { model })))),
+          h(Card, { label:'03 / ACTIVITY', title:t('最近几轮 pass'), className:'ems-activity', nth:2 }, runs.length ? h('ol', null, [...runs].reverse().map((run, index) => h('li', { key:`${run.ts}:${index}` },
+            statusDot(!run.skipped), h('time', null, guardDate(run.ts, locale)), dim(run.skipped || t('完成')), h('span', { className:'ems-pass-pairs' }, `${number(run.pairs, locale)} ${t('对')}`), h('span', { 'aria-hidden':true }, '→'), h('span', { className:'ems-pass-edges' }, `${number(run.edges, locale)} ${t('边')}`), h('code', null, run.backend || '—')))) : dim(t('暂无运行记录'))),
+          failures?.count ? h(Card, { label:'04 / EXTRACTION', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:3, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
+            dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null),
+          drawer ? h(Dialog, { title:drawer.title, eyebrow:'ENGINE / CONTROL', wide:true, closeLabel:t('关闭'), close:() => { setDrawer(null); hardware.reload() } },
+            renderControl(drawer), drawer.id === 'schedule' ? h('div', { className:'ems-history' }, h('div', null, button(t('清空连边并重跑'), { 'aria-expanded':drawer.confirm || false, disabled:busy || !health, onClick:() => setDrawer({ ...drawer, confirm:true }) })),
+              drawer.confirm ? h('div', { className:'ems-error' }, t('确认清空全部边和判过的对？删除后不可恢复。'), button(t('返回'), { onClick:() => setDrawer({ ...drawer, confirm:false }) }), button(t('清空连边并重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '连边数据已清空，游标已归零。'); setDrawer({ ...drawer, confirm:false }) } })) : null) : null) : null)
+      }
+      function ConsoleSpaces({ api, t:translate, language, host, mode, cycleTheme, health, offline, status, restart, restartPending, restartState, notify, renderControl, renderGraph, setupNeeded, configVersion }) {
+        const locale = (language ? /^en/i.test(language) : translate('档案') === EN.档案) ? 'en' : 'zh-CN'
+        const t = key => locale === 'en' ? EN[key] || translate(key) : translate(key)
+        const [space, setSpace] = useState('archive')
+        const [graphSeen, setGraphSeen] = useState(false)
+        const [intent, setIntent] = useState(null)
+        const [requested, setRequested] = useState(null)
+        const [popped, setPopped] = useState(false)
+        const [confirmRestart, setConfirmRestart] = useState(false)
+        const [applied, setApplied] = useState(0)
+        const [queueBusy, setQueueBusy] = useState(false)
+        const autoSetup = useRef(false)
+        const popref = useRef(null)
+        const statusButton = useRef(null)
+        const navigation = useRef(null)
+        const serial = useRef(0)
+        const runtime = offline ? null : status
+        const queued = Boolean(runtime?.schedule?.forced_run)
+        const healthLabel = offline ? t('daemon 不可达') : health ? `ok${health.schema == null ? '' : ` · schema ${health.schema}`}` : t('连接中…')
+        const queuePending = configVersion > applied
+        useEffect(() => {
+          if (!setupNeeded || autoSetup.current) return
+          autoSetup.current = true
+          setSpace('engine')
+          setRequested({ id:'connection', title:t('服务连接') })
+        }, [setupNeeded])
+        useEffect(() => {
+          if (!popped) return undefined
+          const outside = event => { if (!popref.current?.contains(event.target)) setPopped(false) }
+          const keys = event => { if (event.key === 'Escape') { setPopped(false); statusButton.current?.focus() } }
+          document.addEventListener('pointerdown', outside)
+          document.addEventListener('keydown', keys)
+          return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', keys) }
+        }, [popped])
+        const choose = key => { setSpace(key); if (key === 'graph') setGraphSeen(true); if (key !== 'engine') setRequested(null) }
+        const jump = target => {
+          navigation.current?.querySelector('[data-segment="graph"]')?.focus()
+          setIntent({ ...target, seq:++serial.current }); choose('graph')
+        }
+        const queue = async () => {
+          setQueueBusy(true)
+          try { await api('switch', {}); setApplied(configVersion); notify(t('已应用切换：下一轮将按新链路运行。')) }
+          catch (error) { notify(String(error.message || error), 'err') }
+          finally { setQueueBusy(false) }
+        }
+        const appearance = t(({ paper:'浅色', obsidian:'暗黑', host:'跟随宿主' })[mode] || '跟随宿主')
+        return h('div', { className:'ems-workspace', 'data-host':host },
+          h('header', { className:'ems-command' },
+            h('div', { className:'ems-identity', ref:popref }, h('b', { className:'ems-brand' }, 'EVENTMEM'),
+              button(h(React.Fragment, null, statusDot(!offline && Boolean(health), !offline && Boolean(health)), h('span', { role:'status' }, healthLabel)), { ref:statusButton, onClick:() => setPopped(!popped), 'aria-expanded':popped, 'aria-label':`${t('服务状态')} · ${healthLabel}` }),
+              popped ? h('section', { className:'ems-health-pop', 'aria-label':t('服务状态') }, h('div', { className:'ems-kicker' }, 'SERVICE / STATUS'), h('code', null, health?.db || '—'), dim(`PID · ${health?.pid ?? '—'}`), button(t('重启服务'), { onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmRestart(true) }, disabled:offline || !health?.instance_id || restartPending })) : null),
+            h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['engine',t('引擎')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation }),
+            h('div', { className:'ems-command-actions' },
+              queuePending || queued ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { className:'ems-button strong ems-queue', disabled:queueBusy || queued || offline, onClick:queue }) : null,
+              button(h(React.Fragment, null, h('span', { 'aria-hidden':true }, mode === 'paper' ? '☀' : mode === 'obsidian' ? '☾' : '◐'), h('span', { className:'ems-theme-label' }, appearance)), { onClick:cycleTheme, title:appearance, 'aria-label':appearance }))),
+          restartState ? h('div', { className:'ems-restart', role:'status' }, restartState) : null,
+          confirmRestart ? h(Dialog, { title:t('重启服务'), center:true, eyebrow:'SERVICE / RESTART', closeLabel:t('关闭'), close:() => setConfirmRestart(false) },
+            h('p', null, t('重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。')),
+            h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => setConfirmRestart(false) }),
+              button(t('重启服务'), { className:'ems-button strong', onClick:() => { setConfirmRestart(false); restart() } }))) : null,
+          h('main', { className:'ems-stage' },
+            space === 'archive' ? h(Archive, { api, t, locale, version:health?.instance_id, jump }) : null,
+            graphSeen ? h('div', { className:'ems-atlas', hidden:space !== 'graph' }, renderGraph(intent)) : null,
+            space === 'engine' ? h(Engine, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested }) : null))
+      }
+      function Select({ label, value, options, onChange, disabled }) {
+        const root = useRef(null), toggle = useRef(null), menu = useRef(null)
+        const [open, setOpen] = useState(false)
+        useEffect(() => {
+          if (!open) return undefined
+          const doc = root.current.ownerDocument
+          const outside = event => { if (!root.current?.contains(event.target)) setOpen(false) }
+          doc.addEventListener('pointerdown', outside)
+          menu.current?.querySelector('[aria-pressed="true"], button')?.focus()
+          return () => doc.removeEventListener('pointerdown', outside)
+        }, [open])
+        const close = () => { setOpen(false); toggle.current?.focus() }
+        const keys = event => {
+          if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); close(); return }
+          if (!['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return
+          event.preventDefault()
+          if (!open) { setOpen(true); return }
+          const nodes = [...(menu.current?.querySelectorAll('button:not(:disabled)') || [])]
+          const index = nodes.indexOf(event.target)
+          nodes[event.key === 'Home' ? 0 : event.key === 'End' ? nodes.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + nodes.length) % nodes.length]?.focus()
+        }
+        const current = options.find(option => option.value === value)
+        return h('div', { ref:root, className:'ems-select', onKeyDown:keys, onBlur:event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) } },
+          button(h(React.Fragment, null, current?.label || '—', h('span', { 'aria-hidden':true }, '▾')), { ref:toggle, disabled, 'aria-expanded':open, 'aria-label':label ? `${label}: ${current?.label || '—'}` : undefined, onClick:() => setOpen(!open) }),
+          open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label }, options.map(option => button(option.label, { key:option.value, 'aria-pressed':option.value === value, disabled:option.disabled, onClick:() => { onChange(option.value); close() } }))) : null)
+      }
+      return { ConsoleSpaces, Dialog, Select }
+    }
+
+    module.exports = { createSpaces, preferenceNotes, replacePreference, kindShares, translations: EN }
+    return module.exports
+  })()
+  return modules
+})()
+const { CONSOLE_THEME_CSS, useConsoleTheme } = eventmemTheme['./console']
+/* END GENERATED CONSOLE THEME */
+
+const { ConsoleSpaces, Select } = eventmemTheme['./spaces'].createSpaces(React)
+const { useCallback, useEffect, useRef, useState } = React
 const ID = 'eventmem-gui'
 const PAGE = '/eventmem-gui'
 
@@ -35,65 +916,94 @@ let LANG = 'zh'
 let MAP = {}
 const t = (text) => (LANG === 'en' && MAP[text]) || text
 const fmt = (text, ...args) => t(text).replace(/\{(\d+)\}/g, (whole, index) => (args[Number(index)] ?? whole))
-const TABS = [
-  ['overview', '概览'],
-  ['backends', '后端'],
-  ['models', '模型'],
-  ['schedule', '调度'],
-  ['logs', '日志'],
-  ['graph', '图谱']
-]
-
 const CSS = `
-.emg{height:100%;min-height:0;display:flex;flex-direction:column;color:var(--ui-text-primary);
-  font-size:12.5px;background:var(--ui-bg-primary);color-scheme:light}
-.emg.dark{color-scheme:dark}
-.emg-head{display:flex;align-items:center;gap:12px;padding:10px 16px;flex-wrap:nowrap;
-  border-bottom:1px solid var(--ui-stroke-secondary);background:var(--ui-bg-secondary)}
-.emg-title{font-size:13.5px;font-weight:600;white-space:nowrap}
-.emg-title small{font-weight:400;font-size:11px;color:var(--ui-text-tertiary);margin-left:6px}
-.emg-tabs{display:flex;gap:2px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
-.emg-tab{border:0;background:transparent;color:var(--ui-text-secondary);font:inherit;font-size:12.5px;
-  padding:5px 11px;border-radius:6px;cursor:pointer;white-space:nowrap}
-.emg-tab:hover{background:var(--ui-control-hover-background);color:var(--ui-text-primary)}
-.emg-tab.on{background:var(--ui-control-active-background);color:var(--ui-text-primary);font-weight:600}
-.emg-pill{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--ui-stroke-secondary);
-  color:var(--ui-text-secondary);white-space:nowrap;font-variant-numeric:tabular-nums}
-.emg-pill.ok{color:var(--ui-green);border-color:var(--ui-green)}
-.emg-pill.bad{color:var(--ui-red);border-color:var(--ui-red)}
-/* 重启按钮与状态放在 ok/schema/pid 胶囊下方，右对齐：状态一行最多两行，不挤 tabs。 */
-.emg-head-side{display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex:none}
-.emg-head-row{display:flex;align-items:center;gap:8px}
-.emg-restart-status{max-width:300px;text-align:right;color:var(--ui-text-tertiary);font-size:11px;line-height:1.4}
+.emg{height:100%;min-height:0;display:flex;flex-direction:column;color:var(--em-text-primary);
+  font-family:var(--em-sans);font-size:12.5px;background:var(--em-canvas-bg);container:emg-shell / inline-size}
+.emg-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,max-content);align-items:end;
+  column-gap:16px;padding:12px 22px 0;border-bottom:1px solid var(--em-border);background:var(--em-canvas-bg)}
+.emg-heading{min-width:0;display:grid;gap:3px}
+.emg-eyebrow{margin:0;color:var(--em-text-secondary);font:500 10px/1.45 var(--em-mono);letter-spacing:.13em;text-transform:uppercase}
+.emg-title{margin:0;color:var(--em-text-primary);font-size:24px;font-weight:500;line-height:1.12;letter-spacing:-.025em}
+.emg-title-path{margin:0;color:var(--em-text-secondary);font:11px/1.4 var(--em-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.emg-tabs{grid-column:1/-1;display:flex;gap:14px;min-width:0;overflow-x:auto;scrollbar-width:none;margin-top:4px}
+.emg-tab{border:0;border-bottom:1px solid transparent;background:transparent;color:var(--em-text-secondary);font:inherit;
+  padding:7px 3px 8px;cursor:pointer;white-space:nowrap;transition:border-color .15s,color .15s}
+.emg-tab:hover{color:var(--em-text-primary)}
+.emg-tab.on{color:var(--em-text-primary);border-bottom-color:currentColor;font-weight:600}
+.emg :is(button,summary):focus-visible,.emg-chipbar:focus-visible{outline:1px solid var(--em-accent);outline-offset:-2px}
+.emg-pill,.emg-runtime{display:inline-flex;align-items:center;gap:6px;font:11px/1.35 var(--em-mono);
+  padding:3px 8px;border-radius:var(--em-radius-pill);border:1px solid var(--em-border);
+  color:var(--em-text-secondary);white-space:nowrap;font-variant-numeric:tabular-nums}
+.emg-pill.bad{color:var(--em-danger)}
+.emg-head-side{display:flex;min-width:0;flex-direction:column;align-items:flex-end;gap:4px}
+.emg-head-row{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:5px;min-width:0}
+.emg-head-row > .emg-b,.emg-live > .emg-b{min-height:26px;padding-block:3px;white-space:nowrap}
+.emg-head-row .emg-theme{display:inline-flex;align-items:center;gap:5px;padding-inline:7px;flex:none}
+.emg-theme svg{display:block;width:14px;height:14px;flex:none}
+.emg-restart-status{max-width:290px;text-align:right;color:var(--em-text-secondary);font-size:11px;line-height:1.4;overflow-wrap:anywhere}
+@container emg-shell (max-width:600px){
+  .emg-head{padding-inline:13px;column-gap:9px}
+  .emg-head-row{column-gap:4px}
+  .emg-tabs{gap:10px}
+}
+@container emg-shell (max-width:410px){
+  .emg-head{grid-template-columns:minmax(0,1fr);justify-items:start;row-gap:4px}
+  .emg-head-side{justify-self:stretch;align-items:flex-start}
+  .emg-head-row{justify-content:flex-start}
+  .emg-tabs{width:100%;grid-column:1}
+}
 .emg-modal-backdrop{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;
-  padding:24px;background:color-mix(in srgb,#000 32%,transparent)}
-.emg-modal{width:min(420px,100%);box-sizing:border-box;border-radius:10px;padding:16px 18px;
-  background:var(--ui-bg-elevated);border:1px solid var(--ui-stroke-secondary);box-shadow:0 18px 40px #0006}
+  padding:24px;background:var(--em-overlay)}
+.emg-modal{width:min(420px,100%);box-sizing:border-box;border-radius:var(--em-radius-card);padding:20px 22px;
+  background:var(--em-panel);border:1px solid var(--em-border);box-shadow:var(--em-shadow)}
 .emg-modal p{margin:0 0 14px;font-size:12.5px;line-height:1.6;white-space:pre-wrap}
 .emg-modal .acts{display:flex;justify-content:flex-end;gap:8px}
-.emg-live{display:flex;align-items:center;gap:9px;padding:7px 16px;font-size:11.5px;
-  border-bottom:1px solid var(--ui-stroke-secondary);
-  background:color-mix(in srgb,var(--ui-accent) 5%,transparent)}
-.emg-live.on{background:color-mix(in srgb,var(--ui-accent) 11%,transparent)}
-.emg-dot{width:7px;height:7px;border-radius:50%;background:var(--ui-text-tertiary);flex:none}
-.emg-dot.on{background:var(--ui-green);animation:emg-pulse 1.9s ease-out infinite}
-@keyframes emg-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ui-green) 55%,transparent)}
-  70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}
-.emg-live-backend{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:600;font-size:12.5px}
+.emg-live{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;padding:5px 22px;font-size:11.5px;
+  border-bottom:1px solid var(--em-border);background:var(--em-canvas-bg)}
+.emg-live .emg-row{flex-wrap:wrap}
+.emg-live-history{font-family:var(--em-mono);font-variant-numeric:tabular-nums}
+.emg-dot{width:5px;height:5px;border-radius:50%;background:var(--em-text-weak);flex:none}
+.emg-dot.on,.emg-dot.ok{background:var(--em-success)}
+.emg-dot.on{animation:emg-pulse 1.9s ease-in-out infinite}
+.emg-dot.bad{background:var(--em-danger)}
+@keyframes emg-pulse{50%{box-shadow:0 0 0 2px color-mix(in srgb,var(--em-success) 20%,transparent);opacity:.75}}
+.emg-live-backend{font-family:var(--em-mono);font-weight:600;color:var(--em-text-primary)}
+@container emg-shell (max-width:600px){.emg-live{padding-inline:13px}}
+@media (prefers-reduced-motion:reduce){.emg-dot.on,.emg-plus{animation:none}.emg-plus{display:none}}
 .emg-count{display:inline-flex;align-items:baseline;gap:3px;padding:1px 9px;border-radius:999px;
-  border:1px solid var(--ui-stroke-secondary);background:var(--ui-bg-secondary)}
-.emg-count b{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;
+  border:1px solid var(--em-border);background:var(--em-panel)}
+.emg-count b{font-family:var(--em-mono);font-size:13px;
   font-variant-numeric:tabular-nums;font-weight:600}
-.emg-plus{color:var(--ui-green);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+.emg-plus{color:var(--em-success);font-family:var(--em-mono);
   font-weight:600;font-size:12px;animation:emg-float 1s ease-out forwards}
 @keyframes emg-float{0%{opacity:0;transform:translateY(5px)}25%{opacity:1;transform:translateY(0)}
   100%{opacity:0;transform:translateY(-10px)}}
 .emg-body{flex:1;min-height:0;overflow:auto;padding:14px 16px 20px}
-.emg-body.still{overflow:hidden;padding:0}
-.emg-card{border:1px solid var(--ui-stroke-secondary);border-radius:9px;padding:12px 14px;
-  background:var(--ui-bg-card)}
+.emg-body.still{overflow:auto;padding:0}
+.emg-card{border:1px solid var(--em-border);border-radius:9px;padding:12px 14px;
+  background:var(--em-panel)}
+.emg-overview{max-width:1120px;margin-inline:auto}
+.emg-overview .emg-card{padding:20px 22px;border-radius:var(--em-radius-card)}
+.emg-overview .emg-card h3{font-size:14px;color:var(--em-text-primary);font-weight:500}
+.emg-overview > * + *{margin-top:14px}
+.emg-overview .emg-grid{gap:14px}
+.emg-overview .emg-section-heading{display:grid;gap:4px}
+.emg-overview .emg-line{flex-wrap:wrap}
+.emg-overview .emg-kind-row{display:grid;grid-template-columns:6ch minmax(12px,1fr) 5ch 4ch;gap:8px}
+.emg-kind-row .emg-mono{text-align:right}
+.emg-overview .emg-kind-track{height:4px;background:var(--em-selected)}
+.emg-overview .emg-kind-track > i{background:var(--em-kind-ink,var(--em-text-weak))}
+.emg-kind-track[data-kind='decision']{--em-kind-ink:var(--em-kind-decision)}
+.emg-kind-track[data-kind='attempt']{--em-kind-ink:var(--em-kind-attempt)}
+.emg-kind-track[data-kind='result']{--em-kind-ink:var(--em-kind-result)}
+.emg-kind-track[data-kind='change']{--em-kind-ink:var(--em-kind-change)}
+.emg-kind-track[data-kind='lesson']{--em-kind-ink:var(--em-kind-lesson)}
+.emg-project-row .emg-grow{min-width:8ch}
+.emg-project-row .emg-sub{font-size:10.5px}
+@container emg-shell (max-width:720px){.emg-overview .emg-grid.c2{grid-template-columns:minmax(0,1fr)}}
+@container emg-shell (max-width:510px){.emg-overview .emg-card{padding:16px}}
 .emg-card + .emg-card{margin-top:12px}
-.emg-card h3{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--ui-text-secondary);letter-spacing:.02em}
+.emg-card h3{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--em-text-secondary);letter-spacing:.02em}
 /* One rhythm for the page: every top-level block of a tab is 12px below the one before it.
    The old rule only spaced card-after-card, so a grid followed by a card (概览, 模型) had a
    0px gap and the two rounded borders fused into one line. */
@@ -104,16 +1014,26 @@ const CSS = `
 .emg-grid > .emg-card{margin-top:0}
 .emg-grid.c2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .emg-grid.c3{grid-template-columns:repeat(3,minmax(0,1fr))}
-.emg-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.emg-tile{border:1px solid var(--ui-stroke-secondary);border-radius:9px;padding:11px 14px;background:var(--ui-bg-card)}
-.emg-tile .k{font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--ui-text-tertiary)}
-.emg-tile .v{font-size:23px;line-height:1.3;font-variant-numeric:tabular-nums}
-.emg-tile .s{font-size:11px;color:var(--ui-text-tertiary);margin-top:2px}
+.emg-metrics .emg-eyebrow{margin-bottom:14px}
+.emg-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.emg-tile{min-width:0;padding:0 16px}
+.emg-tile:first-child{padding-inline-start:0}
+.emg-tile:last-child{padding-inline-end:0}
+.emg-tile + .emg-tile{border-inline-start:1px solid var(--em-border)}
+.emg-tile .k{font-size:11px;color:var(--em-text-secondary)}
+.emg-tile .v{font:400 clamp(24px,4.2cqi,42px)/1.25 var(--em-mono);letter-spacing:-.045em;font-variant-numeric:tabular-nums}
+.emg-tile .s{font:10.5px/1.5 var(--em-mono);color:var(--em-text-secondary);margin-top:3px;overflow-wrap:anywhere}
+@container emg-shell (max-width:510px){.emg-tile{padding-inline:9px}}
+@container emg-shell (max-width:360px){
+  .emg-tiles{grid-template-columns:minmax(0,1fr)}
+  .emg-tile{padding:7px 0}
+  .emg-tile + .emg-tile{border-inline-start:0;border-block-start:1px solid var(--em-border)}
+}
 /* 数字翻页：每一位一扇小窗，值变了就由旧数字翻出去、新数字翻进来；千分位逗号不动。
    新数字先藏起来（backwards 保持 rotateX(90deg)），旧数字翻走的那一下才露出来，
    所以不需要给 .out 铺不透明底色。 */
 .emg-flip{display:inline-flex;align-items:baseline;font-variant-numeric:tabular-nums}
-.emg-count .emg-flip{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+.emg-count .emg-flip{font-family:var(--em-mono);
   font-size:13px;font-weight:600}
 .emg-flip-cell{position:relative;display:inline-block;min-width:.56em;text-align:center}
 .emg-flip-cell .out{position:absolute;inset:0;transform-origin:50% 100%;
@@ -129,84 +1049,81 @@ const CSS = `
 .emg-row{display:flex;align-items:center;gap:8px}
 .emg-row.wrap{flex-wrap:wrap}
 .emg-grow{flex:1;min-width:0}
-.emg-sub{color:var(--ui-text-tertiary);font-size:11.5px}
-.emg-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px}
+.emg-sub{color:var(--em-text-weak);font-size:11.5px}
+.emg-mono{font-family:var(--em-mono);font-size:11.5px;font-variant-numeric:tabular-nums}
 .emg-trunc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.emg-tag{font-size:10.5px;padding:1px 7px;border-radius:999px;border:1px solid var(--ui-stroke-secondary);
-  color:var(--ui-text-secondary);white-space:nowrap}
-.emg-tag.ok{color:var(--ui-green);border-color:var(--ui-green)}
-.emg-tag.bad{color:var(--ui-red);border-color:var(--ui-red)}
-.emg-tag.info{color:var(--ui-blue);border-color:var(--ui-blue)}
-.emg-b{border:1px solid var(--ui-stroke-secondary);background:var(--ui-bg-tertiary);
-  color:var(--ui-text-primary);border-radius:6px;padding:4px 10px;font:inherit;font-size:11.5px;cursor:pointer}
-.emg-b:hover{background:var(--ui-control-hover-background)}
+.emg-tag{font-size:10.5px;padding:1px 7px;border-radius:999px;border:1px solid var(--em-border);
+  color:var(--em-text-secondary);white-space:nowrap}
+.emg-tag.ok{color:var(--em-success);border-color:var(--em-success)}
+.emg-tag.bad{color:var(--em-danger);border-color:var(--em-danger)}
+.emg-tag.info{color:var(--em-info);border-color:var(--em-info)}
+.emg-b{border:1px solid var(--em-border);background:var(--em-surface);
+  color:var(--em-text-primary);border-radius:6px;padding:4px 10px;font:inherit;font-size:11.5px;cursor:pointer}
+.emg-b:hover{background:var(--em-hover)}
 .emg-b:disabled{opacity:.45;cursor:default}
-.emg-b.pri{background:var(--ui-accent);border-color:var(--ui-accent);color:#fff}
-.emg-b.danger{color:var(--ui-red);border-color:var(--ui-red)}
+.emg-b.pri{background:var(--em-primary-bg);border-color:var(--em-primary-bg);color:var(--em-primary-fg)}
+.emg-b.pri:hover:not(:disabled){opacity:.88}
+.emg-b.danger{color:var(--em-danger);border-color:var(--em-danger)}
 .emg-b.tiny{padding:1px 6px;font-size:11px}
 .emg-dd{position:relative;flex:1;min-width:0}
 .emg-dd-btn{display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box;
-  background:var(--ui-bg-tertiary);color:var(--ui-text-primary);border:1px solid var(--ui-stroke-secondary);
+  background:var(--em-surface);color:var(--em-text-primary);border:1px solid var(--em-border);
   border-radius:6px;padding:4px 8px;font:inherit;font-size:11.5px;cursor:pointer;text-align:left}
-.emg-dd-btn:hover{background:var(--ui-control-hover-background)}
+.emg-dd-btn:hover{background:var(--em-hover)}
 .emg-dd-btn:disabled{opacity:.45;cursor:default}
 .emg-dd-btn .emg-trunc{flex:1}
-.emg-dd-caret{color:var(--ui-text-tertiary);font-size:10px}
+.emg-dd-caret{color:var(--em-text-weak);font-size:10px}
 .emg-dd-list{position:absolute;z-index:40;left:0;right:0;top:calc(100% + 3px);padding:3px;
-  border:1px solid var(--ui-stroke-secondary);border-radius:7px;background:var(--ui-bg-elevated);
-  box-shadow:0 8px 24px rgba(0,0,0,.35);max-height:240px;overflow:auto}
+  border:1px solid var(--em-border);border-radius:7px;background:var(--em-panel);
+  box-shadow:var(--em-shadow);max-height:240px;overflow:auto}
 .emg-dd-item{display:block;width:100%;text-align:left;border:0;background:transparent;
-  color:var(--ui-text-primary);font:inherit;font-size:11.5px;padding:5px 8px;border-radius:5px;cursor:pointer}
-.emg-dd-item:hover{background:var(--ui-control-hover-background)}
-.emg-dd-item.on{background:color-mix(in srgb,var(--ui-accent) 22%,transparent)}
-.emg-in,.emg-sel,.emg-ta{background:var(--ui-bg-tertiary);color:var(--ui-text-primary);
-  border:1px solid var(--ui-stroke-secondary);border-radius:6px;padding:4px 8px;font:inherit;
-  font-size:11.5px;min-width:0;
-  /* The host's --ui-bg-input is #fcfcfc in *both* themes, so a native input would stay
-     white in dark mode. appearance:none + a themed surface is the fix; without it the UA
-     widget paints itself and ignores the background. */
-  appearance:none;-webkit-appearance:none}
-.emg-sel{padding-right:22px;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><path d='M1 1l4 4 4-4' fill='none' stroke='%238a8f98' stroke-width='1.4' stroke-linecap='round'/></svg>");
-  background-repeat:no-repeat;background-position:right 7px center;cursor:pointer}
-.emg-ta{background:var(--ui-bg-editor)}
-.emg-in:focus,.emg-sel:focus,.emg-ta:focus{outline:1px solid var(--ui-accent);outline-offset:-1px}
-.emg-ta{width:100%;box-sizing:border-box;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  color:var(--em-text-primary);font:inherit;font-size:11.5px;padding:5px 8px;border-radius:5px;cursor:pointer}
+.emg-dd-item:hover{background:var(--em-hover)}
+.emg-dd-item.on{background:var(--em-selected)}
+.emg-in,.emg-sel,.emg-ta{background:var(--em-surface);color:var(--em-text-primary);
+  border:1px solid var(--em-border);border-radius:6px;padding:4px 8px;font:inherit;
+  font-size:11.5px;min-width:0;appearance:none;-webkit-appearance:none}
+.emg-sel{padding-right:22px;cursor:pointer}
+.emg-ta{background:var(--em-surface)}
+.emg-in:focus,.emg-sel:focus,.emg-ta:focus{outline:1px solid var(--em-accent);outline-offset:-1px}
+.emg-ta{width:100%;box-sizing:border-box;font-family:var(--em-mono);
   font-size:11.5px;line-height:1.5;padding:8px;resize:vertical}
 .emg-label{display:block;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;
-  color:var(--ui-text-tertiary);margin-bottom:4px}
-.emg-line{display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--ui-stroke-secondary)}
+  color:var(--em-text-weak);margin-bottom:4px}
+.emg-line{display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--em-border)}
 .emg-line.first{border-top:0}
-.emg-bar{height:6px;border-radius:999px;background:var(--ui-bg-tertiary);overflow:hidden}
-.emg-bar i{display:block;height:100%;background:var(--ui-accent);border-radius:999px;transition:width .2s}
+.emg-bar{height:6px;border-radius:999px;background:var(--em-surface);overflow:hidden}
+.emg-bar i{display:block;height:100%;background:var(--em-accent);border-radius:999px;transition:width .2s}
 .emg-chain{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.emg-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--ui-stroke-secondary);
-  border-radius:999px;padding:2px 6px 2px 9px;background:var(--ui-bg-secondary);font-size:11.5px}
+.emg-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--em-border);
+  border-radius:999px;padding:2px 6px 2px 9px;background:var(--em-panel);font-size:11.5px}
 .emg-chip b{font-weight:600}
-.emg-chip button{border:0;background:transparent;color:var(--ui-text-tertiary);cursor:pointer;
+.emg-chip button{border:0;background:transparent;color:var(--em-text-weak);cursor:pointer;
   font-size:11px;padding:0 2px;line-height:1;border-radius:3px}
-.emg-chip button:hover{color:var(--ui-text-primary);background:var(--ui-control-hover-background)}
+.emg-chip button:hover{color:var(--em-text-primary);background:var(--em-hover)}
 .emg-details{margin-top:8px}
-.emg-details summary{cursor:pointer;color:var(--ui-text-tertiary);font-size:11px}
-.emg-note{font-size:11.5px;padding:5px 10px;border-radius:6px;border:1px solid var(--ui-stroke-secondary);
-  color:var(--ui-text-secondary);white-space:pre-wrap;max-height:76px;overflow:auto}
-.emg-note.err{color:var(--ui-red);border-color:var(--ui-red)}
-.emg-note.ok{color:var(--ui-green);border-color:var(--ui-green)}
-.emg-log{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;
+.emg-details summary{cursor:pointer;color:var(--em-text-weak);font-size:11px}
+.emg-note{font-size:11.5px;padding:5px 10px;border-radius:6px;border:1px solid var(--em-border);
+  color:var(--em-text-secondary);white-space:pre-wrap;max-height:76px;overflow:auto}
+.emg-note.err{color:var(--em-danger);border-color:var(--em-danger)}
+.emg-note.ok{color:var(--em-success);border-color:var(--em-success)}
+.emg-log{margin:0;font-family:var(--em-mono);font-size:11px;
   line-height:1.55;white-space:pre-wrap;word-break:break-word;height:calc(100vh - 220px);
   min-height:220px;overflow:auto}
-.emg-log .w{color:var(--ui-orange)}.emg-log .e{color:var(--ui-red)}.emg-log .d{color:var(--ui-text-tertiary)}
-.emg-graph{height:calc(100vh - 106px);min-height:320px}
+.emg-log .w{color:var(--em-warning)}.emg-log .e{color:var(--em-danger)}.emg-log .d{color:var(--em-text-weak)}
+.emg-graph{display:flex;flex-direction:column;flex:1;min-height:0;width:100%}.emg-graph > *{flex:1;min-height:0}
+.emg-toast{position:absolute;z-index:60;bottom:18px;left:50%;transform:translateX(-50%);width:min(550px,85%)}
 /* The host bar is a fixed h-5 (20px) strip with items-stretch, and the app font scale
    grows the inherited text — 11px here is 13-15px there. Vertical padding on top of that
    pushed the line box past 20px and the bar clipped the glyphs top and bottom.
    Mirror the host's own items instead: full height, no vertical padding, line-height 1. */
 .emg-chipbar{display:inline-flex;align-items:center;gap:5px;background:transparent;border:0;
-  color:inherit;cursor:pointer;padding:0 6px;border-radius:5px;font:inherit;
+  color:var(--em-text-secondary);cursor:pointer;padding:0 6px;border-radius:5px;font:inherit;
   font-size:min(0.6875rem,13px);line-height:1;height:100%;max-height:100%;white-space:nowrap;
   flex:0 0 auto;align-self:center;overflow:hidden}
 .emg-chipbar>span{display:inline-flex;align-items:center;gap:5px;line-height:1;white-space:nowrap}
 .emg-chipbar .emg-gear{font-size:1.05em;line-height:1;opacity:.8}
-.emg-chipbar:hover{background:var(--ui-control-hover-background)}
+.emg-chipbar:hover{background:var(--em-hover)}
 `
 
 /* ------------------------------------------------------------------ helpers */
@@ -298,97 +1215,12 @@ function useFetchAll(ctx, paths, every = 0) {
   return { data: state.data, error: state.error, reload: run }
 }
 
-/** Is the app currently dark? Read the rendered surface, not the OS. */
-function probeDark() {
-  try {
-    const surface = (document.body && getComputedStyle(document.body).backgroundColor) || ''
-    const parts = surface.match(/[\d.]+/g)
-    if (!parts || parts.length < 3) return false
-    const [r, g, b] = parts.map(Number)
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128
-  } catch {
-    return false
-  }
-}
-
-/** `color-scheme` is what makes native scrollbars, checkboxes and select popups match. */
-function useDarkTheme() {
-  const [dark, setDark] = useState(probeDark)
-  useEffect(() => {
-    const root = document.documentElement
-    if (!root || typeof MutationObserver === 'undefined') return undefined
-    const observer = new MutationObserver(() => setDark(probeDark()))
-    observer.observe(root, { attributeFilter: ['class', 'style', 'data-theme'], attributes: true })
-    return () => observer.disconnect()
-  }, [])
-  return dark
-}
-
 /**
  * A dropdown of our own, because the native `<select>` popup is an OS widget: it ignores
  * the panel's colours and stays white in dark mode no matter what `color-scheme` says.
  */
-function Select({ value, options, onChange, disabled }) {
-  const [open, setOpen] = useState(false)
-  const box = useRef(null)
-
-  useEffect(() => {
-    if (!open) return undefined
-    const close = (event) => {
-      if (box.current && !box.current.contains(event.target)) setOpen(false)
-    }
-    const escape = (event) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', escape)
-    return () => {
-      document.removeEventListener('mousedown', close)
-      document.removeEventListener('keydown', escape)
-    }
-  }, [open])
-
-  const current = options.find((option) => option.value === value)
-
-  return jsxs('div', {
-    ref: box,
-    className: `emg-dd${open ? ' open' : ''}`,
-    children: [
-      jsx('button', {
-        type: 'button',
-        className: 'emg-dd-btn',
-        disabled,
-        onClick: () => setOpen((was) => !was),
-        children: [
-          jsx('span', { className: 'emg-trunc', children: current ? current.label : '—' }),
-          jsx('span', { className: 'emg-dd-caret', children: '▾' })
-        ]
-      }),
-      open
-        ? jsx('div', {
-            className: 'emg-dd-list',
-            children: options.map((option) =>
-              jsx(
-                'button',
-                {
-                  type: 'button',
-                  className: `emg-dd-item${option.value === value ? ' on' : ''}`,
-                  onClick: () => {
-                    setOpen(false)
-                    onChange(option.value)
-                  },
-                  children: option.label
-                },
-                option.value
-              )
-            )
-          })
-        : null
-    ]
-  })
-}
-
-function Card({ title, children, right }) {
+function Card({ title, children, right, eyebrow }) {
+  const heading = jsx('h3', { style: { margin: 0 }, children: title })
   return jsxs('div', {
     className: 'emg-card',
     children: [
@@ -396,7 +1228,9 @@ function Card({ title, children, right }) {
         ? jsxs('div', {
             className: 'emg-row',
             style: { marginBottom: 8 },
-            children: [jsx('h3', { style: { margin: 0 }, children: title }), jsx('span', { className: 'emg-grow' }), right || null]
+            children: [eyebrow ? jsxs('div', { className: 'emg-section-heading', children: [
+              jsx('p', { className: 'emg-eyebrow', children: eyebrow }), heading
+            ] }) : heading, jsx('span', { className: 'emg-grow' }), right || null]
           })
         : null,
       children
@@ -414,61 +1248,6 @@ function Btn({ children, onClick, primary, danger, disabled, tiny, title }) {
 
 /* 数字翻页。只给真正会变的数字用：概览的三块砖，和直播条上的「对 / 边」。
    位数从右往左比，没变的位不动，变的位让旧数字翻走、新数字翻进来。 */
-function FlipDigits({ value }) {
-  const text = typeof value === 'number' ? value.toLocaleString('en-US') : NI(value)
-  const shown = useRef(text)
-  const [flip, setFlip] = useState(null)
-
-  useEffect(() => {
-    const before = shown.current
-    shown.current = text
-    if (before === text) return undefined
-    const width = Math.max(before.length, text.length)
-    const a = before.padStart(width, ' ')
-    const b = text.padStart(width, ' ')
-    const cells = []
-    for (let i = 0; i < width; i += 1) {
-      if (b[i] === ' ') continue
-      cells.push({ to: b[i], from: a[i] === b[i] ? '' : a[i] === ' ' ? '' : a[i] })
-    }
-    setFlip({ cells, at: Date.now() })
-    const timer = window.setTimeout(() => setFlip(null), 460)
-    return () => window.clearTimeout(timer)
-  }, [text])
-
-  const cells = flip
-    ? flip.cells
-    : [...text].map((ch) => ({ to: ch, from: '' }))
-
-  return jsx('span', {
-    className: 'emg-flip',
-    children: cells.map((cell, index) =>
-      jsxs(
-        'span',
-        {
-          className: 'emg-flip-cell',
-          children: [
-            cell.from ? jsx('span', { className: 'out', children: cell.from }, `o${cell.from}`) : null,
-            jsx('span', { className: 'to', children: cell.to }, `t${cell.to}`)
-          ]
-        },
-        index
-      )
-    )
-  })
-}
-
-function Tile({ k, v, s }) {
-  return jsxs('div', {
-    className: 'emg-tile',
-    children: [
-      jsx('div', { className: 'k', children: k }),
-      jsx('div', { className: 'v', children: jsx(FlipDigits, { value: v }) }),
-      s ? jsx('div', { className: 's', children: s }) : null
-    ]
-  })
-}
-
 function Note({ text, kind }) {
   if (!text) return null
   return jsx('div', { className: `emg-note ${kind || ''}`, children: text })
@@ -483,233 +1262,7 @@ function Note({ text, kind }) {
 const OVERVIEW_PATHS = ['/api/stats', '/api/status', '/api/config']
 const OVERVIEW_EVERY = 5000
 const OVERVIEW_EVERY_LIVE = 1500
-
-function Overview({ ctx }) {
-  const [every, setEvery] = useState(OVERVIEW_EVERY)
-  const { data, error, reload } = useFetchAll(ctx, OVERVIEW_PATHS, every)
-  const [stats, status, config] = data || [{}, {}, {}]
-  const running = Boolean(status && status.live)
-  const [clearing, setClearing] = useState(false)
-  const [clearError, setClearError] = useState('')
-  const [armed, setArmed] = useState(false)
-  const [edgeBusy, setEdgeBusy] = useState(false)
-  const [edgeMsg, setEdgeMsg] = useState('')
-
-  useEffect(() => {
-    setEvery(running ? OVERVIEW_EVERY_LIVE : OVERVIEW_EVERY)
-  }, [running])
-
-  const cursor = (status && status.cursor) || {}
-  /* 待判 = 本轮预计要问的对数 − 已问。planned 是这一轮开始时只读算出来的（见 nightly.plan），
-     写边会退休链头，真实数量只会更少，所以标「预计」。没有 pass 在跑时这块退回游标口径。 */
-  const live = (status && status.live) || null
-  const planned = live && typeof live.pairs_planned === 'number' ? live.pairs_planned : null
-  const pendingLeft = live ? (planned === null ? null : Math.max(0, planned - (live.pairs || 0))) : null
-  const walked = live ? live.event_index || 0 : 0
-  const walkTotal = live ? live.events_total || 0 : 0
-  const pendingSub = live
-    ? planned === null
-      ? (walkTotal ? fmt('第 {0}/{1} 个事件 · 正在数这一轮还要问多少对…', walked, walkTotal) : t('正在准备这一轮…'))
-      : fmt('第 {0}/{1} 个事件 · 已判 {2} 对（预计）', walked, walkTotal, NI(live.pairs))
-    : cursor.behind == null
-      ? t('无游标')
-      : fmt('空闲 · 游标落后 {0} 个事件', NI(cursor.events))
-  const kinds = (stats && stats.kinds) || {}
-  const kindRows = Object.entries(kinds)
-  const kindTotal = kindRows.reduce((sum, [, n]) => sum + n, 0) || 1
-  const kindMax = Math.max(1, ...kindRows.map(([, n]) => n))
-  const runs = ((status && status.runs) || []).slice().reverse()
-  const chain = (config && config.effective && config.effective.decision && config.effective.decision.backends) || []
-  const failures = (stats && stats.failures) || { count: 0, last: [] }
-
-  /* 抽取失败不是「少了一条记忆」那么轻：那一轮什么都没记。所以它出现在概览最上面，
-     带上原因（调用失败 / 输出不可解析）和一眼能认的事实，而不是埋在日志里。 */
-  const clearFailures = async () => {
-    setClearing(true)
-    setClearError('')
-    try {
-      await ctx.rest('/api/notices/clear', { method: 'POST', body: {} })
-      await reload()
-    } catch (e) {
-      setClearError(msg(e))
-    } finally {
-      setClearing(false)
-    }
-  }
-
-  /* 清空连边：边 + 已判过的对一起删、游标归零，下一轮从最早的事件重新判。
-     只删边是没用的——判过的对留在 pair_evals 里，重跑会把它们全跳过。 */
-  const wipeEdges = async () => {
-    if (!armed) { setArmed(true); setEdgeMsg(''); return }
-    setEdgeBusy(true)
-    setArmed(false)
-    setEdgeMsg('')
-    try {
-      const r = await ctx.rest('/api/edges/clear', { method: 'POST', body: {} })
-      setEdgeMsg(fmt('已清空：{0} 条边、{1} 对判定记录；游标归零，下一轮从头重判', r.edges, r.pairs))
-      await reload()
-    } catch (e) {
-      setEdgeMsg(msg(e))
-    } finally {
-      setEdgeBusy(false)
-    }
-  }
-
-  return jsxs('div', { className: 'emg-page',
-    children: [
-      jsxs('div', {
-        className: 'emg-tiles',
-        children: [
-          jsx(Tile, { k: t('事件'), v: stats ? stats.events : null, s: stats && stats.newest ? fmt('最新 {0}', when(stats.newest)) : t('空库') }),
-          jsx(Tile, { k: t('边 / 已判对'), v: stats ? stats.edges : null, s: fmt('{0} 对已判', NI(stats && stats.pairs)) }),
-          jsx(Tile, { k: t('待判'), v: pendingLeft, s: pendingSub })
-        ]
-      }),
-      error ? jsx(Note, { text: error, kind: 'err' }) : null,
-      clearError ? jsx(Note, { text: clearError, kind: 'err' }) : null,
-
-      failures.count
-        ? jsx(Card, {
-            title: fmt('回合记忆抽取失败（{0} 次）', failures.count),
-            right: jsx(Btn, {
-              tiny: true,
-              disabled: clearing,
-              onClick: clearFailures,
-              children: clearing ? t('清除中…') : t('清除')
-            }),
-            children: [
-              jsx('div', {
-                className: 'emg-sub',
-                style: { marginBottom: 6 },
-                children: t('这些回合没有写进任何记忆：抽取模型没给出可用的 0–3 条事件，系统不会再用机械摘要兜底。修好模型后点「清除」。')
-              }),
-              ...(failures.last || []).map((row) =>
-                jsxs(
-                  'div',
-                  {
-                    className: 'emg-line first',
-                    children: [
-                      jsx('span', { className: 'emg-sub', style: { width: 132 }, children: when(row.ts) }),
-                      jsx('span', { style: { width: 84 }, children: row.reason === 'unparsable' ? t('输出无法解析') : t('调用失败') }),
-                      jsx('span', { className: 'emg-grow emg-trunc', title: row.detail || '', children: row.detail || '—' }),
-                      jsx('span', { className: 'emg-sub', children: row.session ? String(row.session).slice(0, 10) : '—' })
-                    ]
-                  },
-                  String(row.ts + (row.session || ''))
-                )
-              )
-            ]
-          })
-        : null,
-
-      jsxs('div', {
-        className: 'emg-grid c2',
-        children: [
-          jsx(Card, {
-            title: t('kind 分布'),
-            children: kindRows.length
-              ? kindRows.map(([k, n]) =>
-                  jsxs(
-                    'div',
-                    {
-                      className: 'emg-line first',
-                      children: [
-                        jsx('span', { style: { width: 44 }, children: k }),
-                        jsx('span', { className: 'emg-grow', children: jsx('div', { className: 'emg-bar', children: jsx('i', { style: { width: `${(n / kindMax) * 100}%` } }) }) }),
-                        jsx('span', { className: 'emg-mono', style: { width: 46, textAlign: 'right' }, children: num(n) }),
-                        jsx('span', { className: 'emg-sub', style: { width: 38, textAlign: 'right' }, children: `${Math.round((n / kindTotal) * 100)}%` })
-                      ]
-                    },
-                    k
-                  )
-                )
-              : jsx('div', { className: 'emg-sub', children: t('还没有事件') })
-          }),
-          jsx(Card, {
-            title: t('项目（按事件数）'),
-            children: (stats && stats.projects && stats.projects.length) || []
-              ? (stats.projects || []).map((p) =>
-                  jsxs(
-                    'div',
-                    {
-                      className: 'emg-line first',
-                      children: [
-                        jsx('span', { className: 'emg-grow emg-trunc', children: p.name }),
-                        jsx('span', { className: 'emg-mono', children: num(p.events) }),
-                        jsx('span', { className: 'emg-sub', children: when(p.last) })
-                      ]
-                    },
-                    p.name
-                  )
-                )
-              : jsx('div', { className: 'emg-sub', children: t('还没有项目') })
-          })
-        ]
-      }),
-
-      jsx(Card, {
-        title: t('最近几轮 pass'),
-        right: jsx(Btn, { tiny: true, onClick: reload, children: t('刷新') }),
-        children: runs.length
-          ? runs.slice(0, 8).map((r, i) =>
-              jsxs(
-                'div',
-                {
-                  className: `emg-line ${i ? '' : 'first'}`,
-                  children: [
-                    jsx('span', { className: 'emg-sub', style: { width: 132 }, children: when(r.ts) }),
-                    jsx('span', { className: 'emg-grow', children: r.skipped ? r.skipped : t('完成') }),
-                    jsx('span', { className: 'emg-mono', children: fmt('{0} 对 / {1} 边', NI(r.pairs), NI(r.edges)) }),
-                    jsx('span', { className: 'emg-tag', children: r.backend || '—' })
-                  ]
-                },
-                String(i)
-              )
-            )
-          : jsx('div', { className: 'emg-sub', children: t('这一进程还没跑过 pass') })
-      }),
-
-      jsx(Card, {
-        title: t('连边数据'),
-        children: [
-          jsx('div', {
-            className: 'emg-sub',
-            style: { marginBottom: 8 },
-            children: t('清空会删掉全部边和「判过的对」并把游标归零：下一轮 pass 从最早的事件重新判。只删边没用——判过的对留在 pair_evals 里，重跑会全部跳过。')
-          }),
-          jsxs('div', {
-            className: 'emg-row',
-            children: [
-              jsx(Btn, {
-                tiny: true,
-                danger: true,
-                disabled: edgeBusy || running,
-                onClick: wipeEdges,
-                children: edgeBusy ? t('清空中…') : armed ? t('再点一次确认清空') : t('清空连边并重跑')
-              }),
-              running ? jsx('span', { className: 'emg-sub', children: t('本轮还在跑，先停止') }) : null,
-              edgeMsg ? jsx('span', { className: 'emg-sub', children: edgeMsg }) : null
-            ]
-          })
-        ]
-      }),
-
-      jsx(Card, {
-        title: t('后端链路（decision.backends）'),
-        children: chain.length
-          ? jsx('div', {
-              className: 'emg-chain',
-              children: chain.map((name, i) =>
-                jsx('span', { className: 'emg-chip', children: jsxs('span', { children: [jsx('b', { children: `${i + 1}.` }), ` ${name}`] }) }, name)
-              )
-            })
-          : jsx('div', { className: 'emg-sub', children: t('空（用 decision.url 单端点）') })
-      })
-    ]
-  })
-}
-
-/* ------------------------------------------------------------------ 后端 */
+const OVERVIEW_KINDS = new Map([['决定', 'decision'], ['尝试', 'attempt'], ['结果', 'result'], ['变更', 'change'], ['教训', 'lesson']])
 
 const TEMPLATES = {
   cloud: `# 云端 Jev / System One 端点
@@ -766,8 +1319,7 @@ license: apache-2.0
 /** The config scaffolds are prose for the reader, so they follow the UI language. */
 const templates = () => (LANG === 'en' ? TEMPLATES_EN : TEMPLATES)
 
-function PackCard({ pack, ctx, onChanged, notify }) {
-  const [open, setOpen] = useState(false)
+function PackCard({ pack, ctx, onChanged, notify, configChanged, expanded = false }) {
   const [text, setText] = useState(pack.config || '')
   const [armed, setArmed] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -777,7 +1329,10 @@ function PackCard({ pack, ctx, onChanged, notify }) {
     try {
       const result = await ctx.rest(path, body === undefined ? undefined : { method: 'POST', body })
       if (result && result.ok === false) notify(fmt('{0}：{1}', okText || t('失败'), result.reason || result.error || t('不可用')), 'err')
-      else notify(okText ? `${okText}：ok` : 'ok', 'ok')
+      else {
+        if (path.endsWith('/config')) configChanged()
+        notify(okText ? `${okText}：ok` : 'ok', 'ok')
+      }
       onChanged()
     } catch (error) {
       notify(msg(error), 'err')
@@ -831,6 +1386,7 @@ function PackCard({ pack, ctx, onChanged, notify }) {
         children: [pack.protocol, pack.model || '?', pack.url || pack.weights || '', pack.license || ''].filter(Boolean).join(' · ')
       }),
       jsxs('details', {
+        open:expanded || undefined,
         className: 'emg-details',
         children: [
           jsx('summary', { children: 'config.yaml' }),
@@ -857,7 +1413,7 @@ function PackCard({ pack, ctx, onChanged, notify }) {
   })
 }
 
-function Backends({ ctx, notify }) {
+function Backends({ ctx, notify, packName, configChanged }) {
   const packs = useFetch(ctx, '/api/packs')
   const config = useFetch(ctx, '/api/config')
   const [draft, setDraft] = useState([])
@@ -901,6 +1457,7 @@ function Backends({ ctx, notify }) {
     setBusy(true)
     try {
       await ctx.rest('/api/config', { method: 'POST', body: { decision: { backends: draft } } })
+      configChanged()
       notify(t('链路已保存（下一次 pass 生效）'), 'ok')
       seeded.current = ''
       config.reload()
@@ -928,6 +1485,12 @@ function Backends({ ctx, notify }) {
   }
 
   const problems = (packs.data && packs.data.problems) || []
+  if (packName) {
+    const pack = list.find(item => item.name === packName)
+    return packs.error ? jsx(Note, { text:packs.error, kind:'err' }) : pack
+      ? jsx(PackCard, { pack, ctx, notify, configChanged, expanded:true, onChanged:packs.reload })
+      : jsx('p', { className:'emg-sub', children:packs.data ? t('暂无') : '…' })
+  }
 
   return jsxs('div', { className: 'emg-page',
     children: [
@@ -1027,7 +1590,7 @@ function Backends({ ctx, notify }) {
         style: { marginTop: 12 },
         children: list.length
           ? list.map((pack) =>
-              jsx(PackCard, { pack, ctx, notify, onChanged: () => { packs.reload(); config.reload() } }, pack.name)
+              jsx(PackCard, { pack, ctx, notify, configChanged, onChanged: () => { packs.reload(); config.reload() } }, pack.name)
             )
           : jsx('div', { className: 'emg-sub', children: fmt('{0} 里还没有后端', (packs.data && packs.data.dir) || '') })
       })
@@ -1037,7 +1600,7 @@ function Backends({ ctx, notify }) {
 
 /* ------------------------------------------------------------------ 模型 */
 
-function Models({ ctx, notify }) {
+function Models({ ctx, notify, model: selectedModel, configChanged }) {
   const models = useFetch(ctx, '/api/models')
   const job = useFetch(ctx, '/api/job', 1200)
   const [name, setName] = useState('lev')
@@ -1087,6 +1650,7 @@ function Models({ ctx, notify }) {
       if (!chain.includes(target)) {
         chain.push(target)
         await ctx.rest('/api/config', { method: 'POST', body: { decision: { backends: chain } } })
+        configChanged()
         notify(fmt('装完会自动把 {0} 加进链路', target), 'ok')
       }
     } catch (error) {
@@ -1103,6 +1667,7 @@ function Models({ ctx, notify }) {
 
   return jsxs('div', { className: 'emg-page',
     children: [
+      selectedModel ? jsx(Card, { title:selectedModel.file, children:jsx('div', { className:'emg-mono', children:`${selectedModel.repo} · ${sizeGb(selectedModel.size)}` }) }) : null,
       jsxs('div', {
         className: 'emg-grid c2',
         children: [
@@ -1613,59 +2178,7 @@ function Schedule({ ctx, notify }) {
 
 /* ------------------------------------------------------------------ 日志 */
 
-function Logs({ ctx }) {
-  const { data, error, reload } = useFetch(ctx, '/api/logs', 4000)
-  const [follow, setFollow] = useState(true)
-  const box = useRef(null)
-  const lines = (data && data.logs) || []
-
-  useEffect(() => {
-    if (!follow || !box.current) return
-    box.current.scrollTop = box.current.scrollHeight
-  }, [lines.length, follow])
-
-  return jsx(Card, {
-    title: t('本进程日志（最近 400 条）'),
-    right: jsxs('div', {
-      className: 'emg-row',
-      children: [
-        jsxs('label', {
-          className: 'emg-row',
-          style: { gap: 5 },
-          children: [
-            jsx('input', { type: 'checkbox', checked: follow, onChange: (event) => setFollow(event.target.checked) }),
-            jsx('span', { className: 'emg-sub', children: t('自动刷新') })
-          ]
-        }),
-        jsx(Btn, { tiny: true, onClick: reload, children: t('刷新') })
-      ]
-    }),
-    children: [
-      error ? jsx(Note, { text: error, kind: 'err' }, 'err') : null,
-      jsx('pre', {
-        ref: box,
-        className: 'emg-log',
-        children: lines.length
-          ? lines.map((line, index) =>
-              jsx(
-                'span',
-                {
-                  className:
-                    line.level === 'WARNING' ? 'w' : line.level === 'ERROR' ? 'e' : line.level === 'DEBUG' ? 'd' : '',
-                  children: `${when(line.ts)} ${String(line.level || '?')[0]} ${String(line.name || '').split('.').pop()}  ${line.message}\n`
-                },
-                String(index)
-              )
-            )
-          : t('（还没有日志）')
-      })
-    ]
-  })
-}
-
-/* ------------------------------------------------------------------ 图谱 */
-
-function GraphTab({ notify }) {
+function GraphTab({ notify, themeMode, intent }) {
   const shared = globalThis.__eventmemGraph
   if (!shared || !shared.GraphPage || !shared.ctx) {
     return jsx(Card, {
@@ -1685,115 +2198,41 @@ function GraphTab({ notify }) {
       })
     })
   }
-  return jsx('div', { className: 'emg-graph', children: jsx(shared.GraphPage, { ctx: shared.ctx }) })
+  return jsx('div', { className: 'emg-graph', children: jsx(shared.GraphPage, { ctx: shared.ctx, themeMode, intent }) })
 }
 
-/* ------------------------------------------------------------------ page */
-
-/* ------------------------------------------------------------------ live */
-
-/**
- * Which backend is deciding right now, and how far along it is.
- *
- * The numbers come from the daemon's ``/api/status.live``, which the pass publishes through
- * ``on_progress`` after every answered pair — so the counter moves at pair granularity, the
- * same grain as the model call.  The two buttons are the reason this strip exists: a backend
- * that comes up mid-round (LM Studio finishing a load) would otherwise wait out a pass that
- * can run for half an hour on the slow one.
- */
-function LiveBar({ ctx, notify }) {
-  const status = useFetch(ctx, '/api/status', 1500)
-  const live = (status.data && status.data.live) || null
-  const busy = Boolean(live) || Boolean(status.data && status.data.busy)
-  const paused = Boolean(status.data && status.data.paused)
-  const pairs = live ? live.pairs : 0
-  const edges = live ? live.edges : 0
-  const previous = useRef(null)
-  const [flash, setFlash] = useState(null)
-  const pairNow = live ? live.pairs : null
-
-  useEffect(() => {
-    const before = previous.current
-    previous.current = pairNow
-    if (before === null || pairNow === null || pairNow <= before) return undefined
-    setFlash({ n: pairNow - before, at: Date.now() })
-    const timer = window.setTimeout(() => setFlash(null), 1000)
-    return () => window.clearTimeout(timer)
-  }, [pairNow])
-
-  const packs = (status.data && status.data.backends) || []
-  const active = packs.find((pack) => pack.name === ((live && live.backend) || '')) || null
-  const runs = (status.data && status.data.runs) || []
-  const last = runs[runs.length - 1] || null
-  const elapsed = live ? Math.max(0, Date.now() / 1000 - live.since) : 0
-
-  const post = async (path, message) => {
-    try {
-      await ctx.rest(path, { method: 'POST', body: {} })
-      notify(t(message), 'ok')
-      status.reload()
-    } catch (error) {
-      notify(msg(error), 'err')
-    }
+function ConnectionStatus({ ctx, health }) {
+  const [result, setResult] = useState(health || null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const test = async () => {
+    setBusy(true)
+    setError('')
+    try { setResult(await ctx.rest('/api/health')) }
+    catch (error) { setResult(null); setError(msg(error)) }
+    finally { setBusy(false) }
   }
-
-  /* 暂停/继续只有一个入口，在「调度 → 自动运行」里；这条直播条只报状态和当前后端。 */
-  return jsxs('div', {
-    className: `emg-live${busy ? ' on' : ''}`,
-    children: [
-      jsx('span', { className: `emg-dot${busy ? ' on' : ''}` }),
-      jsx('span', {
-        className: 'emg-sub',
-        children: paused ? (busy ? t('正在暂停…') : t('已暂停')) : busy ? t('正在使用') : t('空闲')
-      }),
-      jsx('span', {
-        className: 'emg-live-backend',
-        children: (live && live.backend) || (last && last.backend) || '—'
-      }),
-      active ? jsx('span', { className: 'emg-tag', children: active.kind }) : null,
-      paused ? jsx('span', { className: 'emg-tag bad', children: t('暂停中') }) : null,
-      jsx('span', { className: 'emg-grow' }),
-      busy
-        ? jsxs('div', {
-            className: 'emg-row',
-            children: [
-              // The +N flash goes FIRST: the group is right-anchored (the grow before it
-              // takes the slack), so a chip that appears at the end pushes 对/边 left and
-              // back on every pair. In front of them, the numbers never move.
-              flash ? jsx('span', { className: 'emg-plus', key: flash.at, children: `+${flash.n}` }) : null,
-              jsx('span', {
-                className: 'emg-count',
-                children: jsxs('span', { children: [jsx(FlipDigits, { value: pairs }), ` ${t('对')}`] })
-              }),
-              jsx('span', {
-                className: 'emg-count',
-                children: jsxs('span', { children: [jsx(FlipDigits, { value: edges }), ` ${t('边')}`] })
-              }),
-              jsx('span', { className: 'emg-sub', children: dur(elapsed) })
-            ]
-          })
-        : jsx('span', {
-            className: 'emg-sub',
-            children: last
-              ? fmt('上次 {0} · {1} · {2} 对 / {3} 边', last.backend || '—', when(last.ts), NI(last.pairs), NI(last.edges))
-              : t('还没跑过')
-          }),
-      jsx(Btn, { primary: true, onClick: () => post('/api/switch', '已应用切换：当前轮结束后排队重算'), children: t('应用切换并排队重算') })
-    ]
-  })
+  return jsxs(Card, { title:t('连接'), children:[
+    jsx('p', { className:'emg-sub', children:LANG === 'en' ? 'Hermes connects through its authenticated dashboard proxy. The daemon address and credentials are configured on the Hermes host.' : 'Hermes 通过已认证的 dashboard 代理连接；地址和认证在 Hermes 宿主配置。' }),
+    result ? jsx('p', { className:'emg-mono', children:`ok · PID ${NI(result.pid)} · ${NI(result.db)}` }) : null,
+    error ? jsx(Note, { kind:'err', text:error }) : null,
+    jsx(Btn, { disabled:busy, onClick:test, children:LANG === 'en' ? 'Test connection' : '连接测试' })
+  ] })
 }
 
 function Console({ ctx }) {
-  const [tab, setTab] = useState('overview')
+  const [configVersion, setConfigVersion] = useState(0)
+  const configChanged = useCallback(() => setConfigVersion(version => version + 1), [])
   const [note, setNote] = useState({ text: '', kind: '' })
-  const [busy, setBusy] = useState(false)
   const health = useFetch(ctx, '/api/health', 5000)
+  const status = useFetch(ctx, '/api/status', 1500)
+  const api = useCallback((path, body) => ctx.rest(`/api/${path}`, body === undefined ? undefined : { method:'POST', body }), [ctx])
   const i18n = useFetch(ctx, '/api/i18n')
-  const dark = useDarkTheme()
+  const rootRef = useRef(null)
+  const { mode, cycleTheme } = useConsoleTheme(React, rootRef, 'hermes')
   const noteTimer = useRef(0)
   const [restartState, setRestartState] = useState('')
   const [restartPending, setRestartPending] = useState(false)
-  const [confirmRestart, setConfirmRestart] = useState(false)
   const restartRef = useRef(null)
 
   // Module-level on purpose (see the i18n block): every child render happens after this
@@ -1816,23 +2255,6 @@ function Console({ ctx }) {
     []
   )
 
-  const runOnce = async () => {
-    setBusy(true)
-    try {
-      const result = await ctx.rest('/api/run-once', { method: 'POST', body: {} })
-      notify(
-        result.skipped
-          ? fmt('跳过：{0}', result.skipped)
-          : fmt('跑完：{0} 对，写 {1} 条边{2}', NI(result.pairs), NI(result.edges), result.backend ? fmt('（{0}）', result.backend) : ''),
-        'ok'
-      )
-    } catch (error) {
-      notify(msg(error), 'err')
-    } finally {
-      setBusy(false)
-    }
-  }
-
   // 重启后 instance_id 会变：这是唯一可靠的「服务真的换了」判据（pid 可能被 systemd
   // 复用，ok 也不代表是新进程）。pending 期间继续 5 s 轮询 health，变了就收工。
   useEffect(() => {
@@ -1847,7 +2269,6 @@ function Console({ ctx }) {
   useEffect(() => () => { restartRef.current = null }, [])
 
   const requestRestart = async () => {
-    setConfirmRestart(false)
     if (restartPending || !health.data || !health.data.instance_id) return
     const pending = { instanceId: health.data.instance_id }
     restartRef.current = pending
@@ -1878,134 +2299,31 @@ function Console({ ctx }) {
     }, 120000)
   }
 
-  const healthy = Boolean(health.data) && !health.error
-  const bodyClass = tab === 'graph' ? 'emg-body still' : 'emg-body'
-
-  if (!i18n.data && !i18n.error) {
-    return jsxs('div', {
-      className: `emg${dark ? ' dark' : ''}`,
-      children: [
-        jsx('div', { className: 'emg-head', children: jsx('div', { className: 'emg-title', children: 'eventmem' }) }),
-        jsx('div', { className: 'emg-body', children: jsx('div', { className: 'emg-sub', children: t('载入中…') }) })
-      ]
-    })
+  const renderControl = drawer => {
+    if (drawer.id === 'connection') return jsx(ConnectionStatus, { ctx, health:health.data })
+    if (drawer.id === 'schedule') return jsx(Schedule, { ctx, notify })
+    if (drawer.id === 'backends' || drawer.pack) return jsx(Backends, { ctx, notify, packName:drawer.pack?.name, configChanged })
+    return jsx(Models, { ctx, notify, model:drawer.model, configChanged })
   }
-
   return jsxs('div', {
-    className: `emg${dark ? ' dark' : ''}`,
+    className: 'emg em-console', ref: rootRef,
     children: [
-      jsxs('div', {
-        className: 'emg-head',
-        children: [
-          jsx('div', {
-            className: 'emg-title',
-            children: [t('记忆后台'), jsx('small', { children: (health.data && health.data.db) || '' })]
-          }),
-          jsx('nav', {
-            className: 'emg-tabs',
-            children: TABS.map(([key, label]) =>
-              jsx(
-                'button',
-                {
-                  type: 'button',
-                  className: `emg-tab ${tab === key ? 'on' : ''}`,
-                  onClick: () => setTab(key),
-                  children: t(label)
-                },
-                key
-              )
-            )
-          }),
-          jsxs('div', {
-            className: 'emg-head-side',
-            children: [
-              jsxs('div', {
-                className: 'emg-head-row',
-                children: [
-                  jsx('span', {
-                    className: `emg-pill ${healthy ? 'ok' : 'bad'}`,
-                    children: healthy
-                      ? `ok · schema ${NI(health.data.schema)} · pid ${NI(health.data.pid)}`
-                      : t('daemon 不可达')
-                  }),
-                  jsx(Btn, {
-                    disabled: !healthy || !health.data.instance_id || restartPending,
-                    onClick: () => setConfirmRestart(true),
-                    children: t('重启服务')
-                  })
-                ]
-              }),
-              restartState
-                ? jsx('div', { className: 'emg-restart-status', role: 'status', 'aria-live': 'polite', children: restartState })
-                : null
-            ]
-          })
-        ]
-      }),
-      jsx(LiveBar, { ctx, notify }),
-      note.text ? jsx('div', { style: { padding: '8px 16px 0' }, children: jsx(Note, { text: note.text, kind: note.kind }) }) : null,
-      jsx('div', {
-        className: bodyClass,
-        children:
-          tab === 'overview'
-            ? jsx(Overview, { ctx })
-            : tab === 'backends'
-              ? jsx(Backends, { ctx, notify })
-              : tab === 'models'
-                ? jsx(Models, { ctx, notify })
-                : tab === 'schedule'
-                  ? jsx(Schedule, { ctx, notify })
-                  : tab === 'logs'
-                    ? jsx(Logs, { ctx })
-                    : jsx(GraphTab, { notify })
-      }),
-      confirmRestart
-        ? jsx('div', {
-            className: 'emg-modal-backdrop',
-            onClick: () => setConfirmRestart(false),
-            children: jsxs('div', {
-              className: 'emg-modal',
-              role: 'dialog',
-              'aria-modal': true,
-              'aria-label': t('重启服务'),
-              onClick: event => event.stopPropagation(),
-              onKeyDown: event => {
-                if (event.key === 'Escape') setConfirmRestart(false)
-              },
-              children: [
-                jsx('p', { children: t('重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。') }),
-                jsxs('div', {
-                  className: 'acts',
-                  children: [
-                    jsx('button', {
-                      type: 'button',
-                      className: 'emg-b',
-                      autoFocus: true,
-                      onClick: () => setConfirmRestart(false),
-                      children: t('取消')
-                    }),
-                    jsx('button', {
-                      type: 'button',
-                      className: 'emg-b danger',
-                      onClick: requestRestart,
-                      children: t('重启服务')
-                    })
-                  ]
-                })
-              ]
-            })
-          })
-        : null
+      jsx(ConsoleSpaces, { api, t, language:LANG, host:'hermes', mode, cycleTheme, health:health.data, status:status.data,
+        offline:Boolean(health.error), restart:requestRestart, restartPending, restartState, notify, configVersion, renderControl,
+        renderGraph:intent => jsx(GraphTab, { notify, themeMode:mode, intent }) }),
+      note.text ? jsx('aside', { className:'emg-toast', role:'status', children:jsx(Note, { text:note.text, kind:note.kind }) }) : null,
     ]
   })
 }
 
 function Chip() {
+  const launcherRef = useRef(null)
+  useConsoleTheme(React, launcherRef, 'hermes')
   return jsx(Tip, {
-    label: t('eventmem 记忆后台（概览 / 后端 / 模型 / 调度 / 日志 / 图谱）'),
+    label: t('记忆后台') + ' · ' + (LANG === 'en' ? 'Archive / Star chart / Engine' : '档案 / 星图 / 引擎'),
     children: jsx('button', {
       type: 'button',
-      className: 'emg-chipbar',
+      className: 'emg-chipbar em-console-launcher', ref: launcherRef,
       onClick: () => {
         haptic('tap')
         host.navigate(PAGE)
@@ -2020,7 +2338,7 @@ function Chip() {
 export default {
   id: ID,
   name: 'eventmem gui',
-  description: 'eventmem 的一体化后台：概览、后端链路与 config.yaml、模型安装、连边调度、日志、记忆图谱；远端 backend 也能用。',
+  description: 'eventmem 记忆后台：档案、星图与引擎。',
   register(ctx) {
     // The status-bar chip renders before the page does, so warm the dictionary here too —
     // otherwise an English app shows a Chinese chip until the page is opened.
@@ -2034,7 +2352,7 @@ export default {
 
     const style = document.createElement('style')
     style.dataset.plugin = ID
-    style.textContent = CSS
+    style.textContent = CONSOLE_THEME_CSS + CSS + eventmemTheme['./spaces-css']
     document.head.append(style)
     ctx.onDispose(() => style.remove())
 

@@ -18,7 +18,7 @@ import { saveSetup, setupSnapshot, testDraft } from './setup.js'
 const GET_ROUTES = [
   /^health$/, /^status$/, /^stats$/, /^logs$/, /^config$/,
   /^packs$/, /^models$/, /^job$/,
-  /^mem\/graph$/,
+  /^mem\/(graph|archive)$/,
 ]
 
 /** POST routes the console page actually calls. */
@@ -30,6 +30,7 @@ const POST_ROUTES = [
   /^recalibrate\/(preview|apply)$/,
   /^backfill\/(preview|start)$/,
   /^mem\/graph\/(semantic|event|events|edge|edge\/delete|positions|positions\/clear)$/,
+  /^mem\/front\/(preferences|project)$/,
 ]
 
 /** Batch edits re-embed every event: the daemon needs minutes, not seconds. */

@@ -51,7 +51,7 @@ ${QA_RULE.zh}
   pArtifactKind: '命令 / 配置 / 日志 / 代码 / 其他',
   pPath: 'artifact 的源文件路径（可选，绝对路径）。同一路径的多次改动靠它连成链。',
   pExtraProjects: '同一事件还属于哪些项目（可选）。',
-  pLinks: '与同批前序事件或已有事件的关系。注意：跨机数据面没有连边端点，这里只做校验，不写边。',
+  pLinks: '与同批前序事件或已有事件的关系。事件写入接口不支持 links；这里只做校验并报告跳过，不写边。',
   pRel: '关系种类：改变 / 否定 / 重复 / 因为 / 细化（写中文原词）。',
   pIndex: '同批事件的序号（1 起），必须早于本条。',
   pEventId: '召回行末尾的 #id，或已有事件的 id。',
@@ -73,7 +73,7 @@ ${QA_RULE.zh}
   errArchivedExtra: (pos, name) => `第 ${pos} 条：次要项目 ${JSON.stringify(name)} 已归档，不能挂新事件`,
   hintProject: '先用 proj_add 建项目，或省略 project / 写 "unfiled"',
   noteNothing: '本回合没有需要记录的事件',
-  noteLinksSkipped: (n) => `跨机数据面只镜像 add_event，没有连边端点：${n} 条 links 已校验但未写入（夜间 worker 会按同会话/artifact 补边）`,
+  noteLinksSkipped: (n) => `事件写入接口不支持 links：${n} 条 links 已校验但未写入；关系由 daemon 的 worker 判定`,
   errNameEmpty: 'name 不能为空',
   errNameReserved: '"unfiled" 是未归类的保留名，不能作为项目名',
   errNameLong: '项目名过长（上限 60 字）',
@@ -130,8 +130,8 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
   pArtifactKind: 'command / config / log / code / other (send the Chinese word)',
   pPath: 'Source file of the artifact (optional, absolute). Events touching the same path get linked.',
   pExtraProjects: 'Other projects this event also belongs to (optional).',
-  pLinks: 'Relations to earlier events in this batch or to existing ones. Note: the cross-machine '
-    + 'data plane has no link endpoint, so these are validated but not written.',
+  pLinks: 'Relations to earlier events in this batch or to existing ones. The event endpoint '
+    + 'does not accept links, so these are validated but not written.',
   pRel: '改变=changes, 否定=negates, 重复=repeats, 因为=because, 细化=refines (send the Chinese word).',
   pIndex: '1-based position within this batch; must point to an earlier event.',
   pEventId: 'The #id at the end of a recall line, or an existing event id.',
@@ -153,8 +153,8 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
   errArchivedExtra: (pos, name) => `entry ${pos}: secondary project ${JSON.stringify(name)} is archived`,
   hintProject: 'create it with proj_add first, or omit project / use "unfiled"',
   noteNothing: 'nothing to record this turn',
-  noteLinksSkipped: (n) => `the cross-machine data plane mirrors add_event only and has no link endpoint: `
-    + `${n} links were validated but not written (the nightly worker links by session/artifact)`,
+  noteLinksSkipped: (n) => `the event endpoint does not accept links: `
+    + `${n} links were validated but not written; the daemon worker decides relations`,
   errNameEmpty: 'name must not be empty',
   errNameReserved: '"unfiled" is the reserved name for unclassified events',
   errNameLong: 'project name too long (max 60 characters)',

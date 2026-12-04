@@ -19,6 +19,7 @@ from typing import Any, Iterable, Optional
 
 from . import recall as R
 from .embed import Encoder
+from .front_memory import FrontMemory
 from .jev import JevClient
 from .settings import CoreSettings
 from .store import UNFILED, Store
@@ -64,6 +65,7 @@ class EventMem:
         self.store = store if store is not None else Store(str(Path(settings.db_path)))
         self._encoder = encoder
         self._encoder_dead = False
+        self.front = FrontMemory(settings.front_memory_root)
         # 这个实例代表哪个宿主（adapter 声明一次，所有写入自动带标签）。共用一个库时，
         # 「这条是谁记的」是 events.agent 的回答；空串 = 没声明（老 adapter / 一次性导入）。
         self.agent = (agent or "").strip()
@@ -159,7 +161,12 @@ class EventMem:
                 "existed": True,
                 "archived": str(existing.get("status") or "active") == "archived",
             }
-        return {"id": self.store.add_project(name), "name": name, "existed": False,
+        project_id = self.store.add_project(name)
+        try:
+            self.front.ensure_project(name)
+        except (OSError, ValueError):
+            pass
+        return {"id": project_id, "name": name, "existed": False,
                 "archived": False}
 
     def session_project(self, session_id: str) -> str:
@@ -182,6 +189,22 @@ class EventMem:
             setter(session_id, name or None)
         except Exception:  # noqa: BLE001 - stickiness is a convenience, not a guarantee
             pass
+
+    # -- resident / front memory --------------------------------------------
+
+    def front_system_prompt(self) -> str:
+        """The stable global layer (user preferences) for a system prompt."""
+        return self.front.system_prompt_block()
+
+    def front_project_context(self, project: str) -> str:
+        """The dynamic layer for one project (summary + basic info)."""
+        return self.front.project_context(project)
+
+    def update_front(self, target: str, *, project: str = "", content: str = "",
+                     expected: Optional[str] = None) -> str:
+        """Write one resident file; with ``expected``, fail on a concurrent edit."""
+        path = self.front.update(target, project=project, content=content, expected=expected)
+        return str(path)
 
     # -- writes --------------------------------------------------------------
 
@@ -331,7 +354,8 @@ class EventMem:
     def project_hint(self, query: str, *, qvec: Any = None) -> str:
         try:
             return R.project_hint(self.store, self.encoder(), query,
-                                  policy=self.settings.recall, qvec=qvec) or ""
+                                  policy=self.settings.recall, qvec=qvec,
+                                  front_root=self.settings.front_memory_root) or ""
         except Exception:  # noqa: BLE001
             return ""
 

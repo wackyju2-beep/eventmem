@@ -1065,8 +1065,9 @@ class Store:
                 if int(r["src"]) in known and int(r["dst"]) in known
             ]
             projects = [
-                {"id": int(r["id"]), "name": r["name"], "status": r["status"]}
-                for r in self._db.execute("SELECT id, name, status FROM projects ORDER BY name")
+                {"id": int(r["id"]), "name": r["name"], "status": r["status"],
+                 "created_ts": float(r["created_ts"])}
+                for r in self._db.execute("SELECT id, name, status, created_ts FROM projects ORDER BY name")
             ]
             sessions = [
                 {

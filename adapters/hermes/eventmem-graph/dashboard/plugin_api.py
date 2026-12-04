@@ -194,8 +194,9 @@ def _read_graph() -> dict[str, Any]:
         ]
 
         projects = [
-            {"id": int(r["id"]), "name": r["name"], "status": r["status"]}
-            for r in conn.execute("SELECT id, name, status FROM projects ORDER BY name")
+            {"id": int(r["id"]), "name": r["name"], "status": r["status"],
+             "created_ts": float(r["created_ts"])}
+            for r in conn.execute("SELECT id, name, status, created_ts FROM projects ORDER BY name")
         ]
 
         sessions = [
@@ -222,7 +223,7 @@ def _read_graph() -> dict[str, Any]:
             "SELECT count(vec) AS n, max(length(vec)) AS bytes FROM events"
         ).fetchone()
 
-        return {
+        graph = {
             "ok": True,
             "db": str(_db_path()),
             "generated_at": time.time(),
@@ -239,6 +240,16 @@ def _read_graph() -> dict[str, Any]:
         }
     finally:
         conn.close()
+
+    try:
+        from eventmem_core.graph_metadata import enrich_graph_projects
+    except ImportError:
+        # Standalone dashboard installs can still serve their SQLite graph.
+        return graph
+    # Unlike the daemon, this independent dashboard reads the active profile's local DB
+    # directly. Read front-memory from that same profile's standard eventmem location.
+    graph["projects"] = enrich_graph_projects(projects, Path(graph["db"]).parent / "front")
+    return graph
 
 
 @router.get("/graph")

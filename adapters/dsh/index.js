@@ -32,14 +32,13 @@ import { registerConsole } from './lib/console.js'
 export const name = 'eventmem'
 
 /** Services this plugin cannot work without; a profile lacking one keeps it inactive. */
-export const inject = ['tools', 'llm']
+export const inject = ['tools', 'llm', 'systemPrompt']
 
 /** `dsh:<session id>` — the prefix belongs to exactly one place. */
-function tagSession(cfg, raw) {
-  const value = String(raw || '').trim()
+function tagSession(raw) {
+  const value = String(raw || '')
   if (!value) return ''
-  const prefix = `${cfg.agent}:`
-  return value.startsWith(prefix) ? value : prefix + value
+  return `dsh:${value}`
 }
 
 function sessionIdOf(agent) {
@@ -169,7 +168,7 @@ export function apply(ctx, rawConfig) {
 
   // The session's project lives in the daemon's `session_project` table (the Hermes side
   // writes the same one); the book only caches it for as long as this process lives.
-  const sticky = makeSticky({ net, cfg, book, tag: (raw) => tagSession(cfg, raw), warn })
+  const sticky = makeSticky({ net, cfg, book, tag: (raw) => tagSession(raw), warn })
 
   // ---- tunnel lifecycle --------------------------------------------------
   // Owned by this plugin activation: starts with the adapter, stops on unload. An
@@ -208,9 +207,63 @@ export function apply(ctx, rawConfig) {
     return undefined
   }
 
+  // ---- shared stable user preferences ------------------------------------
+  // A section provider is synchronous. Refresh its cached text before agent creation
+  // completes (so the first assembly sees it), then before later first steps so a
+  // changed value enters the following assembly. Never discard the last good value on
+  // network or protocol failure. A successful empty string deliberately clears it.
+  let userPrompt = ''
+  let promptRefresh = null
+  let active = true
+  const disposeSection = ctx.systemPrompt.section({
+    name: 'eventmem:user-preferences',
+    order: 9950,
+    text: () => userPrompt,
+    interpolate: false,
+  })
+  function refreshUserPrompt() {
+    if (!active) return Promise.resolve()
+    if (promptRefresh) return promptRefresh
+    promptRefresh = (async () => {
+      const deadlineMs = Math.min(cfg.recallTimeoutMs, 1500)
+      const controller = new AbortController()
+      let timer
+      try {
+        // Net's initial shared health probe has its own deadline. Bound the whole
+        // operation, not just the GET, so an offline daemon cannot stall creation.
+        const deadline = new Promise((_, reject) => {
+          timer = setTimeout(() => { controller.abort(); reject(new Error('user front timeout')) }, deadlineMs)
+        })
+        const data = await Promise.race([
+          net.get('/api/mem/front/user', { timeoutMs: deadlineMs, retry: 0, signal: controller.signal }),
+          deadline,
+        ])
+        if (!data || typeof data.system_prompt !== 'string') throw new Error('invalid user front response')
+        if (active) userPrompt = data.system_prompt
+      } catch (error) {
+        debug(`user front refresh skipped: ${error && error.message ? error.message : error}`)
+      } finally {
+        clearTimeout(timer)
+      }
+    })().finally(() => { promptRefresh = null })
+    return promptRefresh
+  }
+
+  // Refresh immediately for agents predating activation, and again at turn end.
+  // pre-step is after assembly: it can refresh only the next step's prompt.
+  void refreshUserPrompt()
+  ctx.on('session/event', (_session, event) => {
+    if (event && event.type === 'turn/end') void refreshUserPrompt()
+  })
+  ctx.on('agent/pre-step', async (payload, next) => {
+    const decision = await next()
+    if (decision?.kind === 'enter' && !payload?.signal?.aborted) void refreshUserPrompt()
+    return decision
+  })
+
   // ---- lifecycle ---------------------------------------------------------
 
-  ctx.on('agent/created', ({ agent, source }) => {
+  ctx.on('agent/created', async ({ agent, source }) => {
     const raw = sessionIdOf(agent)
     if (!raw) return
     agentsBySession.set(raw, agent)
@@ -219,8 +272,10 @@ export function apply(ctx, rawConfig) {
     // state: resuming the same session is not a boundary, and resetting here would turn
     // every `#id 同上文` pointer back into a full re-injection.
     const state = book.get(raw)
+    if (source === 'clear' || source === 'compact') state.resetPrefetch = true
     book.prune(256)
     debug(`agent ready for session ${raw} (${String(source || 'startup')}) reset=${state.resetPrefetch}`)
+    await refreshUserPrompt()
   })
 
   ctx.on('agent/disposed', ({ agent }) => {
@@ -278,7 +333,7 @@ export function apply(ctx, rawConfig) {
         try {
           data = await net.post('/api/mem/recall', {
             query,
-            session: tagSession(cfg, raw),
+            session: tagSession(raw),
             reset: state.resetPrefetch === true,
             budget_tokens: cfg.budgetTokens,
           }, { timeoutMs: cfg.recallTimeoutMs, signal })
@@ -288,11 +343,10 @@ export function apply(ctx, rawConfig) {
           return decision
         }
 
-        const block = String((data && data.block) || '')
-        const hint = cfg.projectHint ? String((data && data.hint) || '') : ''
-        let text = block
-        if (hint && block.trim()) text = block.replace(/\s+$/, '') + '\n\n' + hint
-        else if (hint && !block.trim()) text = hint
+        const block = typeof data?.block === 'string' ? data.block : ''
+        const hint = typeof data?.hint === 'string' ? data.hint : ''
+        const projectContext = typeof data?.project_context === 'string' ? data.project_context : ''
+        const text = [projectContext, block, hint].filter((part) => part.trim()).join('\n\n')
         state.resetPrefetch = false
         if (!text.trim()) return decision
 
@@ -337,15 +391,19 @@ export function apply(ctx, rawConfig) {
       // A turn that wrote nothing still belongs to the session's project: read it from the
       // daemon (one call per session per process) instead of writing `unfiled`.
       await sticky.ensure(raw)
-      const events = await extractEvents({ ctx, agent: live, cfg, t, question, answer })
+      // Do not inherit an archived or deleted project. The daemon owns the vocabulary.
+      const rows = await projects.get(true)
+      const activeProject = rows.some((row) => row.name === state.project && row.status !== 'archived')
+        ? state.project : ''
+      const events = await extractEvents({ ctx, agent: live, cfg, t, question: redact(question), answer: redact(answer) })
       if (!events.length) {
         info(`extractor found nothing worth recording (session ${raw} turn ${turn})`)
         return
       }
-      const sessionTag = tagSession(cfg, raw)
+      const sessionTag = tagSession(raw)
       for (const item of events.slice(0, cfg.maxEventsPerCall)) {
         const body = { kind: item.kind, text: redact(item.text), session: sessionTag, agent: cfg.agent }
-        if (state.project) body.project = state.project
+        if (activeProject) body.project = activeProject
         try {
           const written = await net.post('/api/mem/events', body, { timeoutMs: cfg.timeoutMs })
           info(`turn-end recorded #${written && written.id} ${item.kind} (session ${raw})`)
@@ -389,7 +447,7 @@ export function apply(ctx, rawConfig) {
     book,
     t,
     redact,
-    tag: (raw) => tagSession(cfg, raw),
+    tag: (raw) => tagSession(raw),
     sessionIdOf,
     projects,
     sticky,
@@ -417,6 +475,8 @@ export function apply(ctx, rawConfig) {
   }).catch(() => {})
 
   return () => {
+    active = false
+    try { disposeSection() } catch { /* fiber teardown */ }
     try { if (tunnel) tunnel.stop() } catch { /* fiber teardown */ }
     try { disposeMiddleware() } catch { /* fiber teardown */ }
     try { disposeTools() } catch { /* fiber teardown */ }

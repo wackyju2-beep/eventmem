@@ -24,6 +24,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
+from .front_memory import FrontMemory
 from .i18n import kind_label, tr  # noqa: E402
 from .settings import RecallPolicy  # noqa: E402
 
@@ -1144,9 +1145,10 @@ def _project_centroid(store, project_id: Any) -> tuple[list[float], int]:
     return [x / n for x in acc], n
 
 
-#: 空项目的「名字向量」缓存：没有事件就没有质心，但名字至少还能参与排序。
-#: 键里带维度——测试会换不同维度的假编码器，别让它们互相串味。
+#: 项目名向量缓存。键里带维度——测试会换不同维度的假编码器，别让它们互相串味。
 _NAME_VECS: dict[tuple[str, int], list[float]] = {}
+#: 一句话简介向量缓存。内容进入 key，手工修改 summary.md 后自动换一条缓存。
+_SUMMARY_VECS: dict[tuple[str, str, int], list[float]] = {}
 
 
 def _name_vector(encoder, name: str, dim: int) -> list[float]:
@@ -1160,14 +1162,39 @@ def _name_vector(encoder, name: str, dim: int) -> list[float]:
     return vec
 
 
+def _summary_vector(encoder, name: str, summary: str, dim: int) -> list[float]:
+    key = (name, summary, dim)
+    if key in _SUMMARY_VECS:
+        return _SUMMARY_VECS[key]
+    vec = _encode_query(encoder, summary) or []
+    if len(vec) != dim:
+        # Never cache a failed encode: a later project_hint (or an explicit warm-up)
+        # must be able to retry the same text instead of being stuck with [].
+        _SUMMARY_VECS.pop(key, None)
+        return []
+    _SUMMARY_VECS[key] = vec
+    return vec
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return -2.0
+    den = _norm(a, len(a)) * _norm(b, len(b))
+    if not den:
+        return -2.0
+    return sum(x * y for x, y in zip(a, b)) / den
+
+
 def project_hint(store, encoder, query: str, *, limit: "int | None" = None,
                  qvec: "list[float] | None" = None,
-                 policy: "RecallPolicy | None" = None) -> str:
-    """一行项目候选，按本回合 query 与「项目事件质心」的 cos 排序。
+                 policy: "RecallPolicy | None" = None,
+                 front_root: "str | None" = None,
+                 selected: "list[str] | None" = None) -> str:
+    """一行项目候选，按名称/简介/历史内容的加权相似度排序。
 
-    没有项目时返回空串。空项目（还没有事件）退回它的名字向量：没有事件就没有质心，
-    但「小主机」这个名字对「这块 4060 显存」仍然是有用的信号，而且空项目恰恰最可能
-    承接新工作。编码器不可用时退化成按活跃度列名字，不假装排过序。
+    三个分量的初始权重是：项目名称 10%、一句话简介 30%、历史事件质心 60%。
+    缺少某一分量时，只对实际存在的分量重新归一化，不让新项目因为没有历史事件
+    直接丢掉候选资格。编码器不可用时退化成按活跃度列名字，不假装排过序。
     ``qvec`` 允许调用方传入已经算好的 query 向量（prefetch 与 recall 共用一次编码）。
     写新项目必须自己调 ``proj_add``。
     """
@@ -1190,28 +1217,49 @@ def project_hint(store, encoder, query: str, *, limit: "int | None" = None,
 
     if qvec is None:
         qvec = _encode_query(encoder, query) if query else None
-    scored: list[tuple[float, int, str]] = []
+    front = FrontMemory(front_root) if front_root else None
+    scored: list[tuple[float, int, str, str]] = []
     for p in projects:
+        name = str(p["name"])
         centroid, n = _project_centroid(store, p["id"])
-        if qvec is not None and not centroid:
-            # 空项目：没有事件可平均，用名字向量顶上去（算一次、进程内缓存）。
-            centroid = _name_vector(encoder, str(p["name"]), len(qvec))
-        cos = -2.0
-        if qvec is not None and centroid and len(centroid) == len(qvec):
-            den = _norm(qvec, len(qvec)) * _norm(centroid, len(centroid))
-            if den:
-                cos = sum(a * b for a, b in zip(qvec, centroid)) / den
-        scored.append((cos, n, str(p["name"])))
+        try:
+            summary = front.read_summary(name) if front is not None else ""
+        except (OSError, ValueError):
+            summary = ""
+        score = -2.0
+        if qvec is not None and qvec:
+            dim = len(qvec)
+            components: list[tuple[float, list[float]]] = []
+            name_vec = _name_vector(encoder, name, dim)
+            if name_vec:
+                components.append((0.10, name_vec))
+            if summary:
+                summary_vec = _summary_vector(encoder, name, summary, dim)
+                if summary_vec:
+                    components.append((0.30, summary_vec))
+            if centroid and len(centroid) == dim:
+                components.append((0.60, centroid))
+            if components:
+                total = sum(weight for weight, _vec in components)
+                score = sum(weight * _cosine(qvec, vec)
+                            for weight, vec in components) / total
+        scored.append((score, n, name, summary))
     scored.sort(key=lambda item: (-item[0], -item[1], item[2]))
+    # Only semantic ranking can nominate a context; the activity fallback is not
+    # evidence that a project is relevant to the current message.
+    if selected is not None and scored and scored[0][0] > 0.0:
+        selected.append(scored[0][2])
 
     pol = policy or _POLICY
     try:
         take = max(1, int(pol.project_hint_limit if limit is None else limit))
     except (TypeError, ValueError):
         take = pol.project_hint_limit
-    names = [name for _cos, _n, name in scored[:take]]
+    names = []
+    for _score, _n, name, summary in scored[:take]:
+        names.append(name + (tr("（%s）", " (%s)") % summary if summary else ""))
 
-    if qvec is not None and any(cos > -2.0 for cos, _n, _name in scored):
+    if qvec is not None and any(score > -2.0 for score, _n, _name, _summary in scored):
         line = tr("[eventmem] 可用项目（按本回合相关度）：%s",
                   "[eventmem] projects (by relevance to this turn): %s") % " / ".join(names)
     else:

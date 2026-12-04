@@ -78,7 +78,8 @@ export function resolveConfig(raw) {
   const tunnel = mode === 'remote'
   return {
     baseUrl: text(input.baseUrl, DEFAULTS.baseUrl) || DEFAULTS.baseUrl,
-    agent: text(input.agent, DEFAULTS.agent) || DEFAULTS.agent,
+    // Identity is a protocol invariant, not a user-configurable namespace.
+    agent: 'dsh',
     lang: typeof input.lang === 'string' ? input.lang : DEFAULTS.lang,
     timeoutMs: positive(input.timeoutMs, DEFAULTS.timeoutMs),
     recallTimeoutMs: positive(input.recallTimeoutMs, DEFAULTS.recallTimeoutMs),
@@ -133,6 +134,9 @@ export function normalizeDraft(draft, current = DEFAULTS) {
   }
   if (!['http:', 'https:'].includes(parsed.protocol)) {
     return { ok: false, error: 'baseUrl must start with http:// or https://' }
+  }
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)) {
+    return { ok: false, error: 'baseUrl must be loopback; use an SSH tunnel for a remote daemon' }
   }
   if (parsed.username || parsed.password) {
     return { ok: false, error: 'credentials in baseUrl are not supported' }

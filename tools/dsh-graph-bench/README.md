@@ -1,4 +1,6 @@
-# DSH graph bench
+# DSH graph bench (legacy)
+
+This is the historical harness for the pre-atlas graph, last compatible with the old `client.js` at `9f1710c`. For the single-canvas atlas, use the [two-host smoke and benchmark](../graph-atlas-smoke/README.md). The old selectors and debug hooks below no longer exist in the atlas.
 
 Measures the memory graph that ships in `adapters/dsh/client.js` (the console's 图谱 tab)
 in a real Chromium, outside the app. It loads the real client bundle, mounts the real

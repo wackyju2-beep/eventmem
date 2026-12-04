@@ -47,6 +47,10 @@ Routes::
     POST /api/mem/neighbors          edges around one event (``EventMem.neighbours``)
     POST /api/mem/recall             recall block + project candidates for one query
     GET  /api/mem/projects           the project vocabulary
+    GET  /api/mem/archive            preferences and read-only project/session summaries
+    GET  /api/mem/front/user          resident user preferences as a system prompt
+    POST /api/mem/front/preferences   replace user preferences (expected-text guarded)
+    POST /api/mem/front/project       replace one project's summary/context (guarded)
     POST /api/mem/projects           create a project (the only way one is born)
     POST /api/mem/session/project    read the session's sticky project; send one to set it
     -- graph (the 3D view: whole tables in, human edits out) --
@@ -91,9 +95,14 @@ from . import packs as packs_mod
 from . import runtime
 from . import ui_strings
 from . import worker as W
+from .archive import read_archive
 from .core import EventMem
 from .decision import from_pack
+from .front_memory import (FrontConflict, FrontMemory, FrontPartialWrite,
+                           FrontStorageError)
+from .graph_metadata import enrich_graph_projects
 from .packs import Pack, PackError
+from .recall import _summary_vector
 from .schema import SCHEMA_VERSION
 from .settings import CoreSettings, describe
 from .store import Store, KINDS, RELS, _KEEP
@@ -165,6 +174,42 @@ def read_token_file(path: str) -> str:
     """Read a token file, stripping trailing whitespace and a UTF-8 BOM."""
     with open(path, "r", encoding="utf-8-sig") as handle:
         return handle.read().strip()
+
+
+def _warm_project_summary(front: FrontMemory, mem: EventMem,
+                          project: str) -> dict[str, Any]:
+    """Encode the just-saved summary into the in-process project-hint cache.
+
+    This is deliberately after the file write: a failure here must never turn a
+    saved file into a failed save.  ``_summary_vector`` is keyed by the exact
+    canonical summary text, so a later edit (or another process) cannot reuse an
+    old vector; failed encodes are not cached.
+    """
+    try:
+        encoder = mem.encoder()
+    except Exception as exc:  # noqa: BLE001 - vectors are optional
+        return {"state": "failed", "project": project,
+                "reason": "%s: %s" % (type(exc).__name__, exc)}
+    if encoder is None:
+        return {"state": "skipped", "project": project,
+                "reason": "encoder unavailable"}
+    try:
+        summary = front.read_summary(project)
+        if not summary:
+            return {"state": "skipped", "project": project,
+                    "reason": "summary is empty"}
+        dim = int(getattr(encoder, "dim", 0) or 0)
+        if dim <= 0:
+            return {"state": "failed", "project": project,
+                    "reason": "encoder dimension is unavailable"}
+        vector = _summary_vector(encoder, project, summary, dim)
+    except Exception as exc:  # noqa: BLE001 - the file is already saved
+        return {"state": "failed", "project": project,
+                "reason": "%s: %s" % (type(exc).__name__, exc)}
+    if not vector:
+        return {"state": "failed", "project": project,
+                "reason": "encoder returned no vector"}
+    return {"state": "warm", "project": project, "dim": dim}
 
 
 class Daemon:
@@ -1091,6 +1136,14 @@ class Daemon:
                 return self.mem_add(body)
             if tail == ["recall"] and method == "POST":
                 return self.mem_recall(body)
+            if tail == ["front", "user"] and method == "GET":
+                return self.mem_front_user()
+            if tail == ["front", "preferences"] and method == "POST":
+                return self.mem_front_preferences(body)
+            if tail == ["front", "project"] and method == "POST":
+                return self.mem_front_project(body)
+            if tail == ["archive"] and method == "GET":
+                return self.mem_archive()
             if tail == ["neighbors"] and method == "POST":
                 return self.mem_neighbors(body)
             if tail == ["graph"] and method == "GET":
@@ -1131,6 +1184,127 @@ class Daemon:
         except Exception as exc:  # noqa: BLE001 - a bad value must not 500 the daemon
             return 400, {"error": f"{type(exc).__name__}: {exc}"}
         return 404, {"error": "not found"}
+
+    def mem_archive(self) -> tuple[int, dict[str, Any]]:
+        settings = self.settings
+        try:
+            return 200, read_archive(settings.db_path, settings.front_memory_root)
+        except sqlite3.Error as exc:
+            _log.warning("eventmem daemon: archive unavailable (%s)", exc)
+            return 503, {"error": "archive database unavailable"}
+
+    def mem_front_user(self) -> tuple[int, dict[str, Any]]:
+        """Match Mint's FrontMemory.system_prompt_block without loading EventMem."""
+        try:
+            text = FrontMemory(self.settings.front_memory_root).system_prompt_block()
+        except (OSError, RuntimeError, ValueError) as exc:
+            _log.warning("eventmem daemon: resident preferences unavailable (%s)", exc)
+            text = ""
+        return 200, {"system_prompt": text}
+
+    def mem_front_preferences(self, body: Any) -> tuple[int, dict[str, Any]]:
+        """Replace the global file; ``expected`` is the exact text the client read."""
+        if not isinstance(body, dict):
+            return 400, {"error": "body must be a JSON object"}
+        text = body.get("text")
+        expected = body.get("expected")
+        if not isinstance(text, str) or not isinstance(expected, str):
+            return 400, {"error": "text and expected must be strings"}
+        front = FrontMemory(self.settings.front_memory_root)
+        if not front.enabled:
+            return 503, {"error": "front memory is not configured"}
+        try:
+            result = front.replace_user(text, expected)
+        except FrontConflict as exc:
+            return 409, {"error": "conflict", "current": exc.current}
+        except FrontStorageError as exc:
+            _log.warning("eventmem daemon: preferences unreadable (%s)", exc)
+            return 503, {"error": "front memory is not readable; refusing to overwrite"}
+        except (ValueError, UnicodeError) as exc:
+            return 400, {"error": f"ValueError: {exc}"}
+        except (OSError, RuntimeError) as exc:
+            _log.warning("eventmem daemon: preferences write failed (%s)", exc)
+            return 503, {"error": "front memory is not writable"}
+        return 200, {"ok": True, **result}
+
+    def mem_front_project(self, body: Any) -> tuple[int, dict[str, Any]]:
+        """Replace a project's summary/context; each changed file is conflict-checked."""
+        if not isinstance(body, dict):
+            return 400, {"error": "body must be a JSON object"}
+        project = body.get("project")
+        if not isinstance(project, str) or not project.strip():
+            return 400, {"error": "project is required"}
+        project = project.strip()
+        has_summary = "summary" in body
+        has_context = "context" in body
+        if not has_summary and not has_context:
+            return 400, {"error": "summary or context is required"}
+        summary = body.get("summary") if has_summary else None
+        context = body.get("context") if has_context else None
+        expected_summary = body.get("expected_summary") if has_summary else None
+        expected_context = body.get("expected_context") if has_context else None
+        if has_summary and (not isinstance(summary, str) or not isinstance(expected_summary, str)):
+            return 400, {"error": "summary and expected_summary must be strings"}
+        if has_context and (not isinstance(context, str) or not isinstance(expected_context, str)):
+            return 400, {"error": "context and expected_context must be strings"}
+        front = FrontMemory(self.settings.front_memory_root)
+        if not front.enabled:
+            return 503, {"error": "front memory is not configured"}
+        try:
+            row = self.mem().store.get_project(project)
+        except ValueError as exc:
+            return 400, {"error": f"ValueError: {exc}"}
+        except (OSError, sqlite3.Error) as exc:
+            _log.warning("eventmem daemon: project lookup failed (%s)", exc)
+            return 503, {"error": "project database unavailable"}
+        if row is None:
+            return 404, {"error": f"unknown project: {project}"}
+        try:
+            result = front.replace_project(
+                project, summary=summary, context=context,
+                expected_summary=expected_summary, expected_context=expected_context)
+        except FrontConflict as exc:
+            return 409, {"error": "conflict", "current": exc.current}
+        except FrontPartialWrite as exc:
+            _log.error("eventmem daemon: project front write partially saved (%s)",
+                       exc.error)
+            saved = ", ".join(exc.saved) if exc.saved else "none"
+            return 500, {
+                "error": (
+                    f"partial write: saved={saved}; failed={exc.failed}; "
+                    "rollback also failed, so some changes may already be saved. "
+                    "Reload the archive before retrying (the response also carries "
+                    "saved, failed and current fields)."
+                ),
+                "partial": True,
+                "saved": exc.saved,
+                "failed": exc.failed,
+                "current": exc.current,
+                "detail": exc.error,
+            }
+        except FrontStorageError as exc:
+            _log.warning("eventmem daemon: project front memory unreadable (%s)", exc)
+            return 503, {"error": "front memory is not readable; refusing to overwrite"}
+        except (ValueError, UnicodeError) as exc:
+            return 400, {"error": f"ValueError: {exc}"}
+        except (OSError, RuntimeError) as exc:
+            _log.warning("eventmem daemon: project front write failed (%s)", exc)
+            return 503, {"error": "front memory is not writable"}
+        response: dict[str, Any] = {"ok": True, **result}
+        if has_summary and summary != expected_summary:
+            try:
+                vector = _warm_project_summary(front, self.mem(), project)
+            except Exception as exc:  # noqa: BLE001 - the file is already saved
+                vector = {"state": "failed", "project": project,
+                          "reason": "%s: %s" % (type(exc).__name__, exc)}
+            if vector.get("state") == "failed":
+                _log.warning("eventmem daemon: summary vector warm-up failed for %s (%s)",
+                             project, vector.get("reason"))
+            response["vector"] = vector
+        else:
+            response["vector"] = {"state": "skipped", "project": project,
+                                  "reason": "summary unchanged"}
+        return 200, response
 
     def mem_add(self, body: Any) -> tuple[int, dict[str, Any]]:
         if not isinstance(body, dict):
@@ -1230,7 +1404,9 @@ class Daemon:
     # 所以它不经过工具层，和 ``/api/mem/events`` 一样是数据面的一部分。
 
     def mem_graph(self) -> tuple[int, dict[str, Any]]:
-        return 200, self.mem().store.graph_view()
+        graph = self.mem().store.graph_view()
+        graph["projects"] = enrich_graph_projects(graph["projects"], self.settings.front_memory_root)
+        return 200, graph
 
     def mem_graph_semantic(self, body: Any) -> tuple[int, dict[str, Any]]:
         payload = body if isinstance(body, dict) else {}

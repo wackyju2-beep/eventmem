@@ -1,0 +1,487 @@
+'use strict'
+
+const { KINDS } = require('./tokens')
+
+const EN = {
+  档案:'Archive', 星图:'Star chart', 引擎:'Engine', 关闭:'Close', 返回:'Back', 常驻用户偏好与画像:'Standing preferences & profile', 全部:'All',
+  常驻偏好:'Preferences', 项目档案:'Project archive', 记忆脉搏:'Memory pulse', 原子总数:'Atoms', 有效边数:'Edges', 已判对数:'Judged pairs',
+  会话活动:'Session activity', 会话记录:'Sessions', '按事件聚合的会话时间范围，并非会话摘要。':'Session ranges derived from events, not summaries.',
+  未分类:'Uncategorized', '此文件未设置逐条确认时间或事件溯源。':'This file has no per-entry confirmation timestamps or event provenance.',
+  '档案文件更新时间':'Archive file modified', '未配置前置记忆目录。':'No front-memory directory is configured.', '暂无可读取的常驻偏好。':'No readable standing preferences.',
+  '档案计入次要归属；星图按主项目显示星体。':'Archive counts secondary memberships; the chart groups stars by primary project.',
+  '暂无项目':'No projects', '暂无项目简介':'No project description', '暂无项目基本信息':'No project context', '暂无会话活动':'No session activity',
+  '在星图中探索 →':'Explore in star chart →', 最近活跃:'Last active', 创建时间:'Created', 未活跃:'No activity', 项目基本信息:'Project context', 项目简介:'Project description',
+  事件:'Events', 活跃:'Active', 归档:'Archived', 'kind 分布':'Kind distribution', 决定:'Decision', 尝试:'Attempt', 结果:'Result', 变更:'Change', 教训:'Lesson',
+  运行控制:'Run controls', 实时日志:'Live logs', 调度脉冲:'Schedule pulse', 硬件控制舱:'Hardware bay', '最近几轮 pass':'Recent passes', 本进程日志:'Process log',
+  当前轮:'This pass', 上次使用:'Last used', 待判事件:'Pending events', 待判对数:'Pairs remaining', 自动调度:'Schedule', 空闲:'Idle', 运行中:'Running', 已暂停:'Paused',
+  等待计算:'Calculating', 已判:'Judged', 边:'edges', 对:'pairs', 完成:'Completed', '暂无运行记录':'No passes yet', '已在队列中':'Queued',
+  后端链路:'Backend chain', 后端:'Backend', 模型:'Model', 模型与运行时:'Models & runtime', 连接:'Connection', '服务连接':'Service connection', '连接测试':'Test connection',
+  已配置:'Configured', 未连接:'Disconnected', '已加入链路':'In chain', '配置与历史重算':'Settings & historical recalculation', '清空连边并重跑':'Clear edges and rerun',
+  '确认清空全部边和判过的对？删除后不可恢复。':'Clear all edges and judged pairs? This cannot be undone.', '连边数据已清空，游标已归零。':'Edges and judged pairs cleared; cursor reset.',
+  '回合记忆抽取失败':'Memory extraction failures', '这些回合未写入记忆。修好抽取模型后可以清除记录。':'These turns were not saved to memory. Clear the notices after fixing extraction.',
+  '输出无法解析':'Invalid response', '调用失败':'Request failed', 清除:'Clear', 刷新:'Refresh', 重试:'Retry', 载入中:'Loading', '暂无日志':'No logs', '没有匹配的日志':'No matching logs',
+  '搜索日志':'Search logs', 跟随最新:'Follow tail', 日志级别:'Log level', '连接中…':'Connecting…', 'daemon 不可达':'Daemon unavailable',
+  重启服务:'Restart service', '应用切换并排队重算':'Apply switch & queue recalculation', '已应用切换：下一轮将按新链路运行。':'Switch applied: the next pass uses the updated chain.',
+  跟随宿主:'Follow host', 浅色:'Light', 暗黑:'Dark', 服务状态:'Service status', 日志:'Logs', '全部关闭':'Close all', 立即处理:'Immediate', 固定间隔:'Interval', 每天:'Daily', 每周:'Weekly',
+  编辑:'Edit', 保存:'Save', 取消:'Cancel', 保存中:'Saving…', 已保存:'Saved', '放弃修改':'Discard changes', '有未保存的修改，确定放弃吗？':'You have unsaved changes. Discard them?',
+  '偏好与项目基本信息不涉及向量；保存简介后会重算简介向量，不重算事件向量。':'Preferences and project context have no vectors. Saving a changed summary recalculates its vector; event vectors are unchanged.',
+  '简介必须是一行非空文本，最多 240 个字符。':'The summary must be a single nonempty line of at most 240 characters.',
+  '文件已被其他操作修改，保存未覆盖。请复制当前输入，关闭后刷新档案并重新编辑。':'The file was changed elsewhere; nothing was overwritten. Copy your draft, close, refresh the archive, and edit again.',
+  '当前服务未提供项目原文快照，不能安全编辑。':'The current service does not provide the raw project files; editing is unavailable.',
+  '保存失败':'Save failed', 'Markdown 正文':'Markdown content', '没有修改':'No changes',
+  '偏好修改不涉及向量。':'Editing preferences does not change vectors.',
+  '已保存，简介向量已更新。':'Saved; the summary vector has been updated.',
+  '已保存，但简介向量重算失败；后续项目匹配时将按需重试。':'Saved, but summary vector recalculation failed; it will be retried on a later project match.',
+  '已保存，但简介向量未重算；后续项目匹配时将按需尝试。':'Saved, but the summary vector was not recalculated; it will be attempted on a later project match.',
+  '已保存，但服务未确认简介向量是否更新。':'Saved, but the service did not confirm whether the summary vector was updated.',
+}
+const KIND_NAMES = { decision:'决定', attempt:'尝试', result:'结果', change:'变更', lesson:'教训' }
+const LOG_LEVELS = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
+const SCHEDULE_NAMES = { immediate:'立即处理', interval:'固定间隔', daily:'每天', weekly:'每周' }
+
+function preferenceNotes(text) {
+  const source = String(text || '')
+  const notes = [], hierarchy = []
+  let note = null, fence = '', offset = 0
+  // Track offsets into the original document, not a reconstructed list. Delimiters,
+  // list markers, indentation and all other records remain untouched during a save.
+  for (const chunk of source.match(/[^\r\n]*(?:\r\n|\r|\n|$)/g) || []) {
+    if (!chunk) continue
+    const line = chunk.replace(/(?:\r\n|\r|\n)$/, '')
+    const lineEnd = offset + line.length
+    const code = line.match(/^[ \t]*(`{3,}|~{3,})/)
+    const heading = !fence && line.match(/^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/)
+    if (heading) {
+      hierarchy.length = heading[1].length - 1
+      hierarchy.push(heading[2])
+      note = null
+    } else if (!fence && !line.trim()) {
+      note = null
+    } else {
+      const item = !fence && line.match(/^[ \t]{0,3}(?:[-+*]|\d+[.)])[ \t]+/)
+      if (!note || item) {
+        const prefix = item ? item[0].length : (line.match(/^[ \t]*/) || [''])[0].length
+        note = { id:notes.length, category:hierarchy.filter(Boolean).join(' / '), start:offset + prefix, end:lineEnd }
+        notes.push(note)
+      } else note.end = lineEnd
+      if (code && (!fence || fence[0] === code[1][0] && code[1].length >= fence.length)) fence = fence ? '' : code[1]
+    }
+    offset += chunk.length
+  }
+  return notes.map(item => ({ ...item, text:source.slice(item.start, item.end) }))
+}
+
+function replacePreference(source, note, text) {
+  if (source.slice(note.start, note.end) !== note.text) throw new Error('stale preference range')
+  // A textarea normalizes its value to LF; use the edited note's original line style.
+  const newline = note.text.match(/\r\n|\r|\n/)?.[0] || source.match(/\r\n|\r|\n/)?.[0] || '\n'
+  const value = String(text).replace(/\r\n|\r|\n/g, newline)
+  return source.slice(0, note.start) + value + source.slice(note.end)
+}
+
+function kindShares(kinds) {
+  const entries = KINDS.map(kind => ({ kind, count: Math.max(0, Number(kinds?.[KIND_NAMES[kind]]) || 0) }))
+  const total = entries.reduce((sum, item) => sum + item.count, 0)
+  return entries.map(item => ({ ...item, ratio: total ? item.count / total : 0 }))
+}
+
+function createSpaces(React) {
+  const { createElement: h, useCallback, useEffect, useRef, useState, useMemo } = React
+  const button = (label, props) => h('button', { type:'button', className:'ems-button', ...props }, label)
+  const dim = (text, props = {}) => h('div', { className:'ems-dim', ...props }, text)
+  const statusDot = (on, pulse = false) => h('i', { className:'ems-dot', 'data-on':on || undefined, 'data-pulse':pulse || undefined, 'aria-hidden':true })
+  const guardDate = (ts, loc, withTime = true) => ts == null ? '—' : new Date(ts * 1000).toLocaleString(loc, withTime ? undefined : { year:'numeric', month:'short', day:'numeric' })
+  const number = (n, loc) => n == null ? '—' : Number(n).toLocaleString(loc)
+  function relative(ts, loc, t) {
+    if (ts == null) return t('未活跃')
+    const delta = ts - Date.now() / 1000
+    const [unit, seconds] = [['year',31536000],['month',2592000],['day',86400],['hour',3600],['minute',60]].find(([, n]) => Math.abs(delta) >= n) || ['second', 1]
+    return new Intl.RelativeTimeFormat(loc, { numeric:'auto' }).format(Math.trunc(delta / seconds), unit)
+  }
+  function useResource(api, path, version = '', interval = 0) {
+    const [view, setView] = useState({ data:null, error:'' })
+    const [revision, setRevision] = useState(0)
+    const reload = useCallback(() => setRevision(n => n + 1), [])
+    useEffect(() => {
+      let live = true, timer
+      const load = async () => {
+        try {
+          const data = await api(path)
+          if (live) setView({ data, error:'' })
+        } catch (error) { if (live) setView(previous => ({ ...previous, error:String(error.message || error) })) }
+        if (live && interval) timer = setTimeout(load, interval)
+      }
+      load()
+      return () => { live = false; clearTimeout(timer) }
+    }, [api, path, version, revision, interval])
+    return { ...view, reload }
+  }
+  function Card({ label, title, nth, className = '', action, children }) {
+    return h('section', { className:`ems-card ${className}`, style:{ '--ems-n':nth || 0 } },
+      h('header', { className:'ems-card-head' }, h('div', null, h('div', { className:'ems-kicker' }, label), h('h2', null, title)), action), children)
+  }
+  function Segments({ entries, value, change, label, groupRef }) {
+    const ix = Math.max(0, entries.findIndex(([key]) => key === value))
+    return h('div', { ref:groupRef, className:'ems-segments', role:'group', 'aria-label':label, style:{ '--ems-count':entries.length, '--ems-index':ix } },
+      h('i', { 'aria-hidden':true }), entries.map(([key, name]) => h('button', { type:'button', key, 'data-segment':key, 'aria-pressed':key === value, onClick:() => change(key) }, name)))
+  }
+  function Dialog({ title, close, closeLabel, eyebrow, children, wide, center, busy }) {
+    const panel = useRef(null)
+    const closeRef = useRef(close)
+    closeRef.current = close
+    useEffect(() => {
+      const before = document.activeElement
+      panel.current?.querySelector('button')?.focus()
+      return () => { if (before?.isConnected) before.focus() }
+    }, [])
+    const keys = event => {
+      if (event.key === 'Escape') { event.stopPropagation(); closeRef.current(); return }
+      if (event.key !== 'Tab') return
+      event.stopPropagation()
+      const visible = [...(panel.current?.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]') || [])].filter(el => el.closest('[role="dialog"]') === panel.current && el.getClientRects().length)
+      if (!visible.length) { event.preventDefault(); return }
+      const first = visible[0], last = visible[visible.length - 1]
+      if (event.shiftKey && event.target === first) { event.preventDefault(); last.focus() }
+      else if (!event.shiftKey && event.target === last) { event.preventDefault(); first.focus() }
+    }
+    return h('div', { className: center ? 'ems-veil center' : 'ems-veil', onClick:e => { e.stopPropagation(); close() } }, h('aside', { className:`ems-drawer${wide ? ' wide' : ''}`, ref:panel, role:'dialog', 'aria-modal':true, 'aria-label':title, onClick:e => e.stopPropagation(), onKeyDown:keys },
+      h('header', { className:'ems-drawer-head' }, h('div', null, h('div', { className:'ems-kicker' }, eyebrow), h('h2', null, title)), button('×', { onClick:close, disabled:busy, 'aria-label':closeLabel })), children))
+  }
+  function ErrorLine({ view, t }) {
+    return view.error ? h('div', { className:'ems-error', role:'alert' }, h('span', null, view.error), button(t('重试'), { onClick:view.reload })) : null
+  }
+  function Pulse({ stats, t, locale, jump }) {
+    const [hot, setHot] = useState(null)
+    const entries = kindShares(stats?.kinds)
+    return h(Card, { label:'03 / PULSE', title:t('记忆脉搏'), nth:2, className:'ems-pulse' },
+      h('div', { className:'ems-metrics' }, [['原子总数','events'],['有效边数','edges'],['已判对数','pairs']].map(([label,key]) => h('div', { key }, h('strong', null, number(stats?.[key], locale)), dim(t(label))))),
+      h('div', { className:'ems-spectrum', 'aria-hidden':true, 'data-hot':hot || undefined }, entries.filter(item => item.count).map(({kind, ratio}) => h('span', { key:kind, 'data-active':hot === kind || undefined, style:{ flexGrow:ratio, '--ems-mineral':`var(--em-kind-${kind})` } }))),
+      h('div', { className:'ems-kind-grid', 'aria-label':t('kind 分布') }, entries.map(({kind, ratio, count}) => h('button', {
+        key:kind, type:'button', className:'ems-tile ems-kind', style:{ '--ems-mineral':`var(--em-kind-${kind})` },
+        onMouseEnter:() => setHot(kind), onMouseLeave:() => setHot(null), onFocus:() => setHot(kind), onBlur:() => setHot(null), onClick:() => { setHot(null); jump({kind:KIND_NAMES[kind]}) },
+      }, h('span', { className:'ems-kind-name' }, h('i', { 'aria-hidden':true }), t(KIND_NAMES[kind])), h('strong', null, stats ? number(count, locale) : '—'), h('small', null, stats ? new Intl.NumberFormat(locale, { style:'percent', maximumFractionDigits:1 }).format(ratio) : '—')))))
+  }
+  function editError(error, t) {
+    const text = String(error?.message || error)
+    return error?.status === 409 || /\b409\b|\bconflict\b/i.test(text)
+      ? t('文件已被其他操作修改，保存未覆盖。请复制当前输入，关闭后刷新档案并重新编辑。')
+      : `${t('保存失败')}：${text}`
+  }
+  function NoteDetail({ note, original, fileTime, api, t, saved, editState, close }) {
+    const [editing, setEditing] = useState(false)
+    const [draft, setDraft] = useState(note.text.replace(/\r\n|\r/g, '\n'))
+    const [error, setError] = useState('')
+    const [busy, setBusy] = useState(false)
+    useEffect(() => { editState({ dirty:editing && draft !== note.text.replace(/\r\n|\r/g, '\n'), busy }) }, [editing, draft, busy, note, editState])
+    const save = async () => {
+      setError('')
+      editState({ dirty:true, busy:true })
+      setBusy(true)
+      try {
+        const text = replacePreference(original, note, draft)
+        if (text === original) { setEditing(false); return }
+        await api('mem/front/preferences', { text, expected:original })
+        saved()
+      } catch (error) { setError(editError(error, t)) }
+      finally { setBusy(false) }
+    }
+    return h(React.Fragment, null,
+      fileTime ? dim(fileTime) : null,
+      editing ? h('div', { className:'ems-edit' },
+        h('label', null, t('Markdown 正文'), h('textarea', { value:draft, onChange:e => setDraft(e.target.value), disabled:busy, rows:8, spellCheck:false })),
+        dim(t('偏好修改不涉及向量。')),
+        error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
+        h('div', { className:'ems-edit-actions' },
+          button(t('取消'), { disabled:busy, onClick:close }),
+          button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save })))
+        : h(React.Fragment, null, h('div', { className:'ems-document' }, note.text),
+          button(t('编辑'), { onClick:() => setEditing(true) })),
+      dim(t('此文件未设置逐条确认时间或事件溯源。')))
+  }
+  function ProjectDetail({ project:p, api, t, locale, jump, saved, editState, close }) {
+    const [editing, setEditing] = useState(false)
+    const originalSummary = p.summary
+    const originalContext = typeof p.context === 'string' ? p.context : ''
+    const [summary, setSummary] = useState(String(originalSummary ?? '').replace(/\r\n|\r/g, '\n'))
+    const [context, setContext] = useState(originalContext.replace(/\r\n|\r/g, '\n'))
+    const [error, setError] = useState('')
+    const [busy, setBusy] = useState(false)
+    useEffect(() => { editState({ dirty:editing && (summary !== String(originalSummary ?? '').replace(/\r\n|\r/g, '\n') || context !== originalContext.replace(/\r\n|\r/g, '\n')), busy }) }, [editing, summary, context, busy, originalSummary, originalContext, editState])
+    const restoreNewlines = (value, previous) => value.replace(/\r\n|\r|\n/g, previous.match(/\r\n|\r|\n/)?.[0] || '\n')
+    const save = async () => {
+      setError('')
+      const body = { project:p.name }
+      // A pre-existing multi-line summary stays untouched when editing context alone.
+      if (summary !== String(originalSummary ?? '').replace(/\r\n|\r/g, '\n')) {
+        const nonempty = summary.split(/\r\n|\r|\n/).map(line => line.trim()).filter(Boolean)
+        if (nonempty.length !== 1 || [...nonempty[0]].length > 240) {
+          setError(t('简介必须是一行非空文本，最多 240 个字符。')); return
+        }
+        body.summary = restoreNewlines(summary, originalSummary)
+        body.expected_summary = originalSummary
+      }
+      if (context !== originalContext.replace(/\r\n|\r/g, '\n')) {
+        body.context = restoreNewlines(context, originalContext)
+        body.expected_context = originalContext
+      }
+      if (!('summary' in body) && !('context' in body)) { setEditing(false); return }
+      editState({ dirty:true, busy:true })
+      setBusy(true)
+      try {
+        const result = await api('mem/front/project', body)
+        let message = t('已保存')
+        if ('summary' in body) {
+          const vector = result?.vector
+          const key = vector?.state === 'warm' ? '已保存，简介向量已更新。'
+            : vector?.state === 'failed' ? '已保存，但简介向量重算失败；后续项目匹配时将按需重试。'
+              : vector?.state === 'skipped' ? '已保存，但简介向量未重算；后续项目匹配时将按需尝试。'
+                : '已保存，但服务未确认简介向量是否更新。'
+          message = t(key) + (vector?.reason ? ` ${vector.reason}` : '')
+        }
+        saved(message)
+      } catch (error) { setError(editError(error, t)) }
+      finally { setBusy(false) }
+    }
+    return h(React.Fragment, null,
+      h('div', { className:'ems-chips' }, dim(`${t('创建时间')} · ${guardDate(p.created_ts, locale)}`), dim(`${t('最近活跃')} · ${guardDate(p.last, locale)}`), dim(`${number(p.events, locale)} ${t('事件')}`), dim(t(p.status === 'active' ? '活跃' : p.status === 'archived' ? '归档' : p.status))),
+      editing ? h('div', { className:'ems-edit' },
+        h('label', null, t('项目简介'), h('textarea', { value:summary, onChange:e => setSummary(e.target.value), disabled:busy, rows:3, spellCheck:false })),
+        h('label', null, t('项目基本信息'), h('textarea', { value:context, onChange:e => setContext(e.target.value), disabled:busy, rows:12, spellCheck:false })),
+        dim(t('偏好与项目基本信息不涉及向量；保存简介后会重算简介向量，不重算事件向量。')),
+        error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
+        h('div', { className:'ems-edit-actions' },
+          button(t('取消'), { disabled:busy, onClick:close }),
+          button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save })))
+        : h(React.Fragment, null,
+          h('h3', null, t('项目简介')), h('div', { className:'ems-document' }, p.summary || p.description || t('暂无项目简介')),
+          h('h3', null, t('项目基本信息')), h('div', { className:'ems-document' }, p.intro || t('暂无项目基本信息')),
+          typeof originalSummary === 'string' && typeof p.context === 'string' ? button(t('编辑'), { onClick:() => setEditing(true) }) : dim(t('当前服务未提供项目原文快照，不能安全编辑。')),
+          dim(t('档案计入次要归属；星图按主项目显示星体。')),
+          button(t('在星图中探索 →'), { className:'ems-button strong', onClick:() => jump({ project:{ id:p.id, name:p.name } }) })))
+  }
+  function Archive({ api, t, locale, version, jump }) {
+    const archive = useResource(api, 'mem/archive', version)
+    const stats = useResource(api, 'stats', version, 5000)
+    const [layer, setLayer] = useState('preferences')
+    const [category, setCategory] = useState(null)
+    const [detail, setDetail] = useState(null)
+    const detailRef = useRef(detail)
+    detailRef.current = detail
+    const [savedMessage, setSavedMessage] = useState('')
+    const [editor, setEditor] = useState({ dirty:false, busy:false })
+    const [confirmClose, setConfirmClose] = useState(false)
+    const editorRef = useRef(editor)
+    const editState = useCallback(value => { editorRef.current = value; setEditor(value) }, [])
+    const resetEditor = () => { editState({ dirty:false, busy:false }); setConfirmClose(false) }
+    const close = () => {
+      if (editorRef.current.busy) return
+      if (editorRef.current.dirty) { setConfirmClose(true); return }
+      resetEditor(); setDetail(null)
+    }
+    const saved = (snapshot, message) => {
+      if (detailRef.current === snapshot) {
+        setDetail(null); resetEditor(); setSavedMessage(message || t('已保存'))
+      }
+      archive.reload()
+    }
+    const data = archive.data
+    const projects = data?.projects || []
+    const max = Math.max(1, ...projects.map(p => p.events || 0))
+    const preferences = data?.preferences
+    const notes = useMemo(() => preferenceNotes(preferences?.text), [preferences?.text])
+    const cats = [...new Set(notes.map(note => note.category))]
+    const fileTime = preferences?.updated_ts == null ? '' : `${t('档案文件更新时间')} · ${guardDate(preferences.updated_ts, locale)}`
+    const p = detail?.project
+    return h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-archive' },
+      h(ErrorLine, { view:archive, t }), h(ErrorLine, { view:stats, t }),
+      savedMessage ? h('div', { className:'ems-dim ems-full', role:'status' }, savedMessage) : null,
+      h(Card, { label:'01 / PREFERENCES', title:t(layer === 'preferences' ? '常驻用户偏好与画像' : '会话活动'), className:'ems-preferences',
+        action:h(Segments, { label:t('会话记录'), entries:[['preferences',t('常驻偏好')],['sessions',t('会话活动')]], value:layer, change:setLayer }) },
+        layer === 'preferences' ? h(React.Fragment, null,
+          fileTime ? dim(fileTime, { className:'ems-dim ems-mono' }) : null,
+          cats.length > 1 ? h('div', { className:'ems-chips' }, [null,...cats].map(key => button(key === null ? t('全部') : key || t('未分类'), { key:key ?? '__all', 'aria-pressed':key === category, onClick:() => setCategory(key) }))) : null,
+          h('div', { className:'ems-note-stack', tabIndex:notes.length ? 0 : undefined, 'aria-label':t('常驻偏好') },
+            notes.length ? notes.filter(note => category === null || !cats.includes(category) || note.category === category).map(note => h('button', {
+              type:'button', key:note.id, className:'ems-tile ems-pref', onClick:() => { setSavedMessage(''); setDetail({note, original:preferences.text, fileTime}) },
+            }, h('small', null, note.category || t('未分类')), h('span', null, note.text)))
+              : dim(data ? t(preferences?.configured ? '暂无可读取的常驻偏好。' : '未配置前置记忆目录。') : archive.error ? '—' : t('载入中'))))
+          : h(React.Fragment, null, dim(t('按事件聚合的会话时间范围，并非会话摘要。')),
+            h('div', { className:'ems-note-stack', tabIndex:data?.sessions?.length ? 0 : undefined, 'aria-label':t('会话记录') }, data?.sessions?.length ? data.sessions.map(session => h('div', { className:'ems-session', key:session.id },
+              h('strong', { title:session.id }, session.id), h('span', null, `${number(session.count, locale)} ${t('事件')}`), dim(`${guardDate(session.first, locale)} → ${guardDate(session.last, locale)}`))) : dim(t('暂无会话活动'))))),
+      h(Card, { label:'02 / PROJECTS', title:t('项目档案'), nth:1, className:'ems-projects', action:button(t('刷新'), { onClick:archive.reload }) },
+        projects.length ? h('div', { className:'ems-project-grid' }, projects.map(project => h('button', {
+          key:project.id, className:'ems-tile ems-project', type:'button', style:{ '--ems-heat':Math.sqrt(project.events / max || 0) }, onClick:() => { setSavedMessage(''); setDetail({project}) },
+        }, h('span', { className:'ems-project-title' }, h('strong', null, project.name), h('b', { title:t('事件') }, number(project.events, locale))),
+          dim(project.description || t('暂无项目简介')), h('small', { title:`${t('最近活跃')} · ${guardDate(project.last, locale)}` }, guardDate(project.created_ts, locale, false), ' · ', relative(project.last, locale, t)))))
+          : dim(data ? t('暂无项目') : archive.error ? '—' : t('载入中'))),
+      h(Pulse, { stats:stats.data, t, locale, jump })),
+      detail ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), eyebrow:p ? '02 / PROJECTS' : '01 / PREFERENCES', closeLabel:t('关闭'), close, busy:editor.busy },
+        p ? h(ProjectDetail, { project:p, api, t, locale, editState, close, saved:message => saved(detail, message), jump:target => { setDetail(null); jump(target) } })
+          : h(NoteDetail, { note:detail.note, original:detail.original, fileTime:detail.fileTime, api, t, editState, close, saved:() => saved(detail) })) : null,
+      confirmClose ? h(Dialog, { title:t('有未保存的修改，确定放弃吗？'), closeLabel:t('关闭'), center:true, close:() => setConfirmClose(false) },
+        h('div', { className:'ems-edit-actions' }, button(t('取消'), { onClick:() => setConfirmClose(false) }), button(t('放弃修改'), { className:'ems-button strong', onClick:() => { resetEditor(); setDetail(null) } }))) : null)
+  }
+  function Logs({ api, locale, t }) {
+    const view = useResource(api, 'logs', '', 3000)
+    const [level, setLevel] = useState('')
+    const [query, setQuery] = useState('')
+    const [follow, setFollow] = useState(true)
+    const area = useRef(null)
+    const needle = query.trim().toLocaleLowerCase()
+    const logs = view.data?.logs || []
+    const filtered = logs.filter(row => (!level || row.level === level) && (!needle || `${row.level} ${row.name} ${row.message}`.toLocaleLowerCase().includes(needle)))
+    useEffect(() => { if (follow && area.current) area.current.scrollTop = area.current.scrollHeight }, [view.data, level, query, follow])
+    return h(Card, { label:'04 / TERMINAL', title:t('本进程日志'), className:'ems-terminal' },
+      h(ErrorLine, { view, t }),
+      h('div', { className:'ems-terminal-tools' }, h('div', { className:'ems-chips', role:'group', 'aria-label':t('日志级别') }, ['',...LOG_LEVELS].map(name => button(name || t('全部'), { key:name, 'aria-pressed':level === name, onClick:() => setLevel(name) }))),
+        h('input', { type:'search', value:query, onChange:e => setQuery(e.target.value), placeholder:t('搜索日志'), 'aria-label':t('搜索日志') }),
+        button(t('跟随最新'), { 'aria-pressed':follow, onClick:() => setFollow(!follow) }), button(t('刷新'), { onClick:view.reload })),
+      h('div', { className:'ems-terminal-screen', ref:area, tabIndex:0, 'aria-label':t('实时日志') }, filtered.length ? filtered.map((row, index) => h('div', { key:`${row.ts}:${index}`, 'data-level':row.level },
+        h('time', null, guardDate(row.ts, locale)), h('b', null, row.level), h('span', null, `${row.name || ''}  ${row.message || ''}`)))
+        : dim(t(!view.data && !view.error ? '载入中' : logs.length ? '没有匹配的日志' : '暂无日志'))))
+  }
+  function Engine({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, openFirst, requestView }) {
+    const [sub, setSub] = useState('control')
+    const [drawer, setDrawer] = useState(openFirst || null)
+    useEffect(() => { if (requestView) { setSub('control'); setDrawer(requestView) } }, [requestView])
+    return h('div', { className:`ems-engine${sub === 'logs' ? ' logs' : ''}` },
+      h('div', { className:'ems-engine-switch' }, h(Segments, { entries:[['control',t('运行控制')],['logs',t('实时日志')]], value:sub, change:setSub, label:t('引擎') })),
+      sub === 'logs' ? h(Logs, { api, locale, t }) : h(EngineControls, { api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer }))
+  }
+  function EngineControls({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer }) {
+    const stats = useResource(api, 'stats', version, 5000)
+    const hardware = useResource(api, 'models', version)
+    const [busy, setBusy] = useState(false)
+    const packs = status?.backends || []
+    const runs = status?.runs || []
+    const live = status?.live, schedule = status?.schedule
+    const last = [...runs].reverse().find(run => run.backend)
+    const active = live?.backend || last?.backend
+    const failures = stats.data?.failures
+    const act = async (name, text) => {
+      setBusy(true)
+      try { await api(name, {}); notify(t(text)); stats.reload() }
+      catch (error) { notify(String(error.message || error), 'err') }
+      finally { setBusy(false) }
+    }
+    const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, onClick:() => setDrawer({ id, title, ...extra }) },
+      h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
+    return h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-engine-grid' },
+      h(Card, { label:'01 / SCHEDULER', title:t('调度脉冲'), className:'ems-runtime', action:button(t('配置与历史重算'), { onClick:() => setDrawer({id:'schedule',title:t('配置与历史重算')}) }) },
+        h('div', { className:'ems-engine-state' }, statusDot(Boolean(status) && !status.paused, Boolean(live)), t(!status ? '未连接' : status.paused ? '已暂停' : status.busy ? '运行中' : '空闲'), active ? h('code', null, active) : null, active ? dim(t(live ? '当前轮' : '上次使用')) : null),
+        h('div', { className:'ems-metrics' },
+          h('div', null, h('strong', null, number(status?.cursor?.events, locale)), dim(t('待判事件'))),
+          h('div', null, h('strong', null, live ? typeof live.pairs_planned === 'number' ? number(Math.max(0, live.pairs_planned - (live.pairs || 0)), locale) : '…' : '—'), dim(t('待判对数'))),
+          h('div', null, h('strong', null, schedule?.mode ? t(SCHEDULE_NAMES[schedule.mode] || schedule.mode) : '—'), dim(`${t('自动调度')}${schedule?.mode === 'interval' ? ` · ${schedule.poll_seconds}s` : ['daily','weekly'].includes(schedule?.mode) ? ` · ${schedule.at}` : ''}`))),
+        live ? dim(`${number(live.event_index, locale)}/${number(live.events_total, locale)} ${t('事件')} · ${t('已判')} ${number(live.pairs, locale)} ${t('对')} / ${number(live.edges, locale)} ${t('边')}`, { className:'ems-dim ems-mono' }) : null,
+        !queuePending ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { onClick:queue, disabled:queued || !health }) : null),
+      h(Card, { label:'02 / HARDWARE', title:t('硬件控制舱'), className:'ems-hardware', nth:1 },
+        h(ErrorLine, { view:hardware, t }), h('div', { className:'ems-hardware-grid' },
+          brick('connection','LINK', t('服务连接'), t(health ? '已配置' : '未连接'), Boolean(health)),
+          brick('backends','CHAIN', t('后端链路'), `${packs.filter(pack => pack.in_chain).length} / ${packs.length}`, false),
+          ...packs.map(pack => brick(`pack:${pack.name}`,'NODE', pack.name, [pack.protocol, pack.model].filter(Boolean).join(' · ') || pack.kind, pack.name === live?.backend || pack.running === true, { pack })),
+          brick('models','RUNTIME', t('模型与运行时'), hardware.data?.llama?.build || 'llama.cpp / GGUF', Boolean(hardware.data?.llama?.build)),
+          ...(hardware.data?.models || []).map(model => brick(`asset:${model.repo}/${model.file}`,'GGUF', model.file, model.repo, packs.some(pack => pack.in_chain && pack.weights && pack.weights.replace(/\\/g, '/').endsWith(`/${model.file}`)), { model })))),
+      h(Card, { label:'03 / ACTIVITY', title:t('最近几轮 pass'), className:'ems-activity', nth:2 }, runs.length ? h('ol', null, [...runs].reverse().map((run, index) => h('li', { key:`${run.ts}:${index}` },
+        statusDot(!run.skipped), h('time', null, guardDate(run.ts, locale)), dim(run.skipped || t('完成')), h('span', { className:'ems-pass-pairs' }, `${number(run.pairs, locale)} ${t('对')}`), h('span', { 'aria-hidden':true }, '→'), h('span', { className:'ems-pass-edges' }, `${number(run.edges, locale)} ${t('边')}`), h('code', null, run.backend || '—')))) : dim(t('暂无运行记录'))),
+      failures?.count ? h(Card, { label:'04 / EXTRACTION', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:3, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
+        dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null),
+      drawer ? h(Dialog, { title:drawer.title, eyebrow:'ENGINE / CONTROL', wide:true, closeLabel:t('关闭'), close:() => { setDrawer(null); hardware.reload() } },
+        renderControl(drawer), drawer.id === 'schedule' ? h('div', { className:'ems-history' }, h('div', null, button(t('清空连边并重跑'), { 'aria-expanded':drawer.confirm || false, disabled:busy || !health, onClick:() => setDrawer({ ...drawer, confirm:true }) })),
+          drawer.confirm ? h('div', { className:'ems-error' }, t('确认清空全部边和判过的对？删除后不可恢复。'), button(t('返回'), { onClick:() => setDrawer({ ...drawer, confirm:false }) }), button(t('清空连边并重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '连边数据已清空，游标已归零。'); setDrawer({ ...drawer, confirm:false }) } })) : null) : null) : null)
+  }
+  function ConsoleSpaces({ api, t:translate, language, host, mode, cycleTheme, health, offline, status, restart, restartPending, restartState, notify, renderControl, renderGraph, setupNeeded, configVersion }) {
+    const locale = (language ? /^en/i.test(language) : translate('档案') === EN.档案) ? 'en' : 'zh-CN'
+    const t = key => locale === 'en' ? EN[key] || translate(key) : translate(key)
+    const [space, setSpace] = useState('archive')
+    const [graphSeen, setGraphSeen] = useState(false)
+    const [intent, setIntent] = useState(null)
+    const [requested, setRequested] = useState(null)
+    const [popped, setPopped] = useState(false)
+    const [confirmRestart, setConfirmRestart] = useState(false)
+    const [applied, setApplied] = useState(0)
+    const [queueBusy, setQueueBusy] = useState(false)
+    const autoSetup = useRef(false)
+    const popref = useRef(null)
+    const statusButton = useRef(null)
+    const navigation = useRef(null)
+    const serial = useRef(0)
+    const runtime = offline ? null : status
+    const queued = Boolean(runtime?.schedule?.forced_run)
+    const healthLabel = offline ? t('daemon 不可达') : health ? `ok${health.schema == null ? '' : ` · schema ${health.schema}`}` : t('连接中…')
+    const queuePending = configVersion > applied
+    useEffect(() => {
+      if (!setupNeeded || autoSetup.current) return
+      autoSetup.current = true
+      setSpace('engine')
+      setRequested({ id:'connection', title:t('服务连接') })
+    }, [setupNeeded])
+    useEffect(() => {
+      if (!popped) return undefined
+      const outside = event => { if (!popref.current?.contains(event.target)) setPopped(false) }
+      const keys = event => { if (event.key === 'Escape') { setPopped(false); statusButton.current?.focus() } }
+      document.addEventListener('pointerdown', outside)
+      document.addEventListener('keydown', keys)
+      return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', keys) }
+    }, [popped])
+    const choose = key => { setSpace(key); if (key === 'graph') setGraphSeen(true); if (key !== 'engine') setRequested(null) }
+    const jump = target => {
+      navigation.current?.querySelector('[data-segment="graph"]')?.focus()
+      setIntent({ ...target, seq:++serial.current }); choose('graph')
+    }
+    const queue = async () => {
+      setQueueBusy(true)
+      try { await api('switch', {}); setApplied(configVersion); notify(t('已应用切换：下一轮将按新链路运行。')) }
+      catch (error) { notify(String(error.message || error), 'err') }
+      finally { setQueueBusy(false) }
+    }
+    const appearance = t(({ paper:'浅色', obsidian:'暗黑', host:'跟随宿主' })[mode] || '跟随宿主')
+    return h('div', { className:'ems-workspace', 'data-host':host },
+      h('header', { className:'ems-command' },
+        h('div', { className:'ems-identity', ref:popref }, h('b', { className:'ems-brand' }, 'EVENTMEM'),
+          button(h(React.Fragment, null, statusDot(!offline && Boolean(health), !offline && Boolean(health)), h('span', { role:'status' }, healthLabel)), { ref:statusButton, onClick:() => setPopped(!popped), 'aria-expanded':popped, 'aria-label':`${t('服务状态')} · ${healthLabel}` }),
+          popped ? h('section', { className:'ems-health-pop', 'aria-label':t('服务状态') }, h('div', { className:'ems-kicker' }, 'SERVICE / STATUS'), h('code', null, health?.db || '—'), dim(`PID · ${health?.pid ?? '—'}`), button(t('重启服务'), { onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmRestart(true) }, disabled:offline || !health?.instance_id || restartPending })) : null),
+        h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['engine',t('引擎')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation }),
+        h('div', { className:'ems-command-actions' },
+          queuePending || queued ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { className:'ems-button strong ems-queue', disabled:queueBusy || queued || offline, onClick:queue }) : null,
+          button(h(React.Fragment, null, h('span', { 'aria-hidden':true }, mode === 'paper' ? '☀' : mode === 'obsidian' ? '☾' : '◐'), h('span', { className:'ems-theme-label' }, appearance)), { onClick:cycleTheme, title:appearance, 'aria-label':appearance }))),
+      restartState ? h('div', { className:'ems-restart', role:'status' }, restartState) : null,
+      confirmRestart ? h(Dialog, { title:t('重启服务'), center:true, eyebrow:'SERVICE / RESTART', closeLabel:t('关闭'), close:() => setConfirmRestart(false) },
+        h('p', null, t('重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。')),
+        h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => setConfirmRestart(false) }),
+          button(t('重启服务'), { className:'ems-button strong', onClick:() => { setConfirmRestart(false); restart() } }))) : null,
+      h('main', { className:'ems-stage' },
+        space === 'archive' ? h(Archive, { api, t, locale, version:health?.instance_id, jump }) : null,
+        graphSeen ? h('div', { className:'ems-atlas', hidden:space !== 'graph' }, renderGraph(intent)) : null,
+        space === 'engine' ? h(Engine, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested }) : null))
+  }
+  function Select({ label, value, options, onChange, disabled }) {
+    const root = useRef(null), toggle = useRef(null), menu = useRef(null)
+    const [open, setOpen] = useState(false)
+    useEffect(() => {
+      if (!open) return undefined
+      const doc = root.current.ownerDocument
+      const outside = event => { if (!root.current?.contains(event.target)) setOpen(false) }
+      doc.addEventListener('pointerdown', outside)
+      menu.current?.querySelector('[aria-pressed="true"], button')?.focus()
+      return () => doc.removeEventListener('pointerdown', outside)
+    }, [open])
+    const close = () => { setOpen(false); toggle.current?.focus() }
+    const keys = event => {
+      if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); close(); return }
+      if (!['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return
+      event.preventDefault()
+      if (!open) { setOpen(true); return }
+      const nodes = [...(menu.current?.querySelectorAll('button:not(:disabled)') || [])]
+      const index = nodes.indexOf(event.target)
+      nodes[event.key === 'Home' ? 0 : event.key === 'End' ? nodes.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + nodes.length) % nodes.length]?.focus()
+    }
+    const current = options.find(option => option.value === value)
+    return h('div', { ref:root, className:'ems-select', onKeyDown:keys, onBlur:event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) } },
+      button(h(React.Fragment, null, current?.label || '—', h('span', { 'aria-hidden':true }, '▾')), { ref:toggle, disabled, 'aria-expanded':open, 'aria-label':label ? `${label}: ${current?.label || '—'}` : undefined, onClick:() => setOpen(!open) }),
+      open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label }, options.map(option => button(option.label, { key:option.value, 'aria-pressed':option.value === value, disabled:option.disabled, onClick:() => { onChange(option.value); close() } }))) : null)
+  }
+  return { ConsoleSpaces, Dialog, Select }
+}
+
+module.exports = { createSpaces, preferenceNotes, replacePreference, kindShares, translations: EN }

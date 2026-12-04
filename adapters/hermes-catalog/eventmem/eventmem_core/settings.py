@@ -142,6 +142,8 @@ class CoreSettings:
     recall: RecallPolicy = field(default_factory=RecallPolicy)
     edges: EdgePolicy = field(default_factory=EdgePolicy)
     decision: DecisionPolicy = field(default_factory=DecisionPolicy)
+    #: Optional local project front-memory root for graph metadata.
+    front_memory_root: str = ""
 
 
 #: The pre-split defaults, for parity tests and "everything unset" adapters.

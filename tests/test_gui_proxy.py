@@ -221,6 +221,13 @@ def test_router_serves_the_page_and_the_api():
             check_eq(seen["path"], "/api/stats", "the GUI's relative fetch lands on /api/stats")
             check_eq(seen["query"], "x=1", "query forwarded")
 
+            response = client.get(proxy.PREFIX + "/api/mem/archive",
+                                  headers={"Authorization": "Bearer archive-test-token"})
+            check_eq(response.status_code, 200, "archive forwarded by the catchall")
+            seen = response.json()
+            check_eq(seen["path"], "/api/mem/archive", "archive path forwarded unchanged")
+            check_eq(seen["auth"], "Bearer archive-test-token", "archive bearer forwarded")
+
             response = client.post(proxy.PREFIX + "/api/config", json={"edges": {"margin": 0.2}})
             seen = response.json()
             check_eq(seen["method"], "POST", "POST kept")
@@ -245,18 +252,18 @@ def test_the_page_works_under_both_roots():
 
 @case
 def test_the_panel_is_the_full_console():
-    """The desktop page is a native port of all five web tabs, plus the graph.
-
-    Assertions are on strings that exist only if a tab is really wired: a label alone
-    would pass on a comment, so each tab is checked with the endpoint it calls.
-    """
+    """The native desktop host mounts the shared three spaces and real transport."""
     text = DESKTOP_JS.read_text(encoding="utf-8")
     check("jsx('iframe'" not in text, "no iframe: a file:// origin cannot resolve /api/…")
-    check("ctx.rest('/api/run-once'" in text, "the header runs a pass")
-    for tab in ("概览", "后端", "模型", "调度", "日志", "图谱"):
-        check(f"'{tab}'" in text, f"tab {tab} is in the tab bar")
-    for endpoint in ("/api/stats", "/api/packs", "/api/models", "/api/install", "/api/config", "/api/logs"):
-        check(f"'{endpoint}'" in text, f"the console calls {endpoint}")
+    check("jsx(ConsoleSpaces," in text and "ctx.rest(`/api/${path}`" in text,
+          "the host mounts the shared console with the dashboard transport")
+    check("entries:[['archive'" in text and "['graph',t('星图')],['engine',t('引擎')]" in text,
+          "only Archive, Star chart and Engine are top-level spaces")
+    check("api('switch', {})" in text, "the queue action still requests a pass")
+    for endpoint in ("mem/archive", "stats", "logs", "models"):
+        check(f"useResource(api, '{endpoint}'" in text, f"the shared console reads {endpoint}")
+    for endpoint in ("/api/packs", "/api/install", "/api/config"):
+        check(f"'{endpoint}'" in text, f"the engine editors still call {endpoint}")
     check("TEMPLATES" in text, "new backends come from the same three templates as the web page")
     check("PRESETS" in text, "and the schedule presets are ported too")
 
@@ -272,11 +279,13 @@ def test_the_graph_tab_uses_the_graph_plugin():
     graph = DESKTOP_JS.parent.parent / "eventmem-graph" / "plugin.js"
     check(graph.exists(), "the graph plugin is in the repo")
     text = graph.read_text(encoding="utf-8")
-    check("globalThis.__eventmemGraph = { GraphPage, ctx" in text, "it publishes GraphPage + its own ctx")
+    check("const view = { GraphPage, ctx, version: 1 }" in text and "globalThis.__eventmemGraph = view" in text,
+          "it publishes GraphPage + its own ctx")
     check("ctx.register(" not in text, "headless: it registers no route and no chip")
     check("ROUTES_AREA" not in text and "STATUSBAR_AREAS" not in text, "and imports neither area")
     check("globalThis.__eventmemGraph" in gui, "the console reads that handshake")
-    check("jsx(shared.GraphPage, { ctx: shared.ctx })" in gui, "rendering it with the graph's own ctx keeps its data path")
+    check("jsx(shared.GraphPage, { ctx: shared.ctx, themeMode, intent })" in gui,
+          "the graph keeps its own ctx, shares the console theme, and accepts archive deep links")
     check("'/eventmem-graph'" not in gui, "the console never navigates to the deleted route")
 
 
