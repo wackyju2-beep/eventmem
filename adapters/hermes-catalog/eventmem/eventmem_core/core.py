@@ -21,7 +21,7 @@ from . import recall as R
 from .embed import Encoder
 from .front_memory import FrontMemory
 from .jev import JevClient
-from .settings import CoreSettings
+from .settings import CoreSettings, RecallPolicy
 from .store import UNFILED, Store
 
 __all__ = ["EventMem", "UNFILED"]
@@ -65,7 +65,7 @@ class EventMem:
         self.store = store if store is not None else Store(str(Path(settings.db_path)))
         self._encoder = encoder
         self._encoder_dead = False
-        self.front = FrontMemory(settings.front_memory_root)
+        self.front = FrontMemory(settings.front_memory_root, settings.recall)
         # 这个实例代表哪个宿主（adapter 声明一次，所有写入自动带标签）。共用一个库时，
         # 「这条是谁记的」是 events.agent 的回答；空串 = 没声明（老 adapter / 一次性导入）。
         self.agent = (agent or "").strip()
@@ -196,9 +196,11 @@ class EventMem:
         """The stable global layer (user preferences) for a system prompt."""
         return self.front.system_prompt_block()
 
-    def front_project_context(self, project: str) -> str:
+    def front_project_context(self, project: str, *, suggested: bool = False,
+                              policy: Optional[RecallPolicy] = None) -> str:
         """The dynamic layer for one project (summary + basic info)."""
-        return self.front.project_context(project)
+        front = self.front if policy is None else FrontMemory(self.settings.front_memory_root, policy)
+        return front.project_context(project, suggested=suggested)
 
     def update_front(self, target: str, *, project: str = "", content: str = "",
                      expected: Optional[str] = None) -> str:
@@ -344,18 +346,22 @@ class EventMem:
         return factory() if callable(factory) else None
 
     def recall(self, query: str, *, state: Any = None, budget_tokens: Optional[int] = None,
-               qvec: Any = None) -> str:
+               qvec: Any = None, policy: Optional[RecallPolicy] = None) -> str:
+        effective = policy or self.settings.recall
         try:
-            return R.recall(self.store, self.encoder(), query, policy=self.settings.recall,
-                            budget_tokens=budget_tokens, qvec=qvec, state=state) or ""
+            budget = None if budget_tokens is None else min(effective.budget_tokens, budget_tokens)
+            return R.recall(self.store, self.encoder(), query, policy=effective,
+                            budget_tokens=budget, qvec=qvec, state=state) or ""
         except Exception:  # noqa: BLE001 - recall must never fail a turn
             return ""
 
-    def project_hint(self, query: str, *, qvec: Any = None) -> str:
+    def project_hint(self, query: str, *, qvec: Any = None,
+                     selected: Optional[list[str]] = None,
+                     policy: Optional[RecallPolicy] = None) -> str:
         try:
             return R.project_hint(self.store, self.encoder(), query,
-                                  policy=self.settings.recall, qvec=qvec,
-                                  front_root=self.settings.front_memory_root) or ""
+                                  policy=policy or self.settings.recall, qvec=qvec,
+                                  front_root=self.settings.front_memory_root, selected=selected) or ""
         except Exception:  # noqa: BLE001
             return ""
 

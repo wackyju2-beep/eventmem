@@ -651,6 +651,61 @@ def benchmark(page, host):
     assert not page.evaluate('window.smoke.unexpected'), page.evaluate('window.smoke.unexpected')
 
 
+def verify_console_edit(page, host, screenshot_dir):
+    """Add/delete one standing preference and save one budget, through the real UI."""
+    page.goto(f'{ORIGIN}/?host={host}&console=1')
+    page.wait_for_function('window.smoke?.ready || window.smoke?.bootError')
+    assert not page.evaluate('window.smoke.bootError'), page.evaluate('window.smoke.bootError')
+    console = page.locator('.em-console')
+    console.locator('.ems-command').get_by_role('button', name='档案', exact=True).click()
+    tools = console.locator('.ems-pref-tools')
+    expect(tools.get_by_role('button', name='新增', exact=True)).to_be_visible()
+    expect(console.locator('.ems-pref')).to_have_count(1)
+    expect(console.locator('.ems-pref-del')).to_have_count(1)
+    assert '字符' in tools.inner_text(), tools.inner_text()
+
+    tools.get_by_role('button', name='新增', exact=True).click()
+    dialog = console.locator('[role="dialog"]')
+    expect(dialog).to_be_visible()
+    dialog.locator('textarea').fill('第二条偏好')
+    dialog.get_by_role('button', name='保存', exact=True).click()
+    expect(console.locator('[role="dialog"]')).to_have_count(0)
+    expect(console.locator('.ems-pref')).to_have_count(2)
+    expect(console.locator('.ems-pref').nth(1)).to_contain_text('第二条偏好')
+    posts = page.evaluate("window.smoke.calls.filter(c => c.method === 'POST' && /mem\\/front\\/preferences$/.test(c.route))")
+    assert posts[-1]['body']['expected'] == '# 用户\r\n- 一条常驻偏好\r\n', posts[-1]
+    assert posts[-1]['body']['text'] == '# 用户\r\n- 一条常驻偏好\r\n\r\n- 第二条偏好\r\n', posts[-1]
+
+    console.locator('.ems-pref-del').first.click()
+    confirm = console.locator('[role="dialog"]')
+    expect(confirm).to_contain_text('删除这条常驻偏好？')
+    confirm.get_by_role('button', name='删除', exact=True).click()
+    expect(console.locator('.ems-pref')).to_have_count(1)
+    expect(console.locator('.ems-pref')).to_contain_text('第二条偏好')
+    posts = page.evaluate("window.smoke.calls.filter(c => c.method === 'POST' && /mem\\/front\\/preferences$/.test(c.route))")
+    assert posts[-1]['body']['text'] == '# 用户\r\n\r\n- 第二条偏好\r\n', posts[-1]
+    if screenshot_dir:
+        page.screenshot(path=screenshot_dir / f'{host}-archive-edit.png')
+
+    console.locator('.ems-command').get_by_role('button', name='引擎', exact=True).click()
+    budget = console.locator('.ems-budget')
+    expect(budget).to_be_visible()
+    field = budget.locator('input[data-budget="budget_tokens"]')
+    expect(field).to_have_value('600')
+    field.fill('900')
+    budget.get_by_role('button', name='保存预算', exact=True).click()
+    expect(field).to_have_value('900')
+    configs = page.evaluate("window.smoke.calls.filter(c => c.method === 'POST' && /config$/.test(c.route))")
+    assert configs[-1]['body'] == {'recall': {'budget_tokens': 900}}, configs[-1]
+    if screenshot_dir:
+        budget.evaluate("el => el.scrollIntoView({ block: 'center' })")
+        page.wait_for_timeout(150)
+        page.screenshot(path=screenshot_dir / f'{host}-budget.png')
+    page.evaluate('window.smoke.dispose()')
+    assert not page.evaluate('window.smoke.unexpected'), page.evaluate('window.smoke.unexpected')
+    print(f'  {host}: archive add/delete rows keep raw CRLF snapshots; budget card saves one recall field', flush=True)
+
+
 def run(args):
     # Fully virtual origin: only these response bodies exist, any other URL is
     # canceled and fails the test. No fixture server, daemon, external CDN or IPC.
@@ -714,10 +769,13 @@ def run(args):
                 try:
                     if args.bench:
                         benchmark(page, host)
+                    elif args.feature:
+                        verify_console_edit(page, host, screenshot_dir)
                     else:
                         verify(page, host, screenshot_dir)
                         verify_catalog(page, host, screenshot_dir)
                         verify_console(page, host, screenshot_dir)
+                        verify_console_edit(page, host, screenshot_dir)
                     assert not errors, errors
                     print(f'  {host}: React {page.evaluate("window.smoke.react")}; no script/console errors or unmocked requests', flush=True)
                 except Exception:
@@ -744,4 +802,5 @@ if __name__ == '__main__':
     cli.add_argument('--height', type=int, default=900)
     cli.add_argument('--screenshots', action='store_true', help='save only selected states (and failures) in a new system temp directory')
     cli.add_argument('--bench', action='store_true', help='run a large fixture wheel probe instead of the functional assertions')
+    cli.add_argument('--feature', action='store_true', help='only run the archive add/delete and budget console checks')
     sys.exit(run(cli.parse_args()))

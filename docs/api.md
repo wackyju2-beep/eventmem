@@ -96,14 +96,22 @@ SQLite/WAL 不能放网络盘，文件锁在网络文件系统上不可靠，会
 
 ```json
 {"block": "[eventmem] 需要原文用 expand(#id)\n…", "hint": "[eventmem] 可用项目：…",
- "count": 3, "stateless": false}
+ "project_context": "[eventmem] 当前项目：…", "count": 3, "stateless": false}
 ```
 
 - `block` 是渲染好的召回块（骨架段 + 命中段，行首 `#id`）；`hint` 是项目候选那一行，**分开放**，
   由宿主决定拼在块尾还是别处（Hermes 是拼块尾）。
+- `project_context` 是绑定项目或本轮第一候选的前置信息（无项目时为空）。请求的 `budget_tokens`
+  只能降低配置中的动态召回上限，不影响项目骨架的独立预算。
 - `session` 决定「这一轮已经给过什么」的去重状态：同一 session 第二次调用只给 `#id 同上文` 指针。
   新建会话、压缩、撤销时带 `"reset": true` 清掉它。daemon 按 LRU 保留最近 64 个会话。
 - 不传 `session` = 无状态（每次都完整给，`stateless: true`）——适合一次性脚本，不适合对话。
+
+### `GET /api/mem/front/preferences` / `POST /api/mem/front/preferences`
+
+GET 返回 Markdown 原文 `text`、更新时间 `updated_ts`、正文字符数 `chars` 与当前上限 `limit_chars`。
+POST 提交 `{ "text": "完整新原文", "expected": "此前读取的完整原文" }`；原文变化返回 409，超限返回
+400 及 `{ "error": "…", "chars": 3001, "limit_chars": 3000 }`，两种失败都不覆盖文件。
 
 ### `GET /api/mem/projects` / `POST /api/mem/projects`
 

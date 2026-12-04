@@ -375,6 +375,15 @@ async function withHost(fn, options = {}) {
   const projectBySession = new Map(options.sessionProjects || [])
   const projectRows = [{ id: 1, name: 'demo', status: 'active', event_count: 3 }]
   const storedEvents = new Map([[42, { id: 42, text: 'stored', artifact: 'full original\ntext' }]])
+  let preferences = {
+    text: options.preferences === undefined ? '' : options.preferences,
+    updated_ts: 100,
+    limit_chars: 3000,
+    chars: Number.isInteger(options.preferenceChars)
+      ? options.preferenceChars
+      : [...(options.preferences === undefined ? '' : options.preferences)].length,
+  }
+  let preferencePosts = 0
   let eventAttempt = 0
   let recallAttempt = 0
   let warm
@@ -386,6 +395,28 @@ async function withHost(fn, options = {}) {
     calls.push({ method: req.method, path: req.url, body })
     if (req.url === '/api/health') return json(res, 200, healthFor())
     if (req.url === '/api/mem/front/user') return json(res, 200, { system_prompt: '' })
+    if (req.url === '/api/mem/front/preferences') {
+      if (req.method === 'GET') return json(res, 200, { ...preferences })
+      if (req.method === 'POST') {
+        preferencePosts += 1
+        const chars = [...String(body.text)].length
+        if (chars > preferences.limit_chars) {
+          return json(res, 400, { error: 'preferences too long', chars, limit_chars: preferences.limit_chars })
+        }
+        if (body.expected !== preferences.text) {
+          return json(res, 409, { error: 'conflict', current: { ...preferences } })
+        }
+        preferences = {
+          text: body.text,
+          updated_ts: preferences.updated_ts + 1,
+          limit_chars: preferences.limit_chars,
+          chars,
+        }
+        return json(res, 200, {
+          ok: true, text: preferences.text, updated_ts: preferences.updated_ts, chars,
+        })
+      }
+    }
     if (req.url === '/api/mem/projects' && req.method === 'GET') {
       warm()
       return json(res, 200, { projects: projectRows })
@@ -446,6 +477,7 @@ async function withHost(fn, options = {}) {
     const dispose = apply(ctx, {
       baseUrl, agent: 'custom-agent', prefetch: true, extract: false, reminder: true,
       projectHint: false, timeoutMs: 2000, logFile: '',
+      ...(options.config || {}),
     })
     try {
       await warmed
@@ -453,7 +485,7 @@ async function withHost(fn, options = {}) {
       const prefetch = async (agent) => hooks.get('agent/pre-step')({ agent, step: 1 }, async () => ({
         kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: 'query' }] }],
       }))
-      await fn({ calls, hooks, tools, invoke, prefetch, projectBySession })
+      await fn({ calls, hooks, tools, invoke, prefetch, projectBySession, preferenceState: () => ({ ...preferences }), preferencePosts: () => preferencePosts })
     } finally {
       dispose()
     }
@@ -679,6 +711,156 @@ await test('unknown project or extra project rejects the entire batch before wri
     }
     assert.equal(calls.filter((call) => call.path === '/api/mem/events').length, 0)
     assert.equal(calls.filter((call) => call.path === '/api/mem/session/project' && 'project' in call.body).length, 0)
+  })
+})
+
+await test('budget defaults belong to the daemon; legacy config only narrows prefetch', async () => {
+  assert.equal(DEFAULTS.budgetTokens, null)
+  assert.equal(resolveConfig({}).budgetTokens, null)
+  assert.equal(resolveConfig({ budgetTokens: 450 }).budgetTokens, 450)
+  assert.equal(resolveConfig({ budgetTokens: 50 }).budgetTokens, 100)
+  assert.equal(resolveConfig({ budgetTokens: 9000 }).budgetTokens, 4000)
+  assert.equal(resolveConfig({ budgetTokens: '' }).budgetTokens, null)
+
+  await withHost(async ({ calls, prefetch }) => {
+    await prefetch({ session: { id: 'budget-default' } })
+    const request = calls.filter((call) => call.path === '/api/mem/recall').at(-1).body
+    assert.equal('budget_tokens' in request, false, 'the daemon configured budget governs')
+  })
+
+  await withHost(async ({ calls, invoke, prefetch }) => {
+    const agent = { session: { id: 'budget-legacy' } }
+    await prefetch(agent)
+    const automatic = calls.filter((call) => call.path === '/api/mem/recall').at(-1).body
+    assert.equal(automatic.budget_tokens, 450, 'an explicit legacy value narrows the prefetch request')
+    await invoke('mem_recall', { query: 'manual', budget_tokens: 1200 }, agent)
+    const manual = calls.filter((call) => call.path === '/api/mem/recall').at(-1).body
+    assert.equal(manual.budget_tokens, 1200, 'a manual request keeps its own override')
+    await invoke('mem_recall', { query: 'no override' }, agent)
+    const inherited = calls.filter((call) => call.path === '/api/mem/recall').at(-1).body
+    assert.equal('budget_tokens' in inherited, false, 'legacy config does not pin the manual default')
+  }, { config: { budgetTokens: 450 } })
+})
+
+await test('front_update reads the full raw preferences for revision', async () => {
+  const raw = '\r\n# Preferences\r\n\r\n- one\r\n'
+  await withHost(async ({ calls, invoke }) => {
+    const result = await invoke('front_update', { target: 'user-preferences' }, {})
+    assert.equal(result.target, 'user-preferences')
+    assert.equal(result.text, raw, 'the raw text comes back unchanged')
+    assert.equal(result.updated_ts, 100)
+    assert.equal(result.limit_chars, 3000)
+    assert.equal(result.chars, 7, 'the daemon character count is passed through, not recomputed')
+    assert.equal(calls.filter((call) => call.path === '/api/mem/front/preferences' && call.method === 'POST').length, 0)
+  }, { preferences: raw, preferenceChars: 7 })
+})
+
+const topLevelAgent = { session: { id: 'preferences-session', header: {} } }
+
+await test('front_update refuses background agents and permits only a top-level agent to write', async () => {
+  await withHost(async ({ calls, invoke }) => {
+    const args = { target: 'user-preferences', content: '- unsafe in a child', expected: '' }
+    for (const agent of [undefined, { session: { id: 'unknown' } },
+      { session: { id: 'child', header: { delegationDepth: 1 } } },
+      { session: { id: 'child', header: { origin: 'subagent' } } },
+      { session: { id: 'child', header: {} }, options: { subagentDepth: 1 } }]) {
+      const result = await invoke('front_update', args, agent)
+      assert.match(result.error, /top-level|主会话/i)
+    }
+    assert.equal(calls.filter((call) => call.path === '/api/mem/front/preferences').length, 0)
+  })
+})
+
+await test('front_update writes with expected CAS and reports the saved text', async () => {
+  const old = '# Old\n\n- one'
+  await withHost(async ({ calls, invoke, preferenceState }) => {
+    const result = await invoke('front_update', {
+      target: 'user-preferences', content: '# New\n\n- two', expected: old,
+    }, topLevelAgent)
+    assert.deepEqual(result, {
+      ok: true, target: 'user-preferences', text: '# New\n\n- two', updated_ts: 101, chars: 12,
+    })
+    const posts = calls.filter((call) => call.path === '/api/mem/front/preferences' && call.method === 'POST')
+    assert.deepEqual(posts.map((call) => call.body), [{ text: '# New\n\n- two', expected: old }])
+    assert.equal(preferenceState().text, '# New\n\n- two')
+  }, { preferences: old })
+})
+
+await test('front_update without expected reads the latest text and uses it as CAS', async () => {
+  const old = '# Old\n'
+  await withHost(async ({ calls, invoke, preferencePosts }) => {
+    const result = await invoke('front_update', {
+      target: 'user-preferences', content: '# New\n',
+    }, topLevelAgent)
+    assert.equal(result.ok, true, JSON.stringify(result))
+    const scoped = calls.filter((call) => call.path === '/api/mem/front/preferences')
+    assert.deepEqual(scoped.map((call) => call.method), ['GET', 'POST'])
+    assert.equal(scoped[1].body.expected, old)
+    assert.equal(preferencePosts(), 1)
+  }, { preferences: old })
+})
+
+await test('front_update preserves the CAS original and redacts new secrets before writing', async () => {
+  const raw = 'password=development-only-test-secret'
+  await withHost(async ({ calls, invoke }) => {
+    const result = await invoke('front_update', {
+      target: 'user-preferences', content: `- ${raw}`, expected: raw,
+    }, topLevelAgent)
+    assert.equal(result.ok, true)
+    const post = calls.find((call) => call.path === '/api/mem/front/preferences' && call.method === 'POST')
+    assert.equal(post.body.expected, raw)
+    assert.doesNotMatch(post.body.text, /development-only-test-secret/)
+  }, { preferences: raw })
+})
+
+await test('an empty expected string is a real expected value, not a missing one', async () => {
+  await withHost(async ({ calls, invoke, preferencePosts }) => {
+    const result = await invoke('front_update', {
+      target: 'user-preferences', content: '# First\n', expected: '',
+    }, topLevelAgent)
+    assert.equal(result.ok, true, JSON.stringify(result))
+    assert.equal(calls.filter((call) => call.path === '/api/mem/front/preferences' && call.method === 'GET').length, 0)
+    assert.equal(calls.filter((call) => call.path === '/api/mem/front/preferences').at(-1).body.expected, '')
+    assert.equal(preferencePosts(), 1)
+  })
+})
+
+await test('front_update reports a CAS conflict with the current text and never retries it', async () => {
+  const old = '# Old\n'
+  await withHost(async ({ invoke, preferencePosts, preferenceState }) => {
+    const result = await invoke('front_update', {
+      target: 'user-preferences', content: '# Stale writer\n', expected: '# Earlier\n',
+    }, topLevelAgent)
+    assert.equal(result.error, 'conflict')
+    assert.equal(result.current, old)
+    assert.equal(result.updated_ts, 100)
+    assert.match(result.hint, /re-read|refresh|current/i)
+    assert.equal(preferencePosts(), 1, 'a conflict is not retried and no write overwrites it')
+    assert.equal(preferenceState().text, old)
+  }, { preferences: old })
+})
+
+await test('front_update surfaces the daemon char budget and tells the model to shorten', async () => {
+  const old = '# Old\n'
+  await withHost(async ({ invoke, preferencePosts, preferenceState }) => {
+    const result = await invoke('front_update', {
+      target: 'user-preferences', content: '测'.repeat(3001), expected: old,
+    }, topLevelAgent)
+    assert.match(result.error, /3001.*3000.*shorten/i)
+    assert.equal(result.chars, 3001)
+    assert.equal(result.limit_chars, 3000)
+    assert.equal(preferencePosts(), 1)
+    assert.equal(preferenceState().text, old)
+  }, { preferences: old, config: { lang: 'en' } })
+})
+
+await test('front_update rejects an unknown target or non-string content before any request', async () => {
+  await withHost(async ({ calls, invoke }) => {
+    const target = await invoke('front_update', { target: 'project:demo', content: 'x' }, {})
+    assert.ok(target.error, JSON.stringify(target))
+    const content = await invoke('front_update', { target: 'user-preferences', content: 5 }, {})
+    assert.ok(content.error, JSON.stringify(content))
+    assert.equal(calls.filter((call) => call.path === '/api/mem/front/preferences').length, 0)
   })
 })
 

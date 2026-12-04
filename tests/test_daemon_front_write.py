@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import stat
 import sys
@@ -13,15 +14,18 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from queue import Empty
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters" / "hermes"))
+from eventmem.settings import FileStore
 from eventmem_core import recall
 from eventmem_core.core import EventMem
 from eventmem_core.daemon import Daemon, make_server
-from eventmem_core.front_memory import FrontMemory
+from eventmem_core.front_memory import FrontConflict, FrontMemory
 from eventmem_core.settings import CoreSettings
 from eventmem_core.store import Store
 
@@ -30,6 +34,25 @@ PROMPT = "/api/mem/front/user"
 PREFERENCES = "/api/mem/front/preferences"
 PROJECT = "/api/mem/front/project"
 TOKEN = "front-write-token"
+
+
+def preferences_writer(root, text, started, release, result):
+    class Writer(FrontMemory):
+        def _write(self, path, value, **kwargs):
+            if release is not None:
+                started.set()
+                if not release.wait(8):
+                    raise RuntimeError("writer was not released")
+            return super()._write(path, value, **kwargs)
+
+    if release is None:
+        started.set()
+    try:
+        Writer(root).replace_user(text, "base\n")
+    except FrontConflict:
+        result.put("conflict")
+    else:
+        result.put("saved")
 
 
 class FakeEncoder:
@@ -54,6 +77,9 @@ class FrontWriteTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        language = patch.dict(os.environ, {"EVENTMEM_LANG": "zh"})
+        language.start()
+        self.addCleanup(language.stop)
         self.root = Path(temp.name)
         self.db = self.root / "front.db"
         self.front = self.root / "front"
@@ -66,10 +92,10 @@ class FrontWriteTests(unittest.TestCase):
         path.write_bytes(data)
 
     @contextmanager
-    def running_api(self, front_root=None, encoder=None):
+    def running_api(self, front_root=None, encoder=None, settings_store=None):
         settings = CoreSettings(db_path=str(self.db), front_memory_root=(
             str(self.front) if front_root is None else front_root))
-        daemon = Daemon(settings, api_token=TOKEN)
+        daemon = Daemon(settings, api_token=TOKEN, settings_store=settings_store)
         # Never load the real ONNX model in these tests; a test that cares about
         # warm-up passes its own fake encoder explicitly.
         with patch.object(EventMem, "encoder", lambda self: encoder):
@@ -133,6 +159,74 @@ class FrontWriteTests(unittest.TestCase):
 
             self.assertEqual(request(PREFERENCES, "POST", {"text": 5, "expected": ""})[0], 400)
             self.assertEqual(self.preferences.read_bytes(), before)
+
+    def test_preferences_budget_rejects_overflow_and_preserves_disk(self):
+        old = "# Old\r\n\r\n- one\r\n"
+        self.write_front(self.preferences, old.encode())
+        with self.running_api() as request:
+            status, current = request(PREFERENCES)
+            self.assertEqual(status, 200)
+            self.assertEqual(current["text"], old)
+            self.assertEqual(current["limit_chars"], 3000)
+            too_long = "测" * 3001
+            status, error = request(PREFERENCES, "POST", {"text": too_long, "expected": old})
+            self.assertEqual(status, 400)
+            self.assertEqual((error["chars"], error["limit_chars"]), (3001, 3000))
+            self.assertEqual(self.preferences.read_bytes(), old.encode())
+            exact = "测" * 2998 + "\r\n😀"
+            self.assertEqual(request(PREFERENCES, "POST", {"text": exact, "expected": old})[0], 200)
+            self.assertEqual(request(PREFERENCES)[1]["text"], exact)
+            self.assertEqual(request(PROMPT)[1]["system_prompt"].split("\n", 1)[1], exact.replace("\r\n", "\n"))
+
+    def test_settings_change_governs_the_next_recall_and_preference_write(self):
+        home = self.root / "home"
+        front = home / "eventmem" / "front"
+        settings_store = FileStore(home, db=str(self.db), section={})
+        session = "dsh:budgets"
+        with Store(str(self.db)) as store:
+            store.add_project("Alpha")
+            store.set_session_project(session, "Alpha")
+            store.add_event("结果", "budgetprobe " + "测" * 180, project="Alpha")
+        context = front / "projects" / "Alpha" / "context.md"
+        self.write_front(context, ("context " * 50).encode())
+        self.write_front(front / "user-preferences.md", b"- original")
+        with self.running_api(front_root=str(front), settings_store=settings_store) as request:
+            recall_path = "/api/mem/recall"
+            query = {"query": "budgetprobe", "session": session, "reset": True}
+            status, before = request(recall_path, "POST", query)
+            self.assertEqual(status, 200)
+            self.assertIn("budgetprobe", before["block"])
+            self.assertIn("context " * 40, before["project_context"])
+
+            # A small skeleton cannot consume or disable the independent match budget.
+            self.assertEqual(request("/api/config", "POST", {"recall": {"skeleton_budget": 100}})[0], 200)
+            self.assertIn("budgetprobe", request(recall_path, "POST", query)[1]["block"])
+
+            limits = {"budget_tokens": 100, "skeleton_budget": 100,
+                      "project_context_chars": 32, "user_preferences_chars": 8}
+            self.assertEqual(request("/api/config", "POST", {"recall": limits})[0], 200)
+            effective = request("/api/config")[1]["effective"]["recall"]
+            self.assertEqual({key: effective[key] for key in limits}, limits)
+            self.assertEqual(settings_store.read()["recall"], limits)
+            status, after = request(recall_path, "POST", {**query, "budget_tokens": 600})
+            self.assertEqual(status, 200)
+            self.assertEqual(after["block"], "")
+            self.assertLessEqual(len(after["project_context"].split("\n", 2)[-1]), 32)
+            self.assertEqual(context.read_text(), "context " * 50)
+            self.assertEqual(request(PREFERENCES)[1]["limit_chars"], 8)
+            self.assertEqual(request(PREFERENCES, "POST", {"text": "- too long", "expected": "- original"})[0], 400)
+            self.assertEqual(request(PREFERENCES, "POST", {"text": "- short", "expected": "- original"})[0], 200)
+
+    def test_invalid_budget_does_not_persist(self):
+        home = self.root / "home"
+        settings_store = FileStore(home, db=str(self.db), section={})
+        with self.running_api(settings_store=settings_store) as request:
+            for value in (0, -1, 12.5, True, "1e100"):
+                with self.subTest(value=value):
+                    self.assertEqual(request("/api/config", "POST", {
+                        "recall": {"user_preferences_chars": value},
+                    })[0], 400)
+            self.assertFalse(Path(settings_store.path).exists())
 
     def test_project_write_full_files_round_trip_and_conflict(self):
         with Store(str(self.db)) as store:
@@ -209,15 +303,14 @@ class FrontWriteTests(unittest.TestCase):
 
     def test_invalid_project_name_in_database_is_rejected(self):
         with Store(str(self.db)) as store:
-            store.add_project("Bad.")
+            store.add_project("../escape")
         with self.running_api() as request:
-            before = self.front
             status, out = request(PROJECT, "POST", {
-                "project": "Bad.", "summary": "x", "expected_summary": "",
+                "project": "../escape", "summary": "x", "expected_summary": "",
             })
             self.assertEqual(status, 400)
             self.assertIn("ValueError", out["error"])
-            self.assertFalse((before / "projects" / "Bad.").exists())
+            self.assertFalse((self.front / "escape").exists())
 
     def test_case_folded_directory_is_not_aliased_on_windows(self):
         if os.name != "nt":
@@ -281,6 +374,34 @@ class FrontWriteTests(unittest.TestCase):
         self.assertEqual(sorted(results), [200, 409])
         text = self.preferences.read_text(encoding="utf-8")
         self.assertIn(text, ("first", "second"))
+
+    def test_preferences_compare_and_replace_serializes_independent_processes(self):
+        self.write_front(self.preferences, b"base\n")
+        mp = multiprocessing.get_context("spawn")
+        first_started, second_started, release = (mp.Event() for _ in range(3))
+        with_result = mp.Queue()
+        first = mp.Process(target=preferences_writer,
+                           args=(self.front, "first", first_started, release, with_result))
+        second = mp.Process(target=preferences_writer,
+                            args=(self.front, "second", second_started, None, with_result))
+        first.start()
+        try:
+            self.assertTrue(first_started.wait(5))
+            second.start()
+            self.assertTrue(second_started.wait(5))
+            with self.assertRaises(Empty):
+                with_result.get(timeout=0.5)
+        finally:
+            release.set()
+            for proc in (first, second):
+                if proc.pid is not None:
+                    proc.join(6)
+                    if proc.is_alive():
+                        proc.terminate()
+                        proc.join(2)
+        self.assertEqual((first.exitcode, second.exitcode), (0, 0))
+        self.assertEqual(sorted(with_result.get(timeout=1) for _ in range(2)), ["conflict", "saved"])
+        self.assertEqual(self.preferences.read_bytes(), b"first")
 
     def test_raw_preferences_round_trip_preserves_crlf_and_edges(self):
         raw = "\r\n\r\n# Keep  \r\n\r\n- one\r\n\r\n"

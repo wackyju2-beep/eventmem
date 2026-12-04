@@ -131,6 +131,7 @@ provider.on_turn_start(1, 'question')
 notices = []
 original_note = provider._core.note_extract_failure
 provider._core.note_extract_failure = lambda *args, **kwargs: notices.append((args, kwargs))
+sys.modules['agent.redact'] = None   # exercise the missing-redactor branch even on a dev host
 provider.sync_turn('ok', 'answer')
 provider.sync_turn('question', '')
 assert not notices, 'empty or trivial turns must not record a redactor failure'

@@ -107,6 +107,8 @@ class RecallPolicy:
 
     budget_tokens: int = 600
     skeleton_budget: int = 850
+    user_preferences_chars: int = 3000
+    project_context_chars: int = 4000
     skeleton_max: int = 5
     top_k: int = 20
     max_items: int = 12
@@ -164,6 +166,23 @@ def _as_float(value: Any) -> float:
 
 def _as_int(value: Any) -> int:
     return int(float(value))
+
+
+_RECALL_BUDGET_MINIMUMS = {
+    "budget_tokens": 100, "skeleton_budget": 100,
+    "user_preferences_chars": 1, "project_context_chars": 1,
+}
+
+
+def _recall_budget(key: str, value: Any) -> int:
+    minimum = _RECALL_BUDGET_MINIMUMS[key]
+    if type(value) is int or (isinstance(value, str) and value.strip().isascii()
+                              and value.strip().isdecimal()):
+        number = int(value)
+        if minimum <= number and (key != "user_preferences_chars" or number <= 200_000):
+            return number
+    bounds = "1–200000" if key == "user_preferences_chars" else f"≥{minimum}"
+    raise ValueError(f"recall.{key}: expected an integer {bounds}")
 
 
 def _as_str(value: Any) -> str:
@@ -337,7 +356,9 @@ def apply(base: CoreSettings, mapping: Mapping[str, Any], *, warn=None,
                 emit(f"未知配置项 {name}.{key}（已忽略）")
                 continue
             try:
-                changes[key] = coerce(types[key], value)
+                changes[key] = (_recall_budget(key, value)
+                                if name == "recall" and key in _RECALL_BUDGET_MINIMUMS
+                                else coerce(types[key], value))
             except (TypeError, ValueError) as exc:
                 emit(f"{name}.{key}={value!r} 无法解析（{exc}）；用默认值")
                 continue

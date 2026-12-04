@@ -55,6 +55,12 @@ jobs:
         run: node tests/test_dsh_adapter.mjs
       - name: adapter host integration (real HTTP stub)
         run: node tests/test_dsh_host.mjs
+      - name: preferences and resident memory contracts
+        env:
+          EVENTMEM_TEST_NODE_MODULES: ${{ github.workspace }}/tools/dsh-console-smoke/node_modules
+        run: |
+          npm ci --prefix tools/dsh-console-smoke
+          node --test tests/test_archive_editor.cjs tests/test_dsh_front.mjs
       - name: graph source, generation and renderer contracts
         run: |
           node tools/build-graph.mjs --check

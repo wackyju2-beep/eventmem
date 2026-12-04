@@ -181,7 +181,7 @@ loopback-only. See the [data-plane API](https://github.com/wackyju2-beep/eventme
 | `session/event` `turn/end` | if the turn wrote nothing, an auxiliary extraction (temperature 0, default 800-token cap, 60 s) writes 0–3 events; a capped empty response is retried once at double the cap |
 | `session/event` `compaction/end` | next recall sends `reset: true` |
 | `tools/post-execute` | after a state-changing tool, appends one reminder line to the result content |
-| seven tools | `evt_add`, `mem_recall`, `expand`, `mem_neighbors`, `proj_add`, `proj_list`, `evt_forget` |
+| eight tools | `evt_add`, `mem_recall`, `expand`, `mem_neighbors`, `proj_add`, `proj_list`, `evt_forget`, `front_update` |
 
 ### Privacy: what leaves the machine
 
@@ -299,7 +299,7 @@ installer was run with `-RequireToken`, open the 连接 page and set `tokenFile`
 | `recallTimeoutMs` | `10000` | prefetch budget for one turn |
 | `auxTimeoutMs` | `60000` | turn-end extraction call budget |
 | `auxMaxTokens` | `800` | extraction output cap (reasoning tokens count toward it; one automatic retry at double the cap if the first attempt is capped with no text) |
-| `budgetTokens` | `600` | recall injection budget |
+| `budgetTokens` | — (daemon's budget) | optional legacy cap: unset means the daemon's configured recall budget governs; an explicit value narrows automatic prefetch. Manual `mem_recall` requests keep their own `budget_tokens` and the daemon clamps them |
 | `maxEventsPerCall` | `3` | `evt_add` batch cap and extraction cap |
 | `prefetch` / `extract` / `reminder` | `true` | switch each piece off independently; a recall always preserves the daemon's project hint |
 | `auxProvider` / `auxModel` | — | only needed when the session has no model selection |

@@ -427,6 +427,55 @@ def test_on_tool_result_propagates_downstream_error():
 # --------------------------------------------------------------------------- tools
 
 @case
+def test_provider_reads_current_budgets_without_reopening_the_memory_store():
+    from dataclasses import replace
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory() as home:
+        root = Path(home) / "front"
+        settings = CoreSettings(db_path=":memory:", front_memory_root=str(root))
+        provider = make_provider(settings=settings)
+        core = provider._core
+        core.front.write_context("小主机", "context " * 40)
+        core.front.write_user("- original")
+        provider._settings_loader = lambda _home: settings
+        provider.initialize("sess-1", hermes_home=home)
+        provider._session_project = "小主机"
+        check("context " * 35 in provider.prefetch("probe"), "initial context is not clipped")
+        settings = replace(settings, recall=replace(settings.recall, user_preferences_chars=8,
+                                                  project_context_chars=28))
+        new = provider.prefetch("probe")
+        check("context " * 35 not in new and "项目基本信息" in new, "next prefetch uses new context cap")
+        check_eq(provider._core, core, "hot policy change reuses the existing store")
+        check_eq(last_tool_json(provider, "front_update", {"target": "user-preferences"}).get("limit_chars"),
+                 8, "model edits use the current cap")
+
+
+@case
+def test_front_update_reads_rejects_and_replaces_without_losing_existing_text():
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory() as root:
+        settings = CoreSettings(db_path=":memory:", front_memory_root=root)
+        provider = make_provider(settings=settings)
+        path = Path(root) / "user-preferences.md"
+        path.write_bytes(b"- existing\r\n")
+        target = {"target": "user-preferences"}
+        snapshot = last_tool_json(provider, "front_update", target)
+        check_eq(snapshot.get("text"), "- existing\r\n", "model can read the editable raw source")
+        check_eq(snapshot.get("limit_chars"), 3000, "default cap")
+        oversized = last_tool_json(provider, "front_update", {**target, "content": "测" * 3001})
+        check_eq(oversized.get("chars"), 3001, "rejection reports measured size")
+        check_eq(oversized.get("limit_chars"), 3000, "rejection reports configured limit")
+        check_eq(path.read_bytes(), b"- existing\r\n", "overflow preserves the full prior file")
+        check("- existing" in provider.system_prompt_block(), "resident preferences are injected")
+        outcome = last_tool_json(provider, "front_update", {**target, "content": "- short",
+                                 "expected": snapshot["text"]})
+        check_eq(outcome.get("ok"), True, "revised text can be saved")
+        check_eq(path.read_bytes(), b"- short", "replacement is exact")
+
+
+@case
 def test_evt_add_rejects_unknown_project():
     provider = make_provider()
     payload = last_tool_json(provider, "evt_add", {"events": [
@@ -830,7 +879,7 @@ def test_tool_schemas_are_well_formed():
     provider = make_provider()
     schemas = provider.get_tool_schemas()
     names = [s["name"] for s in schemas]
-    check_eq(names, ["evt_add", "expand", "mem_neighbors", "mem_recall", "proj_add",
+    check_eq(names, ["evt_add", "expand", "mem_neighbors", "mem_recall", "front_update", "proj_add",
                      "proj_list", "evt_forget"], "tool names")
     for schema in schemas:
         check(isinstance(schema.get("description"), str) and schema["description"],

@@ -4,7 +4,7 @@ The plugin package Hermes loads.  It owns exactly the host-shaped half of the pr
 
 * ``register(ctx)`` — installs the memory provider;
 * ``provider`` — the ``MemoryProvider`` lifecycle and the recall injection;
-* ``tools`` — the seven tools the model sees;
+* ``tools`` — the eight tools the model sees;
 * ``extract`` — the turn-end auxiliary completion;
 * ``settings`` — Hermes ``config.yaml`` → :class:`eventmem_core.settings.CoreSettings`;
 

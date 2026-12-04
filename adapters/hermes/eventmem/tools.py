@@ -1,4 +1,4 @@
-"""eventmem / Hermes — the seven tools, their schemas and their dispatch.
+"""eventmem / Hermes — the eight tools, their schemas and their dispatch.
 
 Tool text is host-facing (it is what the model reads), so it lives here and goes through
 ``tr`` like every other model-facing string.  The *logic* below each handler is a thin
@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from eventmem_core import EventMem, UNFILED
+from eventmem_core.front_memory import FrontConflict, FrontMemory, PreferencesOverBudget
 from eventmem_core.i18n import tr
 from eventmem_core.settings import KINDS, RELS, CoreSettings
 
@@ -255,10 +256,32 @@ def schemas(settings: CoreSettings) -> list[dict[str, Any]]:
                               "description": tr("自然语言或关键词。",
                                                 "Natural language or keywords.")},
                     "budget_tokens": {"type": "integer", "minimum": 100, "maximum": 4000,
-                                      "description": tr("注入预算，默认 600。",
-                                                        "Injection budget, default 600.")},
+                                      "description": tr("可降低动态召回的配置预算，不能提高。",
+                                                        "May lower the configured dynamic recall budget, not raise it.")},
                 },
                 "required": ["query"],
+            },
+        },
+        {
+            "name": "front_update",
+            "description": tr(
+                "读取或更新常驻前置记忆。user-preferences 省略 content 时读取 Markdown 原文与字符上限；"
+                "写入时提交完整内容，建议同时传入原文 expected。超限先压缩或删改再重试。"
+                "项目 summary/context 只存项目专属内容。",
+                "Read or update resident front memory. Omit content for user-preferences to read the raw Markdown and "
+                "character limit. Submit the full revised text and preferably the original as expected. If it exceeds "
+                "the limit, condense it before retrying. Project summary/context are project-specific only."),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "enum": ["user-preferences", "project-summary", "project-context"],
+                               "description": tr("常驻记忆目标。", "Resident memory target.")},
+                    "project": {"type": "string", "description": tr("现有项目名称。", "Existing project name.")},
+                    "content": {"type": "string", "description": tr("完整 Markdown。", "Full Markdown text.")},
+                    "expected": {"type": "string", "description": tr("此前读取的精确原文，用于检测并发修改。",
+                                                                      "Exact original text, to detect concurrent edits.")},
+                },
+                "required": ["target"],
             },
         },
         {
@@ -320,6 +343,8 @@ def handle(tool_name: str, args: dict[str, Any], ctx: ToolContext) -> str:
             return _json(_tool_neighbors(args or {}, ctx))
         if tool_name == "mem_recall":
             return _json(_tool_recall(args or {}, ctx))
+        if tool_name == "front_update":
+            return _json(_tool_front_update(args or {}, ctx))
         if tool_name == "proj_add":
             return _json(_tool_project_add(args or {}, ctx))
         if tool_name == "proj_list":
@@ -564,11 +589,42 @@ def _tool_recall(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         return {"error": tr("query 不能为空", "query must not be empty")}
     budget = args.get("budget_tokens")
     try:
-        budget_tokens = int(budget) if budget is not None else ctx.settings.recall.budget_tokens
+        budget_tokens = max(100, min(int(budget), 4000)) if budget is not None else None
     except (TypeError, ValueError):
-        budget_tokens = ctx.settings.recall.budget_tokens
-    block = ctx.core.recall(query, budget_tokens=max(100, min(budget_tokens, 4000)))
+        budget_tokens = None
+    block = ctx.core.recall(query, budget_tokens=budget_tokens, policy=ctx.settings.recall)
     return {"query": query, "context": block or "", "found": bool((block or "").strip())}
+
+
+def _tool_front_update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    target = str(args.get("target") or "").strip()
+    if target not in {"user-preferences", "project-summary", "project-context"}:
+        return {"error": tr("未知的常驻记忆目标", "unknown resident memory target")}
+    front = FrontMemory(ctx.settings.front_memory_root, ctx.settings.recall)
+    if target == "user-preferences" and "content" not in args:
+        return {"target": target, **front.user_snapshot()}
+    if not ctx.primary:
+        return {"error": tr("当前不是主会话，不能修改常驻前置记忆",
+                            "resident front memory can only be changed from the primary session")}
+    content, expected = args.get("content"), args.get("expected")
+    if not isinstance(content, str) or ("expected" in args and not isinstance(expected, str)):
+        return {"error": tr("content 和 expected 必须是字符串", "content and expected must be strings")}
+    project = str(args.get("project") or "").strip() if target != "user-preferences" else ""
+    if target != "user-preferences" and (not project or not ctx.core.get_project(project)):
+        return {"error": tr(f"未知项目 {project!r}", f"unknown project {project!r}"),
+                "known_projects": ctx.core.project_names()}
+    try:
+        revised = redact(content)
+        if target == "user-preferences":
+            if expected is None:
+                expected = front.user_snapshot()["text"]
+            return {"ok": True, "target": target, **front.replace_user(revised, expected)}
+        path = front.update(target, project=project, content=revised, expected=expected)
+    except PreferencesOverBudget as exc:
+        return exc.payload()
+    except FrontConflict:
+        return {"error": tr("原文已经变化，请重新读取后重试。", "Source changed; read it again before retrying.")}
+    return {"ok": True, "target": target, "project": project or None, "path": str(path)}
 
 
 def _tool_project_add(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:

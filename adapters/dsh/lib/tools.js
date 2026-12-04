@@ -1,5 +1,5 @@
 /**
- * eventmem / dsh — the seven tools, their schemas and their dispatch.
+ * eventmem / dsh — the eight tools, their schemas and their dispatch.
  *
  * Every handler is a thin translation layer over one `/api/mem/*` endpoint: validate what
  * the model sent, then let the daemon decide. Batch limits, project stickiness, the
@@ -39,6 +39,11 @@ function asInt(value) {
   return Number.isInteger(n) ? n : null
 }
 
+/** Code-point count, matching Python's `len()` on the daemon side. */
+function charCount(value) {
+  return Array.from(String(value)).length
+}
+
 /** A short-lived project vocabulary cache: one HTTP round trip per batch, not per entry. */
 export function makeProjectCache(net, cfg) {
   let rows = []
@@ -57,7 +62,7 @@ export function makeProjectCache(net, cfg) {
 }
 
 /**
- * Register all seven tools on the plugin context.
+ * Register all eight tools on the plugin context.
  * @param {any} ctx
  * @param {{net: any, cfg: any, book: any, t: any, redact: Function, tag: Function, sessionIdOf: Function, projects: any, sticky: any}} deps
  */
@@ -354,6 +359,111 @@ export function registerTools(ctx, deps) {
     }
   })
 
+  /**
+   * Global user preferences: the only resident layer the model may rewrite. Reading is
+   * the same route with `content` omitted, which returns the exact on-disk text plus the
+   * daemon's character budget. A write always carries a CAS `expected`; when the model
+   * omits it, this adapter reads the current text first instead of writing blind. A
+   * conflict is returned, never retried: a retry would overwrite whoever won the race.
+   */
+  const frontUpdate = define('front_update', t.frontUpdate, {
+    type: 'object',
+    properties: {
+      target: { type: 'string', enum: ['user-preferences'], description: t.pFrontTarget },
+      content: { type: 'string', description: t.pFrontContent },
+      expected: { type: 'string', description: t.pFrontExpected },
+    },
+    required: ['target'],
+  }, async (args, exec) => {
+    const target = String(args.target ?? '').trim()
+    if (target !== 'user-preferences') {
+      return { error: t.errFrontTarget, targets: ['user-preferences'] }
+    }
+    const readPreferences = () => net.get('/api/mem/front/preferences', { timeoutMs: cfg.timeoutMs })
+    const hasContent = args.content !== undefined && args.content !== null
+    if (!hasContent) {
+      try {
+        const data = await readPreferences()
+        if (!data || typeof data.text !== 'string') return { error: t.errFrontResponse }
+        const out = {
+          target,
+          text: data.text,
+          updated_ts: data.updated_ts === undefined ? null : data.updated_ts,
+          chars: Number.isInteger(data.chars) ? data.chars : charCount(data.text),
+        }
+        if (Number.isInteger(data.limit_chars)) out.limit_chars = data.limit_chars
+        out.note = t.noteFrontRead
+        return out
+      } catch (error) {
+        return { error: t.unavailable(error && error.message ? error.message : String(error)) }
+      }
+    }
+    if (typeof args.content !== 'string') return { error: t.errFrontContent }
+    const agent = exec?.agent
+    const header = agent?.session?.header
+    if (!sessionIdOf(agent) || !header || header.origin === 'subagent'
+      || (header.delegationDepth ?? 0) !== 0 || (agent.options?.subagentDepth ?? 0) !== 0) {
+      return { error: t.errFrontPrimary }
+    }
+    let expected = args.expected
+    if (expected !== undefined && expected !== null && typeof expected !== 'string') {
+      return { error: t.errFrontExpected }
+    }
+    if (expected === undefined || expected === null) {
+      try {
+        const current = await readPreferences()
+        if (!current || typeof current.text !== 'string') return { error: t.errFrontResponse }
+        expected = current.text
+      } catch (error) {
+        return { error: t.unavailable(error && error.message ? error.message : String(error)) }
+      }
+    }
+
+    try {
+      const content = redact(args.content)
+      const data = await net.post('/api/mem/front/preferences', {
+        text: content,
+        expected,
+      }, { timeoutMs: cfg.timeoutMs })
+      const text = data && typeof data.text === 'string' ? data.text : content
+      return {
+        ok: true,
+        target,
+        text,
+        updated_ts: data && data.updated_ts !== undefined ? data.updated_ts : null,
+        chars: data && Number.isInteger(data.chars) ? data.chars : charCount(text),
+      }
+    } catch (error) {
+      const body = error && error.body && typeof error.body === 'object' ? error.body : null
+      if (error && error.kind === 'http' && error.status === 409) {
+        const current = body ? body.current : undefined
+        const out = { error: 'conflict', target, hint: t.errFrontConflict }
+        if (typeof current === 'string') out.current = current
+        else if (current && typeof current.text === 'string') out.current = current.text
+        if (current && typeof current === 'object' && current.updated_ts !== undefined) {
+          out.updated_ts = current.updated_ts
+        }
+        if (current && typeof current === 'object' && Number.isInteger(current.limit_chars)) {
+          out.limit_chars = current.limit_chars
+        }
+        return out
+      }
+      // The daemon owns the size limit; forward its numbers verbatim so the model can
+      // shorten the whole file instead of guessing at a backend-specific cap.
+      if (error && error.kind === 'http' && error.status === 400
+        && body && Number.isInteger(body.chars) && Number.isInteger(body.limit_chars)) {
+        return {
+          error: t.errFrontTooLong(body.chars, body.limit_chars),
+          target,
+          chars: body.chars,
+          limit_chars: body.limit_chars,
+        }
+      }
+      if (body && typeof body.error === 'string') return { error: body.error, target }
+      return { error: t.unavailable(error && error.message ? error.message : String(error)) }
+    }
+  })
+
   const disposers = [
     ctx.tools.register(evtAdd),
     ctx.tools.register(expand),
@@ -362,6 +472,7 @@ export function registerTools(ctx, deps) {
     ctx.tools.register(projAdd),
     ctx.tools.register(projList),
     ctx.tools.register(forget),
+    ctx.tools.register(frontUpdate),
   ]
   return () => {
     for (const dispose of disposers) {

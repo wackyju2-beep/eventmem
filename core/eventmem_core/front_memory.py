@@ -17,12 +17,14 @@ import stat
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional
 
 from .i18n import tr
+from .settings import RecallPolicy
 
-__all__ = ["FrontConflict", "FrontMemory", "FrontPartialWrite", "FrontStorageError"]
+__all__ = ["FrontConflict", "FrontMemory", "FrontPartialWrite", "FrontStorageError", "PreferencesOverBudget"]
 
 
 #: One lock per front-memory root, shared by every FrontMemory instance in the
@@ -72,21 +74,34 @@ class FrontPartialWrite(RuntimeError):
         self.error = error
 
 
+class PreferencesOverBudget(ValueError):
+    def __init__(self, chars: int, limit_chars: int):
+        self.chars = chars
+        self.limit_chars = limit_chars
+        super().__init__(tr(
+            f"常驻用户偏好共 {chars} 字符，超过上限 {limit_chars}。请压缩或删改全文后重试；原文件未修改。",
+            f"Standing preferences have {chars} characters, exceeding the limit of {limit_chars}. "
+            "Condense or edit the full text and retry; the original is unchanged.",
+        ))
+
+    def payload(self) -> dict[str, Any]:
+        return {"error": str(self), "chars": self.chars, "limit_chars": self.limit_chars}
+
+
 class FrontMemory:
     """Read and atomically update eventmem's resident Markdown layers."""
 
     USER_FILENAME = "user-preferences.md"
     SUMMARY_FILENAME = "summary.md"
     CONTEXT_FILENAME = "context.md"
-    MAX_USER_CHARS = 4000
-    MAX_PROJECT_CHARS = 4000
     MAX_SUMMARY_CHARS = 240
     #: Hard safety caps for the files themselves (the prompt layers clip much earlier).
     MAX_USER_FILE_CHARS = 200_000
     MAX_CONTEXT_FILE_CHARS = 400_000
 
-    def __init__(self, root: str | Path | None):
+    def __init__(self, root: str | Path | None, policy: RecallPolicy | None = None):
         self.root = Path(root).expanduser() if root else None
+        self.policy = policy or RecallPolicy()
 
     @property
     def enabled(self) -> bool:
@@ -192,8 +207,18 @@ class FrontMemory:
     def _clip(text: str, limit: int) -> str:
         if len(text) <= limit:
             return text
-        clipped = text[: max(0, limit - 24)].rstrip()
-        return clipped + "\n…（eventmem 已截断）"
+        marker = tr("…（eventmem 已截断）", "… (eventmem truncated)")
+        if limit <= len(marker):
+            return text[:limit]
+        clipped = text[: limit - len(marker) - 1].rstrip()
+        return f"{clipped}\n{marker}" if clipped else marker
+
+    def _validate_user(self, text: str) -> None:
+        chars = len(self._clean(text))
+        if chars > self.policy.user_preferences_chars:
+            raise PreferencesOverBudget(chars, self.policy.user_preferences_chars)
+        if len(text) > self.MAX_USER_FILE_CHARS:
+            raise ValueError("user preferences file is too long")
 
     @classmethod
     def _validate_summary(cls, summary: object) -> None:
@@ -270,6 +295,21 @@ class FrontMemory:
     def read_user(self) -> str:
         """Canonical text for prompt injection (newlines folded, edges stripped)."""
         return self._clean(self.read_user_raw())
+
+    def _user_details(self, text: str, path: Optional[Path] = None) -> dict[str, Any]:
+        return {"text": text, "updated_ts": self._mtime(path), "chars": len(self._clean(text)),
+                "limit_chars": self.policy.user_preferences_chars}
+
+    def user_snapshot(self) -> dict[str, Any]:
+        try:
+            self._require_root().lstat()
+        except FileNotFoundError:
+            return self._user_details("")
+        root = self._root()
+        with _root_lock(root):
+            path = self._user_path()
+            text = self._read_raw_strict(path)
+            return self._user_details(text, path)
 
     def read_summary_raw(self, name: str) -> str:
         if self.root is None:
@@ -378,6 +418,31 @@ class FrontMemory:
             raise ValueError("user preferences file is a symlink")
         return path
 
+    @contextmanager
+    def _user_write_lock(self, root: Path):
+        """Serialize preference writes across Hermes providers and the daemon.
+
+        Lock a stable inode rather than the Markdown file, which is atomically replaced.
+        The lock file is intentionally not unlinked when the last writer exits.
+        """
+        path = self._file(root, ".user-preferences.lock")
+        if path is None:
+            raise FrontStorageError("user preferences lock is a symlink")
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags, 0o600)
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)  # closing releases either kind of lock, including on write failure
+
     def ensure_project(self, name: str) -> None:
         if self.root is None:
             return
@@ -393,11 +458,10 @@ class FrontMemory:
         """Legacy full replacement: normalized text plus one trailing newline."""
         if not isinstance(content, str):
             raise ValueError("content must be a string")
-        if len(content) > self.MAX_USER_FILE_CHARS:
-            raise ValueError("user preferences file is too long")
+        self._validate_user(content)
         text = self._clean(content)
         root = self._root(create=True)
-        with _root_lock(root):
+        with self._user_write_lock(root):
             path = self._user_path()
             self._read_raw_strict(path)
             self._write(path, text + "\n")
@@ -457,17 +521,16 @@ class FrontMemory:
         """Replace the global file iff ``expected`` exactly matches the raw disk text."""
         if not isinstance(text, str) or not isinstance(expected, str):
             raise ValueError("text and expected must be strings")
-        if len(text) > self.MAX_USER_FILE_CHARS:
-            raise ValueError("user preferences file is too long")
         root = self._root(create=True)
-        with _root_lock(root):
+        with self._user_write_lock(root):
             path = self._user_path()
             current = self._read_raw_strict(path)
             if expected != current:
-                raise FrontConflict({"text": current, "updated_ts": self._mtime(path)})
+                raise FrontConflict(self._user_details(current, path))
             if text != current:
+                self._validate_user(text)
                 self._write(path, text)
-            return {"text": text, "updated_ts": self._mtime(path)}
+            return self._user_details(text, path)
 
     def replace_project(self, name: str, *, summary: Optional[str] = None,
                         context: Optional[str] = None,
@@ -548,24 +611,27 @@ class FrontMemory:
 
     def system_prompt_block(self) -> str:
         """The stable, query-independent global layer."""
-        user = self._clip(self.read_user(), self.MAX_USER_CHARS)
+        user = self._clip(self.read_user(), self.policy.user_preferences_chars)
         if not user:
             return ""
         return tr("[eventmem] 用户常驻偏好\n", "[eventmem] resident user preferences\n") + user
 
-    def project_context(self, name: str) -> str:
+    def project_context(self, name: str, *, suggested: bool = False) -> str:
         """The dynamic layer for the session's current project."""
         name = str(name or "").strip()
         if not name or self.root is None:
             return ""
         try:
             summary = self.read_summary(name)
-            context = self._clip(self.read_context(name), self.MAX_PROJECT_CHARS)
+            context = self._clip(self.read_context(name), self.policy.project_context_chars)
         except (OSError, ValueError):
             return ""
         if not summary and not context:
             return ""
-        out = [tr("[eventmem] 当前项目：%s", "[eventmem] active project: %s") % name]
+        heading = (tr("[eventmem] 本轮候选项目：%s（仅供参考，尚未绑定会话）",
+                      "[eventmem] suggested project for this turn: %s (not a session binding)")
+                   if suggested else tr("[eventmem] 当前项目：%s", "[eventmem] active project: %s"))
+        out = [heading % name]
         if summary:
             out.append(tr("项目简介：%s", "project summary: %s") % summary)
         if context:

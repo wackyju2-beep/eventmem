@@ -99,7 +99,7 @@ from .archive import read_archive
 from .core import EventMem
 from .decision import from_pack
 from .front_memory import (FrontConflict, FrontMemory, FrontPartialWrite,
-                           FrontStorageError)
+                           FrontStorageError, PreferencesOverBudget)
 from .graph_metadata import enrich_graph_projects
 from .packs import Pack, PackError
 from .recall import _summary_vector
@@ -1138,6 +1138,8 @@ class Daemon:
                 return self.mem_recall(body)
             if tail == ["front", "user"] and method == "GET":
                 return self.mem_front_user()
+            if tail == ["front", "preferences"] and method == "GET":
+                return self.mem_front_preferences_read()
             if tail == ["front", "preferences"] and method == "POST":
                 return self.mem_front_preferences(body)
             if tail == ["front", "project"] and method == "POST":
@@ -1196,11 +1198,23 @@ class Daemon:
     def mem_front_user(self) -> tuple[int, dict[str, Any]]:
         """Match Mint's FrontMemory.system_prompt_block without loading EventMem."""
         try:
-            text = FrontMemory(self.settings.front_memory_root).system_prompt_block()
+            settings = self.settings
+            text = FrontMemory(settings.front_memory_root, settings.recall).system_prompt_block()
         except (OSError, RuntimeError, ValueError) as exc:
             _log.warning("eventmem daemon: resident preferences unavailable (%s)", exc)
             text = ""
         return 200, {"system_prompt": text}
+
+    def mem_front_preferences_read(self) -> tuple[int, dict[str, Any]]:
+        settings = self.settings
+        front = FrontMemory(settings.front_memory_root, settings.recall)
+        if not front.enabled:
+            return 503, {"error": "front memory is not configured"}
+        try:
+            return 200, front.user_snapshot()
+        except (OSError, RuntimeError, ValueError) as exc:
+            _log.warning("eventmem daemon: preferences unreadable (%s)", exc)
+            return 503, {"error": "front memory is not readable"}
 
     def mem_front_preferences(self, body: Any) -> tuple[int, dict[str, Any]]:
         """Replace the global file; ``expected`` is the exact text the client read."""
@@ -1210,13 +1224,16 @@ class Daemon:
         expected = body.get("expected")
         if not isinstance(text, str) or not isinstance(expected, str):
             return 400, {"error": "text and expected must be strings"}
-        front = FrontMemory(self.settings.front_memory_root)
+        settings = self.settings
+        front = FrontMemory(settings.front_memory_root, settings.recall)
         if not front.enabled:
             return 503, {"error": "front memory is not configured"}
         try:
             result = front.replace_user(text, expected)
         except FrontConflict as exc:
             return 409, {"error": "conflict", "current": exc.current}
+        except PreferencesOverBudget as exc:
+            return 400, exc.payload()
         except FrontStorageError as exc:
             _log.warning("eventmem daemon: preferences unreadable (%s)", exc)
             return 503, {"error": "front memory is not readable; refusing to overwrite"}
@@ -1351,13 +1368,19 @@ class Daemon:
                 else:
                     self._recall_states.move_to_end(session)
         budget = payload.get("budget_tokens")
+        policy = self.settings.recall
         qvec = mem.query_vector(query)
         block = mem.recall(query, state=state, qvec=qvec,
-                           budget_tokens=int(budget) if budget else None) or ""
+                           budget_tokens=max(100, int(budget)) if budget is not None else None,
+                           policy=policy) or ""
         # 项目候选与召回块分开回：宿主自己决定拼成一段还是两段（Hermes 是拼在块尾）。
-        hint = mem.project_hint(query, qvec=qvec) or ""
+        selected: list[str] = []
+        hint = mem.project_hint(query, qvec=qvec, selected=selected, policy=policy) or ""
+        bound = mem.session_project(session)
+        project = bound or (selected[0] if selected else "")
+        front = mem.front_project_context(project, suggested=not bound, policy=policy)
         return 200, {"block": block, "hint": hint, "count": _rendered_count(block),
-                     "stateless": not bool(session)}
+                     "stateless": not bool(session), "project_context": front}
 
     def mem_session_project(self, body: Any) -> tuple[int, dict[str, Any]]:
         """会话的项目粘性：``{session}`` 读，``{session, project}`` 写。

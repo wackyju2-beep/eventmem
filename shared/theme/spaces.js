@@ -34,6 +34,17 @@ const EN = {
   '已保存，但简介向量重算失败；后续项目匹配时将按需重试。':'Saved, but summary vector recalculation failed; it will be retried on a later project match.',
   '已保存，但简介向量未重算；后续项目匹配时将按需尝试。':'Saved, but the summary vector was not recalculated; it will be attempted on a later project match.',
   '已保存，但服务未确认简介向量是否更新。':'Saved, but the service did not confirm whether the summary vector was updated.',
+  新增:'Add', 删除:'Delete', 字符:'characters', 当前分区:'Section', 新增到:'Adding to', 默认值:'Default',
+  '新增常驻偏好':'Add standing preference', '删除常驻偏好':'Delete standing preference',
+  '删除这条常驻偏好？':'Delete this standing preference?', '一条一行':'One entry per line',
+  '每条偏好需为一行非空文本。':'Each preference must be one nonempty line.',
+  记忆预算:'Memory budget', '常驻偏好字符上限':'Standing preferences limit', 召回预算:'Recall budget',
+  骨架预算:'Skeleton budget', '项目基本信息字符上限':'Project context limit', '估算 token':'estimated tokens',
+  '保存预算':'Save budgets', '只保存修改过的预算。':'Only changed budgets are saved.',
+  '预算必须是 ≥1 的整数。':'Budgets must be integers of at least 1.',
+  '预算必须是 ≥100 的整数。':'Token budgets must be integers of at least 100.',
+  '有未保存的预算改动':'Unsaved budget changes', '预算与生效值一致':'Budgets match the effective values',
+  '已保存，但宿主覆盖了这些预算：':'Saved, but the host overrode these budgets:',
 }
 const KIND_NAMES = { decision:'决定', attempt:'尝试', result:'结果', change:'变更', lesson:'教训' }
 const LOG_LEVELS = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
@@ -61,7 +72,7 @@ function preferenceNotes(text) {
       const item = !fence && line.match(/^[ \t]{0,3}(?:[-+*]|\d+[.)])[ \t]+/)
       if (!note || item) {
         const prefix = item ? item[0].length : (line.match(/^[ \t]*/) || [''])[0].length
-        note = { id:notes.length, category:hierarchy.filter(Boolean).join(' / '), start:offset + prefix, end:lineEnd }
+        note = { id:notes.length, category:hierarchy.filter(Boolean).join(' / '), start:offset + prefix, end:lineEnd, marker:item ? item[0] : '' }
         notes.push(note)
       } else note.end = lineEnd
       if (code && (!fence || fence[0] === code[1][0] && code[1].length >= fence.length)) fence = fence ? '' : code[1]
@@ -77,6 +88,47 @@ function replacePreference(source, note, text) {
   const newline = note.text.match(/\r\n|\r|\n/)?.[0] || source.match(/\r\n|\r|\n/)?.[0] || '\n'
   const value = String(text).replace(/\r\n|\r|\n/g, newline)
   return source.slice(0, note.start) + value + source.slice(note.end)
+}
+
+function newlineOf(source) {
+  return String(source).match(/\r\n|\r|\n/)?.[0] || '\n'
+}
+
+/** Reuse the anchor row's list marker and indentation; numbered lists get a plain bullet. */
+function markerOf(note) {
+  const marker = String(note?.marker || '')
+  const indent = (marker.match(/^[ \t]*/) || [''])[0]
+  return /^\d/.test(marker.slice(indent.length)) ? `${indent}- ` : (marker || '- ')
+}
+
+/**
+ * Add one bullet without rewriting anything else. `note` is the last row of the
+ * selected section (null appends a new section at the end of the document).
+ */
+function insertPreference(source, note, text) {
+  const original = String(source ?? '')
+  const line = String(text ?? '').replace(/[\r\n]+/g, ' ').trim()
+  if (!line) throw new Error('empty preference')
+  const newline = newlineOf(original)
+  if (note) {
+    if (original.slice(note.start, note.end) !== note.text) throw new Error('stale preference range')
+    return original.slice(0, note.end) + newline + markerOf(note) + line + original.slice(note.end)
+  }
+  if (!original) return `- ${line}${newline}`
+  const body = original.endsWith(newline) ? original : original + newline
+  return body + (body.endsWith(newline + newline) ? '' : newline) + `- ${line}${newline}`
+}
+
+/** Remove exactly the clicked row (marker, indentation, continuation and its newline). */
+function removePreference(source, note) {
+  const original = String(source ?? '')
+  if (original.slice(note.start, note.end) !== note.text) throw new Error('stale preference range')
+  let from = note.start
+  while (from > 0 && original[from - 1] !== '\n' && original[from - 1] !== '\r') from--
+  let to = note.end
+  if (original.startsWith('\r\n', to)) to += 2
+  else if (original[to] === '\n' || original[to] === '\r') to += 1
+  return original.slice(0, from) + original.slice(to)
 }
 
 function kindShares(kinds) {
@@ -198,6 +250,52 @@ function createSpaces(React) {
           button(t('编辑'), { onClick:() => setEditing(true) })),
       dim(t('此文件未设置逐条确认时间或事件溯源。')))
   }
+  function AddPreference({ api, t, original, anchor, category, close, done }) {
+    const [draft, setDraft] = useState('')
+    const [error, setError] = useState('')
+    const [busy, setBusy] = useState(false)
+    const save = async () => {
+      const line = draft.trim()
+      if (!line || /[\r\n]/.test(line)) { setError(t('每条偏好需为一行非空文本。')); return }
+      setError('')
+      setBusy(true)
+      try {
+        await api('mem/front/preferences', { text:insertPreference(original, anchor, line), expected:original })
+        done()
+      } catch (error) { setError(editError(error, t)) }
+      finally { setBusy(false) }
+    }
+    return h('div', { className:'ems-edit ems-add' },
+      h('label', null, t('常驻偏好'), h('textarea', {
+        value:draft, onChange:e => setDraft(e.target.value), disabled:busy, rows:4, spellCheck:false, placeholder:t('一条一行'),
+      })),
+      category === null ? null : dim(`${t('新增到')} · ${category || t('未分类')}`),
+      dim(t('偏好修改不涉及向量。')),
+      error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
+      h('div', { className:'ems-edit-actions' },
+        button(t('取消'), { disabled:busy, onClick:close }),
+        button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save })))
+  }
+  function RemovePreference({ api, t, original, note, close, done }) {
+    const [error, setError] = useState('')
+    const [busy, setBusy] = useState(false)
+    const remove = async () => {
+      setError('')
+      setBusy(true)
+      try {
+        await api('mem/front/preferences', { text:removePreference(original, note), expected:original })
+        done()
+      } catch (error) { setError(editError(error, t)) }
+      finally { setBusy(false) }
+    }
+    return h(React.Fragment, null,
+      h('p', null, t('删除这条常驻偏好？')),
+      h('div', { className:'ems-document' }, note.text),
+      error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
+      h('div', { className:'ems-edit-actions' },
+        button(t('取消'), { disabled:busy, onClick:close }),
+        button(t('删除'), { className:'ems-button strong', disabled:busy, onClick:remove })))
+  }
   function ProjectDetail({ project:p, api, t, locale, jump, saved, editState, close }) {
     const [editing, setEditing] = useState(false)
     const originalSummary = p.summary
@@ -267,6 +365,8 @@ function createSpaces(React) {
     const [detail, setDetail] = useState(null)
     const detailRef = useRef(detail)
     detailRef.current = detail
+    const [adding, setAdding] = useState(false)
+    const [removing, setRemoving] = useState(null)
     const [savedMessage, setSavedMessage] = useState('')
     const [editor, setEditor] = useState({ dirty:false, busy:false })
     const [confirmClose, setConfirmClose] = useState(false)
@@ -284,6 +384,9 @@ function createSpaces(React) {
       }
       archive.reload()
     }
+    const completed = message => {
+      setAdding(false); setRemoving(null); setSavedMessage(message || t('已保存')); archive.reload()
+    }
     const data = archive.data
     const projects = data?.projects || []
     const max = Math.max(1, ...projects.map(p => p.events || 0))
@@ -291,6 +394,8 @@ function createSpaces(React) {
     const notes = useMemo(() => preferenceNotes(preferences?.text), [preferences?.text])
     const cats = [...new Set(notes.map(note => note.category))]
     const fileTime = preferences?.updated_ts == null ? '' : `${t('档案文件更新时间')} · ${guardDate(preferences.updated_ts, locale)}`
+    const characters = typeof preferences?.text === 'string'
+      ? Array.from(preferences.text.replace(/\r\n|\r/g, '\n').trim()).length : null
     const p = detail?.project
     return h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-archive' },
       h(ErrorLine, { view:archive, t }), h(ErrorLine, { view:stats, t }),
@@ -299,11 +404,17 @@ function createSpaces(React) {
         action:h(Segments, { label:t('会话记录'), entries:[['preferences',t('常驻偏好')],['sessions',t('会话活动')]], value:layer, change:setLayer }) },
         layer === 'preferences' ? h(React.Fragment, null,
           fileTime ? dim(fileTime, { className:'ems-dim ems-mono' }) : null,
+          h('div', { className:'ems-pref-tools' },
+            characters == null ? null : dim(`${t('字符')} ${number(characters, locale)}`, { className:'ems-dim ems-mono' }),
+            category === null ? null : dim(`${t('当前分区')} · ${category || t('未分类')}`),
+            button(t('新增'), { className:'ems-button strong', disabled:!preferences?.configured, onClick:() => { setSavedMessage(''); setAdding(true) } })),
           cats.length > 1 ? h('div', { className:'ems-chips' }, [null,...cats].map(key => button(key === null ? t('全部') : key || t('未分类'), { key:key ?? '__all', 'aria-pressed':key === category, onClick:() => setCategory(key) }))) : null,
           h('div', { className:'ems-note-stack', tabIndex:notes.length ? 0 : undefined, 'aria-label':t('常驻偏好') },
-            notes.length ? notes.filter(note => category === null || !cats.includes(category) || note.category === category).map(note => h('button', {
-              type:'button', key:note.id, className:'ems-tile ems-pref', onClick:() => { setSavedMessage(''); setDetail({note, original:preferences.text, fileTime}) },
-            }, h('small', null, note.category || t('未分类')), h('span', null, note.text)))
+            notes.length ? notes.filter(note => category === null || !cats.includes(category) || note.category === category).map(note => h('div', { className:'ems-pref-row', key:note.id },
+              h('button', {
+                type:'button', className:'ems-tile ems-pref', onClick:() => { setSavedMessage(''); setDetail({note, original:preferences.text, fileTime}) },
+              }, h('small', null, note.category || t('未分类')), h('span', null, note.text)),
+              button(t('删除'), { className:'ems-button ems-pref-del', disabled:!preferences?.configured, 'aria-label':`${t('删除')} · ${note.text.slice(0, 60)}`, onClick:e => { e.stopPropagation(); setSavedMessage(''); setRemoving({ note, original:preferences.text ?? '' }) } })))
               : dim(data ? t(preferences?.configured ? '暂无可读取的常驻偏好。' : '未配置前置记忆目录。') : archive.error ? '—' : t('载入中'))))
           : h(React.Fragment, null, dim(t('按事件聚合的会话时间范围，并非会话摘要。')),
             h('div', { className:'ems-note-stack', tabIndex:data?.sessions?.length ? 0 : undefined, 'aria-label':t('会话记录') }, data?.sessions?.length ? data.sessions.map(session => h('div', { className:'ems-session', key:session.id },
@@ -318,6 +429,14 @@ function createSpaces(React) {
       detail ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), eyebrow:p ? '02 / PROJECTS' : '01 / PREFERENCES', closeLabel:t('关闭'), close, busy:editor.busy },
         p ? h(ProjectDetail, { project:p, api, t, locale, editState, close, saved:message => saved(detail, message), jump:target => { setDetail(null); jump(target) } })
           : h(NoteDetail, { note:detail.note, original:detail.original, fileTime:detail.fileTime, api, t, editState, close, saved:() => saved(detail) })) : null,
+      adding && preferences ? h(Dialog, { title:t('新增常驻偏好'), eyebrow:'01 / PREFERENCES', center:true, closeLabel:t('关闭'), close:() => setAdding(false) },
+        h(AddPreference, {
+          api, t, original:preferences.text ?? '', category,
+          anchor:category === null ? null : [...notes].reverse().find(note => note.category === category) || null,
+          close:() => setAdding(false), done:() => completed(),
+        })) : null,
+      removing ? h(Dialog, { title:t('删除常驻偏好'), eyebrow:'01 / PREFERENCES', center:true, closeLabel:t('关闭'), close:() => setRemoving(null) },
+        h(RemovePreference, { api, t, original:removing.original, note:removing.note, close:() => setRemoving(null), done:() => completed() })) : null,
       confirmClose ? h(Dialog, { title:t('有未保存的修改，确定放弃吗？'), closeLabel:t('关闭'), center:true, close:() => setConfirmClose(false) },
         h('div', { className:'ems-edit-actions' }, button(t('取消'), { onClick:() => setConfirmClose(false) }), button(t('放弃修改'), { className:'ems-button strong', onClick:() => { resetEditor(); setDetail(null) } }))) : null)
   }
@@ -339,6 +458,62 @@ function createSpaces(React) {
       h('div', { className:'ems-terminal-screen', ref:area, tabIndex:0, 'aria-label':t('实时日志') }, filtered.length ? filtered.map((row, index) => h('div', { key:`${row.ts}:${index}`, 'data-level':row.level },
         h('time', null, guardDate(row.ts, locale)), h('b', null, row.level), h('span', null, `${row.name || ''}  ${row.message || ''}`)))
         : dim(t(!view.data && !view.error ? '载入中' : logs.length ? '没有匹配的日志' : '暂无日志'))))
+  }
+  const BUDGETS = [
+    ['user_preferences_chars', '常驻偏好字符上限', '字符', 1, 3000],
+    ['budget_tokens', '召回预算', '估算 token', 100, 600],
+    ['skeleton_budget', '骨架预算', '估算 token', 100, 850],
+    ['project_context_chars', '项目基本信息字符上限', '字符', 1, 4000],
+  ]
+  function BudgetCard({ api, t, locale, version, notify }) {
+    const config = useResource(api, 'config', version)
+    const recall = config.data?.effective?.recall || {}
+    const [edits, setEdits] = useState({})
+    const [error, setError] = useState('')
+    const [busy, setBusy] = useState(false)
+    const value = (key, fallback) => key in edits ? edits[key] : (recall[key] ?? fallback)
+    const dirty = Object.keys(edits).length > 0
+    const save = async () => {
+      setError('')
+      const patch = {}
+      for (const [key, , , min, fallback] of BUDGETS) {
+        const raw = String(value(key, fallback)).trim()
+        const num = Number(raw)
+        if (!raw || !Number.isInteger(num) || num < min) {
+          setError(t(min >= 100 ? '预算必须是 ≥100 的整数。' : '预算必须是 ≥1 的整数。')); return
+        }
+        if (num !== Number(recall[key] ?? fallback)) patch[key] = num
+      }
+      if (!Object.keys(patch).length) { setEdits({}); return }
+      setBusy(true)
+      try {
+        const result = await api('config', { recall:patch })
+        const applied = result?.effective?.recall
+        const missed = applied && typeof applied === 'object'
+          ? Object.keys(patch).filter(key => Number(applied[key]) !== patch[key]) : []
+        setEdits({})
+        config.reload()
+        if (missed.length) {
+          const detail = missed.map(key => `${key}=${applied[key] ?? '—'}`).join(', ')
+          setError(`${t('已保存，但宿主覆盖了这些预算：')} ${detail}`)
+          notify(`${t('已保存，但宿主覆盖了这些预算：')} ${detail}`, 'err')
+        } else notify(t('已保存'))
+      } catch (error) { setError(`${t('保存失败')}：${String(error.message || error)}`) }
+      finally { setBusy(false) }
+    }
+    return h(Card, { label:'04 / BUDGET', title:t('记忆预算'), nth:3, className:'ems-budget ems-full',
+      action:h('div', { className:'ems-chips' }, dim(dirty ? t('有未保存的预算改动') : t('预算与生效值一致'))) },
+      h(ErrorLine, { view:config, t }),
+      dim(t('只保存修改过的预算。')),
+      h('div', { className:'ems-budget-grid' }, BUDGETS.map(([key, label, unit, min, fallback]) => h('label', { key, className:'ems-budget-field' },
+        h('span', null, t(label)),
+        h('input', { type:'number', min, step:1, inputMode:'numeric', 'data-budget':key, value:value(key, fallback), disabled:busy,
+          onChange:e => setEdits(previous => ({ ...previous, [key]:e.target.value })),
+          onInput:e => setEdits(previous => ({ ...previous, [key]:e.target.value })) }),
+        dim(`${t(unit)}${recall[key] === undefined ? ` · ${t('默认值')}` : ''}`)))),
+      error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
+      h('div', { className:'ems-edit-actions' },
+        button(t('保存预算'), { className:'ems-button strong', disabled:busy || !dirty || !config.data || config.data.writable === false, onClick:save })))
   }
   function Engine({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, openFirst, requestView }) {
     const [sub, setSub] = useState('control')
@@ -384,7 +559,8 @@ function createSpaces(React) {
           ...(hardware.data?.models || []).map(model => brick(`asset:${model.repo}/${model.file}`,'GGUF', model.file, model.repo, packs.some(pack => pack.in_chain && pack.weights && pack.weights.replace(/\\/g, '/').endsWith(`/${model.file}`)), { model })))),
       h(Card, { label:'03 / ACTIVITY', title:t('最近几轮 pass'), className:'ems-activity', nth:2 }, runs.length ? h('ol', null, [...runs].reverse().map((run, index) => h('li', { key:`${run.ts}:${index}` },
         statusDot(!run.skipped), h('time', null, guardDate(run.ts, locale)), dim(run.skipped || t('完成')), h('span', { className:'ems-pass-pairs' }, `${number(run.pairs, locale)} ${t('对')}`), h('span', { 'aria-hidden':true }, '→'), h('span', { className:'ems-pass-edges' }, `${number(run.edges, locale)} ${t('边')}`), h('code', null, run.backend || '—')))) : dim(t('暂无运行记录'))),
-      failures?.count ? h(Card, { label:'04 / EXTRACTION', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:3, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
+      h(BudgetCard, { api, t, locale, version, notify }),
+      failures?.count ? h(Card, { label:'05 / EXTRACTION', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:4, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
         dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null),
       drawer ? h(Dialog, { title:drawer.title, eyebrow:'ENGINE / CONTROL', wide:true, closeLabel:t('关闭'), close:() => { setDrawer(null); hardware.reload() } },
         renderControl(drawer), drawer.id === 'schedule' ? h('div', { className:'ems-history' }, h('div', null, button(t('清空连边并重跑'), { 'aria-expanded':drawer.confirm || false, disabled:busy || !health, onClick:() => setDrawer({ ...drawer, confirm:true }) })),
@@ -484,4 +660,4 @@ function createSpaces(React) {
   return { ConsoleSpaces, Dialog, Select }
 }
 
-module.exports = { createSpaces, preferenceNotes, replacePreference, kindShares, translations: EN }
+module.exports = { createSpaces, preferenceNotes, replacePreference, insertPreference, removePreference, kindShares, translations: EN }

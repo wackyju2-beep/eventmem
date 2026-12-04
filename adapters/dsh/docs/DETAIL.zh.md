@@ -51,7 +51,7 @@ Linux/Hermes 的安装和 daemon 启动方法见[仓库快速开始](https://git
 ## 使用与限制
 
 - 每回合第一步召回相关记忆，将结果块作为额外的用户角色消息注入；项目提示跟在结果块之后。
-- 提供七个工具：`evt_add` 写事件（默认每次 0–3 条）、`mem_recall` 召回、`expand` 查看事件及原文、`mem_neighbors` 查看图邻居、`proj_add` 新建项目、`proj_list` 列出项目、`evt_forget` 永久删除事件。项目名须使用已有项目或 `unfiled`，新项目须先显式建立。
+- 提供八个工具：`evt_add` 写事件（默认每次 0–3 条）、`mem_recall` 召回、`expand` 查看事件及原文、`mem_neighbors` 查看图邻居、`proj_add` 新建项目、`proj_list` 列出项目、`evt_forget` 永久删除事件、`front_update` 读取或改写全局用户偏好。项目名须使用已有项目或 `unfiled`，新项目须先显式建立。`front_update` 省略 `content` 时返回磁盘原文及 `chars`/`limit_chars`；写入用 `expected` 做 CAS，冲突返回 `current` 且不自动重试，超长返回 daemon 的字符上限，便于压缩后重试。
 - 回合未写入事件时，回合末可通过辅助模型抽取 0–3 条；状态变更工具的结果会附带记忆提醒。会话项目由 daemon 持久保存，后续抽取继承该项目。
 - **记忆后台**提供概览、后端、模型、调度、日志和图谱；图谱支持筛选、检查及编辑记忆。插件通过宿主代理访问 daemon，不直接操作数据库。
 - `mode: remote`（旧配置的 `tunnel: true` 同义）时，插件按上述条件探测并采用现有端点，否则启动并监督 SSH；卸载时只终止由插件启动的 SSH，不终止它采用的外部隧道。默认 `mode: local`，同机部署不会启动 SSH。记忆服务或辅助调用失败时，自动召回和抽取降级，不阻塞回合；显式工具调用可返回错误。

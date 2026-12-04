@@ -734,6 +734,10 @@ def test_every_translated_literal_has_a_dictionary_entry():
     """
     path = REPO / "adapters" / "hermes" / "desktop-plugins" / "eventmem-gui" / "plugin.js"
     text = path.read_text(encoding="utf-8")
+    # The shared spaces module carries its own dictionary for both hosts.
+    start = text.index("/* BEGIN GENERATED CONSOLE THEME */")
+    end = text.index("/* END GENERATED CONSOLE THEME */", start)
+    text = text[:start] + text[end:]
     cjk = re.compile(r"[\u4e00-\u9fff]")
     missing = []
     for call in ("t(", "fmt("):

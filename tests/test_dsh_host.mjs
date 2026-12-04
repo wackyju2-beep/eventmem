@@ -94,7 +94,7 @@ function check(cond, message) {
 }
 
 try {
-  check(tools.size >= 7, `seven tools registered (got ${tools.size})`)
+  check(tools.size >= 8, `eight tools registered (got ${tools.size})`)
 
   for (const fn of handlers.get('agent/created') || []) await fn({ agent, source: 'test' })
 

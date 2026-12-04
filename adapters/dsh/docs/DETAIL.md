@@ -123,8 +123,12 @@ verify the actual forwarded listener is loopback-only. See the [API guide](https
   the user's message and injects the rendered block as one extra user-role message. The
   header and the `#id` line format are passed through untouched; the project hint line
   follows the block.
-- **Seven tools.** `evt_add` (0–3 events per call, closed project vocabulary), `expand`,
-  `mem_recall`, `mem_neighbors`, `proj_add`, `proj_list`, `evt_forget`.
+- **Eight tools.** `evt_add` (0–3 events per call, closed project vocabulary), `expand`,
+  `mem_recall`, `mem_neighbors`, `proj_add`, `proj_list`, `evt_forget`, and `front_update`.
+  `front_update` maintains the global user preferences: omit `content` to read the exact
+  on-disk text (plus `chars` and `limit_chars`), or send whole new text with `expected` for
+  a compare-and-swap write. A conflict returns `current` and is never retried over it; an
+  over-budget write returns the daemon's `chars`/`limit_chars` so the model can shorten.
 - **Turn-end extraction.** A turn that never called `evt_add` gets one small auxiliary
   completion over (user message, reply); 0–3 parsed events are written. A failed call or
   unparsable answer writes nothing at all — only a local warning.

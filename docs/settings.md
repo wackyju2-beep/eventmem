@@ -21,7 +21,7 @@ plugins:
 
 三条契约（`tests/test_settings.py` 钉住）：
 
-1. **不写 = 拆分前的老行为**，一个数都不差。
+1. **不写 = 使用下表的默认值**。
 2. **未知键**：告警 + 忽略，不影响其它键。
 3. **坏值 / 越界**（`margin: 1.7`、`heads_vec_top_k: 0`、`neighbour_rels: [nope]`）：
    告警 + 该项回落默认，其它项照常生效。
@@ -78,8 +78,10 @@ plugins:
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `budget_tokens` | `600` | 命中段的注入预算（CJK 1 字 ≈ 1 token） |
-| `skeleton_budget` | `850` | 骨架段独立预算（每会话每项目一次） |
+| `user_preferences_chars` | `3000` | `user-preferences.md` 的写入和注入上限（字符） |
+| `budget_tokens` | `600` | 动态事件命中段的注入预算（估算 token） |
+| `skeleton_budget` | `850` | 项目事件骨架的独立注入预算（估算 token，每会话每项目一次） |
+| `project_context_chars` | `4000` | 项目基本信息 `context.md` 的注入上限（字符，只控制注入，不限制原文编辑） |
 | `skeleton_max` | `5` | 骨架最多几条（最早决定/最新决定/结果/变更/教训） |
 | `top_k` | `20` | 融合前每一路取多少 |
 | `max_items` | `12` | 一块最多渲染几条正文 |
@@ -94,6 +96,12 @@ plugins:
 | `head_resolve` | `true` | 命中被取代的旧事件时，是否沿 `改变` 追到同一条取值的最新值 |
 | `head_max_hops` | `3` | 追「当前值」最多几跳；还有后继就走不完 → 不宣称当前 |
 | `head_min_cos` | `0.72` | 每跳要求 cos ≥ 这个值（同一个东西换了值）；不够就停 |
+
+DSH 与 Hermes 的记忆后台可在「引擎」保存这四项到 daemon 所用的 `eventmem/settings.yaml`。
+两个 token 预算最小为 100，两个字符预算最小为 1。字符预算按换行规范化、去掉首尾空白后的正文计算，
+不计注入标题。偏好超限时整个写入拒绝，旧文件不变；主会话可用 `front_update` 读取原文后，压缩或删改再提交。
+调低已有文件的预算不会改写文件，只会限制注入；Hermes 已缓存的 system 前缀到新会话才会更新。
+动态召回、项目详情和偏好写入校验在后续请求使用新配置。已有 Hermes 宿主配置覆盖仍优先；DSH 旧的 `budgetTokens`（若显式设置）只能降低动态召回上限。
 
 ## 看当前生效值
 

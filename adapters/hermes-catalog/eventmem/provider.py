@@ -16,14 +16,16 @@ import json
 import logging
 import re
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from agent.memory_provider import MemoryProvider, RecallStatus
 
 from .eventmem_core import EventMem
+from .eventmem_core.front_memory import FrontMemory
 from .eventmem_core.i18n import tr
-from .eventmem_core.settings import CoreSettings
+from .eventmem_core.settings import CoreSettings, RecallPolicy
 
 from . import settings as S
 from . import tools
@@ -52,6 +54,7 @@ class EventMemProvider(MemoryProvider):
         self._core: Optional[EventMem] = None
         self._settings: CoreSettings = CoreSettings()
         self._settings_loader = settings_loader or S.build
+        self._initialized = False
         self._lock = threading.RLock()
         self._session_project = ""
         self._last_recall: Optional[RecallStatus] = None
@@ -103,6 +106,7 @@ class EventMemProvider(MemoryProvider):
         self._recall_state = None
         S.install_language_provider(self._home)
         self._settings = self._settings_loader(self._home)
+        self._initialized = True
         self._ensure_core()
         self._warm_encoder()
 
@@ -116,7 +120,7 @@ class EventMemProvider(MemoryProvider):
                           reset: bool = False, rewound: bool = False, **kwargs: Any) -> None:
         switched = bool(new_session_id) and new_session_id != self._session_id
         self._session_id = new_session_id or self._session_id
-        if reset:
+        if reset or switched:
             self._session_project = ""
         # 新会话 / 压缩（就地压缩时 session_id 不变，靠 reason 识别）/ 撤销 之后，
         # 「上一轮给过什么」都不再成立：计数归零，下一轮按新会话给骨架。
@@ -128,9 +132,13 @@ class EventMemProvider(MemoryProvider):
         self._turn_wrote = False
 
     def system_prompt_block(self) -> str:
-        # Design §4.2: the write rules live in evt_add's tool description, not in a new
-        # system-prompt section. Returning "" also keeps the cached prefix byte-stable.
-        return ""
+        return FrontMemory(self._settings.front_memory_root, self._recall_policy()).system_prompt_block()
+
+    def _recall_policy(self) -> RecallPolicy:
+        # GUI settings are shared with the daemon. Read the policy for the next
+        # recall/write, but never rebuild the current session's cached system prompt.
+        return (self._settings_loader(self._home).recall if self._initialized
+                else self._settings.recall)
 
     def recall_status(self) -> Optional[RecallStatus]:
         return self._last_recall
@@ -145,8 +153,6 @@ class EventMemProvider(MemoryProvider):
                 return self._core
             try:
                 if not self._settings.db_path:
-                    from dataclasses import replace
-
                     self._settings = replace(self._settings, db_path=S.db_path(self._home))
                 Path(self._settings.db_path).parent.mkdir(parents=True, exist_ok=True)
                 self._core = EventMem(self._settings, agent=AGENT)
@@ -193,6 +199,7 @@ class EventMemProvider(MemoryProvider):
         if ctx is None:
             return None
         core = ctx.core
+        policy = self._recall_policy()
 
         if self._recall_state is None:
             self._recall_state = core.new_recall_state()
@@ -203,27 +210,32 @@ class EventMemProvider(MemoryProvider):
         except Exception:  # noqa: BLE001 - a broken encoder means "no vector arm"
             qvec = None
         try:
-            block = core.recall(text, state=state, qvec=qvec)
+            block = core.recall(text, state=state, qvec=qvec, policy=policy)
         except Exception as exc:  # noqa: BLE001 - recall must never fail a turn
             logger.warning("eventmem: recall failed (%s)", exc)
             block = ""
         if not isinstance(block, str):
             block = ""
+        count = sum(1 for line in block.splitlines() if re.search(r"#\d+", line))
         # 项目候选（方案：向量匹配 → 只给标题，模型只能选不能造）。recall 空时也单独给这一行：
         # 「这一回合没有任何命中」正是模型最不知道该往哪个项目里写的时候。
+        selected: list[str] = []
         try:
-            hint = core.project_hint(text, qvec=qvec) if text else ""
+            hint = core.project_hint(text, qvec=qvec, selected=selected, policy=policy)
         except Exception as exc:  # noqa: BLE001 - candidates are a nicety, not a guarantee
             logger.debug("eventmem: project hint failed (%s)", exc)
             hint = ""
+        project = self._session_project or (selected[0] if selected else "")
+        front = core.front_project_context(project, suggested=not self._session_project, policy=policy)
+        if front:
+            block = (front + "\n\n" + block) if block.strip() else front
         if hint:
             block = (block.rstrip() + "\n\n" + hint) if block.strip() else hint
         if not block.strip():
             return None
         self._last_recall = RecallStatus(
             provider_label=PROVIDER_NAME,
-            # Count rendered event lines (each ends with `#<id>`), not the block header.
-            count=sum(1 for line in block.splitlines() if re.search(r"#\d+", line)),
+            count=count,
         )
         return block
 
@@ -315,6 +327,8 @@ class EventMemProvider(MemoryProvider):
         if ctx is None:
             return json.dumps({"error": tr("eventmem 存储不可用", "eventmem storage unavailable"),
                                "detail": self._init_error}, ensure_ascii=False)
+        if tool_name in {"mem_recall", "front_update"}:
+            ctx.settings = replace(ctx.settings, recall=self._recall_policy())
         out = tools.handle(tool_name, args or {}, ctx)
         if tool_name == "evt_add":
             self._turn_wrote = self._turn_wrote or _wrote_something(out)

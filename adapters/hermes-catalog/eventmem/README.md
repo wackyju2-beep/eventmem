@@ -30,8 +30,10 @@ The provider reads the profile's `config.yaml` and its own
 `localmem/models` directory for an existing embedding model. Do not store secrets
 in eventmem settings.
 
-The seven provider tools are `evt_add`, `expand`, `mem_neighbors`, `mem_recall`,
-`proj_add`, `proj_list`, and `evt_forget`. Unlike the full repository's symlink
+The eight provider tools are `evt_add`, `expand`, `mem_neighbors`, `mem_recall`,
+`front_update`, `proj_add`, `proj_list`, and `evt_forget`. Use `front_update` to read or edit
+`user-preferences`, or edit a project's `project-summary` (one nonempty line, at most 240
+characters) or `project-context`. Unlike the full repository's symlink
 installation, this catalog edition does not register tool-result middleware:
 Hermes currently runs provider registration during availability discovery and
 can otherwise leave duplicate reminders active even when a provider is not selected.

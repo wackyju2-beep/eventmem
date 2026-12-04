@@ -22,6 +22,8 @@ EN: dict[str, str] = {
     "调度": "Schedule",
     "日志": "Logs",
     "图谱": "Graph",
+    "暂无": "None yet",
+    "连接": "Connection",
     "跑一轮": "Run a pass",
     "跑着…": "Running…",
     "daemon 不可达": "daemon unreachable",

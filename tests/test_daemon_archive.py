@@ -214,11 +214,11 @@ class DaemonArchiveTests(unittest.TestCase):
         text = "甲" * 4001
         self.write_front(self.preferences, ("\r\n " + text + " \r\n").encode("utf-8"))
         with self.running_api() as request:
-            for lang, prefix in (("zh", "[eventmem] 用户常驻偏好\n"),
-                                 ("en", "[eventmem] resident user preferences\n")):
+            for lang, prefix, suffix in (("zh", "[eventmem] 用户常驻偏好\n", "\n…（eventmem 已截断）"),
+                                         ("en", "[eventmem] resident user preferences\n", "\n… (eventmem truncated)")):
                 with patch.dict(os.environ, {"EVENTMEM_LANG": lang}):
                     self.assertEqual(request(PROMPT), (200, {"system_prompt": (
-                        prefix + "甲" * 3976 + "\n…（eventmem 已截断）")}))
+                        prefix + "甲" * (3000 - len(suffix)) + suffix)}))
             self.assertEqual(request(ARCHIVE)[1]["preferences"]["text"],
                              "\r\n " + text + " \r\n")
 

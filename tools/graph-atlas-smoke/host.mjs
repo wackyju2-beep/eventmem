@@ -170,12 +170,31 @@ const stats = {
 const status = { ok: true, backfill: { state: 'idle' }, cursor: { behind: false, events: 0 },
   backends: [], runs: [], busy: false, paused: false }
 const health = { status: 'ok', schema: 12, db: 'fixture.db', pid: 424242, instance_id: 'fixture-daemon' }
-const config = { effective: { edges: {}, decision: { backends: [] } }, overrides: { edges: {} } }
-const dshReads = { setup: { config: null, checks: [] }, health, status, stats, config }
-const hermesReads = { health, status, stats, config, i18n: { lang: 'zh', map: {} } }
+const recall = { user_preferences_chars: 3000, budget_tokens: 600, skeleton_budget: 850, project_context_chars: 4000 }
+const config = { effective: { edges: {}, decision: { backends: [] }, recall }, overrides: { edges: {} }, writable: true }
+let preferences = '# 用户\r\n- 一条常驻偏好\r\n'
+const archive = {
+  preferences: { configured: true, text: preferences, updated_ts: at(22) },
+  projects: [{ id: 1, name: alpha, status: 'active', created_ts: at(12), description: 'An orchard fixture', intro: 'Long-form orchard metadata.', events: 4, last: at(22) }],
+  sessions: [],
+}
+const archiveView = () => ({ ...archive, preferences: { ...archive.preferences, text: preferences } })
+const models = { llama: { build: 'fixture-build' }, models: [], runtimes: {} }
+const dshReads = { setup: { config: null, checks: [] }, health, status, stats, config, models }
+const hermesReads = { health, status, stats, config, models, i18n: { lang: 'zh', map: {} } }
 function serve(method, route, body) {
   calls.push({ method, route, body: body ?? null })
   if (method === 'GET' && route === read) return structuredClone(fixture)
+  if (method === 'GET' && (route === 'mem/archive' || route === 'archive')) return archiveView()
+  if (method === 'POST' && /(?:^|\/)mem\/front\/preferences$/.test(route)) {
+    if (body?.expected !== preferences) return { error: 'conflict: preferences changed' }
+    preferences = String(body.text ?? '')
+    return { ok: true }
+  }
+  if (method === 'POST' && /(?:^|\/)config$/.test(route)) {
+    if (body?.recall) Object.assign(recall, body.recall)
+    return { ok: true, ...config, effective: { ...config.effective, recall: { ...recall } } }
+  }
   if (method === 'GET' && host === 'dsh' && Object.hasOwn(dshReads, route)) return dshReads[route]
   if (!perf && method === 'POST' && route === semantic && body?.q === 'fixture pears' && body?.top === 7) {
     return { hits: [{ id: 101, score: .940 }, { id: 102, score: .870 }], scanned: events.length, skipped: 0 }
@@ -262,6 +281,9 @@ try {
         rest: async (path, init) => {
           const method = init?.method || 'GET'
           const endpoint = path.startsWith('/api/') && path.slice(5)
+          if (method === 'GET' && endpoint === 'mem/archive') {
+            calls.push({ method, route: path, body: null }); return archiveView()
+          }
           if (method === 'GET' && Object.hasOwn(hermesReads, endpoint)) {
             calls.push({ method, route: path, body: null }); return structuredClone(hermesReads[endpoint])
           }

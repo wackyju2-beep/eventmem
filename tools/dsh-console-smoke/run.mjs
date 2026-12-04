@@ -59,6 +59,8 @@ const state = {
   backend: 'local-judge',
   paused: false,
   backfill: { state: 'idle', pairs: 0, edges: 0, result: null, error: '', started: 0, finished: 0 },
+  recall: { user_preferences_chars: 3000, budget_tokens: 600, skeleton_budget: 850, project_context_chars: 4000 },
+  pinned: [],
   calls: [],
 }
 
@@ -71,7 +73,7 @@ const EDGES = {
   schedule: 'interval', schedule_at: '03:30', schedule_weekday: 0,
 }
 
-function reply(route, body) {
+function reply(route, body, method = 'GET') {
   const live = {
     backend: state.backend, pairs: state.pairs, edges: 1, event_index: 2, events_total: 26,
     pairs_planned: 193, since: now - 30, updated: now,
@@ -103,8 +105,11 @@ function reply(route, body) {
         failures: { count: 0, last: [] },
       }
     case 'config':
+      if (method === 'POST' && body && body.recall) {
+        for (const [key, value] of Object.entries(body.recall)) if (!state.pinned.includes(key)) state.recall[key] = value
+      }
       return {
-        effective: { edges: EDGES },
+        effective: { edges: EDGES, recall: { ...state.recall } },
         overrides: { edges: { margin: 0.2 } },
         file: '/home/user/.hermes/eventmem/settings.yaml',
         writable: true,
@@ -141,8 +146,8 @@ globalThis.fetch = window.fetch = async (url, init = {}) => {
   return {
     ok: true,
     status: 200,
-    json: async () => reply(route, body),
-    text: async () => JSON.stringify(reply(route, body)),
+    json: async () => reply(route, body, init.method || 'GET'),
+    text: async () => JSON.stringify(reply(route, body, init.method || 'GET')),
   }
 }
 
@@ -228,6 +233,42 @@ async function main() {
   check(byText('.em-atlas-kinds button', '结果')?.getAttribute('aria-pressed') === 'true' && byText('.em-atlas-kinds button', '决定')?.getAttribute('aria-pressed') === 'false', 'kind deep link applies the actual stored enum')
   await act(async () => { byText('.ems-command button', '引擎').click() })
   check(text().includes('180') && text().includes('2/26') && text().includes('local-judge'), 'engine shows live progress, remaining pairs, and active backend')
+  const budget = document.querySelector('.ems-budget')
+  check(Boolean(budget), 'engine exposes the memory budget card')
+  const budgetFields = budget ? [...budget.querySelectorAll('input[data-budget]')] : []
+  check(budgetFields.length === 4, 'budget card edits four recall keys')
+  const budgetValues = Object.fromEntries(budgetFields.map(field => [field.dataset.budget, field.value]))
+  check(budgetValues.user_preferences_chars === '3000' && budgetValues.budget_tokens === '600' &&
+    budgetValues.skeleton_budget === '850' && budgetValues.project_context_chars === '4000',
+    'budget card reads config.effective.recall')
+  const setField = async (key, value) => {
+    const field = [...document.querySelectorAll('.ems-budget input[data-budget]')].find(node => node.dataset.budget === key)
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(field, value)
+      field.dispatchEvent(new window.Event('input', { bubbles:true }))
+    })
+  }
+  await setField('budget_tokens', '900')
+  await act(async () => { byTextIn(document.querySelector('.ems-budget'), '.ems-button', '保存预算').click() })
+  await settle(200)
+  const budgetCalls = state.calls.filter(call => call.route === 'config' && call.body && call.body.recall)
+  check(budgetCalls.length === 1 && JSON.stringify(budgetCalls[0].body) === JSON.stringify({ recall: { budget_tokens: 900 } }),
+    'budget save posts only the changed recall fields')
+  await setField('skeleton_budget', '50')
+  const budgetCallsBefore = budgetCalls.length
+  await act(async () => { byTextIn(document.querySelector('.ems-budget'), '.ems-button', '保存预算').click() })
+  await settle(150)
+  check(state.calls.filter(call => call.route === 'config' && call.body && call.body.recall).length === budgetCallsBefore,
+    'invalid token budget never reaches the daemon')
+  check(document.querySelector('.ems-budget').textContent.includes('≥100'), 'invalid token budget is explained inline')
+  state.pinned = ['skeleton_budget']
+  await setField('skeleton_budget', '950')
+  await act(async () => { byTextIn(document.querySelector('.ems-budget'), '.ems-button', '保存预算').click() })
+  await settle(200)
+  check(document.querySelector('.ems-budget').textContent.includes('宿主覆盖') &&
+    document.querySelector('.ems-budget').textContent.includes('skeleton_budget=850'),
+    'host override is surfaced instead of claiming the patch applied')
+  state.pinned = []
   await act(async () => { byText('.ems-engine-switch button', '实时日志').click() })
   check(text().includes('engine fixture error') && text().includes('pass complete'), 'logs read the daemon ring')
   await act(async () => { byText('.ems-terminal-tools button', 'ERROR').click() })
@@ -291,12 +332,14 @@ async function main() {
     hermes.replace(/^import .+$/gm, '').replace('export default {', 'return {'))
   const built = factory(React, jsx, jsxs, 'routes', {right:'right'}, 'span', () => {}, {})
   let page, dispose
-  built.register({ rest:async (route, options) => reply(route.slice(5), options?.body),
+  built.register({ rest:async (route, options) => reply(route.slice(5), options?.body, options?.method || 'GET'),
     onDispose:fn => { dispose = fn }, register:entry => { if (entry.area === 'routes') page = entry } })
   await act(async () => { root.render(page.render()) })
   check(widgets('.ems-command [data-segment]').map(node => node.textContent).join('/') === 'Archive/Star chart/Engine', 'Hermes bundle boots and renders the same localized spaces')
   check(text().includes('工作台测试项目'), 'Hermes Console uses the actual archive transport path')
   await act(async () => { byText('.ems-command button', 'Engine').click() })
+  check(Boolean(document.querySelector('.ems-budget')) && document.querySelector('.ems-budget').textContent.includes('Memory budget'),
+    'Hermes Engine shares the localized memory budget card')
   await act(async () => { byText('.ems-engine-switch button', 'Live logs').click() })
   check(text().includes('engine fixture error'), 'Hermes Engine reaches the shared terminal')
   dispose()

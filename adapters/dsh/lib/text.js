@@ -42,6 +42,9 @@ ${QA_RULE.zh}
   projList: '列出所有在用项目名（evt_add 的 project 只能从这里选，或写 "unfiled"）。',
   forget: '永久删除一条事件：事件行、它的边、项目关联、无人引用的 artifact。'
     + '不可撤销，只在用户明确要求遗忘时使用。',
+  frontUpdate: '读取或改写全局用户偏好（常驻文件，直接进入系统提示）。省略 content 时返回磁盘上的全文原文，'
+    + '供你修改；给出 content 时整篇替换。写入尽量带 expected=你刚读到的原文（CAS）；省略 expected 会先读一次当前全文再写。'
+    + '冲突会返回 current，绝不自动重试覆盖；超长会返回 chars 与 limit_chars，请压缩后重试。',
 
   pEvents: '按发生顺序排列；0 条表示本回合无需记录。',
   pKind: '决定 / 尝试 / 结果 / 变更 / 教训（写中文原词）。',
@@ -57,7 +60,10 @@ ${QA_RULE.zh}
   pEventId: '召回行末尾的 #id，或已有事件的 id。',
   pConf: '可选，默认 1.0。',
   pQuery: '自然语言或关键词。',
-  pBudget: '注入预算，默认 600，范围 100–4000。',
+  pBudget: '请求的注入预算（100–4000）；仅可降低 daemon 配置上限。',
+  pFrontTarget: '目前只支持 "user-preferences"（全局用户偏好）。',
+  pFrontContent: '整篇新内容；省略表示只读取当前全文，方便你改写。',
+  pFrontExpected: '你读取时的全文原文，用于 CAS；省略则先读取当前全文。',
   pName: '项目名，例如 "小主机"。',
   pRels: '跟哪几种关系，默认 改变/否定/因为。',
   pDepth: '展开几跳，默认 1，上限 3。',
@@ -82,6 +88,14 @@ ${QA_RULE.zh}
   errQueryEmpty: 'query 不能为空',
   noteProjectList: 'evt_add 的 project 只能选这里，或写 "unfiled"',
   noteArchived: '该项目已归档，不接收新事件，也不作为本会话默认项目',
+  errFrontTarget: 'target 只支持 "user-preferences"',
+  errFrontContent: 'content 必须是字符串；省略 content 表示读取当前全文',
+  errFrontExpected: 'expected 必须是字符串',
+  errFrontResponse: '偏好读取响应缺少 text 字段',
+  errFrontConflict: '偏好已被其他会话修改：请用返回的 current 重新修改，再以 expected=current 重试；本次未写入',
+  errFrontTooLong: (chars, limit) => `偏好全文 ${chars} 字符，超过上限 ${limit}；请压缩或删减后重试，原文件未修改`,
+  errFrontPrimary: '只有主会话能修改常驻偏好。',
+  noteFrontRead: '这是当前磁盘上的原文；修改后整篇写回，并把 expected 设为这段原文。',
 
   unavailable: (detail) => `eventmem 不可用（${detail}）。这一回合继续，没有记忆。`,
   reminder: '↳ 你刚改了这个环境的状态。如果本回合还没用 evt_add 记下这次变化，就现在补一条'
@@ -120,6 +134,10 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
   projList: 'List the active project names (evt_add\'s project must come from here, or be "unfiled").',
   forget: 'Permanently delete one event: the row, its edges, its project links and any artifact '
     + 'nothing else references. Irreversible — only when the user explicitly asks to forget something.',
+  frontUpdate: 'Read or revise the global user preferences (a resident file injected as the system prompt). '
+    + 'Omit content to get the exact on-disk text for revision; with content the whole file is replaced. '
+    + 'Prefer expected = the text you just read (CAS); without expected the adapter reads the current text first. '
+    + 'A conflict returns current and is never retried over it; an over-budget write returns chars and limit_chars — shorten and retry.',
 
   pEvents: 'In the order they happened; 0 means nothing to record.',
   pKind: '决定 / 尝试 / 结果 / 变更 / 教训 (send the Chinese word).',
@@ -137,7 +155,10 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
   pEventId: 'The #id at the end of a recall line, or an existing event id.',
   pConf: 'Optional, default 1.0.',
   pQuery: 'Natural language or keywords.',
-  pBudget: 'Injection budget, default 600, range 100–4000.',
+  pBudget: 'Requested injection budget (100–4000); can only lower the configured daemon limit.',
+  pFrontTarget: 'Only "user-preferences" (the global preferences) is supported.',
+  pFrontContent: 'Whole new text; omitted means read the current text for revision.',
+  pFrontExpected: 'The exact text you read, for CAS; omitted means read the current text first.',
   pName: 'Project name, e.g. "mini-pc".',
   pRels: 'Relations to follow; default 改变/否定/因为.',
   pDepth: 'Hops to expand, default 1, max 3.',
@@ -163,6 +184,14 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
   errQueryEmpty: 'query must not be empty',
   noteProjectList: 'evt_add\'s project must come from this list, or be "unfiled"',
   noteArchived: 'this project is archived: no new events, and it will not become the session default',
+  errFrontTarget: 'target only supports "user-preferences"',
+  errFrontContent: 'content must be a string; omit it to read the current text',
+  errFrontExpected: 'expected must be a string',
+  errFrontResponse: 'the preferences response has no text field',
+  errFrontConflict: 'preferences changed in another session: revise the returned current text, then retry with expected=current; nothing was written',
+  errFrontTooLong: (chars, limit) => `preferences are ${chars} characters, over the limit of ${limit}; shorten or edit the text and retry — the file was not modified`,
+  errFrontPrimary: 'Standing preferences can only be changed from a top-level session.',
+  noteFrontRead: 'This is the exact on-disk text. Send the whole revision back with expected set to this text.',
 
   unavailable: (detail) => `eventmem is unavailable (${detail}). This turn continues without memory.`,
   reminder: '↳ You just changed this environment. If this turn has not recorded that change with '

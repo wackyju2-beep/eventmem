@@ -32,7 +32,9 @@ export const DEFAULTS = {
   recallTimeoutMs: 10000,
   auxTimeoutMs: 60000,
   auxMaxTokens: 800,
-  budgetTokens: 600,
+  // Unset by default: the daemon's own recall budget governs every automatic prefetch.
+  // An explicit value is a legacy narrowing cap, never a second source of truth.
+  budgetTokens: null,
   maxEventsPerCall: 3,
   prefetch: true,
   extract: true,
@@ -64,6 +66,17 @@ function text(value, fallback) {
 }
 
 /**
+ * An explicit legacy `budgetTokens` narrows the request; an absent one stays absent so
+ * the daemon's configured budget governs. Invalid values mean "unset", not a default.
+ */
+function budgetCap(value) {
+  if (value === undefined || value === null || value === '') return null
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return null
+  return Math.min(4000, Math.max(100, Math.floor(n)))
+}
+
+/**
  * Resolve one row's `config` by hand. The bundle intentionally has no `Config` export:
  * a linked package cannot import schemastery, and the console's setup page writes the
  * same fields through the profile's config editor.
@@ -85,7 +98,7 @@ export function resolveConfig(raw) {
     recallTimeoutMs: positive(input.recallTimeoutMs, DEFAULTS.recallTimeoutMs),
     auxTimeoutMs: positive(input.auxTimeoutMs, DEFAULTS.auxTimeoutMs),
     auxMaxTokens: Math.floor(positive(input.auxMaxTokens, DEFAULTS.auxMaxTokens)),
-    budgetTokens: Math.floor(positive(input.budgetTokens, DEFAULTS.budgetTokens)),
+    budgetTokens: budgetCap(input.budgetTokens),
     maxEventsPerCall: Math.min(10, Math.max(1, Math.floor(positive(input.maxEventsPerCall, DEFAULTS.maxEventsPerCall)))),
     prefetch: input.prefetch !== false,
     extract: input.extract !== false,

@@ -331,12 +331,15 @@ export function apply(ctx, rawConfig) {
         const state = book.get(raw)
         let data
         try {
-          data = await net.post('/api/mem/recall', {
+          const body = {
             query,
             session: tagSession(raw),
             reset: state.resetPrefetch === true,
-            budget_tokens: cfg.budgetTokens,
-          }, { timeoutMs: cfg.recallTimeoutMs, signal })
+          }
+          // Omitted unless the profile explicitly sets a legacy budgetTokens: the
+          // daemon's configured recall budget is the single source of truth.
+          if (cfg.budgetTokens !== null) body.budget_tokens = cfg.budgetTokens
+          data = await net.post('/api/mem/recall', body, { timeoutMs: cfg.recallTimeoutMs, signal })
         } catch (error) {
           // Tunnel down / daemon down / turn cancelled: this turn simply has no memory.
           debug(`prefetch skipped (${error && error.kind ? error.kind : 'error'}): ${error && error.message ? error.message : error}`)

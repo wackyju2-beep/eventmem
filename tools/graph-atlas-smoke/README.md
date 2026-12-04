@@ -14,9 +14,12 @@ py -3.12 tools/graph-atlas-smoke/run.py --channel chrome
 ```
 
 On other platforms, use `python3` in place of `py -3.12`. `--host dsh` and
-`--host hermes` run just one artifact. With no browser option the runner uses
-Playwright's bundled Chromium; `--channel chrome`, `--channel msedge`, or
-`--chromium <path>` use an already installed browser. `--screenshots` captures
+`--host hermes` run just one artifact. `--feature` runs only the console
+archive/budget edit checks (add/delete one standing preference through the
+guarded raw-snapshot endpoint, then save one recall budget field). With no
+browser option the runner uses Playwright's bundled Chromium; `--channel
+chrome`, `--channel msedge`, or `--chromium <path>` use an already installed
+browser. `--screenshots` captures
 just the project entry, matches-only scene, or a failure, in a fresh system temp
 directory (printed before the run); no screenshots are written to the checkout.
 
@@ -54,6 +57,10 @@ No Node process is required for the smoke run. If you lack a system browser,
   two known fixture IDs; the exact method, route, and request payload are
   checked along with the subsequent fixture reload. Returning to an entry card
   removes the Canvas and disposing the host unmounts the graph.
+- The console edit pass opens 档案, adds and deletes one standing preference,
+  asserts the exact raw `expected`/`text` snapshots posted to
+  `mem/front/preferences`, then saves `budget_tokens` from the 引擎 budget card
+  and asserts the `POST config` body carries only that recall field.
 - A separate catalog fixture verifies both actual Canvas palettes, the three
   neutral star magnitudes, fine mineral rings and bounded micro-halos, dashed
   guides, cubic relations and direction arrows. The fixture checks focal span
