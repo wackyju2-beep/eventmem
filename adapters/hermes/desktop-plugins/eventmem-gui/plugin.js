@@ -395,11 +395,13 @@ const eventmemTheme = (() => {
     .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:5px; border:1px solid var(--em-border-hover); background:var(--em-panel); border-radius:12px; box-shadow:var(--em-shadow); color-scheme:inherit}
     .ems-select-list > button {border-radius:8px; justify-content:start; white-space:normal; text-align:left}
     .ems-pref-tools {display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:7px 0 2px}
-    .ems-pref-tools > .ems-button {margin-left:auto}
-    .ems-pref-row {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; align-items:stretch}
-    .ems-pref-row > .ems-pref {height:100%}
-    .ems-pref-del {align-self:start; padding:5px 9px; font-size:11px; color:var(--em-text-secondary)}
-    .ems-pref-del:hover:not(:disabled) {color:var(--em-danger); border-color:color-mix(in srgb,var(--em-danger) 45%,var(--em-border))}
+    .ems-pref-actions {display:flex; gap:6px; margin-inline-start:auto}
+    .ems-pref-row {display:grid; grid-template-columns:minmax(0,1fr) 0; transition:grid-template-columns 150ms ease}
+    .ems-pref-selecting .ems-pref-row {grid-template-columns:minmax(0,1fr) 32px}
+    .ems-pref-row > .ems-pref {height:100%; min-width:0}
+    .ems-pref-check {justify-self:center; align-self:center; width:16px; max-width:100%; height:16px; margin:0; accent-color:var(--em-primary-bg); cursor:pointer}
+    .ems-pref-danger:hover:not(:disabled) {color:var(--em-danger); border-color:color-mix(in srgb,var(--em-danger) 45%,var(--em-border))}
+    @media (prefers-reduced-motion:reduce) {.ems-pref-row {transition:none}}
     .ems-budget-grid {display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr)); margin:9px 0}
     .ems-budget-field {display:grid; gap:4px; min-width:0; padding:8px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-surface)}
     .ems-budget-field > span {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary); overflow-wrap:anywhere}
@@ -455,6 +457,8 @@ const eventmemTheme = (() => {
       新增:'Add', 删除:'Delete', 字符:'characters', 当前分区:'Section', 新增到:'Adding to', 默认值:'Default',
       '新增常驻偏好':'Add standing preference', '删除常驻偏好':'Delete standing preference',
       '删除这条常驻偏好？':'Delete this standing preference?', '一条一行':'One entry per line',
+      确认删除:'Review deletion', '勾选要删除的偏好':'Select preferences to delete',
+      '删除选中的常驻偏好？':'Delete the selected standing preferences?',
       '每条偏好需为一行非空文本。':'Each preference must be one nonempty line.',
       记忆预算:'Memory budget', '常驻偏好字符上限':'Standing preferences limit', 召回预算:'Recall budget',
       骨架预算:'Skeleton budget', '项目基本信息字符上限':'Project context limit', '估算 token':'estimated tokens',
@@ -637,7 +641,7 @@ const eventmemTheme = (() => {
           ? t('文件已被其他操作修改，保存未覆盖。请复制当前输入，关闭后刷新档案并重新编辑。')
           : `${t('保存失败')}：${text}`
       }
-      function NoteDetail({ note, original, fileTime, api, t, saved, editState, close }) {
+      function NoteDetail({ note, original, fileTime, api, t, saved, editState, close, remove }) {
         const [editing, setEditing] = useState(false)
         const [draft, setDraft] = useState(note.text.replace(/\r\n|\r/g, '\n'))
         const [error, setError] = useState('')
@@ -665,7 +669,9 @@ const eventmemTheme = (() => {
               button(t('取消'), { disabled:busy, onClick:close }),
               button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save })))
             : h(React.Fragment, null, h('div', { className:'ems-document' }, note.text),
-              button(t('编辑'), { onClick:() => setEditing(true) })),
+              h('div', { className:'ems-edit-actions' },
+                button(t('删除'), { className:'ems-button ems-pref-danger', onClick:remove }),
+                button(t('编辑'), { onClick:() => setEditing(true) }))),
           dim(t('此文件未设置逐条确认时间或事件溯源。')))
       }
       function AddPreference({ api, t, original, anchor, category, close, done }) {
@@ -694,21 +700,25 @@ const eventmemTheme = (() => {
             button(t('取消'), { disabled:busy, onClick:close }),
             button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save })))
       }
-      function RemovePreference({ api, t, original, note, close, done }) {
+      function RemovePreference({ api, t, original, notes, close, done }) {
         const [error, setError] = useState('')
         const [busy, setBusy] = useState(false)
         const remove = async () => {
+          if (busy) return
           setError('')
           setBusy(true)
           try {
-            await api('mem/front/preferences', { text:removePreference(original, note), expected:original })
+            const text = [...notes].sort((a, b) => b.start - a.start)
+              .reduce((source, note) => removePreference(source, note), original)
+            await api('mem/front/preferences', { text, expected:original })
             done()
           } catch (error) { setError(editError(error, t)) }
           finally { setBusy(false) }
         }
-        return h(React.Fragment, null,
-          h('p', null, t('删除这条常驻偏好？')),
-          h('div', { className:'ems-document' }, note.text),
+        return h(Dialog, { title:t('删除常驻偏好'), eyebrow:'01 / PREFERENCES', center:true,
+          closeLabel:t('关闭'), close:() => { if (!busy) close() }, busy },
+          h('p', null, t(notes.length === 1 ? '删除这条常驻偏好？' : '删除选中的常驻偏好？')),
+          h('div', { className:'ems-document' }, notes.map(note => note.text).join('\n\n')),
           error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
           h('div', { className:'ems-edit-actions' },
             button(t('取消'), { disabled:busy, onClick:close }),
@@ -784,6 +794,7 @@ const eventmemTheme = (() => {
         const detailRef = useRef(detail)
         detailRef.current = detail
         const [adding, setAdding] = useState(false)
+        const [selection, setSelection] = useState(null)
         const [removing, setRemoving] = useState(null)
         const [savedMessage, setSavedMessage] = useState('')
         const [editor, setEditor] = useState({ dirty:false, busy:false })
@@ -803,7 +814,8 @@ const eventmemTheme = (() => {
           archive.reload()
         }
         const completed = message => {
-          setAdding(false); setRemoving(null); setSavedMessage(message || t('已保存')); archive.reload()
+          setAdding(false); setRemoving(null); setSelection(null); setDetail(null)
+          setSavedMessage(message || t('已保存')); archive.reload()
         }
         const data = archive.data
         const projects = data?.projects || []
@@ -811,6 +823,13 @@ const eventmemTheme = (() => {
         const preferences = data?.preferences
         const notes = useMemo(() => preferenceNotes(preferences?.text), [preferences?.text])
         const cats = [...new Set(notes.map(note => note.category))]
+        const visibleNotes = notes.filter(note => category === null || !cats.includes(category) || note.category === category)
+        const original = preferences?.text ?? ''
+        const selecting = selection !== null && selection.original === original
+        const selected = selecting ? visibleNotes.filter(note => selection.ids.includes(note.id)) : []
+        const toggleNote = id => setSelection(current => current?.original === original
+          ? { original, ids:current.ids.includes(id) ? current.ids.filter(key => key !== id) : [...current.ids, id] }
+          : current)
         const fileTime = preferences?.updated_ts == null ? '' : `${t('档案文件更新时间')} · ${guardDate(preferences.updated_ts, locale)}`
         const characters = typeof preferences?.text === 'string'
           ? Array.from(preferences.text.replace(/\r\n|\r/g, '\n').trim()).length : null
@@ -819,20 +838,38 @@ const eventmemTheme = (() => {
           h(ErrorLine, { view:archive, t }), h(ErrorLine, { view:stats, t }),
           savedMessage ? h('div', { className:'ems-dim ems-full', role:'status' }, savedMessage) : null,
           h(Card, { label:'01 / PREFERENCES', title:t(layer === 'preferences' ? '常驻用户偏好与画像' : '会话活动'), className:'ems-preferences',
-            action:h(Segments, { label:t('会话记录'), entries:[['preferences',t('常驻偏好')],['sessions',t('会话活动')]], value:layer, change:setLayer }) },
+            action:h(Segments, { label:t('会话记录'), entries:[['preferences',t('常驻偏好')],['sessions',t('会话活动')]], value:layer,
+              change:value => { setSelection(null); setLayer(value) } }) },
             layer === 'preferences' ? h(React.Fragment, null,
               fileTime ? dim(fileTime, { className:'ems-dim ems-mono' }) : null,
               h('div', { className:'ems-pref-tools' },
                 characters == null ? null : dim(`${t('字符')} ${number(characters, locale)}`, { className:'ems-dim ems-mono' }),
                 category === null ? null : dim(`${t('当前分区')} · ${category || t('未分类')}`),
-                button(t('新增'), { className:'ems-button strong', disabled:!preferences?.configured, onClick:() => { setSavedMessage(''); setAdding(true) } })),
-              cats.length > 1 ? h('div', { className:'ems-chips' }, [null,...cats].map(key => button(key === null ? t('全部') : key || t('未分类'), { key:key ?? '__all', 'aria-pressed':key === category, onClick:() => setCategory(key) }))) : null,
-              h('div', { className:'ems-note-stack', tabIndex:notes.length ? 0 : undefined, 'aria-label':t('常驻偏好') },
-                notes.length ? notes.filter(note => category === null || !cats.includes(category) || note.category === category).map(note => h('div', { className:'ems-pref-row', key:note.id },
+                selecting ? dim(t('勾选要删除的偏好')) : null,
+                h('div', { className:'ems-pref-actions' }, selecting ? [
+                  button(t('取消'), { key:'cancel', onClick:() => setSelection(null) }),
+                  button(`${t('确认删除')}${selected.length ? ` · ${number(selected.length, locale)}` : ''}`, {
+                    key:'confirm', 'aria-label':t('确认删除'), className:'ems-button strong', disabled:!selected.length,
+                    onClick:() => setRemoving({ notes:selected, original }),
+                  }),
+                ] : [
+                  button(t('删除'), { key:'delete', className:'ems-button ems-pref-danger', disabled:!preferences?.configured || !visibleNotes.length,
+                    onClick:() => { setSavedMessage(''); setSelection({ original, ids:[] }) } }),
+                  button(t('新增'), { key:'add', className:'ems-button strong', disabled:!preferences?.configured,
+                    onClick:() => { setSelection(null); setSavedMessage(''); setAdding(true) } }),
+                ])),
+              cats.length > 1 ? h('div', { className:'ems-chips' }, [null,...cats].map(key => button(key === null ? t('全部') : key || t('未分类'), { key:key ?? '__all', 'aria-pressed':key === category,
+                onClick:() => { if (key !== category && selecting) setSelection({ original, ids:[] }); setCategory(key) } }))) : null,
+              h('div', { className:`ems-note-stack${selecting ? ' ems-pref-selecting' : ''}`, tabIndex:notes.length ? 0 : undefined, 'aria-label':t('常驻偏好') },
+                visibleNotes.length ? visibleNotes.map(note => h('div', { className:'ems-pref-row', key:note.id },
                   h('button', {
-                    type:'button', className:'ems-tile ems-pref', onClick:() => { setSavedMessage(''); setDetail({note, original:preferences.text, fileTime}) },
+                    type:'button', className:'ems-tile ems-pref', onClick:() => {
+                      if (selecting) { toggleNote(note.id); return }
+                      setSavedMessage(''); setDetail({note, original, fileTime})
+                    },
                   }, h('small', null, note.category || t('未分类')), h('span', null, note.text)),
-                  button(t('删除'), { className:'ems-button ems-pref-del', disabled:!preferences?.configured, 'aria-label':`${t('删除')} · ${note.text.slice(0, 60)}`, onClick:e => { e.stopPropagation(); setSavedMessage(''); setRemoving({ note, original:preferences.text ?? '' }) } })))
+                  selecting ? h('input', { type:'checkbox', className:'ems-pref-check', checked:selection.ids.includes(note.id),
+                    'aria-label':`${t('勾选要删除的偏好')} · ${note.text.slice(0, 60)}`, onChange:() => toggleNote(note.id) }) : null))
                   : dim(data ? t(preferences?.configured ? '暂无可读取的常驻偏好。' : '未配置前置记忆目录。') : archive.error ? '—' : t('载入中'))))
               : h(React.Fragment, null, dim(t('按事件聚合的会话时间范围，并非会话摘要。')),
                 h('div', { className:'ems-note-stack', tabIndex:data?.sessions?.length ? 0 : undefined, 'aria-label':t('会话记录') }, data?.sessions?.length ? data.sessions.map(session => h('div', { className:'ems-session', key:session.id },
@@ -844,17 +881,17 @@ const eventmemTheme = (() => {
               dim(project.description || t('暂无项目简介')), h('small', { title:`${t('最近活跃')} · ${guardDate(project.last, locale)}` }, guardDate(project.created_ts, locale, false), ' · ', relative(project.last, locale, t)))))
               : dim(data ? t('暂无项目') : archive.error ? '—' : t('载入中'))),
           h(Pulse, { stats:stats.data, t, locale, jump })),
-          detail ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), eyebrow:p ? '02 / PROJECTS' : '01 / PREFERENCES', closeLabel:t('关闭'), close, busy:editor.busy },
+          detail && !removing ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), eyebrow:p ? '02 / PROJECTS' : '01 / PREFERENCES', closeLabel:t('关闭'), close, busy:editor.busy },
             p ? h(ProjectDetail, { project:p, api, t, locale, editState, close, saved:message => saved(detail, message), jump:target => { setDetail(null); jump(target) } })
-              : h(NoteDetail, { note:detail.note, original:detail.original, fileTime:detail.fileTime, api, t, editState, close, saved:() => saved(detail) })) : null,
+              : h(NoteDetail, { note:detail.note, original:detail.original, fileTime:detail.fileTime, api, t, editState, close, saved:() => saved(detail),
+                remove:() => setRemoving({ notes:[detail.note], original:detail.original }) })) : null,
           adding && preferences ? h(Dialog, { title:t('新增常驻偏好'), eyebrow:'01 / PREFERENCES', center:true, closeLabel:t('关闭'), close:() => setAdding(false) },
             h(AddPreference, {
               api, t, original:preferences.text ?? '', category,
               anchor:category === null ? null : [...notes].reverse().find(note => note.category === category) || null,
               close:() => setAdding(false), done:() => completed(),
             })) : null,
-          removing ? h(Dialog, { title:t('删除常驻偏好'), eyebrow:'01 / PREFERENCES', center:true, closeLabel:t('关闭'), close:() => setRemoving(null) },
-            h(RemovePreference, { api, t, original:removing.original, note:removing.note, close:() => setRemoving(null), done:() => completed() })) : null,
+          removing ? h(RemovePreference, { api, t, ...removing, close:() => setRemoving(null), done:() => completed() }) : null,
           confirmClose ? h(Dialog, { title:t('有未保存的修改，确定放弃吗？'), closeLabel:t('关闭'), center:true, close:() => setConfirmClose(false) },
             h('div', { className:'ems-edit-actions' }, button(t('取消'), { onClick:() => setConfirmClose(false) }), button(t('放弃修改'), { className:'ems-button strong', onClick:() => { resetEditor(); setDetail(null) } }))) : null)
       }

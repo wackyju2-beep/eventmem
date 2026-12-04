@@ -652,17 +652,22 @@ def benchmark(page, host):
 
 
 def verify_console_edit(page, host, screenshot_dir):
-    """Add/delete one standing preference and save one budget, through the real UI."""
+    """Add, select/delete, delete from details, and save a budget through the real UI."""
     page.goto(f'{ORIGIN}/?host={host}&console=1')
     page.wait_for_function('window.smoke?.ready || window.smoke?.bootError')
     assert not page.evaluate('window.smoke.bootError'), page.evaluate('window.smoke.bootError')
     console = page.locator('.em-console')
     console.locator('.ems-command').get_by_role('button', name='档案', exact=True).click()
+    page.evaluate('window.smoke.dark(true)')
     tools = console.locator('.ems-pref-tools')
     expect(tools.get_by_role('button', name='新增', exact=True)).to_be_visible()
     expect(console.locator('.ems-pref')).to_have_count(1)
-    expect(console.locator('.ems-pref-del')).to_have_count(1)
+    remove = tools.get_by_role('button', name='删除', exact=True)
+    expect(remove).to_be_visible()
+    expect(console.locator('.ems-note-stack input[type="checkbox"]')).to_have_count(0)
     assert '字符' in tools.inner_text(), tools.inner_text()
+    if screenshot_dir:
+        page.screenshot(path=screenshot_dir / f'{host}-archive-toolbar.png')
 
     tools.get_by_role('button', name='新增', exact=True).click()
     dialog = console.locator('[role="dialog"]')
@@ -676,7 +681,20 @@ def verify_console_edit(page, host, screenshot_dir):
     assert posts[-1]['body']['expected'] == '# 用户\r\n- 一条常驻偏好\r\n', posts[-1]
     assert posts[-1]['body']['text'] == '# 用户\r\n- 一条常驻偏好\r\n\r\n- 第二条偏好\r\n', posts[-1]
 
-    console.locator('.ems-pref-del').first.click()
+    row = console.locator('.ems-pref').first
+    full = row.bounding_box()
+    remove.click()
+    checks = console.locator('.ems-note-stack').get_by_role('checkbox')
+    expect(checks).to_have_count(2)
+    checks.first.check()
+    page.wait_for_function('''full => {
+      const card = document.querySelector('.ems-pref').getBoundingClientRect()
+      const check = document.querySelector('.ems-pref-check').getBoundingClientRect()
+      return Math.abs(card.left - full.x) < 1 && full.width - card.width >= 24 && check.left > card.right
+    }''', arg=full)
+    if screenshot_dir:
+        page.screenshot(path=screenshot_dir / f'{host}-archive-select.png')
+    tools.get_by_role('button', name='确认删除', exact=True).click()
     confirm = console.locator('[role="dialog"]')
     expect(confirm).to_contain_text('删除这条常驻偏好？')
     confirm.get_by_role('button', name='删除', exact=True).click()
@@ -686,6 +704,11 @@ def verify_console_edit(page, host, screenshot_dir):
     assert posts[-1]['body']['text'] == '# 用户\r\n\r\n- 第二条偏好\r\n', posts[-1]
     if screenshot_dir:
         page.screenshot(path=screenshot_dir / f'{host}-archive-edit.png')
+    console.locator('.ems-pref').click()
+    dialog.get_by_role('button', name='删除', exact=True).click()
+    expect(confirm).to_contain_text('第二条偏好')
+    confirm.get_by_role('button', name='删除', exact=True).click()
+    expect(console.locator('.ems-pref')).to_have_count(0)
 
     console.locator('.ems-command').get_by_role('button', name='引擎', exact=True).click()
     budget = console.locator('.ems-budget')
