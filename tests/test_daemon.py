@@ -386,6 +386,17 @@ def test_data_plane_shares_the_database_over_http():
             check_eq(status, 200, "邻居")
             check(body["found"], f"邻居块: {body}")
 
+            # A manually dated event keeps its timestamp and reseats link candidates.
+            status, dated = api.request("/api/mem/events", method="POST", body={
+                "kind": "决定", "text": "手工补记", "project": "小主机", "ts": 1700000000})
+            check_eq(status, 200, "指定时间创建")
+            record = daemon.mem().store.get_event(dated['id'])
+            check_eq(record["ts"], 1700000000, "指定时间保留")
+            check_eq(float(daemon.mem().store.get_meta("reseat_since_ts")), 1699999999, "旧事件参与连边")
+            status, bad_ts = api.request("/api/mem/events", method="POST", body={
+                "kind": "决定", "text": "invalid", "ts": "NaN"})
+            check_eq(status, 400, "非有限时间拒绝")
+
             # 坏输入一律 400/404，不能 500
             status, body = api.request("/api/mem/events", method="POST",
                                        body={"kind": "结果", "text": "x",

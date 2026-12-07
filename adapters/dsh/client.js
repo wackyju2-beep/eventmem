@@ -1271,7 +1271,9 @@ const { createGraphPage } = (() => {
     function shortSession(sid) {
       if (!sid) return '无会话'
       const m = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/.exec(sid)
-      return m ? `${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}` : sid
+      if (m) return `${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}`
+      const uuid = /^(.*?:)(?:session-)?([0-9a-f]{4})[0-9a-f-]*([0-9a-f]{4})$/i.exec(sid)
+      return uuid ? `${uuid[1]}${uuid[2]}…${uuid[3]}` : sid
     }
     const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`
     function monthDate(month, step = 0) {
@@ -1848,19 +1850,21 @@ const { createGraphPage } = (() => {
       return { x: a * c.x0 + b * c.x1 + d * c.x2 + e * c.x3, y: a * c.y0 + b * c.y1 + d * c.y2 + e * c.y3 }
     }
 
-    function getHighlights(layout, selection, hoverId, focusId) {
+    function getHighlights(layout, selection, hoverId, focusId, hoverWeights = new Map()) {
       const selected = idSet(selection.ids), semantic = idSet(selection.semanticIds)
       const anchors = new Set()
-      if (hoverId != null) anchors.add(hoverId)
+      const anchorWeights = new Map(hoverWeights)
+      for (const [id, weight] of hoverWeights) if (weight > 0) anchors.add(id)
       for (const id of selection.anchorIds ?? (selection.primaryId != null ? [selection.primaryId] : selected.size === 1 ? selected : [])) {
         anchors.add(id)
+        anchorWeights.set(id, 1)
         if (anchors.size >= 16) break
       }
-      const neighbors = new Set(), incident = [], seen = new Set()
+      const neighbors = new Set(), neighborWeights = new Map(), edgeWeights = new Map(), incident = [], seen = new Set()
       let scanned = 0
       scans: for (const [adjacency, pair] of [[layout.adjacency, false], [layout.pairAdjacency, true]]) {
         for (const id of anchors) {
-          if (pair && !layout.showPairs && id !== hoverId) continue
+          if (pair && !layout.showPairs && !(hoverWeights.get(id) > 0)) continue
           const star = layout.byId.get(id)
           if (!star?.visible) continue
           for (const link of adjacency.get(id) || []) {
@@ -1868,13 +1872,16 @@ const { createGraphPage } = (() => {
             const other = link.a === star ? link.b : link.a
             if (!other.visible) continue
             neighbors.add(other.id)
+            const weight = anchorWeights.get(id) || 0
+            neighborWeights.set(other.id, Math.max(neighborWeights.get(other.id) || 0, weight))
+            edgeWeights.set(link, Math.max(edgeWeights.get(link) || 0, weight))
             if (seen.has(link)) continue
             if (star.group.id !== focusId && other.group.id !== focusId) continue
             seen.add(link); incident.push(link)
           }
         }
       }
-      return { selected, semantic, neighbors, incident, seen, scanned: Math.min(scanned, SCAN.incidentEdges) }
+      return { selected, semantic, neighbors, neighborWeights, edgeWeights, incident, seen, scanned: Math.min(scanned, SCAN.incidentEdges) }
     }
 
     // Exact CSS easing curve, solved in x so all layers share the same timeline.
@@ -2042,7 +2049,8 @@ const { createGraphPage } = (() => {
       const { ox, oy, zoom } = view
       const screen = { x0: 0, y0: 0, x1: width, y1: height }
       const focus = layout.byGroup.get(focusGroupId)
-      const highlight = getHighlights(layout, selection, hoverId, focusGroupId)
+      const hoverWeights = state.hoverWeights || (hoverId == null ? new Map() : new Map([[hoverId, 1]]))
+      const highlight = getHighlights(layout, selection, hoverId, focusGroupId, hoverWeights)
       visited.incidentEdges = highlight.scanned
       const focusEdges = [], grayEdges = [], incidentEdges = new Map(), incidentPairs = [], flowCurves = [], relationLabels = [], groupLabels = []
       const labelGrid = new Grid(46)
@@ -2092,14 +2100,16 @@ const { createGraphPage } = (() => {
           stats.incidentEdges++
           indexCurve(edgeHits, sc, link.edge, width, height, progress)
           if (!link.pair && (link.a.id === hoverId || link.b.id === hoverId)) flowCurves.push(sc)
-          if (link.pair) incidentPairs.push(sc)
+          const weight = highlight.edgeWeights.get(link) || 0
+          if (link.pair) incidentPairs.push({ curve: sc, weight })
           else {
             const star = [link.a, link.b].find(s => s.id === hoverId) ||
               [link.a, link.b].find(s => highlight.selected.has(s.id) || s.id === selection.primaryId) || link.a
             const color = palette.kinds?.[star.kind] || palette.text
-            let group = incidentEdges.get(color)
-            if (!group) incidentEdges.set(color, group = [])
-            group.push(sc)
+            const key = `${color}|${weight}`
+            let group = incidentEdges.get(key)
+            if (!group) incidentEdges.set(key, group = { color, weight, curves: [] })
+            group.curves.push(sc)
           }
         } else {
           stats.localEdges++
@@ -2152,9 +2162,9 @@ const { createGraphPage } = (() => {
         for (const c of focusEdges) pathArrow(ctx, c)
         ctx.stroke()
       }
-      strokeCurves(incidentPairs, palette.gray, .46, .9)
-      for (const [color, curves] of incidentEdges) {
-        strokeCurves(curves, color, .9, 2.2)
+      for (const { curve, weight } of incidentPairs) strokeCurves([curve], palette.gray, (palette.dark ? .07 : .11) * attenuation * (1 - weight) + .46 * weight, .9)
+      for (const { color, weight, curves } of incidentEdges.values()) {
+        strokeCurves(curves, color, attenuation * (1 - weight) + .9 * weight, 1.5 + .7 * weight)
         if ((effects.unfold ?? 1) > .8) {
           ctx.lineWidth = 1.2; ctx.beginPath()
           for (const c of curves) pathArrow(ctx, c)
@@ -2174,24 +2184,26 @@ const { createGraphPage } = (() => {
         if (x < -STAR_PAD || y < -STAR_PAD || x > width + STAR_PAD || y > height + STAR_PAD) return
         const isFocus = star.group === focus
         const selected = highlight.selected.has(star.id), semantic = highlight.semantic.has(star.id)
-        const over = hoverId === star.id, neighbor = highlight.neighbors.has(star.id)
-        const hot = selected || semantic || over || neighbor
+        const over = hoverWeights.get(star.id) || 0, neighbor = highlight.neighborWeights.get(star.id) || 0
+        const hot = selected || semantic || over > 0 || neighbor > 0
         if (!isFocus && (!hot || !outerFitsStar(frame, star, x, y, 8))) return
         const key = isFocus ? 'localStars' : 'outerStars'
         if (stats[key] >= LIMITS[key]) return
         const hub = star.degree >= Math.max(3, Math.ceil(star.group.peakDegree * .55))
-        const r = (hub ? 6.25 : star.degree ? 4.25 : 3.5) * (isFocus ? 1 : .72)
+        const r = (hub ? 6.25 : star.degree ? 4.25 : 3.5) * (isFocus ? 1 : .72) * (1 + .12 * over)
         if (zoom < .55 && !hot && !priority) {
           const bin = `${Math.floor(x / 4)},${Math.floor(y / 4)}`
           if (focusBins.has(bin)) return
           focusBins.add(bin)
         }
         drawn.add(star); stats[key]++
-        const alpha = hot ? 1 : .94 * attenuation
+        const active = selected ? 1 : over
+        const emphasis = Math.max(active, neighbor, semantic ? 1 : 0)
+        const alpha = .94 * attenuation + (1 - .94 * attenuation) * emphasis
         const color = palette.kinds?.[star.kind] || palette.text
-        const style = `${color}|${over || selected ? 'active' : neighbor ? 'neighbor' : 'idle'}|${semantic}`
+        const style = `${color}|${alpha}|${active}|${neighbor}|${semantic}`
         let batch = batches.get(style)
-        if (!batch) batches.set(style, batch = { color, alpha, active: over || selected, semantic, neighbor, dots: [] })
+        if (!batch) batches.set(style, batch = { color, alpha, active, semantic, neighbor, dots: [] })
         const entry = { x, y, r, needle: hub && isFocus && zoom >= .43 }
         batch.dots.push(entry)
         let core = cores.get(alpha)
@@ -2228,7 +2240,7 @@ const { createGraphPage } = (() => {
         for (const { color, alpha, active, semantic, dots } of batches.values()) {
           const halo = microHalo(ctx, color)
           if (!halo) continue
-          ctx.globalAlpha = alpha * (active || semantic ? .17 : .10)
+          ctx.globalAlpha = alpha * (.10 + .07 * Math.max(active, semantic ? 1 : 0))
           for (const { x, y, r } of dots) {
             const reach = Math.min(2.2 * r, r + 2.4)
             ctx.drawImage(halo, x - reach, y - reach, reach * 2, reach * 2)
@@ -2251,7 +2263,7 @@ const { createGraphPage } = (() => {
         const weight = 1.6
         const offset = weight * .5 + (semantic ? .26 : 0)
         ctx.strokeStyle = color; ctx.lineWidth = weight
-        ctx.globalAlpha = alpha * (active ? 1 : semantic ? .94 : neighbor ? .71 : .54)
+        ctx.globalAlpha = alpha * (.54 + .46 * Math.max(active, semantic ? .87 : 0, neighbor * .37))
         ctx.beginPath()
         for (const { x, y, r } of dots) {
           const ring = r + offset
@@ -2368,7 +2380,8 @@ const { createGraphPage } = (() => {
       let camera = { x: 0, y: 0, zoom: 1 }, targetCamera = camera, cameraTime = null
       let wheelTarget = false, depthOpen = true, request = null, disposed = false, suspended = false
       let drag = null, box = null, lastPoint = null, externalFocusId, ready = false
-      let resolveHover = false, media = null, dim = 0, fade = null
+      let resolveHover = false, media = null, dim = 0, hoverTime = null
+      const hoverWeights = new Map()
       let unfold = 1, depthAnimation = null, dialFlight = null, dialAngle = 0
       let gyro = { x: 0, y: 0 }, gyroTarget = { x: 0, y: 0 }, gyroTime = null, pointerTime = -Infinity
       const gridHost = canvas.closest?.('.ems-workspace') || canvas.closest?.('.em-atlas')
@@ -2457,7 +2470,10 @@ const { createGraphPage } = (() => {
       }
       const updateHover = id => {
         if (hoverId === id) return false
-        hoverId = id; onHover?.(id); publishHoverAnchor(); invalidate()
+        hoverId = id
+        if (hoverTime == null) hoverTime = win.performance?.now() ?? null
+        if (id != null && !hoverWeights.has(id)) hoverWeights.set(id, 0)
+        onHover?.(id); publishHoverAnchor(); invalidate()
         return true
       }
       const updateGroupHover = id => {
@@ -2529,23 +2545,30 @@ const { createGraphPage } = (() => {
           }
         }
         const target = Number(hoverId != null || selection.ids?.size > 0)
-        if (reducedMotion) { dim = target; fade = null }
-        else if ((fade?.target ?? dim) !== target) fade = { target, from: dim, start: now }
-        if (fade) {
-          // Pointer-induced emphasis cannot keep repainting beyond the 300ms rest limit.
-          const p = lastPoint && hoverId != null && age >= POINTER_MS ? 1 : clamp((now - fade.start) / 145, 0, 1)
-          dim = fade.from + (fade.target - fade.from) * p * (2 - p)
-          if (p === 1) fade = null
+        const dt = Math.max(0, now - (hoverTime ?? (now - 16))) / 1000
+        const factor = reducedMotion ? 1 : 1 - Math.exp(-dt * 16)
+        let hoverAnimating = false
+        dim += (target - dim) * factor
+        if (Math.abs(target - dim) < .015) dim = target
+        else hoverAnimating = true
+        for (const [id, value] of hoverWeights) {
+          const goal = Number(id === hoverId)
+          let next = value + (goal - value) * factor
+          if (Math.abs(goal - next) < .015) next = goal
+          else hoverAnimating = true
+          if (!next && !goal) hoverWeights.delete(id)
+          else hoverWeights.set(id, next)
         }
+        hoverTime = hoverAnimating ? now : null
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
         const effects = { gyro, unfold, closing: !depthOpen, dial, pulse,
           flow: !reducedMotion && hoverId != null && age >= 0 && age < POINTER_MS ? age / POINTER_MS : null }
-        frame = drawGraph(ctx, layout, { width, height, camera, focusGroupId: focusId, hoverId, hoverGroupId, selection, palette, dim, hudInsets, effects,
+        frame = drawGraph(ctx, layout, { width, height, camera, focusGroupId: focusId, hoverId, hoverWeights, hoverGroupId, selection, palette, dim, hudInsets, effects,
           box, movingStar: drag?.moved && drag.mode === 'star' ? drag.star : null })
         if (depthOpen && gridOrigin) gridOffset((gridOrigin.x - camera.x * camera.zoom) * .25, (gridOrigin.y - camera.y * camera.zoom) * .25)
         if (!moving() && resolveHover) { resolveHover = false; if (depthOpen) refreshHover() }
         publishHoverAnchor()
-        if (moving() || fade || depthAnimation || dialFlight || gyroTime != null || effects.flow != null) invalidate()
+        if (moving() || hoverAnimating || depthAnimation || dialFlight || gyroTime != null || effects.flow != null) invalidate()
       }
       function resize() {
         const rect = canvas.getBoundingClientRect()
@@ -3040,6 +3063,27 @@ const { createGraphPage } = (() => {
       justify-self: center;
       inline-size: min(100%, 36rem);
       margin: 0;
+      gap: 8px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      box-shadow: none;
+      backdrop-filter: none;
+    }
+    .em-atlas-search {
+      position: relative;
+      display: flex;
+      align-items: center;
+      flex: 1 1 auto;
+      min-inline-size: 0;
+      gap: 4px;
+      margin: 0;
+      padding: 4px;
+      border: 1px solid var(--em-border);
+      border-radius: var(--em-atlas-radius);
+      background: var(--em-glass-bg);
+      box-shadow: var(--em-shadow);
+      backdrop-filter: blur(var(--em-blur));
     }
     .em-atlas-context > .em-atlas-pop { position: static; min-inline-size: 0; }
     .em-atlas-context > .em-atlas-pop > .em-atlas-btn { display: block; overflow: hidden; max-inline-size: 100%; text-overflow: ellipsis; }
@@ -3053,6 +3097,7 @@ const { createGraphPage } = (() => {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .em-atlas-create { flex: none; min-block-size: 44px; padding-inline: 12px; white-space: nowrap; border: 1px solid var(--em-border); border-radius: 999px; background: var(--em-glass-bg); box-shadow: var(--em-shadow); backdrop-filter: blur(var(--em-blur)); }
     .em-atlas-search-symbol { padding-inline-start: 4px; color: var(--em-text-secondary); }
     .em-atlas-query { flex: 1 1 8rem; }
     .em-atlas-query, .em-atlas-menu-search, .em-atlas-limit input {
@@ -3396,6 +3441,10 @@ const { createGraphPage } = (() => {
     .em-atlas-tools .em-atlas-menu:not([data-align='start']),
     .em-atlas-actions .em-atlas-menu:not([data-align='start']),
     .em-atlas-menu[data-align='end'] { inset-inline: auto 0; }
+    .em-atlas-session-choice > .em-atlas-menu { overflow-x: hidden; box-sizing: border-box; }
+    .em-atlas-session-choice .em-atlas-menu-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; inline-size: 100%; min-inline-size: 0; }
+    .em-atlas-session-label { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .em-atlas-session-count { flex-shrink: 0; }
     .em-atlas-menu .em-atlas-pop { position: static; min-inline-size: 0; }
     .em-atlas-menu .em-atlas-pop > .em-atlas-btn { inline-size: 100%; justify-content: space-between; }
     .em-atlas-menu .em-atlas-menu {
@@ -3698,6 +3747,16 @@ const { createGraphPage } = (() => {
       font-size: 13px;
       line-height: 1.4;
       pointer-events: none;
+      opacity: 0;
+      transform: translate3d(0, 6px, 0) scale(.97);
+      transition: opacity 180ms cubic-bezier(.16, 1, .3, 1), transform 180ms cubic-bezier(.16, 1, .3, 1);
+    }
+    .em-atlas[data-view='chart'] > .em-atlas-preview.is-visible {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .em-atlas[data-view='chart'] > .em-atlas-preview { transition: none; }
     }
     .em-atlas-preview-meta {
       display: flex;
@@ -3832,7 +3891,7 @@ const { createGraphPage } = (() => {
     }
 
     function createInspector(React, Choice) {
-      const { createElement: h, useEffect, useMemo, useState } = React
+      const { createElement: h, useEffect, useMemo, useRef, useState } = React
       const hint = (text) => h('div', { className: 'em-ins-hint' }, text)
       const mono = (text) => h('span', { className: 'em-ins-mono' }, text)
       const kindTag = (kind, t) => h('span', { className: 'em-ins-kind', style: { '--em-ins-mark': KIND_STYLE[kind] } }, t(kind))
@@ -3934,12 +3993,49 @@ const { createGraphPage } = (() => {
               title: graph.byId.get(end)?.text }, `#${end}`))))) : null)
       }
 
+      function CreateInspector({ selection, t, api, kinds, projects, onClose, onCreated }) {
+        const [kind, setKind] = useState(kinds.includes('决定') ? '决定' : kinds[0] || '决定')
+        const [project, setProject] = useState(selection.project || UNFILED)
+        const [when, setWhen] = useState(() => {
+          const now = new Date(), local = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
+          return (selection.date || local.slice(0, 10)) + local.slice(10)
+        })
+        const [text, setText] = useState('')
+        const [busy, setBusy] = useState(false), [error, setError] = useState('')
+        const submit = async () => {
+          if (busy || !text.trim()) return
+          const stamp = new Date(when).getTime() / 1000
+          if (!Number.isFinite(stamp)) { setError(t('请选择有效时间')); return }
+          setBusy(true); setError('')
+          try {
+            const result = await api.createEvent({ kind, text: text.trim(), project: project === UNFILED ? null : project, ts: stamp })
+            onCreated(result.id, { kind, project, date: when.slice(0, 10) })
+          } catch (err) { setError(message(err)); setBusy(false) }
+        }
+        return h(Drawer, { t, title: t('新建记忆'), onClose },
+          h('div', { className: 'em-ins-fields em-ins-fields-atom' },
+            h(Choice, { t, fit: true, label: t('类型'), value: kind, options: choices(kinds, t), onChange: setKind, disabled: busy }),
+            h(Choice, { t, fit: true, label: t('所属项目'), value: project, options: [{ value: UNFILED, label: t(UNFILED) }, ...projectChoices(projects, project)], onChange: setProject, disabled: busy })),
+          h('label', { className: 'em-ins-field' }, t('日期时间'), h('input', { className: 'em-ins-text', type: 'datetime-local', step: 1, value: when, onChange: (e) => setWhen(e.target.value), disabled: busy })),
+          h('label', { className: 'em-ins-field' }, t('正文'), h('textarea', { className: 'em-ins-text', rows: 5, value: text, onChange: (e) => setText(e.target.value), disabled: busy })),
+          h('div', { className: 'em-ins-actions' }, action(busy ? t('创建中…') : t('创建记忆'), submit, busy || !text.trim(), 'primary'), action(t('取消'), onClose, busy)),
+          error && h('div', { className: 'em-ins-error', role: 'alert' }, error))
+      }
+
       function AtomInspector({ atom, t, api, graph, kinds, projects, onClose, onSaved, onSelectAtom, onSelectEdge }) {
         const initialProject = atom.project || UNFILED
         const [text, setText] = useState(atom.text)
         const [kind, setKind] = useState(atom.kind)
         const [project, setProject] = useState(initialProject)
         const [editing, setEditing] = useState(false)
+        const [confirmDelete, setConfirmDelete] = useState(false)
+        const deleteRef = useRef(null)
+        useEffect(() => {
+          if (!confirmDelete) return undefined
+          deleteRef.current?.querySelector('button')?.focus()
+          const timer = setTimeout(() => setConfirmDelete(false), 4000)
+          return () => clearTimeout(timer)
+        }, [confirmDelete])
         const feedback = useWrite(t, onSaved)
         const { busy, run } = feedback
         useEffect(() => {
@@ -3969,9 +4065,15 @@ const { createGraphPage } = (() => {
             h('span', { title: atom.session || undefined }, t('会话：') + (atom.session ? shortSession(atom.session) : t('无会话'))),
             atom.edited_ts ? h('span', null, t('✎ 人工修改于 ') + stamp(atom.edited_ts)) : null),
           !editing && h('p', { className: 'em-ins-prose' }, atom.text),
-          !editing && h('div', { className: 'em-ins-actions' }, action(t('编辑记忆'), () => setEditing(true))),
+          !editing && h('div', { className: 'em-ins-actions' },
+            action(t('编辑记忆'), () => setEditing(true)),
+            h('div', { ref: deleteRef, className: 'em-ins-delete', onBlur: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setConfirmDelete(false) } },
+              confirmDelete ? h(React.Fragment, null,
+                action(t('确认删除'), () => run(() => api.deleteEvent(atom.id), () => { onClose(); return '' }), busy, 'danger'),
+                action(t('取消'), () => setConfirmDelete(false), busy))
+                : action(t('删除'), () => setConfirmDelete(true), busy, 'subtle-danger'))),
           editing && h(React.Fragment, null,
-          h('div', { className: 'em-ins-fields' },
+          h('div', { className: 'em-ins-fields em-ins-fields-atom' },
             h(Choice, { t, fit: true, label: t('类型'), value: kind, options: choices(kinds, t), onChange: setKind, disabled: busy }),
             h(Choice, { fit: true, label: t('所属项目'), value: project,
               options: [{ value: UNFILED, label: t(UNFILED) }, ...projectChoices(projects, initialProject)],
@@ -4093,6 +4195,7 @@ const { createGraphPage } = (() => {
         const { selection, graph, t = (key) => key, kinds = KINDS, rels = RELS, projects = [] } = props
         if (!selection) return null
         const shared = { ...props, t, kinds, rels, projects }
+        if (selection.type === 'create') return h(CreateInspector, { ...shared })
         if (selection.type === 'atom') {
           const atom = graph.byId.get(selection.id)
           return atom ? h(AtomInspector, { ...shared, key: atom.id, atom }) : null
@@ -4116,13 +4219,20 @@ const { createGraphPage } = (() => {
     .em-ins-heading{align-items:center;flex-wrap:wrap}
     .em-ins-header h2,.em-ins-section h3,.em-ins-prob h3{margin:0;color:var(--em-text-primary);font-size:13px;font-weight:650}
     .em-ins-header h2{font-size:16px}
-    .em-ins-body{flex:1 1 auto;flex-direction:column;gap:12px;min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:12px 14px 14px}
+    .em-ins-body{flex:1 1 auto;flex-direction:column;gap:12px;min-block-size:0;overflow:auto;overflow-x:hidden;overscroll-behavior:contain;padding:12px 14px 14px}
     .em-ins-meta,.em-ins-hint,.em-ins-endpoint-role,.em-ins-preview{font-size:12px;color:var(--em-text-secondary)}
     .em-ins-meta,.em-ins-actions,.em-ins-path{align-items:center;flex-wrap:wrap}
     .em-ins-meta,.em-ins-hint,.em-ins-note,.em-ins-error{overflow-wrap:anywhere}
     .em-ins-meta{column-gap:10px}
     .em-ins-fields{flex-wrap:wrap}
     .em-ins-fields>*{flex:1 1 10ch;min-inline-size:0}
+    .em-ins-fields-atom{flex-wrap:nowrap;align-items:center;inline-size:100%}
+    .em-ins-fields-atom> :first-child{flex:0 0 auto}
+    .em-ins-fields-atom> :last-child{flex:1 1 0;min-inline-size:0}
+    .em-ins-fields-atom> :last-child>.em-atlas-btn{inline-size:100%;justify-content:space-between}
+    .em-ins-fields-atom> :first-child>.em-atlas-menu{inline-size:max-content;min-inline-size:max(100%,88px)}
+    .em-ins-fields-atom> :last-child>.em-atlas-menu{box-sizing:border-box;inset-inline:auto 0;inline-size:max-content;min-inline-size:0;max-inline-size:100%;overflow-x:hidden}
+    .em-ins-fields-atom> :last-child>.em-atlas-menu .em-atlas-menu-item{white-space:normal;overflow-wrap:anywhere}
     .em-ins-fields-batch>*{flex:1 1 16rem}
     .em-ins-fields-batch .em-atlas-pop>.em-atlas-btn{inline-size:100%;justify-content:space-between}
     .em-ins-fields-batch .em-atlas-menu{box-sizing:border-box;inline-size:100%;min-inline-size:0;max-inline-size:100%}
@@ -4142,6 +4252,9 @@ const { createGraphPage } = (() => {
     .em-ins-kind{padding:1px 6px;border-radius:99px;color:var(--em-text-primary);background:color-mix(in srgb,var(--em-ins-mark,var(--em-accent)) 18%,var(--em-surface));font-size:12px}
     .em-ins-text{inline-size:100%;min-block-size:72px;padding:8px 10px;resize:vertical}
     .em-ins-action{padding:5px 10px;min-block-size:30px}
+    .em-ins-delete{display:flex;gap:6px;margin-inline-start:auto}
+    .em-ins-action[data-variant=subtle-danger]{color:var(--em-text-secondary)}
+    .em-ins-action[data-variant=subtle-danger]:not(:disabled):hover{color:var(--em-danger,var(--em-kind-lesson));border-color:var(--em-danger,var(--em-kind-lesson));background:color-mix(in srgb,var(--em-danger,var(--em-kind-lesson)) 12%,var(--em-surface))}
     .em-ins-action[data-variant=primary]{border-color:color-mix(in srgb,var(--em-accent) 48%,var(--em-border));background:color-mix(in srgb,var(--em-accent) 20%,var(--em-surface));font-weight:650}
     .em-ins-action[data-variant=danger],.em-ins-error{border-color:color-mix(in srgb,var(--em-danger,var(--em-kind-lesson)) 55%,var(--em-border));background:color-mix(in srgb,var(--em-danger,var(--em-kind-lesson)) 14%,var(--em-surface))}
     .em-ins-drawer button:disabled{opacity:.55;cursor:not-allowed}
@@ -4316,10 +4429,10 @@ const { createGraphPage } = (() => {
           style: fitted ? { maxBlockSize: `${fitted.maxHeight}px` } : undefined }, children(dismiss)))
       }
 
-      function Choice({ label, compactLabel, value, options, onChange, disabled, side, searchable, fit, t = (x) => x }) {
+      function Choice({ label, compactLabel, value, options, onChange, disabled, side, searchable, fit, className, t = (x) => x }) {
         const selected = options.find((item) => item.value === value)
         return h(Pop, { label: [h('span', { key: 'label', className: 'em-atlas-choice-label' }, compactLabel ?? selected?.label ?? label), h('span', { key: 'chevron', 'aria-hidden': true }, '⌄')],
-          title: compactLabel && value && selected ? `${label} · ${selected.title || selected.label}` : label, side, disabled, active: Boolean(value), fit },
+          title: compactLabel && value && selected ? `${label} · ${selected.title || selected.label}` : label, side, disabled, active: Boolean(value), fit, className },
           (close) => h(ChoiceItems, { label, value, options, onChange, close, searchable, t }))
       }
       function ChoiceItems({ label, value, options, onChange, close, searchable, t }) {
@@ -4327,23 +4440,32 @@ const { createGraphPage } = (() => {
         const shown = query ? options.filter((item) => `${item.label} ${item.value}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())) : options
         return h(React.Fragment, null,
           searchable && h('input', { className: 'em-atlas-menu-search', value: query, 'aria-label': label, placeholder: t('查找…'), onChange: (e) => setQuery(e.target.value) }),
-          shown.map((item) => menuItem(item.label, { key: item.value, title: item.title, 'aria-pressed': item.value === value, onClick: () => { onChange(item.value); close() } })),
+          shown.map((item) => menuItem(item.count == null ? item.label : [h('span', { key: 'label', className: 'em-atlas-session-label' }, item.label), h('span', { key: 'count', className: 'em-atlas-session-count' }, item.count)], { key: item.value, title: item.title, 'aria-pressed': item.value === value, onClick: () => { onChange(item.value); close() } })),
           !shown.length && h('span', { className: 'em-atlas-caption' }, t('没有符合条件的选项')))
       }
       const Inspector = createInspector(React, Choice)
 
       function StarPreview({ atom, anchor, graph, t, rootRef, canvasRef }) {
-        const cardRef = useRef(null)
+        const cardRef = useRef(null), cached = useRef(null)
+        const [visible, setVisible] = useState(false)
+        if (atom && anchor) cached.current = { atom, anchor }
+        const item = cached.current
         useLayoutEffect(() => {
+          if (!atom || !anchor) { setVisible(false); return }
           const root = rootRef.current, canvas = canvasRef.current, card = cardRef.current
           if (!root || !canvas || !card) return
           const r = root.getBoundingClientRect(), c = canvas.getBoundingClientRect()
           const placement = placePreview(c.left - r.left + anchor.x, c.top - r.top + anchor.y,
             root.clientWidth, root.clientHeight, card.offsetWidth, card.offsetHeight)
           card.style.left = `${placement.left}px`; card.style.top = `${placement.top}px`
+          const win = card.ownerDocument.defaultView
+          const frame = win.requestAnimationFrame(() => setVisible(true))
+          return () => win.cancelAnimationFrame(frame)
         }, [anchor, atom, rootRef, canvasRef])
+        if (!item) return null
+        atom = item.atom
         const related = (graph.adjacency.get(atom.id) || []).filter((edge) => edge.kind === 'rel').length
-        return h('div', { className: 'em-atlas-preview', ref: cardRef, 'aria-hidden': true,
+        return h('div', { className: `em-atlas-preview${visible ? ' is-visible' : ''}`, ref: cardRef, 'aria-hidden': true,
           'data-kind': KIND_SLUG[M.KINDS.indexOf(atom.kind)] },
         h('div', { className: 'em-atlas-preview-meta' }, h('i'),
           h('strong', { className: 'em-atlas-mono' }, `#${atom.id}`),
@@ -4422,6 +4544,12 @@ const { createGraphPage } = (() => {
         const [searchBusy, setSearchBusy] = useState(false)
         const [onlyHits, setOnlyHits] = useState(false)
         const [selection, setSelection] = useState(null)
+        const [newHighlight, setNewHighlight] = useState(null)
+        useEffect(() => {
+          if (newHighlight == null) return undefined
+          const timer = setTimeout(() => setNewHighlight(null), 2500)
+          return () => clearTimeout(timer)
+        }, [newHighlight])
         const [hoverAnchor, setHoverAnchor] = useState(null)
         const [cameraTarget, setCameraTarget] = useState(null)
         const [positions, setPositions] = useState(() => new Map())
@@ -4480,8 +4608,9 @@ const { createGraphPage } = (() => {
             if (edge) { set.add(edge.src); set.add(edge.dst) }
           }
           if (selection?.type === 'atom' && graph.byId.has(selection.id)) set.add(selection.id)
+          if (newHighlight != null && graph.byId.has(newHighlight)) set.add(newHighlight)
           return set
-        }, [filtered, selection, graph])
+        }, [filtered, selection, graph, newHighlight])
         const focusStats = useMemo(() => {
           if (!focus) return null
           const group = sourceGroups.find((g) => g.key === focus)
@@ -4607,9 +4736,9 @@ const { createGraphPage } = (() => {
         useLayoutEffect(() => {
           if (!showStage) return
           const edge = selection?.type === 'edge' ? graph.edgeByKey.get(selection.key) : null
-          const ids = edge ? [edge.src, edge.dst] : selection?.type === 'batch' ? selection.ids : selection?.type === 'atom' ? [selection.id] : []
-          engineRef.current?.setSelection({ ids, primaryId: edge?.src ?? (selection?.type === 'atom' ? selection.id : undefined), anchorIds: edge ? ids : undefined, semanticIds: activeHits })
-        }, [showStage, selection, graph.edgeByKey, activeHits])
+          const ids = edge ? [edge.src, edge.dst] : selection?.type === 'batch' ? selection.ids : selection?.type === 'atom' ? [selection.id] : newHighlight != null ? [newHighlight] : []
+          engineRef.current?.setSelection({ ids, primaryId: edge?.src ?? (selection?.type === 'atom' ? selection.id : newHighlight ?? undefined), anchorIds: edge ? ids : undefined, semanticIds: activeHits })
+        }, [showStage, selection, graph.edgeByKey, activeHits, newHighlight])
         useLayoutEffect(() => { if (cameraTarget?.length) engineRef.current?.focusIds(cameraTarget) }, [showStage, cameraTarget])
 
         const clearSearch = () => { ++searchRequest.current; setQuery(''); setSearch(null); setSearchBusy(false); setOnlyHits(false); setCameraTarget(null) }
@@ -4651,7 +4780,13 @@ const { createGraphPage } = (() => {
           const ordered = [...map].sort((a, b) => key === 'project' ? a[0].localeCompare(b[0]) : b[1].last - a[1].last)
           const value = filters[key]
           if (value && !map.has(value)) ordered.unshift([value, { n: 0 }])
-          return [{ value: '', label: t(allLabel[label]) }, ...ordered.map(([v, row]) => ({ value: v, label: `${key === 'session' ? M.shortSession(v) : v} · ${row.n}`, title: v }))]
+          return [{ value: '', label: t(allLabel[label]) }, ...ordered.map(([v, row]) => {
+            if (key !== 'session') return { value: v, label: `${v} · ${row.n}`, title: v }
+            const meta = (data?.sessions || []).find((s) => s.id === v)
+            const first = graph.events.filter((ev) => ev.session === v).reduce((a, b) => !a || b.ts < a.ts ? b : a, null)
+            const title = meta?.title || meta?.session_title || meta?.name || first?.text?.replace(/\s+/g, ' ').trim() || M.shortSession(v)
+            return { value: v, label: title, count: row.n, title: v }
+          })]
         }
         const peek = !selection && hoverAnchor && visibleIds.has(hoverAnchor.id) ? graph.byId.get(hoverAnchor.id) : null
         const stats = focusStats || { atoms: filtered.visible.size, edges: fittedEdges.edges.length }
@@ -4685,10 +4820,11 @@ const { createGraphPage } = (() => {
               showStage && h(Pop, { label: scoped ? t('范围') + ' •' : t('范围'), title: t('项目与日期筛选'), active: scoped }, () => scope(close)),
               showStage && h(ChoiceItems, { t, label: t('切换焦点星系'), searchable: true, value: focus, close,
                 options: sourceGroups.map((g) => ({ value: g.key, label: g.label })), onChange: (key) => enter(dimension, key) }))),
-            h(Choice, { t, label: t('会话'), compactLabel: showStage ? t('会话') : undefined, value: filters.session,
+            h(Choice, { t, className: 'em-atlas-session-choice', label: t('会话'), compactLabel: showStage ? t('会话') : undefined, value: filters.session,
               options: facetOptions('session', '会话'), onChange: (session) => patch({ session }), searchable: true }),
             !showStage && h(Pop, { label: scoped ? t('范围') + ' •' : t('范围'), title: t('项目与日期筛选'), active: scoped }, scope)),
-          h('form', { className: 'em-atlas-command', onSubmit: runSearch, role: 'search' },
+          h('div', { className: 'em-atlas-command' },
+            h('form', { className: 'em-atlas-search', onSubmit: runSearch, role: 'search' },
             h('span', { className: 'em-atlas-search-symbol', 'aria-hidden': true }, svg('search')),
             h('input', { className: 'em-atlas-query', type: 'text', value: query, onChange: (e) => setQuery(e.target.value),
               placeholder: t('搜索记忆或输入 #编号 / 30-42'), 'aria-label': t('语义检索或序号直达') }),
@@ -4705,6 +4841,7 @@ const { createGraphPage } = (() => {
                 search.hits.map((hit) => menuItem(`#${hit.id}${Number.isFinite(hit.score) ? ' · ' + hit.score.toFixed(3) : ''}`, {
                   key: hit.id, disabled: !activeHits.has(hit.id), onClick: () => { selectAtom(hit.id); close() },
                 })))), clear)),
+            btn(t('+ 新建'), { className: 'em-atlas-create', disabled: !data, onClick: () => { setHoverAnchor(null); setSelection({ type: 'create', project: (showStage && dimension === 'project' ? focus : filters.project) || M.UNFILED, date: (showStage && dimension === 'date' ? focus : filters.date) || '' }) } })),
           h('div', { className: 'em-atlas-dock', role: 'group', 'aria-label': t('图例与图谱工具') },
             h('div', { className: 'em-atlas-kinds' }, kinds.map((kind) => btn([
               h('span', { key: 'dot', className: 'em-atlas-dot', 'data-kind': KIND_SLUG[M.KINDS.indexOf(kind)], 'aria-hidden': true }), t(kind),
@@ -4731,9 +4868,25 @@ const { createGraphPage } = (() => {
               (!themeMode || onCycleTheme) && icon(theme, MODE_TITLE[theme], cycleTheme))),
           (loadError || actionError || !data && loading) && h('div', { className: 'em-atlas-status', role: loadError || actionError ? 'alert' : 'status' },
             loadError || actionError || t('载入记忆图谱…'), loadError && btn(t('重试'), { onClick: load })),
-          showStage && (inspectorSelection ? h('div', { className: 'em-atlas-inspector' }, h(Inspector, { t, api, graph, projects, selection: inspectorSelection,
-            onSelectAtom: selectAtom, onSelectEdge: selectEdge, onClose: clearSelection, onSaved: saved, kinds, rels }))
-            : peek && h(StarPreview, { key: peek.id, atom: peek, anchor: hoverAnchor, graph, t, rootRef, canvasRef })))
+          (showStage || inspectorSelection?.type === 'create') && inspectorSelection && h('div', { className: 'em-atlas-inspector' }, h(Inspector, { t, api, graph, projects, selection: inspectorSelection,
+            onSelectAtom: selectAtom, onSelectEdge: selectEdge, onClose: clearSelection, onSaved: saved, kinds, rels,
+            onCreated: async (id, fields) => {
+              clearSelection()
+              try {
+                await load(true)
+                setFilters((f) => ({ ...f,
+                  project: f.project && f.project !== fields.project ? '' : f.project,
+                  date: f.date && f.date !== fields.date ? '' : f.date,
+                  session: '', rels: [], kinds: f.kinds && !f.kinds.includes(fields.kind) ? null : f.kinds,
+                }))
+                setOnlyHits(false)
+                const target = dimension === 'project' ? fields.project : fields.date
+                setFocus(target); setNewHighlight(id); setCameraTarget([id])
+              } catch (err) {
+                setActionError(t('记忆已创建，但刷新失败：') + String(err?.message || err))
+              }
+            } })),
+          showStage && h(StarPreview, { atom: inspectorSelection ? null : peek, anchor: hoverAnchor, graph, t, rootRef, canvasRef }))
       }
 
       // The inspector renders the same Choice, so expose both for the layout probe
@@ -5043,6 +5196,13 @@ window.__ModuleLoader__.load({
       '暗黑': 'Dark theme',
       '条显式关联': 'explicit relations',
       '编辑记忆': 'Edit memory',
+      '请选择有效时间': 'Choose a valid date and time',
+      '新建记忆': 'New memory',
+      '日期时间': 'Date and time',
+      '创建中…': 'Creating…',
+      '创建记忆': 'Create memory',
+      '+ 新建': '+ New',
+      '记忆已创建，但刷新失败：': 'Memory created, but refresh failed: ',
       '收起编辑': 'Close editor',
       '上游关联': 'Upstream',
       '下游关联': 'Downstream',
@@ -6460,6 +6620,8 @@ window.__ModuleLoader__.load({
     const graphApi = {
       read: () => api('mem/graph'),
       semantic: (body) => api('mem/graph/semantic', body),
+      createEvent: (body) => api('mem/events', body),
+      deleteEvent: (id) => api(`mem/events/${id}/forget`, {}),
       updateEvent: (body) => api('mem/graph/event', body),
       updateEvents: (body) => api('mem/graph/events', body),
       putEdge: (body) => api('mem/graph/edge', body),

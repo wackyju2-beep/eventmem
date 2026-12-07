@@ -1330,13 +1330,21 @@ class Daemon:
         text = str(body.get("text") or "").strip()
         if not kind or not text:
             return 400, {"error": "kind and text are required"}
+        ts = body.get("ts")
+        if ts is not None:
+            try:
+                ts = float(ts)
+            except (TypeError, ValueError):
+                return 400, {"error": "ts must be a finite Unix timestamp"}
+            if not math.isfinite(ts) or ts <= 1:
+                return 400, {"error": "ts must be a finite Unix timestamp greater than 1"}
         mem = self.mem()
         art_id = None
         if body.get("artifact"):
             art_id = mem.add_artifact(str(body.get("artifact_kind") or "其他"),
                                       str(body["artifact"]))
         event_id = mem.add_event(
-            kind, text,
+            kind, text, ts=ts,
             project=body.get("project") or None,
             session=body.get("session") or None,
             # 不传就是 NULL：跨机的写入必须自带 ``agent``，这里不替调用方猜身份。
@@ -1344,6 +1352,7 @@ class Daemon:
             art_id=art_id,
             art_path=str(body.get("path") or "").strip() or None,
             extra_projects=body.get("extra_projects") or None,
+            reseat=ts is not None,
         )
         return 200, {"ok": True, "id": event_id, "agent": body.get("agent") or None}
 

@@ -165,3 +165,20 @@ test('a drawer menu opens toward the free side and never past the body', () => {
   assert.match(INSPECTOR_CSS, /\.em-ins-body\{flex:1 1 auto;[^}]*overflow:auto/)
   assert.match(INSPECTOR_CSS, /\.em-ins-drawer:has\(\.em-atlas-menu\)\{min-block-size:min\(100%,480px\)\}/)
 })
+
+test('create starts with project context and refreshes the focused galaxy', async () => {
+  let current = data
+  const render = renderGraph({ api: { read: async () => current } })
+  await tick()
+  let tree = render({ intent: { seq: 1, project: { id: 2, name: 'Harbor' } } })
+  byClass(tree, 'em-atlas-create').props.onClick()
+  tree = render()
+  const inspector = byClass(tree, 'em-atlas-inspector').children[0]
+  assert.equal(inspector.props.selection.type, 'create')
+  assert.equal(inspector.props.selection.project, 'Harbor')
+  current = { ...data, events: [...data.events, { id: 4, kind: '决定', ts: newer, project: 'Harbor', text: 'new' }] }
+  await inspector.props.onCreated(4, { kind: '决定', project: 'Harbor', date: dayKey(newer) })
+  tree = render()
+  assert.equal(stats(tree), '3 原子 · 0 边')
+  assert.equal(byClass(tree, 'em-atlas-inspector'), undefined, 'the creation card closes without opening an atom editor that a timer would later dismiss')
+})

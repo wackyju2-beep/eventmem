@@ -82,7 +82,7 @@ const draw = (layout, extra = {}) => {
 const toScreen = (s, frame) => ({ x: s.x * frame.view.zoom + frame.view.ox, y: s.y * frame.view.zoom + frame.view.oy })
 const geometry = layout => [...layout.byId.values()].map(s => [s.id, s.group.id, s.localX, s.localY, s.x, s.y])
 const lastPaint = b => b.context.calls.slice(b.context.calls.findLastIndex(([op]) => op === 'setTransform'))
-const hubPoint = b => lastPaint(b).find(([op, , , r, , , fill]) => op === 'arc' && r === 6.25 && fill === palette.core).slice(1, 3)
+const hubPoint = b => lastPaint(b).find(([op, , , r, , , fill]) => op === 'arc' && r >= 6.25 && r <= 7.01 && fill === palette.core).slice(1, 3)
 
 test('stable chronological arm galaxies under data reordering and filters', () => {
   const a = buildLayout(scene)
@@ -631,4 +631,21 @@ test('page transform preserves DPR, HUD and picks; grid follows pan and pointer 
   assert.ok(Math.abs(parseFloat(vars['--ems-grid-y']) - 5) < .01)
   engine.dispose(); plain.engine.dispose()
   assert.equal(vars['--ems-grid-x'], '0px'); assert.equal(vars['--ems-grid-y'], '0px')
+})
+
+test('hover smoothly grows and recovers, then lets animation frames sleep', () => {
+  const b = fakeBrowser(), engine = createGraphCanvas(b.canvas, { palette })
+  engine.setScene({ ...scene, positions: [encodePosition(1, 0, 0)] }); b.settle()
+  const coreRadius = () => lastPaint(b).find(([op, , , r, , , fill]) => op === 'arc' && r >= 6.25 && r <= 7.01 && fill === palette.core)[3]
+  const [x, y] = hubPoint(b), original = coreRadius()
+  b.emit('pointermove', x, y)
+  b.advance(30); const first = coreRadius()
+  b.advance(60); const second = coreRadius()
+  b.settle(); const full = coreRadius()
+  assert.ok(original < first && first < second && second < full, `${original}, ${first}, ${second}, ${full}`)
+  b.emit('pointerleave'); b.advance(30); const departing = coreRadius()
+  assert.ok(departing < full && departing > original, `${full}, ${departing}, ${original}`)
+  b.settle(); assert.equal(coreRadius(), original)
+  assert.equal(b.frames.size, 0)
+  engine.dispose()
 })

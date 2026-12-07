@@ -484,6 +484,11 @@ def test_forget_cascade(store: Store) -> None:
     store.add_edge(e2, e1, "改变", 0.9, "llm_batch")
     store.add_edge(e3, e2, "否定", 0.9, "jev")
 
+    with store._lock:
+        store._db.execute("INSERT INTO pair_evals(src,dst,ts) VALUES(?,?,?)", (e3, e1, 1))
+        store._db.execute("INSERT INTO edge_deletions(src,dst,rel,ts) VALUES(?,?,?,?)", (e1, e3, "改变", 1))
+        store._db.execute("INSERT INTO atom_pos(id,x,y,z,updated_ts) VALUES(?,?,?,?,?)", (e3, 1, 2, 3, 1))
+        store._db.commit()
     text = store.get_event(e3)["text"]
     store.forget(e3)
 
@@ -498,6 +503,9 @@ def test_forget_cascade(store: Store) -> None:
     conn = raw(store)
     try:
         assert conn.execute("SELECT count(*) FROM edges WHERE src=? OR dst=?", (e3, e3)).fetchone()[0] == 0
+        for table in ("pair_evals", "edge_deletions"):
+            assert conn.execute(f"SELECT count(*) FROM {table} WHERE src=? OR dst=?", (e3, e3)).fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM atom_pos WHERE id=?", (e3,)).fetchone()[0] == 0
         assert conn.execute("SELECT count(*) FROM event_projects WHERE event_id=?", (e3,)).fetchone()[0] == 0
         assert conn.execute("SELECT count(*) FROM events WHERE id=?", (e3,)).fetchone()[0] == 0
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(tombstones)").fetchall()]

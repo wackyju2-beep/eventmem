@@ -248,7 +248,7 @@ class EventMem:
                   project: Optional[str] = None, session: Optional[str] = None,
                   art_id: Optional[int] = None, art_path: Optional[str] = None,
                   extra_projects: Optional[list[str]] = None,
-                  agent: Optional[str] = None, vec: Any = None) -> int:
+                  agent: Optional[str] = None, vec: Any = None, reseat: bool = False) -> int:
         """Append one event; encodes the vector unless the caller already did.
 
         ``agent`` overrides the instance's host label for this one write (imports, backfills);
@@ -260,7 +260,8 @@ class EventMem:
         return self.store.add_event(kind, text, ts=ts, project=project, session=session,
                                     art_id=art_id, art_path=art_path,
                                     extra_projects=extra_projects,
-                                    agent=self.agent if agent is None else agent, vec=vec)
+                                    agent=self.agent if agent is None else agent, vec=vec,
+                                    **({"reseat": True} if reseat else {}))
 
     def get_event(self, event_id: int) -> Optional[dict]:
         return self.store.get_event(int(event_id))

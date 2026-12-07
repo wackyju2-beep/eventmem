@@ -30,6 +30,7 @@ const POST_ROUTES = [
   /^recalibrate\/(preview|apply)$/,
   /^backfill\/(preview|start)$/,
   /^mem\/graph\/(semantic|event|events|edge|edge\/delete|positions|positions\/clear)$/,
+  /^mem\/events$/, /^mem\/events\/\d+\/forget$/,
   /^mem\/front\/(preferences|project)$/,
 ]
 
@@ -54,8 +55,32 @@ function cleanRoute(route) {
   return /^[A-Za-z0-9._\/-]+$/.test(route)
 }
 
+/** Join daemon sessions with titles from the host's live or cached projections. */
+async function withSessionTitles(ctx, graph) {
+  const query = ctx.get?.('sessionQuery')
+  if (!query || !Array.isArray(graph?.sessions)) return graph
+  const projections = ctx.get('sessionProjections'), sessions = ctx.get('sessions')
+  const cache = ctx.get('sessionProjectionCache')
+  if (!projections && !cache) return graph
+  const live = new Map(sessions?.list().map(session => [session.id, session]) || [])
+  const wanted = new Map(graph.sessions.map(session => [session.id, session]))
+  for (const record of await query.listSessions()) {
+    const id = record.header.id, row = wanted.get(`dsh:${id}`)
+    if (!row) continue
+    try {
+      const attached = live.get(id)
+      const snapshot = attached && projections
+        ? projections.snapshot(attached, ['title'])
+        : cache?.cachedSnapshot(record.header, ['title'])
+      const title = snapshot?.values?.title
+      if (typeof title === 'string' && title.trim()) row.title = title
+    } catch { /* A missing checkpoint affects this session only. */ }
+  }
+  return graph
+}
+
 /** One console request, forwarded as-is. Never throws into the HTTP bridge. */
-async function forward(net, method, route, request, timeoutMs) {
+async function forward(net, method, route, request, timeoutMs, ctx) {
   let payload
   if (method === 'POST') {
     try {
@@ -66,6 +91,9 @@ async function forward(net, method, route, request, timeoutMs) {
   }
   try {
     const data = await net.request(method, '/api/' + route, payload, { timeoutMs })
+    if (route === 'mem/graph' && method === 'GET') {
+      try { await withSessionTitles(ctx, data) } catch { /* Graph remains usable if host metadata is unavailable. */ }
+    }
     return json(200, data === null ? {} : data)
   } catch (error) {
     const status = Number(error && error.status) || 502
@@ -102,7 +130,7 @@ function allowed(method, route) {
 /** Per-route deadline: the graph page re-embeds a whole selection in one call. */
 function timeoutFor(cfg, route) {
   const base = Math.max(cfg.timeoutMs || 0, 20000)
-  if (route.startsWith('mem/graph')) return Math.max(base, GRAPH_TIMEOUT_MS)
+  if (route.startsWith('mem/graph') || route === 'mem/events') return Math.max(base, GRAPH_TIMEOUT_MS)
   if (HISTORY_ROUTE.test(route)) return Math.max(base, HISTORY_TIMEOUT_MS)
   return base
 }
@@ -141,7 +169,7 @@ export function registerConsole(ctx, cfg, net) {
         if (!route || !allowed(request.method, route)) {
           return json(404, { error: 'not found' })
         }
-        return forward(net, request.method, route, request, timeoutFor(cfg, route))
+        return forward(net, request.method, route, request, timeoutFor(cfg, route), ctx)
       },
     }), 'eventmem: console route')
   })

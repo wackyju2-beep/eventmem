@@ -370,6 +370,7 @@ class Store:
         extra_projects: Optional[list[str]] = None,
         agent: Optional[str] = None,
         vec: Optional[bytes] = None,
+        reseat: bool = False,
     ) -> int:
         """Append one event. ``project`` must already exist (or be None/``unfiled``)."""
         if kind not in KINDS:
@@ -410,6 +411,8 @@ class Store:
                     "INSERT INTO event_projects(event_id, project_id, is_primary) VALUES(?,?,0)",
                     (eid, xid),
                 )
+            if reseat:
+                self.mark_reseat([eid])
             self._db.commit()
             notify_daemon(self.db_path)
             return eid
@@ -1564,6 +1567,9 @@ class Store:
             art_id = row["art_id"]
 
             self._db.execute("DELETE FROM edges WHERE src = ? OR dst = ?", (eid, eid))
+            self._db.execute("DELETE FROM pair_evals WHERE src = ? OR dst = ?", (eid, eid))
+            self._db.execute("DELETE FROM edge_deletions WHERE src = ? OR dst = ?", (eid, eid))
+            self._db.execute("DELETE FROM atom_pos WHERE id = ?", (eid,))
             self._db.execute("DELETE FROM event_projects WHERE event_id = ?", (eid,))
             self._db.execute("DELETE FROM events WHERE id = ?", (eid,))  # FTS trigger fires here
             if art_id is not None:

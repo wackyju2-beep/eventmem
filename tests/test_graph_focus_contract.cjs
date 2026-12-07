@@ -9,7 +9,7 @@ const { createInspector } = require('../shared/graph/inspector')
 
 // Real inspector components, synchronously expanded by a minimal React test renderer.
 const React = {
-  Fragment: 'fragment', useEffect() {}, useMemo: fn => fn(), useState: value => [value, () => {}],
+  Fragment: 'fragment', useEffect() {}, useMemo: fn => fn(), useRef: value => ({ current: value }), useState: value => [value, () => {}],
   createElement(type, props, ...children) {
     const next = { ...props, children: children.length === 1 ? children[0] : children }
     return typeof type === 'function' ? type(next) : { type, props: next }

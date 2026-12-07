@@ -51,7 +51,7 @@ function explicitPaths(graph, id, mine) {
 }
 
 function createInspector(React, Choice) {
-  const { createElement: h, useEffect, useMemo, useState } = React
+  const { createElement: h, useEffect, useMemo, useRef, useState } = React
   const hint = (text) => h('div', { className: 'em-ins-hint' }, text)
   const mono = (text) => h('span', { className: 'em-ins-mono' }, text)
   const kindTag = (kind, t) => h('span', { className: 'em-ins-kind', style: { '--em-ins-mark': KIND_STYLE[kind] } }, t(kind))
@@ -153,12 +153,49 @@ function createInspector(React, Choice) {
           title: graph.byId.get(end)?.text }, `#${end}`))))) : null)
   }
 
+  function CreateInspector({ selection, t, api, kinds, projects, onClose, onCreated }) {
+    const [kind, setKind] = useState(kinds.includes('决定') ? '决定' : kinds[0] || '决定')
+    const [project, setProject] = useState(selection.project || UNFILED)
+    const [when, setWhen] = useState(() => {
+      const now = new Date(), local = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
+      return (selection.date || local.slice(0, 10)) + local.slice(10)
+    })
+    const [text, setText] = useState('')
+    const [busy, setBusy] = useState(false), [error, setError] = useState('')
+    const submit = async () => {
+      if (busy || !text.trim()) return
+      const stamp = new Date(when).getTime() / 1000
+      if (!Number.isFinite(stamp)) { setError(t('请选择有效时间')); return }
+      setBusy(true); setError('')
+      try {
+        const result = await api.createEvent({ kind, text: text.trim(), project: project === UNFILED ? null : project, ts: stamp })
+        onCreated(result.id, { kind, project, date: when.slice(0, 10) })
+      } catch (err) { setError(message(err)); setBusy(false) }
+    }
+    return h(Drawer, { t, title: t('新建记忆'), onClose },
+      h('div', { className: 'em-ins-fields em-ins-fields-atom' },
+        h(Choice, { t, fit: true, label: t('类型'), value: kind, options: choices(kinds, t), onChange: setKind, disabled: busy }),
+        h(Choice, { t, fit: true, label: t('所属项目'), value: project, options: [{ value: UNFILED, label: t(UNFILED) }, ...projectChoices(projects, project)], onChange: setProject, disabled: busy })),
+      h('label', { className: 'em-ins-field' }, t('日期时间'), h('input', { className: 'em-ins-text', type: 'datetime-local', step: 1, value: when, onChange: (e) => setWhen(e.target.value), disabled: busy })),
+      h('label', { className: 'em-ins-field' }, t('正文'), h('textarea', { className: 'em-ins-text', rows: 5, value: text, onChange: (e) => setText(e.target.value), disabled: busy })),
+      h('div', { className: 'em-ins-actions' }, action(busy ? t('创建中…') : t('创建记忆'), submit, busy || !text.trim(), 'primary'), action(t('取消'), onClose, busy)),
+      error && h('div', { className: 'em-ins-error', role: 'alert' }, error))
+  }
+
   function AtomInspector({ atom, t, api, graph, kinds, projects, onClose, onSaved, onSelectAtom, onSelectEdge }) {
     const initialProject = atom.project || UNFILED
     const [text, setText] = useState(atom.text)
     const [kind, setKind] = useState(atom.kind)
     const [project, setProject] = useState(initialProject)
     const [editing, setEditing] = useState(false)
+    const [confirmDelete, setConfirmDelete] = useState(false)
+    const deleteRef = useRef(null)
+    useEffect(() => {
+      if (!confirmDelete) return undefined
+      deleteRef.current?.querySelector('button')?.focus()
+      const timer = setTimeout(() => setConfirmDelete(false), 4000)
+      return () => clearTimeout(timer)
+    }, [confirmDelete])
     const feedback = useWrite(t, onSaved)
     const { busy, run } = feedback
     useEffect(() => {
@@ -188,9 +225,15 @@ function createInspector(React, Choice) {
         h('span', { title: atom.session || undefined }, t('会话：') + (atom.session ? shortSession(atom.session) : t('无会话'))),
         atom.edited_ts ? h('span', null, t('✎ 人工修改于 ') + stamp(atom.edited_ts)) : null),
       !editing && h('p', { className: 'em-ins-prose' }, atom.text),
-      !editing && h('div', { className: 'em-ins-actions' }, action(t('编辑记忆'), () => setEditing(true))),
+      !editing && h('div', { className: 'em-ins-actions' },
+        action(t('编辑记忆'), () => setEditing(true)),
+        h('div', { ref: deleteRef, className: 'em-ins-delete', onBlur: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setConfirmDelete(false) } },
+          confirmDelete ? h(React.Fragment, null,
+            action(t('确认删除'), () => run(() => api.deleteEvent(atom.id), () => { onClose(); return '' }), busy, 'danger'),
+            action(t('取消'), () => setConfirmDelete(false), busy))
+            : action(t('删除'), () => setConfirmDelete(true), busy, 'subtle-danger'))),
       editing && h(React.Fragment, null,
-      h('div', { className: 'em-ins-fields' },
+      h('div', { className: 'em-ins-fields em-ins-fields-atom' },
         h(Choice, { t, fit: true, label: t('类型'), value: kind, options: choices(kinds, t), onChange: setKind, disabled: busy }),
         h(Choice, { fit: true, label: t('所属项目'), value: project,
           options: [{ value: UNFILED, label: t(UNFILED) }, ...projectChoices(projects, initialProject)],
@@ -312,6 +355,7 @@ function createInspector(React, Choice) {
     const { selection, graph, t = (key) => key, kinds = KINDS, rels = RELS, projects = [] } = props
     if (!selection) return null
     const shared = { ...props, t, kinds, rels, projects }
+    if (selection.type === 'create') return h(CreateInspector, { ...shared })
     if (selection.type === 'atom') {
       const atom = graph.byId.get(selection.id)
       return atom ? h(AtomInspector, { ...shared, key: atom.id, atom }) : null
@@ -335,13 +379,20 @@ const INSPECTOR_CSS = String.raw`
 .em-ins-heading{align-items:center;flex-wrap:wrap}
 .em-ins-header h2,.em-ins-section h3,.em-ins-prob h3{margin:0;color:var(--em-text-primary);font-size:13px;font-weight:650}
 .em-ins-header h2{font-size:16px}
-.em-ins-body{flex:1 1 auto;flex-direction:column;gap:12px;min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:12px 14px 14px}
+.em-ins-body{flex:1 1 auto;flex-direction:column;gap:12px;min-block-size:0;overflow:auto;overflow-x:hidden;overscroll-behavior:contain;padding:12px 14px 14px}
 .em-ins-meta,.em-ins-hint,.em-ins-endpoint-role,.em-ins-preview{font-size:12px;color:var(--em-text-secondary)}
 .em-ins-meta,.em-ins-actions,.em-ins-path{align-items:center;flex-wrap:wrap}
 .em-ins-meta,.em-ins-hint,.em-ins-note,.em-ins-error{overflow-wrap:anywhere}
 .em-ins-meta{column-gap:10px}
 .em-ins-fields{flex-wrap:wrap}
 .em-ins-fields>*{flex:1 1 10ch;min-inline-size:0}
+.em-ins-fields-atom{flex-wrap:nowrap;align-items:center;inline-size:100%}
+.em-ins-fields-atom> :first-child{flex:0 0 auto}
+.em-ins-fields-atom> :last-child{flex:1 1 0;min-inline-size:0}
+.em-ins-fields-atom> :last-child>.em-atlas-btn{inline-size:100%;justify-content:space-between}
+.em-ins-fields-atom> :first-child>.em-atlas-menu{inline-size:max-content;min-inline-size:max(100%,88px)}
+.em-ins-fields-atom> :last-child>.em-atlas-menu{box-sizing:border-box;inset-inline:auto 0;inline-size:max-content;min-inline-size:0;max-inline-size:100%;overflow-x:hidden}
+.em-ins-fields-atom> :last-child>.em-atlas-menu .em-atlas-menu-item{white-space:normal;overflow-wrap:anywhere}
 .em-ins-fields-batch>*{flex:1 1 16rem}
 .em-ins-fields-batch .em-atlas-pop>.em-atlas-btn{inline-size:100%;justify-content:space-between}
 .em-ins-fields-batch .em-atlas-menu{box-sizing:border-box;inline-size:100%;min-inline-size:0;max-inline-size:100%}
@@ -361,6 +412,9 @@ const INSPECTOR_CSS = String.raw`
 .em-ins-kind{padding:1px 6px;border-radius:99px;color:var(--em-text-primary);background:color-mix(in srgb,var(--em-ins-mark,var(--em-accent)) 18%,var(--em-surface));font-size:12px}
 .em-ins-text{inline-size:100%;min-block-size:72px;padding:8px 10px;resize:vertical}
 .em-ins-action{padding:5px 10px;min-block-size:30px}
+.em-ins-delete{display:flex;gap:6px;margin-inline-start:auto}
+.em-ins-action[data-variant=subtle-danger]{color:var(--em-text-secondary)}
+.em-ins-action[data-variant=subtle-danger]:not(:disabled):hover{color:var(--em-danger,var(--em-kind-lesson));border-color:var(--em-danger,var(--em-kind-lesson));background:color-mix(in srgb,var(--em-danger,var(--em-kind-lesson)) 12%,var(--em-surface))}
 .em-ins-action[data-variant=primary]{border-color:color-mix(in srgb,var(--em-accent) 48%,var(--em-border));background:color-mix(in srgb,var(--em-accent) 20%,var(--em-surface));font-weight:650}
 .em-ins-action[data-variant=danger],.em-ins-error{border-color:color-mix(in srgb,var(--em-danger,var(--em-kind-lesson)) 55%,var(--em-border));background:color-mix(in srgb,var(--em-danger,var(--em-kind-lesson)) 14%,var(--em-surface))}
 .em-ins-drawer button:disabled{opacity:.55;cursor:not-allowed}

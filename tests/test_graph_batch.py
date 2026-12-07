@@ -94,6 +94,23 @@ class BatchEditTests(unittest.TestCase):
         return int(self.store._db.execute('SELECT count(*) FROM edges').fetchone()[0])
 
     # -- cases -----------------------------------------------------------
+    def test_manual_create_and_delete_use_core_lifecycle(self):
+        result = graph.create_event({'kind': '决定', 'text': '手工新建记忆', 'project': 'eventmem', 'ts': 1234.0})
+        eid = result['id']
+        row = self.store._db.execute('SELECT ts, vec FROM events WHERE id = ?', (eid,)).fetchone()
+        self.assertEqual(row['ts'], 1234.0)
+        self.assertTrue(row['vec'], 'manual creation encodes a vector')
+        self.assertEqual(self.project_of(eid), 'eventmem')
+        self.assertEqual(self.store.get_meta('reseat_since_ts'), '1233.000')
+        self.store.add_edge(self.b, eid, '细化', 0.8, 'jev', cross=0)
+        self.store._db.commit()
+        self.assertTrue(graph.delete_event(eid)['removed'])
+        self.assertIsNone(self.store._db.execute('SELECT id FROM events WHERE id = ?', (eid,)).fetchone())
+        self.assertEqual(self.store._db.execute('SELECT count(*) FROM edges WHERE src = ? OR dst = ?', (eid, eid)).fetchone()[0], 0)
+        with self.assertRaises(fastapi.HTTPException) as missing:
+            graph.delete_event(eid)
+        self.assertEqual(missing.exception.status_code, 404)
+
     def test_project_change_moves_membership_vector_and_cross(self):
         before_edges = self.edge_count()
         res = call({'ids': [self.a], 'project': '小主机'})

@@ -453,19 +453,21 @@ function cubicAt(c, t) {
   return { x: a * c.x0 + b * c.x1 + d * c.x2 + e * c.x3, y: a * c.y0 + b * c.y1 + d * c.y2 + e * c.y3 }
 }
 
-function getHighlights(layout, selection, hoverId, focusId) {
+function getHighlights(layout, selection, hoverId, focusId, hoverWeights = new Map()) {
   const selected = idSet(selection.ids), semantic = idSet(selection.semanticIds)
   const anchors = new Set()
-  if (hoverId != null) anchors.add(hoverId)
+  const anchorWeights = new Map(hoverWeights)
+  for (const [id, weight] of hoverWeights) if (weight > 0) anchors.add(id)
   for (const id of selection.anchorIds ?? (selection.primaryId != null ? [selection.primaryId] : selected.size === 1 ? selected : [])) {
     anchors.add(id)
+    anchorWeights.set(id, 1)
     if (anchors.size >= 16) break
   }
-  const neighbors = new Set(), incident = [], seen = new Set()
+  const neighbors = new Set(), neighborWeights = new Map(), edgeWeights = new Map(), incident = [], seen = new Set()
   let scanned = 0
   scans: for (const [adjacency, pair] of [[layout.adjacency, false], [layout.pairAdjacency, true]]) {
     for (const id of anchors) {
-      if (pair && !layout.showPairs && id !== hoverId) continue
+      if (pair && !layout.showPairs && !(hoverWeights.get(id) > 0)) continue
       const star = layout.byId.get(id)
       if (!star?.visible) continue
       for (const link of adjacency.get(id) || []) {
@@ -473,13 +475,16 @@ function getHighlights(layout, selection, hoverId, focusId) {
         const other = link.a === star ? link.b : link.a
         if (!other.visible) continue
         neighbors.add(other.id)
+        const weight = anchorWeights.get(id) || 0
+        neighborWeights.set(other.id, Math.max(neighborWeights.get(other.id) || 0, weight))
+        edgeWeights.set(link, Math.max(edgeWeights.get(link) || 0, weight))
         if (seen.has(link)) continue
         if (star.group.id !== focusId && other.group.id !== focusId) continue
         seen.add(link); incident.push(link)
       }
     }
   }
-  return { selected, semantic, neighbors, incident, seen, scanned: Math.min(scanned, SCAN.incidentEdges) }
+  return { selected, semantic, neighbors, neighborWeights, edgeWeights, incident, seen, scanned: Math.min(scanned, SCAN.incidentEdges) }
 }
 
 // Exact CSS easing curve, solved in x so all layers share the same timeline.
@@ -647,7 +652,8 @@ function drawGraph(ctx, layout, state) {
   const { ox, oy, zoom } = view
   const screen = { x0: 0, y0: 0, x1: width, y1: height }
   const focus = layout.byGroup.get(focusGroupId)
-  const highlight = getHighlights(layout, selection, hoverId, focusGroupId)
+  const hoverWeights = state.hoverWeights || (hoverId == null ? new Map() : new Map([[hoverId, 1]]))
+  const highlight = getHighlights(layout, selection, hoverId, focusGroupId, hoverWeights)
   visited.incidentEdges = highlight.scanned
   const focusEdges = [], grayEdges = [], incidentEdges = new Map(), incidentPairs = [], flowCurves = [], relationLabels = [], groupLabels = []
   const labelGrid = new Grid(46)
@@ -697,14 +703,16 @@ function drawGraph(ctx, layout, state) {
       stats.incidentEdges++
       indexCurve(edgeHits, sc, link.edge, width, height, progress)
       if (!link.pair && (link.a.id === hoverId || link.b.id === hoverId)) flowCurves.push(sc)
-      if (link.pair) incidentPairs.push(sc)
+      const weight = highlight.edgeWeights.get(link) || 0
+      if (link.pair) incidentPairs.push({ curve: sc, weight })
       else {
         const star = [link.a, link.b].find(s => s.id === hoverId) ||
           [link.a, link.b].find(s => highlight.selected.has(s.id) || s.id === selection.primaryId) || link.a
         const color = palette.kinds?.[star.kind] || palette.text
-        let group = incidentEdges.get(color)
-        if (!group) incidentEdges.set(color, group = [])
-        group.push(sc)
+        const key = `${color}|${weight}`
+        let group = incidentEdges.get(key)
+        if (!group) incidentEdges.set(key, group = { color, weight, curves: [] })
+        group.curves.push(sc)
       }
     } else {
       stats.localEdges++
@@ -757,9 +765,9 @@ function drawGraph(ctx, layout, state) {
     for (const c of focusEdges) pathArrow(ctx, c)
     ctx.stroke()
   }
-  strokeCurves(incidentPairs, palette.gray, .46, .9)
-  for (const [color, curves] of incidentEdges) {
-    strokeCurves(curves, color, .9, 2.2)
+  for (const { curve, weight } of incidentPairs) strokeCurves([curve], palette.gray, (palette.dark ? .07 : .11) * attenuation * (1 - weight) + .46 * weight, .9)
+  for (const { color, weight, curves } of incidentEdges.values()) {
+    strokeCurves(curves, color, attenuation * (1 - weight) + .9 * weight, 1.5 + .7 * weight)
     if ((effects.unfold ?? 1) > .8) {
       ctx.lineWidth = 1.2; ctx.beginPath()
       for (const c of curves) pathArrow(ctx, c)
@@ -779,24 +787,26 @@ function drawGraph(ctx, layout, state) {
     if (x < -STAR_PAD || y < -STAR_PAD || x > width + STAR_PAD || y > height + STAR_PAD) return
     const isFocus = star.group === focus
     const selected = highlight.selected.has(star.id), semantic = highlight.semantic.has(star.id)
-    const over = hoverId === star.id, neighbor = highlight.neighbors.has(star.id)
-    const hot = selected || semantic || over || neighbor
+    const over = hoverWeights.get(star.id) || 0, neighbor = highlight.neighborWeights.get(star.id) || 0
+    const hot = selected || semantic || over > 0 || neighbor > 0
     if (!isFocus && (!hot || !outerFitsStar(frame, star, x, y, 8))) return
     const key = isFocus ? 'localStars' : 'outerStars'
     if (stats[key] >= LIMITS[key]) return
     const hub = star.degree >= Math.max(3, Math.ceil(star.group.peakDegree * .55))
-    const r = (hub ? 6.25 : star.degree ? 4.25 : 3.5) * (isFocus ? 1 : .72)
+    const r = (hub ? 6.25 : star.degree ? 4.25 : 3.5) * (isFocus ? 1 : .72) * (1 + .12 * over)
     if (zoom < .55 && !hot && !priority) {
       const bin = `${Math.floor(x / 4)},${Math.floor(y / 4)}`
       if (focusBins.has(bin)) return
       focusBins.add(bin)
     }
     drawn.add(star); stats[key]++
-    const alpha = hot ? 1 : .94 * attenuation
+    const active = selected ? 1 : over
+    const emphasis = Math.max(active, neighbor, semantic ? 1 : 0)
+    const alpha = .94 * attenuation + (1 - .94 * attenuation) * emphasis
     const color = palette.kinds?.[star.kind] || palette.text
-    const style = `${color}|${over || selected ? 'active' : neighbor ? 'neighbor' : 'idle'}|${semantic}`
+    const style = `${color}|${alpha}|${active}|${neighbor}|${semantic}`
     let batch = batches.get(style)
-    if (!batch) batches.set(style, batch = { color, alpha, active: over || selected, semantic, neighbor, dots: [] })
+    if (!batch) batches.set(style, batch = { color, alpha, active, semantic, neighbor, dots: [] })
     const entry = { x, y, r, needle: hub && isFocus && zoom >= .43 }
     batch.dots.push(entry)
     let core = cores.get(alpha)
@@ -833,7 +843,7 @@ function drawGraph(ctx, layout, state) {
     for (const { color, alpha, active, semantic, dots } of batches.values()) {
       const halo = microHalo(ctx, color)
       if (!halo) continue
-      ctx.globalAlpha = alpha * (active || semantic ? .17 : .10)
+      ctx.globalAlpha = alpha * (.10 + .07 * Math.max(active, semantic ? 1 : 0))
       for (const { x, y, r } of dots) {
         const reach = Math.min(2.2 * r, r + 2.4)
         ctx.drawImage(halo, x - reach, y - reach, reach * 2, reach * 2)
@@ -856,7 +866,7 @@ function drawGraph(ctx, layout, state) {
     const weight = 1.6
     const offset = weight * .5 + (semantic ? .26 : 0)
     ctx.strokeStyle = color; ctx.lineWidth = weight
-    ctx.globalAlpha = alpha * (active ? 1 : semantic ? .94 : neighbor ? .71 : .54)
+    ctx.globalAlpha = alpha * (.54 + .46 * Math.max(active, semantic ? .87 : 0, neighbor * .37))
     ctx.beginPath()
     for (const { x, y, r } of dots) {
       const ring = r + offset
@@ -973,7 +983,8 @@ function createGraphCanvas(canvas, options) {
   let camera = { x: 0, y: 0, zoom: 1 }, targetCamera = camera, cameraTime = null
   let wheelTarget = false, depthOpen = true, request = null, disposed = false, suspended = false
   let drag = null, box = null, lastPoint = null, externalFocusId, ready = false
-  let resolveHover = false, media = null, dim = 0, fade = null
+  let resolveHover = false, media = null, dim = 0, hoverTime = null
+  const hoverWeights = new Map()
   let unfold = 1, depthAnimation = null, dialFlight = null, dialAngle = 0
   let gyro = { x: 0, y: 0 }, gyroTarget = { x: 0, y: 0 }, gyroTime = null, pointerTime = -Infinity
   const gridHost = canvas.closest?.('.ems-workspace') || canvas.closest?.('.em-atlas')
@@ -1062,7 +1073,10 @@ function createGraphCanvas(canvas, options) {
   }
   const updateHover = id => {
     if (hoverId === id) return false
-    hoverId = id; onHover?.(id); publishHoverAnchor(); invalidate()
+    hoverId = id
+    if (hoverTime == null) hoverTime = win.performance?.now() ?? null
+    if (id != null && !hoverWeights.has(id)) hoverWeights.set(id, 0)
+    onHover?.(id); publishHoverAnchor(); invalidate()
     return true
   }
   const updateGroupHover = id => {
@@ -1134,23 +1148,30 @@ function createGraphCanvas(canvas, options) {
       }
     }
     const target = Number(hoverId != null || selection.ids?.size > 0)
-    if (reducedMotion) { dim = target; fade = null }
-    else if ((fade?.target ?? dim) !== target) fade = { target, from: dim, start: now }
-    if (fade) {
-      // Pointer-induced emphasis cannot keep repainting beyond the 300ms rest limit.
-      const p = lastPoint && hoverId != null && age >= POINTER_MS ? 1 : clamp((now - fade.start) / 145, 0, 1)
-      dim = fade.from + (fade.target - fade.from) * p * (2 - p)
-      if (p === 1) fade = null
+    const dt = Math.max(0, now - (hoverTime ?? (now - 16))) / 1000
+    const factor = reducedMotion ? 1 : 1 - Math.exp(-dt * 16)
+    let hoverAnimating = false
+    dim += (target - dim) * factor
+    if (Math.abs(target - dim) < .015) dim = target
+    else hoverAnimating = true
+    for (const [id, value] of hoverWeights) {
+      const goal = Number(id === hoverId)
+      let next = value + (goal - value) * factor
+      if (Math.abs(goal - next) < .015) next = goal
+      else hoverAnimating = true
+      if (!next && !goal) hoverWeights.delete(id)
+      else hoverWeights.set(id, next)
     }
+    hoverTime = hoverAnimating ? now : null
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     const effects = { gyro, unfold, closing: !depthOpen, dial, pulse,
       flow: !reducedMotion && hoverId != null && age >= 0 && age < POINTER_MS ? age / POINTER_MS : null }
-    frame = drawGraph(ctx, layout, { width, height, camera, focusGroupId: focusId, hoverId, hoverGroupId, selection, palette, dim, hudInsets, effects,
+    frame = drawGraph(ctx, layout, { width, height, camera, focusGroupId: focusId, hoverId, hoverWeights, hoverGroupId, selection, palette, dim, hudInsets, effects,
       box, movingStar: drag?.moved && drag.mode === 'star' ? drag.star : null })
     if (depthOpen && gridOrigin) gridOffset((gridOrigin.x - camera.x * camera.zoom) * .25, (gridOrigin.y - camera.y * camera.zoom) * .25)
     if (!moving() && resolveHover) { resolveHover = false; if (depthOpen) refreshHover() }
     publishHoverAnchor()
-    if (moving() || fade || depthAnimation || dialFlight || gyroTime != null || effects.flow != null) invalidate()
+    if (moving() || hoverAnimating || depthAnimation || dialFlight || gyroTime != null || effects.flow != null) invalidate()
   }
   function resize() {
     const rect = canvas.getBoundingClientRect()

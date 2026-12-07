@@ -19,7 +19,9 @@ function stamp(ts) {
 function shortSession(sid) {
   if (!sid) return '无会话'
   const m = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/.exec(sid)
-  return m ? `${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}` : sid
+  if (m) return `${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}`
+  const uuid = /^(.*?:)(?:session-)?([0-9a-f]{4})[0-9a-f-]*([0-9a-f]{4})$/i.exec(sid)
+  return uuid ? `${uuid[1]}${uuid[2]}…${uuid[3]}` : sid
 }
 const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`
 function monthDate(month, step = 0) {

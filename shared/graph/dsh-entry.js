@@ -2,6 +2,8 @@
     const graphApi = {
       read: () => api('mem/graph'),
       semantic: (body) => api('mem/graph/semantic', body),
+      createEvent: (body) => api('mem/events', body),
+      deleteEvent: (id) => api(`mem/events/${id}/forget`, {}),
       updateEvent: (body) => api('mem/graph/event', body),
       updateEvents: (body) => api('mem/graph/events', body),
       putEdge: (body) => api('mem/graph/edge', body),

@@ -9,6 +9,8 @@ function apiFor(ctx) {
   return {
     read: () => ctx.rest('/graph'),
     semantic: (body) => ctx.rest('/semantic', { method: 'POST', body }),
+    createEvent: (body) => ctx.rest('/events', { method: 'POST', body }),
+    deleteEvent: (id) => ctx.rest(`/events/${id}`, { method: 'DELETE' }),
     updateEvent: ({ id, ...body }) => ctx.rest(`/events/${id}`, { method: 'PATCH', body }),
     updateEvents: (body) => ctx.rest('/events/batch', { method: 'POST', body }),
     putEdge: (body) => ctx.rest('/edges', { method: 'PATCH', body }),

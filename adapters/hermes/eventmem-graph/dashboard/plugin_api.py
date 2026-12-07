@@ -422,6 +422,38 @@ def _reembed(conn: sqlite3.Connection, eid: int) -> tuple[str, int, str]:
     return "updated", len(blob) // 4, ""
 
 
+@router.post("/events")
+def create_event(body: dict[str, Any]) -> dict[str, Any]:
+    from eventmem_core.core import EventMem
+    from eventmem_core.settings import CoreSettings
+
+    kind, text = str(body.get("kind") or "").strip(), str(body.get("text") or "").strip()
+    if kind not in KINDS or not text or len(text) > MAX_TEXT:
+        raise HTTPException(400, "invalid kind or text")
+    try:
+        stamp = float(body["ts"]) if body.get("ts") is not None else None
+        if stamp is not None and (not math.isfinite(stamp) or stamp <= 1):
+            raise ValueError("invalid timestamp")
+        with EventMem(CoreSettings(db_path=str(_db_path())), encoder=_encoder(), agent="hermes") as mem:
+            eid = mem.add_event(kind, text, ts=stamp, project=body.get("project") or None,
+                                reseat=stamp is not None)
+        return {"ok": True, "id": eid}
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.delete("/events/{eid}")
+def delete_event(eid: int) -> dict[str, Any]:
+    from eventmem_core.core import EventMem
+    from eventmem_core.settings import CoreSettings
+
+    with EventMem(CoreSettings(db_path=str(_db_path()))) as mem:
+        removed = mem.get_event(eid) is not None and mem.forget(eid)
+    if not removed:
+        raise HTTPException(404, "event not found")
+    return {"ok": True, "id": eid, "removed": True}
+
+
 @router.patch("/events/{eid}")
 async def patch_event(eid: int, body: dict[str, Any]) -> dict[str, Any]:
     """Edit one event's text / kind / project.
