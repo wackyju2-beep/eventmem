@@ -27,11 +27,16 @@ const LAYOUT_CSS = `
   padding: clamp(6px, 1.8%, 18px);
   overflow: hidden;
   color: var(--em-text-primary);
-  background-color: var(--em-canvas-bg);
-  background-image: linear-gradient(to right, var(--em-grid) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--em-grid) 1px, transparent 1px);
-  background-position: center;
-  background-size: 32px 32px;
+  background: transparent;
+}
+/* A standalone graph still has the same stage; inside the console the only
+   grid lives on the workspace and remains continuous behind every view. */
+.em-atlas:not(.ems-workspace .em-atlas) {
+  background-color:var(--em-canvas-bg);
+  background-image:linear-gradient(to right,color-mix(in srgb,var(--em-text-primary) 4%,transparent) 1px,transparent 1px),
+    linear-gradient(to bottom,color-mix(in srgb,var(--em-text-primary) 4%,transparent) 1px,transparent 1px);
+  background-position:calc(50% + var(--ems-grid-x, 0px)) calc(50% + var(--ems-grid-y, 0px));
+  background-size:30px 30px;
 }
 
 .em-atlas [hidden] { display: none !important; }
@@ -42,12 +47,12 @@ const LAYOUT_CSS = `
   inset: 0;
   z-index: 0;
   overflow: hidden;
-  background-color: var(--em-canvas-bg);
+  background: transparent;
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--em-atlas-depth-opacity);
 }
-.em-atlas[data-view='chart'] > .em-atlas-stage { opacity: 1; pointer-events: auto; }
+.em-atlas[data-view='chart'] > .em-atlas-stage { opacity: 1; pointer-events: auto; transition-duration:90ms; transition-timing-function:ease-out; }
 .em-atlas-stage > canvas {
   position: absolute;
   inset: 0;
@@ -204,14 +209,21 @@ const LAYOUT_CSS = `
   inline-size: min(100%, 42rem);
   block-size: min(100%, 28rem);
   min-block-size: 0;
-  transform: translateY(0) scale(1);
+  transform: perspective(1000px) rotateX(0deg) scale(1);
   opacity: 1;
-  transition: transform var(--em-atlas-depth-transform), opacity var(--em-atlas-depth-opacity);
+  transition: transform 220ms cubic-bezier(.16,1,.3,1), opacity 220ms ease;
 }
 .em-atlas[data-view='chart'] .em-atlas-stack {
-  transform: translateY(12px) scale(.94);
+  transform: perspective(1000px) rotateX(5deg) scale(.94);
   opacity: 0;
 }
+.em-atlas[data-view='entry'] .em-atlas-stack { animation: em-atlas-stack-return 320ms cubic-bezier(.16,1,.3,1) both; }
+@keyframes em-atlas-stack-return {
+  from { opacity:0; transform:perspective(1000px) rotateX(-4deg) scale(.96); }
+  to { opacity:1; transform:perspective(1000px) rotateX(0deg) scale(1); }
+}
+.em-atlas[data-view='chart'] > :is(.em-atlas-context,.em-atlas-command,.em-atlas-dock) { animation:em-atlas-hud-in 280ms cubic-bezier(.16,1,.3,1) both; }
+@keyframes em-atlas-hud-in { from {opacity:0; transform:translateY(8px)} to {opacity:1; transform:none} }
 .em-atlas-card {
   grid-area: 1 / 1;
   position: relative;
@@ -237,6 +249,7 @@ const LAYOUT_CSS = `
   pointer-events: none;
 }
 .em-atlas-tab {
+  z-index: 1;
   justify-self: start;
   min-block-size: var(--em-atlas-tab-height);
   max-inline-size: calc(100% - 24px);
@@ -250,9 +263,12 @@ const LAYOUT_CSS = `
 /* The rear tab protrudes above its own card: only 28px of the card clears the front. */
 .em-atlas-card[data-active='false'] .em-atlas-tab {
   position: absolute;
-  inset-block-start: calc(var(--em-atlas-tab-height) * -.65);
+  /* Anchor the bottom: extra font height grows upward instead of crossing the front card. */
+  inset-block-start: auto;
+  inset-block-end: calc(100% - var(--em-atlas-tab-height) * .35);
   inset-inline-start: 12px;
   margin: 0;
+  z-index: 2;
   border-color: var(--em-border);
   background: var(--em-surface);
   box-shadow: var(--em-shadow);
@@ -260,6 +276,7 @@ const LAYOUT_CSS = `
 }
 .em-atlas-card[data-active='false'] .em-atlas-tab:hover { color: var(--em-accent); }
 .em-atlas-card-body {
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: clamp(6px, 1.6cqi, 14px);
@@ -294,6 +311,7 @@ const LAYOUT_CSS = `
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: clamp(2px, .75cqi, 6px);
   min-inline-size: 0;
+  padding: 4px;
 }
 .em-atlas-weekday {
   align-self: center;
@@ -303,6 +321,8 @@ const LAYOUT_CSS = `
 }
 .em-atlas-day {
   --em-atlas-day-ink: 0%;
+  position: relative;
+  transition: transform 155ms cubic-bezier(.22,1,.36,1), border-color 155ms;
   display: flex;
   flex-wrap: wrap;
   gap: 0 4px;
@@ -335,9 +355,12 @@ const LAYOUT_CSS = `
   min-inline-size: 0;
   min-block-size: min(124px, 25cqb);
   overflow: auto;
+  padding: 4px;
   overscroll-behavior: contain;
 }
 .em-atlas-project {
+  position: relative;
+  transition: transform 155ms cubic-bezier(.22,1,.36,1), border-color 155ms;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-auto-rows: min-content;
@@ -351,6 +374,7 @@ const LAYOUT_CSS = `
   text-align: start;
 }
 .em-atlas-project:hover, .em-atlas-project[aria-pressed='true'] { border-color: var(--em-accent); }
+.em-atlas-project:not(:disabled):hover, .em-atlas-day:not(:disabled):hover { transform:translateY(-1.5px); }
 .em-atlas-project-name, .em-atlas-project-line, .em-atlas-project-intro {
   justify-self: stretch;
   min-inline-size: 0;
@@ -794,7 +818,7 @@ const LAYOUT_CSS = `
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .em-atlas :is(.em-atlas-stage, .em-atlas-stack, .em-atlas-card, .em-atlas-menu, .em-atlas-inspector, .em-atlas-back) { animation: none; transition: none; }
+  .em-atlas[data-view] :is(.em-atlas-stage, .em-atlas-stack, .em-atlas-card, .em-atlas-menu, .em-atlas-inspector, .em-atlas-back, .em-atlas-context, .em-atlas-command, .em-atlas-dock, .em-atlas-day, .em-atlas-project) { animation: none; transition: none; }
 }
 `;
 

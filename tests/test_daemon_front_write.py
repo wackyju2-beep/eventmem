@@ -252,7 +252,11 @@ class FrontWriteTests(unittest.TestCase):
             context_file = self.front / "projects" / "Alpha" / "context.md"
             self.assertEqual(summary_file.read_text(encoding="utf-8"), "Alpha summary")
             self.assertEqual(context_file.read_text(encoding="utf-8"), "# Alpha\n\n- body")
-            self.assertFalse((self.front / "projects" / "Beta").exists())
+            # The first EventMem initialization backfills every known project;
+            # writing Alpha must leave Beta's automatically created files empty.
+            beta = self.front / "projects" / "Beta"
+            self.assertEqual((beta / "summary.md").read_bytes(), b"")
+            self.assertEqual((beta / "context.md").read_bytes(), b"")
 
             status, archive = request(ARCHIVE)
             alpha = next(row for row in archive["projects"] if row["name"] == "Alpha")

@@ -132,7 +132,10 @@ class EventMemProvider(MemoryProvider):
         self._turn_wrote = False
 
     def system_prompt_block(self) -> str:
-        return FrontMemory(self._settings.front_memory_root, self._recall_policy()).system_prompt_block()
+        try:
+            return FrontMemory(self._settings.front_memory_root, self._recall_policy()).system_prompt_block()
+        except Exception:  # noqa: BLE001 - optional resident memory must not break a turn
+            return ""
 
     def _recall_policy(self) -> RecallPolicy:
         # GUI settings are shared with the daemon. Read the policy for the next

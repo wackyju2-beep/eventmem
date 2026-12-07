@@ -30,3 +30,4 @@ tools/dsh-graph-bench/graph.json
 tools/dsh-graph-bench/*.png
 tools/dsh-graph-bench/*-report.json
 tools/dsh-graph-bench/.chrome-profile/
+tools/plugin-smoke/bench/graph.json

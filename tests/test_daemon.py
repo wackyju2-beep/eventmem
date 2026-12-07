@@ -61,6 +61,10 @@ def case(fn):
     return fn
 
 
+class Skip(Exception):
+    """Raised by a case this platform cannot exercise; counted apart from PASS/FAIL."""
+
+
 def check(cond, msg):
     if not cond:
         raise AssertionError(msg)
@@ -156,6 +160,8 @@ class running_server:
 
 @case
 def test_one_daemon_per_database():
+    if os.name == "nt":
+        raise Skip("no fcntl on Windows: the scheduled task owns the port, not a file lock")
     tmp = tempfile.mkdtemp(prefix="eventmem-lock-")
     try:
         path = os.path.join(tmp, "events.db.daemon.lock")
@@ -797,10 +803,13 @@ def test_pass_result_names_the_backend():
 
 
 def main() -> int:
-    passed = failed = 0
+    passed = failed = skipped = 0
     for fn in CASES:
         try:
             fn()
+        except Skip as exc:
+            skipped += 1
+            print(f"SKIP {fn.__name__}: {exc}")
         except Exception:
             failed += 1
             print(f"FAIL {fn.__name__}")
@@ -808,7 +817,7 @@ def main() -> int:
         else:
             passed += 1
             print(f"PASS {fn.__name__}")
-    print(f"PASS {passed} / FAIL {failed}")
+    print(f"PASS {passed} / FAIL {failed}" + (f" / SKIP {skipped}" if skipped else ""))
     return 1 if failed else 0
 
 

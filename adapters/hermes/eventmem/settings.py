@@ -62,9 +62,10 @@ def _yaml():
 
     Inside Hermes that is the host's own ``hermes_yaml`` (ruamel, YAML 1.1): it is public
     plugin API and always present, so the plugin must not require PyYAML on top of it.
-    A standalone worker, the nightly CLI or a test process has no host on ``sys.path``;
-    there plain ``yaml`` is used when installed.  ``None`` means neither is available, and
-    the caller falls back to the host's config reader or to the defaults.
+    A standalone worker, the nightly CLI or a test process uses plain ``yaml`` when
+    installed. If neither is initially available, the Hermes launcher can first load
+    ``hermes_bootstrap`` to inject the host environment containing ``yaml``. ``None``
+    means no parser is available, so the caller falls back to the host or defaults.
     """
     try:
         import hermes_yaml as yaml  # noqa: PLC0415 - host module, imported lazily
@@ -73,6 +74,13 @@ def _yaml():
     except Exception:  # noqa: BLE001 - no host around
         pass
     try:
+        import yaml  # noqa: PLC0415
+
+        return yaml
+    except Exception:  # noqa: BLE001 - not yet in the standalone environment
+        pass
+    try:
+        import hermes_bootstrap  # noqa: F401, PLC0415 - inject host site-packages
         import yaml  # noqa: PLC0415
 
         return yaml

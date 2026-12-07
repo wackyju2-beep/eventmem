@@ -22,7 +22,7 @@ function fakeContext(record = true) {
   const calls = []
   const log = name => (...args) => { if (record) calls.push([name, ...args]) }
   const context = { calls, measureText: text => ({ width: text.length * 7 }) }
-  for (const method of ['save', 'restore', 'setTransform', 'fillRect', 'strokeRect', 'beginPath', 'rect', 'clip', 'moveTo', 'lineTo', 'arc', 'ellipse', 'setLineDash', 'stroke', 'fill', 'bezierCurveTo', 'fillText']) context[method] = log(method)
+  for (const method of ['save', 'restore', 'setTransform', 'clearRect', 'fillRect', 'strokeRect', 'beginPath', 'rect', 'clip', 'moveTo', 'lineTo', 'arc', 'ellipse', 'setLineDash', 'stroke', 'fill', 'bezierCurveTo', 'fillText']) context[method] = log(method)
   context.arc = (...args) => log('arc')(...args, context.fillStyle, context.strokeStyle, context.lineWidth, context.globalAlpha)
   context.stroke = () => log('stroke')(context.strokeStyle, context.lineWidth, context.globalAlpha)
   context.createRadialGradient = (...args) => { log('radialGradient')(...args); return { addColorStop: log('gradientStop') } }
@@ -49,7 +49,7 @@ function fakeBrowser() {
   }
   const canvas = {
     width: 0, height: 0, ownerDocument: { defaultView: view }, style: {},
-    getBoundingClientRect: () => rect, getContext: (type, options) => { assert.equal(type, '2d'); assert.equal(options.alpha, false); return context },
+    getBoundingClientRect: () => rect, getContext: (type, options) => { assert.equal(type, '2d'); assert.equal(options.alpha, true); return context },
     addEventListener: (name, fn) => listeners.set(name, fn),
     removeEventListener: name => listeners.delete(name),
     setPointerCapture: id => { captured = id }, hasPointerCapture: id => captured === id, releasePointerCapture: () => { captured = undefined },
@@ -82,7 +82,7 @@ const draw = (layout, extra = {}) => {
 const toScreen = (s, frame) => ({ x: s.x * frame.view.zoom + frame.view.ox, y: s.y * frame.view.zoom + frame.view.oy })
 const geometry = layout => [...layout.byId.values()].map(s => [s.id, s.group.id, s.localX, s.localY, s.x, s.y])
 const lastPaint = b => b.context.calls.slice(b.context.calls.findLastIndex(([op]) => op === 'setTransform'))
-const hubPoint = b => lastPaint(b).find(([op, , , r, , , fill]) => op === 'arc' && r === 2.75 && fill === palette.core).slice(1, 3)
+const hubPoint = b => lastPaint(b).find(([op, , , r, , , fill]) => op === 'arc' && r === 6.25 && fill === palette.core).slice(1, 3)
 
 test('stable chronological arm galaxies under data reordering and filters', () => {
   const a = buildLayout(scene)
@@ -109,7 +109,7 @@ test('an 18-star focus stays spacious beside much larger real satellite galaxies
     { id: 'C', label: 'Far', ids: all.slice(528).map(e => e.id) },
   ] })
   b.settle()
-  const bodies = b.context.calls.filter(([op, , , r, , , fill]) => op === 'arc' && r === 1.25 && fill === palette.core)
+  const bodies = b.context.calls.filter(([op, , , r, , , fill]) => op === 'arc' && r === 3.5 && fill === palette.core)
   assert.equal(bodies.length, 18)
   for (const axis of [1, 2]) {
     const values = bodies.map(p => p[axis])
@@ -166,7 +166,7 @@ test('local, outer, passive and incident geometry have independent LOD and picks
   assert.equal(draw(base, { selection: { ids: [1], primaryId: 1 } }).frame.stats.incidentEdges, 3, 'gray pairs are not sticky when their source is only selected')
 })
 
-test('neutral 2.5/4/5.5 px star cores, sharp type rings, hub needles and bounded micro-halos', () => {
+test('neutral 3.5/4.25/6.25 px star radii, sharp type rings, hub needles and bounded micro-halos', () => {
   const all = [1, 2, 3, 4, 5].map(event)
   const links = [edge(1, 2), edge(1, 3), edge(1, 4)]
   const local = { events: all, groups: [{ id: 'A', ids: all.map(e => e.id) }], edges: links,
@@ -188,19 +188,19 @@ test('neutral 2.5/4/5.5 px star cores, sharp type rings, hub needles and bounded
   for (const theme of [palette, paperPalette]) {
     paints.length = 0; ctx.calls.length = 0
     const frame = drawGraph(ctx, layout, { ...state, palette: theme })
-    const arcs = ctx.calls.filter(([op, , , r, , , fill]) => op === 'arc' && r <= 2.75 && fill === theme.core)
+    const arcs = ctx.calls.filter(([op, , , r, , , fill]) => op === 'arc' && r <= 6.25 && fill === theme.core)
     const coreByCenter = new Map(arcs.map(([, x, y, r]) => [`${x},${y}`, r]))
-    assert.deepEqual([...new Set(coreByCenter.values())].sort((a, b) => a - b), [1.25, 2, 2.75])
+    assert.deepEqual([...new Set(coreByCenter.values())].sort((a, b) => a - b), [3.5, 4.25, 6.25])
     assert.equal(frame.stats.halos, frame.stats.localStars)
     assert.ok(paints.every(({ x, y, r, blend, alpha }) => r <= coreByCenter.get(`${x},${y}`) * 2.2 + 1e-8 && blend === 'source-over' && alpha <= .18))
-    assert.ok(ctx.calls.some(([op, color, weight, alpha]) => op === 'stroke' && color === theme.kinds.decision && weight === 1.3 && alpha < .6))
+    assert.ok(ctx.calls.some(([op, color, weight, alpha]) => op === 'stroke' && color === theme.kinds.decision && weight === 1.6 && alpha < .6))
     assert.ok(ctx.calls.some(([op, color, weight]) => op === 'stroke' && color === theme.core && weight === 1))
     assert.ok(ctx.calls.some(([op, color, , alpha]) => op === 'stroke' && color === theme.edge && alpha === 1))
   }
   assert.equal(sprites, 2, 'one cached mask per actual type color')
   drawGraph(ctx, layout, { ...state, hoverId: 1 })
   assert.equal(gradients, sprites, 'hover reuses the existing theme sprites')
-  assert.ok(ctx.calls.some(([op, color, weight, alpha]) => op === 'stroke' && color === palette.kinds.decision && weight === 1 && alpha > .9), 'hover paints sharp, typed direction chevrons')
+  assert.ok(ctx.calls.some(([op, color, weight, alpha]) => op === 'stroke' && color === palette.kinds.decision && weight === 1.2 && alpha >= .9), 'hover paints sharp, typed direction chevrons')
 })
 
 test('cubic clip keeps a viewport crossing even with both stars outside; pick is spatial', () => {
@@ -229,7 +229,7 @@ test('DPR, dirty RAF, zoom-pan/galaxy flight, drag save and canceled drag', () =
   engine.setScene({ ...scene, positions })
   b.settle()
   const [x1, y1] = hubPoint(b)
-  const second = lastPaint(b).find(([op, x, y, r, , , fill]) => op === 'arc' && r === 2 && fill === palette.core && x > x1 && Math.abs((y - y1) - (x - x1) * 2 / 3) < 1e-9)
+  const second = lastPaint(b).find(([op, x, y, r, , , fill]) => op === 'arc' && r === 4.25 && fill === palette.core && x > x1 && Math.abs((y - y1) - (x - x1) * 2 / 3) < 1e-9)
   assert.ok(second, 'read fitted screen coordinates for the second pinned star')
   const [, x2, y2] = second
   const fitZoom = (x2 - x1) / 45
@@ -244,7 +244,9 @@ test('DPR, dirty RAF, zoom-pan/galaxy flight, drag save and canceled drag', () =
   b.settle()
   b.emit('pointermove', x1 + 1, y1)
   assert.deepEqual(hovered, [1])
-  assert.equal(b.frames.size, 0, 'stationary hover target does not request frames')
+  assert.equal(b.frames.size, 1, 'pointer movement starts bounded parallax and flow')
+  b.settle()
+  assert.equal(b.frames.size, 0, 'stationary hover eventually sleeps')
   b.emit('pointerdown', x1, y1)
   b.emit('pointerup', x1, y1)
   b.settle()
@@ -361,50 +363,137 @@ test('wheel zoom normalizes delta modes, preserves the live cursor anchor, and u
   engine.dispose()
 })
 
-test('entry and exit reuse the .88 camera spring and reduced motion snaps', () => {
+test('entry spirals about the fixed camera; exit contracts and reduced motion snaps', () => {
   const b = fakeBrowser(), engine = createGraphCanvas(b.canvas, { palette, animateEntrance: true })
-  const pivot = [500, 300]
-  engine.setScene({ ...scene, positions: [encodePosition(1, 0, 0)] })
-  b.advance(0)
-  const initial = hubPoint(b)
-  b.advance(50)
-  const intermediate = hubPoint(b)
-  b.settle()
-  const fit = hubPoint(b)
-  assertScaleAt(initial, fit, pivot, .88)
-  assertScaleAt(intermediate, fit, pivot, 1 - .12 * Math.exp(-.7))
-  engine.setDepth(false); b.advance(50)
-  assertScaleAt(hubPoint(b), fit, pivot, .88 + .12 * Math.exp(-.7))
-  b.settle()
-  assertScaleAt(hubPoint(b), fit, pivot, .88)
+  const data = { events: [event(1), event(2)], groups: [{ id: 'A', label: 'Alpha', ids: [1, 2] }], edges: [edge(1, 2)], focusGroupId: 'A', positions: [encodePosition(1, 0, 0), encodePosition(2, 60, 0)] }
+  const centers = () => lastPaint(b).filter(([op, , , r, , , fill]) => op === 'arc' && r === 4.25 && fill === palette.core).map(([, x, y]) => [x, y])
+  engine.setScene(data); b.advance(0)
+  const initial = centers()
+  assert.equal(initial.length, 2)
+  b.advance(100); const mid = centers()
+  b.settle(); const fit = centers()
+  assert.equal(fit.length, 2)
+  const initialDistance = Math.hypot(initial[1][0] - initial[0][0], initial[1][1] - initial[0][1])
+  const midDistance = Math.hypot(mid[1][0] - mid[0][0], mid[1][1] - mid[0][1])
+  const fitDistance = Math.hypot(fit[1][0] - fit[0][0], fit[1][1] - fit[0][1])
+  assert.ok(Math.abs(initialDistance / fitDistance - .38) < .001, 'stars begin at 38% radius')
+  assert.ok(midDistance > initialDistance && midDistance < fitDistance)
+  assert.ok(Math.abs(initial[1][1] - initial[0][1]) > 1, 'stars rotate while contracting')
+  engine.setDepth(false); b.advance(150); const closing = centers()
+  assert.ok(Math.hypot(closing[1][0] - closing[0][0], closing[1][1] - closing[0][1]) < fitDistance)
+  b.settle(); assert.equal(b.frames.size, 0)
   engine.setDepth(true); b.reducedMotion(true); b.advance()
-  assert.deepEqual(hubPoint(b), fit)
-  assert.equal(b.frames.size, 0)
-  engine.setDepth(false); b.advance()
-  assert.deepEqual(hubPoint(b), fit, 'closing has no camera animation in reduced motion')
-  assert.equal(b.frames.size, 0)
+  assert.deepEqual(centers(), fit); assert.equal(b.frames.size, 0)
+  engine.setDepth(false); b.advance(); assert.equal(b.frames.size, 0)
   engine.dispose()
 })
 
-test('screen-space neutral radial themes, spiral guides, and no dust or event text', () => {
+test('drag during entrance or galaxy flight keeps the grabbed screen point and persists the drop', () => {
+  const data = { events: [1, 2, 3, 4, 5, 6, 7].map(event), groups: [
+    { id: 'A', label: 'Alpha', ids: [1, 2, 3] }, { id: 'B', label: 'Beta', ids: [4, 5, 6, 7] },
+  ], edges: [edge(4, 5), edge(4, 6), edge(4, 7)], focusGroupId: 'A',
+  positions: [encodePosition(4, 45, -25), encodePosition(5, -60, -40), encodePosition(6, -20, 55), encodePosition(7, 65, 55)] }
+  const assertPoint = (actual, expected, note) => {
+    assert.ok(Math.hypot(actual[0] - expected[0], actual[1] - expected[1]) < 1e-7, `${note}: got ${actual}, expected ${expected}`)
+  }
+  for (const scenario of ['entrance', 'flight', 'reduced']) for (const cancel of [false, true]) {
+    const b = fakeBrowser(), moved = [], selected = []
+    // A and B share the same target star for the two animation scenarios.
+    const target = scenario !== 'flight' ? { ...data, groups: [{ id: 'B', label: 'Beta', ids: [4, 5, 6, 7] }], focusGroupId: 'B' } : data
+    const engine = createGraphCanvas(b.canvas, { palette, animateEntrance: scenario !== 'flight', onMove: rows => moved.push(...rows), onSelect: value => selected.push(value) })
+    if (scenario === 'reduced') b.reducedMotion(true)
+    engine.setScene(target)
+    if (scenario === 'flight') {
+      b.settle(); engine.setScene({ ...target, focusGroupId: 'B' }); b.advance(100)
+    } else if (scenario === 'reduced') b.settle()
+    else b.advance(20)
+    if (scenario !== 'reduced') { b.emit('pointermove', 900, 100); b.advance(24) }
+    const initial = hubPoint(b), [downX, downY] = [initial[0] + 2, initial[1] - 1]
+    b.emit('pointerdown', downX, downY)
+    b.advance(50) // Animation can advance while the button is held before drag threshold.
+    b.emit('pointermove', downX + 55, downY + 30); b.advance(16)
+    assertPoint(hubPoint(b), [initial[0] + 55, initial[1] + 30], `${scenario} first drag frame`)
+    b.advance(100)
+    assertPoint(hubPoint(b), [initial[0] + 55, initial[1] + 30], `${scenario} stationary drag frame`)
+    if (cancel) {
+      b.emit('pointercancel', downX + 55, downY + 30); b.settle()
+      assert.equal(moved.length, 0, `${scenario} cancel must not save`)
+      const restored = hubPoint(b)
+      engine.setScene({ ...target, focusGroupId: 'B', positions: [...target.positions] }); b.settle()
+      assertPoint(hubPoint(b), restored, `${scenario} cancel restores the original coordinates`)
+    } else {
+      b.emit('pointerup', downX + 55, downY + 30); b.settle()
+      assert.equal(moved.length, 1, `${scenario} drop saves exactly one position`)
+      assert.equal(moved[0].id, 4)
+      assertPoint(hubPoint(b), [initial[0] + 55, initial[1] + 30], `${scenario} drop must not jump`)
+      const positions = [...target.positions.filter(row => row.id !== 4), moved[0]]
+      engine.setScene({ ...target, focusGroupId: 'B', positions }); b.settle()
+      assertPoint(hubPoint(b), [initial[0] + 55, initial[1] + 30], `${scenario} saved position must round-trip`)
+    }
+    assert.equal(selected.length, 0, 'a drag does not select')
+    engine.dispose()
+  }
+})
+
+test('returning a static dragged star to its original position does not write a row', () => {
+  const b = fakeBrowser(), moved = []
+  const engine = createGraphCanvas(b.canvas, { palette, onMove: rows => moved.push(...rows) })
+  engine.setScene({ ...scene, positions: [encodePosition(1, 45, -25)] }); b.settle()
+  const [x, y] = hubPoint(b)
+  b.emit('pointerdown', x + 1, y + 2); b.emit('pointermove', x + 26, y + 17)
+  b.emit('pointermove', x + 1, y + 2); b.emit('pointerup', x + 1, y + 2)
+  b.settle()
+  assert.equal(moved.length, 0)
+  engine.dispose()
+})
+
+test('clicking a star during entrance or flight does not cancel animation or write a position', () => {
+  const data = { events: [1, 2, 3, 4, 5, 6, 7].map(event), groups: [
+    { id: 'A', label: 'Alpha', ids: [1, 2, 3] }, { id: 'B', label: 'Beta', ids: [4, 5, 6, 7] },
+  ], edges: [edge(4, 5), edge(4, 6), edge(4, 7)], focusGroupId: 'A',
+  positions: [encodePosition(4, 45, -25), encodePosition(5, -60, -40), encodePosition(6, -20, 55), encodePosition(7, 65, 55)] }
+  for (const scenario of ['entrance', 'flight']) {
+    const setup = () => {
+      const b = fakeBrowser(), moved = [], selected = []
+      const target = scenario === 'entrance' ? { ...data, groups: [{ id: 'B', label: 'Beta', ids: [4, 5, 6, 7] }], focusGroupId: 'B' } : data
+      const engine = createGraphCanvas(b.canvas, { palette, animateEntrance: scenario === 'entrance', onMove: rows => moved.push(...rows), onSelect: value => selected.push(value) })
+      engine.setScene(target)
+      if (scenario === 'flight') { b.settle(); engine.setScene({ ...target, focusGroupId: 'B' }); b.advance(100) } else b.advance(20)
+      return { b, engine, moved, selected }
+    }
+    const clicked = setup(), control = setup(), [x, y] = hubPoint(clicked.b)
+    clicked.b.emit('pointerdown', x + 2, y - 1)
+    clicked.b.emit('pointermove', x + 6, y - 1) // Exactly 4px is still a click.
+    clicked.b.advance(40); control.b.advance(40)
+    clicked.b.emit('pointerup', x + 6, y - 1)
+    clicked.b.advance(100); control.b.advance(100)
+    const a = hubPoint(clicked.b), c = hubPoint(control.b)
+    assert.ok(Math.hypot(a[0] - c[0], a[1] - c[1]) < 1e-7, `${scenario} click must not interrupt the camera or animation`)
+    assert.equal(clicked.moved.length, 0); assert.equal(clicked.selected.at(-1)?.primaryId, 4)
+    clicked.engine.dispose(); control.engine.dispose()
+  }
+})
+
+test('transparent neutral themes, astrolabe marks, spiral guides and no dust or event text', () => {
   const state = { width: 1000, height: 600, palette, camera: { x: 0, y: 0, zoom: 1 }, focusGroupId: 'A' }
   const ctx = fakeContext(), layout = buildLayout(scene)
   drawGraph(ctx, layout, state)
   const first = [...ctx.calls]; ctx.calls.length = 0
   drawGraph(ctx, layout, { ...state, camera: { x: 15, y: 35, zoom: 1.7 }, hoverId: 1 })
-  assert.deepEqual(first.filter(([op]) => op === 'gradientStop'), [['gradientStop', 0, '#161618'], ['gradientStop', 1, '#0e0e10']])
-  assert.equal(ctx.calls.filter(([op]) => op === 'radialGradient').length, 0, 'camera motion reuses the backdrop gradient')
+  assert.ok(first.some(([op, x, y, w, h]) => op === 'clearRect' && x === 0 && y === 0 && w === 1000 && h === 600), 'transparent clear exposes the shared grid')
+  assert.equal(first.filter(([op]) => op === 'fillRect' || op === 'radialGradient').length, 0, 'no opaque background')
   const dust = calls => calls.filter(([op, , , w]) => op === 'fillRect' && w < 2)
   assert.equal(dust(first).length + dust(ctx.calls).length, 0)
   assert.ok(first.some(([op, dash]) => op === 'setLineDash' && dash.length), 'arms use a subtle dashed guide')
   assert.ok(first.some(([op, color]) => op === 'stroke' && color === palette.guide))
-  assert.ok(first.filter(([op, , , r]) => op === 'arc' && r > 8).every(([, , , , a, b]) => b - a < Math.PI), 'no closed large rings')
+  for (const mark of ['00', '90', '180', '270']) assert.ok(first.some(([op, text]) => op === 'fillText' && text === mark), `dial marks ${mark}`)
   assert.ok(first.some(([op, text]) => op === 'fillText' && text === 'Alpha'))
   assert.ok(first.some(([op, text]) => op === 'fillText' && text === 'Beta · 2'))
   assert.ok(ctx.calls.filter(([op]) => op === 'fillText').every(([, text]) => !text.includes('sample')))
   ctx.calls.length = 0
   drawGraph(ctx, layout, { ...state, palette: paperPalette })
-  assert.deepEqual(ctx.calls.filter(([op]) => op === 'gradientStop'), [['gradientStop', 0, '#faf9f6'], ['gradientStop', 1, '#f0efea']])
+  assert.ok(ctx.calls.some(([op]) => op === 'clearRect'))
+  assert.equal(ctx.calls.filter(([op]) => op === 'fillRect' || op === 'radialGradient').length, 0)
   assert.ok(ctx.calls.some(([op, color]) => op === 'stroke' && color === paperPalette.guide))
   assert.equal(dust(ctx.calls).length, 0)
 })
@@ -417,7 +506,9 @@ test('hover anchor is the center in CSS pixels, clears during gestures, and blan
   const [x, y] = hubPoint(b)
   b.emit('pointermove', x + 1, y)
   b.settle()
-  assert.deepEqual(anchors, [{ id: 1, x, y }])
+  const [parallaxX, parallaxY] = hubPoint(b)
+  assert.deepEqual(anchors.at(-1), { id: 1, x: parallaxX, y: parallaxY })
+  assert.ok(Math.hypot(parallaxX - x, parallaxY - y) <= 11 * Math.SQRT2)
   assert.deepEqual(hovered, [1])
   b.rect.width += 8; b.resize(); b.settle()
   const [rx, ry] = hubPoint(b)
@@ -447,7 +538,7 @@ test('a visible search hit stays highlighted without keeping RAF awake', () => {
   const arc = () => {
     const [x, y] = hubPoint(b)
     return lastPaint(b).findLast(([op, cx, cy, r, , , , stroke, weight]) =>
-      op === 'arc' && cx === x && cy === y && r > 2.75 && stroke === palette.kinds.decision && weight === 1.45)
+      op === 'arc' && cx === x && cy === y && r > 6.25 && stroke === palette.kinds.decision && weight === 1.6)
   }
   b.settle(); const first = arc(); assert.ok(first)
   b.advance(250); assert.deepEqual(arc(), first, 'stationary search rings do not repaint')
@@ -482,4 +573,62 @@ test('4000-node view enforces draw and scan budgets, and dense selection is not 
   assert.ok(frame.visited.localEdges <= 1800)
   assert.ok(frame.visited.incidentEdges <= 1200)
   assert.ok(frame.visited.outerStars <= 2600)
+})
+
+test('parallax and spiral share exact star, outer-group, edge and box hit geometry in both themes', () => {
+  for (const theme of [palette, paperPalette]) for (const unfold of [1, .45]) {
+    const layout = buildLayout({ ...scene, positions: [encodePosition(1, 0, 0), encodePosition(2, 60, 40)] })
+    const common = { width: 1000, height: 600, camera: { x: 0, y: 0, zoom: .8 }, focusGroupId: 'A', palette: theme, hoverId: 1 }
+    const base = drawGraph(fakeContext(), layout, { ...common, effects: { gyro: { x: 0, y: 0 }, unfold } })
+    const shifted = drawGraph(fakeContext(), layout, { ...common, effects: { gyro: { x: 1, y: -1 }, unfold, flow: .5 } })
+    const point = frame => { let found; frame.points.scan(0, 0, 1000, 600, p => { if (p.id === 1) found = p }); return found }
+    const a = point(base), b = point(shifted)
+    assert.ok(a && b); assert.ok(Math.abs(b.x - a.x - 11) < 1e-8 && Math.abs(b.y - a.y + 11) < 1e-8)
+    assert.equal(pickStar(shifted, b.x, b.y), 1)
+    assert.ok(boxIds(layout, shifted, { x0: b.x - 3, y0: b.y - 3, x1: b.x + 3, y1: b.y + 3 }, 'A').includes(1))
+    const outerA = base.outerGroups.get('B'), outerB = shifted.outerGroups.get('B')
+    if (outerA && outerB) {
+      assert.equal(outerB.x - outerA.x, 4); assert.equal(outerB.y - outerA.y, -4)
+      assert.equal(pickGroup(shifted, outerB.x, outerB.y), 'B')
+    }
+    let segment
+    for (const row of shifted.edgeHits.rows.values()) for (const bin of row.values()) if (bin.length && !segment) segment = bin[0]
+    assert.ok(segment, 'an incident edge remains pickable while transformed')
+    assert.ok(pickEdge(shifted, (segment.ax + segment.bx) / 2, (segment.ay + segment.by) / 2))
+  }
+})
+
+test('page transform preserves DPR, HUD and picks; grid follows pan and pointer settles within 300ms', () => {
+  const setup = scale => {
+    const b = fakeBrowser(), selected = [], vars = {}
+    b.canvas.clientWidth = 1000; b.canvas.clientHeight = 600
+    b.rect.width = 1000 * scale; b.rect.height = 600 * scale
+    b.canvas.closest = () => ({ style: { setProperty: (key, value) => { vars[key] = value } } })
+    const hud = {
+      back: { getBoundingClientRect: () => ({ right: b.rect.left + 180 * scale }) },
+      context: { getBoundingClientRect: () => ({ bottom: b.rect.top + 150 * scale }) },
+      dock: { getBoundingClientRect: () => ({ top: b.rect.top + 480 * scale }) },
+    }
+    const engine = createGraphCanvas(b.canvas, { palette, hud, onSelect: value => selected.push(value) })
+    engine.setScene({ ...scene, positions: [encodePosition(1, 0, 0)] }); b.settle()
+    return { b, engine, selected, vars }
+  }
+  const plain = setup(1), scaled = setup(.985), { b, engine, selected, vars } = scaled
+  assert.deepEqual([b.canvas.width, b.canvas.height], [2000, 1200])
+  assert.deepEqual(hubPoint(b), hubPoint(plain.b), 'HUD insets use layout pixels, not transformed rect pixels')
+  let [x, y] = hubPoint(b)
+  b.emit('pointermove', x * .985, y * .985); b.advance(150); b.advance(150)
+  assert.equal(b.frames.size, 0, 'gyro and hover flow stop at 300ms')
+  ;[x, y] = hubPoint(b)
+  b.emit('pointerdown', x * .985, y * .985); b.emit('pointerup', x * .985, y * .985)
+  assert.equal(selected.pop().primaryId, 1, 'hit matches painted star during page scale')
+  b.rect.width = 1000; b.rect.height = 600 // CSS transition completes without ResizeObserver.
+  ;[x, y] = hubPoint(b)
+  b.emit('pointerdown', x, y); b.emit('pointerup', x, y)
+  assert.equal(selected.pop().primaryId, 1, 'hit stays accurate after scale without resize notification')
+  b.emit('pointerdown', 30, 30); b.emit('pointermove', 70, 50); b.emit('pointerup', 70, 50); b.settle()
+  assert.ok(Math.abs(parseFloat(vars['--ems-grid-x']) - 10) < .01)
+  assert.ok(Math.abs(parseFloat(vars['--ems-grid-y']) - 5) < .01)
+  engine.dispose(); plain.engine.dispose()
+  assert.equal(vars['--ems-grid-x'], '0px'); assert.equal(vars['--ems-grid-y'], '0px')
 })

@@ -7,12 +7,22 @@ module.exports = `
   --ems-inset: color-mix(in srgb, var(--em-canvas-bg) 88%, var(--em-text-primary));
   --ems-gap: clamp(10px, 1.8vw, 22px);
   --ems-ease: cubic-bezier(.22,1,.36,1);
+  --ems-grid-x: 0px; --ems-grid-y: 0px;
   flex: 1; min-width: 0; min-height: 0; display:flex; flex-direction:column; position:relative; isolation:isolate; container:ems-workspace / inline-size;
   padding: var(--ems-gap); color:var(--em-text-primary); accent-color:var(--em-text-primary);
-  background: linear-gradient(to right,var(--ems-grid) 1px,transparent 1px) center / 30px 30px,
-    linear-gradient(to bottom,var(--ems-grid) 1px,transparent 1px) center / 30px 30px,var(--em-canvas-bg);
+  background-color:var(--em-canvas-bg);
+  background-image:linear-gradient(to right,var(--ems-grid) 1px,transparent 1px), linear-gradient(to bottom,var(--ems-grid) 1px,transparent 1px);
+  background-position:calc(50% + var(--ems-grid-x)) calc(50% + var(--ems-grid-y)); background-size:30px 30px;
   font: 13px/1.5 var(--em-sans);
 }
+/* The moving mask only exposes a second copy of the lines, never a filled halo. */
+.ems-workspace::before {
+  content:''; position:absolute; inset:0; z-index:-1; pointer-events:none; opacity:0; transition:opacity 220ms ease;
+  background-image:linear-gradient(to right,color-mix(in srgb,var(--em-text-primary) 14%,transparent) 1px,transparent 1px), linear-gradient(to bottom,color-mix(in srgb,var(--em-text-primary) 14%,transparent) 1px,transparent 1px);
+  background-position:calc(50% + var(--ems-grid-x)) calc(50% + var(--ems-grid-y)); background-size:30px 30px;
+  mask-image:radial-gradient(circle 260px at var(--mx, -300px) var(--my, -300px),#000 0%,transparent 100%);
+}
+.ems-workspace[data-pointer]::before {opacity:1}
 .ems-workspace *, .ems-workspace *::before, .ems-workspace *::after {box-sizing:border-box}
 .ems-workspace button {font:inherit; color:inherit}
 .ems-workspace :focus-visible {outline:2px solid var(--em-accent); outline-offset:2px}
@@ -27,7 +37,7 @@ module.exports = `
 .ems-dot {display:inline-block; height:7px; width:7px; flex:none; border-radius:50%; background:var(--em-text-weak)}
 .ems-dot[data-on] {background:var(--em-success); box-shadow:0 0 7px color-mix(in srgb,var(--em-success) 35%,transparent)}
 @keyframes ems-breath {50% {box-shadow:0 0 0 4px color-mix(in srgb,var(--em-success) 15%,transparent)}}
-.ems-dot[data-pulse] {animation:ems-breath 2.8s infinite ease-in-out}
+.ems-dot[data-pulse] {animation:ems-breath 300ms ease-out}
 .ems-button {appearance:none; display:inline-flex; align-items:center; justify-content:center; gap:6px; min-width:0; border:1px solid var(--em-border); border-radius:999px; background:var(--em-surface); padding:5px 10px; cursor:pointer; white-space:nowrap; transition:transform 150ms var(--ems-ease),background-color 150ms,border-color 150ms}
 .ems-button:hover:not(:disabled) {border-color:var(--em-border-hover); background:var(--ems-faint); transform:translateY(-1.5px)}
 .ems-button:active:not(:disabled) {transform:scale(.985)}
@@ -43,14 +53,42 @@ module.exports = `
 .ems-health-pop {position:absolute; top:calc(100% + 8px); left:0; width:min(330px,100%); padding:14px; display:grid; gap:8px; justify-items:start; border:1px solid var(--em-border-hover); border-radius:16px; background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-appear 220ms var(--ems-ease) both}
 .ems-health-pop code {overflow-wrap:anywhere; font:12px var(--em-mono)}
 .ems-restart {margin:7px 0 0; text-align:center; color:var(--em-text-secondary); font:11px var(--em-mono)}
-.ems-stage {display:flex; flex:1; min-height:0; min-width:0; flex-direction:column; margin-top:var(--ems-gap)}
-.ems-scroll {flex:1; min-height:0; overflow:auto; padding:1px 3px 9px; scrollbar-color:var(--em-border-hover) transparent}
+/* Overlap as normal grid items, not positioned containers: drawers must remain
+   anchored to the workspace, above the command bar, even during a transition. */
+.ems-stage {display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); flex:1; min-height:0; min-width:0; margin-top:var(--ems-gap)}
+.ems-space-page {grid-area:1 / 1; display:flex; flex-direction:column; min-width:0; min-height:0}
+.ems-space-page[hidden] {display:none}
+.ems-space-page[data-motion='exit'] {pointer-events:none}
+.ems-space-page[data-motion='enter'] > .ems-scroll,
+.ems-space-page[data-motion='enter'] > .ems-engine > :is(.ems-engine-switch,.ems-scroll,.ems-terminal),
+.ems-space-page.ems-atlas[data-motion='enter'] {animation:ems-space-in 240ms cubic-bezier(.16,1,.3,1) both}
+.ems-space-page[data-motion='exit'] > .ems-scroll,
+.ems-space-page[data-motion='exit'] > .ems-engine > :is(.ems-engine-switch,.ems-scroll,.ems-terminal),
+.ems-space-page.ems-atlas[data-motion='exit'] {animation:ems-space-out 180ms ease-in both}
+@keyframes ems-space-in {from {opacity:0; transform:translateX(var(--ems-in-x)) scale(.985)} to {opacity:1; transform:none}}
+@keyframes ems-space-out {from {opacity:1; transform:none} to {opacity:0; transform:translateX(var(--ems-out-x)) scale(.985)}}
+.ems-scroll {flex:1; min-height:0; overflow:auto; padding:4px 4px 9px; scrollbar-color:var(--em-border-hover) transparent}
 .ems-atlas {flex:1; min-height:0; display:flex; flex-direction:column; min-width:0}
-.ems-atlas[hidden] {display:none}
 .ems-atlas > * {flex:1; min-height:0}
 .ems-bento {width:min(100%,1330px); margin-inline:auto; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:var(--ems-gap)}
-.ems-card {min-width:0; padding:clamp(13px,2vw,23px); border:1px solid var(--em-border); border-radius:17px; background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-appear 245ms var(--ems-ease) calc(35ms * var(--ems-n,0)) backwards}
+/* The first archive row shares the available space; notices precede it and
+   the pulse keeps its intrinsic height. A short stage scrolls as a whole. */
+.ems-archive {height:100%; grid-template-rows:minmax(480px,1fr) auto}
+.ems-archive:has(> :where(.ems-error,.ems-dim.ems-full)) {grid-template-rows:auto minmax(480px,1fr) auto}
+.ems-archive:has(> :where(.ems-error,.ems-dim.ems-full) + :where(.ems-error,.ems-dim.ems-full)) {grid-template-rows:auto auto minmax(480px,1fr) auto}
+.ems-archive:has(> :where(.ems-error,.ems-dim.ems-full) + :where(.ems-error,.ems-dim.ems-full) + :where(.ems-error,.ems-dim.ems-full)) {grid-template-rows:auto auto auto minmax(480px,1fr) auto}
+.ems-card {position:relative; min-width:0; padding:clamp(13px,2vw,23px); border:1px solid var(--em-border); border-radius:17px; background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-appear 200ms var(--ems-ease) calc(30ms * var(--ems-n,0)) backwards}
 @keyframes ems-appear {from {opacity:0; transform:translateY(10px)} to {opacity:1; transform:translateY(0)}}
+/* Keep the light below each panel's content and within that panel's own stack. */
+.ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project) {isolation:isolate}
+.ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-day,.em-atlas-project) > * {position:relative; z-index:1}
+.ems-workspace .ems-card > .ems-card-head {z-index:2}
+.ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project)::before {
+  content:''; position:absolute; inset:0; z-index:0; pointer-events:none; border-radius:inherit; padding:1px;
+  background:radial-gradient(circle 150px at var(--ems-local-x, -200px) var(--ems-local-y, -200px),color-mix(in srgb,var(--em-text-primary) 30%,transparent),transparent 100%);
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); mask-composite:exclude; opacity:0; transition:opacity 180ms ease;
+}
+.ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project)[data-specular]::before {opacity:1}
 .ems-card-head,.ems-drawer-head {display:flex; gap:10px; align-items:center; justify-content:space-between; margin-bottom:12px; flex-wrap:wrap}
 .ems-kicker {font:600 10px/1.3 var(--em-mono); letter-spacing:.16em; color:var(--em-text-secondary)}
 .ems-card h2,.ems-drawer h2 {margin:4px 0 0; font-size:clamp(16px,1.6vw,21px); line-height:1.25; letter-spacing:-.02em; font-weight:650}
@@ -59,12 +97,15 @@ module.exports = `
 .ems-full,.ems-pulse,.ems-activity,.ems-bento > .ems-error {grid-column:1/-1}
 .ems-chips {display:flex; gap:5px; align-items:center; flex-wrap:wrap}
 .ems-chips > .ems-dim {border:1px solid var(--em-border); padding:3px 8px; border-radius:999px}
-.ems-preferences > .ems-chips {margin-top:8px; max-height:85px; overflow:auto}
-.ems-note-stack,.ems-project-grid {max-height:clamp(160px,39vh,345px); overflow:auto; padding:4px; margin:7px -4px -4px; scrollbar-color:var(--em-border-hover) transparent}
+.ems-preferences > .ems-chips {margin:4px -4px -4px; max-height:85px; overflow:auto; padding:4px}
+.ems-preferences,.ems-projects {display:flex; flex-direction:column; min-height:0}
+.ems-preferences > :not(.ems-note-stack),.ems-projects > :not(.ems-project-grid) {flex:none}
+.ems-note-stack,.ems-project-grid {flex:1; min-height:0; overflow-y:auto; padding:4px; margin:7px -4px -4px; scrollbar-color:var(--em-border-hover) transparent}
 .ems-note-stack {display:grid; align-content:start; gap:6px}
-.ems-tile {text-align:left; padding:10px; border:1px solid var(--em-border); background:var(--em-surface); border-radius:12px; min-width:0; box-shadow:0 2px 4px var(--em-border); cursor:pointer; transition:transform 155ms var(--ems-ease),border-color 155ms,box-shadow 155ms}
-.ems-tile:hover {transform:translateY(-1.5px); border-color:var(--em-border-hover); box-shadow:0 5px 10px var(--em-border)}
-.ems-tile:active {transform:scale(.985)}
+.ems-tile {position:relative; text-align:left; padding:10px; border:1px solid var(--em-border); background:var(--em-surface); border-radius:12px; min-width:0; box-shadow:0 2px 4px var(--em-border); cursor:pointer; transition:transform 155ms var(--ems-ease),border-color 155ms,box-shadow 155ms}
+.ems-tile:hover {border-color:var(--em-border-hover); box-shadow:0 5px 10px var(--em-border)}
+.ems-project:hover,.ems-brick:hover {transform:translateY(-1.5px)}
+.ems-project:active,.ems-brick:active {transform:scale(.985)}
 .ems-pref {display:grid; gap:4px}
 .ems-pref small,.ems-project small,.ems-brick small {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary); overflow-wrap:anywhere}
 .ems-pref > span,.ems-project .ems-dim {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere}
@@ -93,7 +134,7 @@ module.exports = `
 .ems-kind-name i {width:7px; height:7px; border-radius:50%; background:var(--ems-mineral)}
 .ems-engine {flex:1; min-height:0; display:flex; flex-direction:column; gap:10px; width:100%}
 .ems-engine-switch {display:flex; justify-content:center; flex:none}
-.ems-engine.logs {overflow:auto}
+.ems-engine.logs {overflow:auto; padding-block:4px}
 .ems-engine.logs .ems-terminal {flex:1 0 260px; min-height:260px}
 .ems-engine-state {display:flex; gap:7px; align-items:center; flex-wrap:wrap; margin-bottom:12px; font-weight:600}
 .ems-engine-state code,.ems-activity code {font:11px var(--em-mono); background:var(--em-selected); border-radius:999px; padding:3px 8px; overflow-wrap:anywhere}
@@ -151,13 +192,16 @@ module.exports = `
 .ems-pref-check {justify-self:center; align-self:center; width:16px; max-width:100%; height:16px; margin:0; accent-color:var(--em-primary-bg); cursor:pointer}
 .ems-pref-danger:hover:not(:disabled) {color:var(--em-danger); border-color:color-mix(in srgb,var(--em-danger) 45%,var(--em-border))}
 @media (prefers-reduced-motion:reduce) {.ems-pref-row {transition:none}}
+.ems-budget {padding-block-end:calc(clamp(13px,2vw,23px) + 4px)}
+.ems-budget > .ems-error {margin-block-end:12px}
+.ems-budget > .ems-edit-actions {margin-block-start:8px; padding-block:4px}
 .ems-budget-grid {display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr)); margin:9px 0}
 .ems-budget-field {display:grid; gap:4px; min-width:0; padding:8px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-surface)}
 .ems-budget-field > span {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary); overflow-wrap:anywhere}
 .ems-budget-field > input {width:100%; min-width:0; padding:5px 8px; border:1px solid var(--em-border); border-radius:8px; background:var(--em-canvas-bg); color:var(--em-text-primary); font:13px/1.4 var(--em-mono); color-scheme:inherit}
 .ems-budget-field > .ems-dim {font:10px/1.4 var(--em-mono)}
 @container ems-workspace (max-width:900px) {.ems-brand {font-size:10px;letter-spacing:.06em}.ems-identity,.ems-command-actions {gap:4px}.ems-command {gap:5px}.ems-command-actions .ems-button {padding:4px 6px}.ems-theme-label {display:none}}
-@container ems-workspace (max-width:620px) {.ems-bento {grid-template-columns:minmax(0,1fr)}.ems-card {border-radius:14px}.ems-brand {display:none}.ems-identity > .ems-button {padding:4px 6px;font-size:10px}.ems-segments > button {padding:4px 7px}.ems-queue {max-width:110px;white-space:normal;text-align:center;line-height:1.1}.ems-kind-grid {gap:3px}.ems-kind {padding:5px}.ems-kind-name {font-size:11px;gap:3px}}
+@container ems-workspace (max-width:620px) {.ems-bento {grid-template-columns:minmax(0,1fr)}.ems-archive {height:auto; grid-template-rows:none}.ems-archive > :is(.ems-preferences,.ems-projects) {max-height:max(480px,calc(100dvh - 180px))}.ems-card {border-radius:14px}.ems-brand {display:none}.ems-identity > .ems-button {padding:4px 6px;font-size:10px}.ems-segments > button {padding:4px 7px}.ems-queue {max-width:110px;white-space:normal;text-align:center;line-height:1.1}.ems-kind-grid {gap:3px}.ems-kind {padding:5px}.ems-kind-name {font-size:11px;gap:3px}}
 @container ems-workspace (max-width:360px) {.ems-identity > .ems-button {white-space:normal;text-align:center;line-height:1.08}.ems-command {gap:3px}.ems-queue {font-size:9px !important}.ems-command-actions {gap:2px}}
-@media(prefers-reduced-motion:reduce) {.ems-workspace *, .ems-workspace *::before,.ems-workspace *::after {animation-duration:.01ms !important; animation-delay:0ms !important; transition-duration:.01ms !important}}
+@media(prefers-reduced-motion:reduce) {.ems-workspace::before,.ems-workspace *, .ems-workspace *::before,.ems-workspace *::after {animation-duration:.01ms !important; animation-delay:0ms !important; transition-duration:.01ms !important}}
 `

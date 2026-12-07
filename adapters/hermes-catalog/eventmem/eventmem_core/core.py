@@ -66,9 +66,27 @@ class EventMem:
         self._encoder = encoder
         self._encoder_dead = False
         self.front = FrontMemory(settings.front_memory_root, settings.recall)
+        self._ensure_front_projects()
         # 这个实例代表哪个宿主（adapter 声明一次，所有写入自动带标签）。共用一个库时，
         # 「这条是谁记的」是 events.agent 的回答；空串 = 没声明（老 adapter / 一次性导入）。
         self.agent = (agent or "").strip()
+
+    def _ensure_front_projects(self) -> None:
+        """Give existing database projects, including archived ones, their missing front files."""
+        if not self.front.enabled:
+            return
+        try:
+            rows = self.store.list_projects(include_archived=True) or []
+        except Exception:  # noqa: BLE001 - front files are optional
+            return
+        for row in rows:
+            name = str(row.get("name") or "") if isinstance(row, dict) else ""
+            if not name:
+                continue
+            try:
+                self.front.ensure_project(name)
+            except Exception:  # noqa: BLE001 - one bad legacy name must not block init
+                continue
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -164,7 +182,7 @@ class EventMem:
         project_id = self.store.add_project(name)
         try:
             self.front.ensure_project(name)
-        except (OSError, ValueError):
+        except Exception:  # noqa: BLE001 - the database project remains valid without files
             pass
         return {"id": project_id, "name": name, "existed": False,
                 "archived": False}
@@ -192,20 +210,28 @@ class EventMem:
 
     # -- resident / front memory --------------------------------------------
 
-    def front_system_prompt(self) -> str:
-        """The stable global layer (user preferences) for a system prompt."""
-        return self.front.system_prompt_block()
+    def front_system_prompt(self, *, policy: Optional[RecallPolicy] = None) -> str:
+        """The stable global layer; an unreadable optional file must not break a turn."""
+        try:
+            front = self.front if policy is None else FrontMemory(self.settings.front_memory_root, policy)
+            return front.system_prompt_block()
+        except Exception:  # noqa: BLE001 - resident memory is optional
+            return ""
 
     def front_project_context(self, project: str, *, suggested: bool = False,
                               policy: Optional[RecallPolicy] = None) -> str:
         """The dynamic layer for one project (summary + basic info)."""
-        front = self.front if policy is None else FrontMemory(self.settings.front_memory_root, policy)
-        return front.project_context(project, suggested=suggested)
+        try:
+            front = self.front if policy is None else FrontMemory(self.settings.front_memory_root, policy)
+            return front.project_context(project, suggested=suggested)
+        except Exception:  # noqa: BLE001 - optional context must not discard recall
+            return ""
 
     def update_front(self, target: str, *, project: str = "", content: str = "",
-                     expected: Optional[str] = None) -> str:
+                     expected: Optional[str] = None, policy: Optional[RecallPolicy] = None) -> str:
         """Write one resident file; with ``expected``, fail on a concurrent edit."""
-        path = self.front.update(target, project=project, content=content, expected=expected)
+        front = self.front if policy is None else FrontMemory(self.settings.front_memory_root, policy)
+        path = front.update(target, project=project, content=content, expected=expected)
         return str(path)
 
     # -- writes --------------------------------------------------------------

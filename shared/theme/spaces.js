@@ -414,7 +414,7 @@ function createSpaces(React) {
     const characters = typeof preferences?.text === 'string'
       ? Array.from(preferences.text.replace(/\r\n|\r/g, '\n').trim()).length : null
     const p = detail?.project
-    return h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-archive' },
+    return h(React.Fragment, null, h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-archive' },
       h(ErrorLine, { view:archive, t }), h(ErrorLine, { view:stats, t }),
       savedMessage ? h('div', { className:'ems-dim ems-full', role:'status' }, savedMessage) : null,
       h(Card, { label:'01 / PREFERENCES', title:t(layer === 'preferences' ? '常驻用户偏好与画像' : '会话活动'), className:'ems-preferences',
@@ -460,7 +460,7 @@ function createSpaces(React) {
         }, h('span', { className:'ems-project-title' }, h('strong', null, project.name), h('b', { title:t('事件') }, number(project.events, locale))),
           dim(project.description || t('暂无项目简介')), h('small', { title:`${t('最近活跃')} · ${guardDate(project.last, locale)}` }, guardDate(project.created_ts, locale, false), ' · ', relative(project.last, locale, t)))))
           : dim(data ? t('暂无项目') : archive.error ? '—' : t('载入中'))),
-      h(Pulse, { stats:stats.data, t, locale, jump })),
+      h(Pulse, { stats:stats.data, t, locale, jump }))),
       detail && !removing ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), eyebrow:p ? '02 / PROJECTS' : '01 / PREFERENCES', closeLabel:t('关闭'), close, busy:editor.busy },
         p ? h(ProjectDetail, { project:p, api, t, locale, editState, close, saved:message => saved(detail, message), jump:target => { setDetail(null); jump(target) } })
           : h(NoteDetail, { note:detail.note, original:detail.original, fileTime:detail.fileTime, api, t, editState, close, saved:() => saved(detail),
@@ -576,7 +576,7 @@ function createSpaces(React) {
     }
     const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, onClick:() => setDrawer({ id, title, ...extra }) },
       h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
-    return h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-engine-grid' },
+    return h(React.Fragment, null, h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-engine-grid' },
       h(Card, { label:'01 / SCHEDULER', title:t('调度脉冲'), className:'ems-runtime', action:button(t('配置与历史重算'), { onClick:() => setDrawer({id:'schedule',title:t('配置与历史重算')}) }) },
         h('div', { className:'ems-engine-state' }, statusDot(Boolean(status) && !status.paused, Boolean(live)), t(!status ? '未连接' : status.paused ? '已暂停' : status.busy ? '运行中' : '空闲'), active ? h('code', null, active) : null, active ? dim(t(live ? '当前轮' : '上次使用')) : null),
         h('div', { className:'ems-metrics' },
@@ -596,16 +596,62 @@ function createSpaces(React) {
         statusDot(!run.skipped), h('time', null, guardDate(run.ts, locale)), dim(run.skipped || t('完成')), h('span', { className:'ems-pass-pairs' }, `${number(run.pairs, locale)} ${t('对')}`), h('span', { 'aria-hidden':true }, '→'), h('span', { className:'ems-pass-edges' }, `${number(run.edges, locale)} ${t('边')}`), h('code', null, run.backend || '—')))) : dim(t('暂无运行记录'))),
       h(BudgetCard, { api, t, locale, version, notify }),
       failures?.count ? h(Card, { label:'05 / EXTRACTION', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:4, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
-        dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null),
+        dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null)),
       drawer ? h(Dialog, { title:drawer.title, eyebrow:'ENGINE / CONTROL', wide:true, closeLabel:t('关闭'), close:() => { setDrawer(null); hardware.reload() } },
         renderControl(drawer), drawer.id === 'schedule' ? h('div', { className:'ems-history' }, h('div', null, button(t('清空连边并重跑'), { 'aria-expanded':drawer.confirm || false, disabled:busy || !health, onClick:() => setDrawer({ ...drawer, confirm:true }) })),
           drawer.confirm ? h('div', { className:'ems-error' }, t('确认清空全部边和判过的对？删除后不可恢复。'), button(t('返回'), { onClick:() => setDrawer({ ...drawer, confirm:false }) }), button(t('清空连边并重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '连边数据已清空，游标已归零。'); setDrawer({ ...drawer, confirm:false }) } })) : null) : null) : null)
+  }
+  const specularTargets = '.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project'
+  function useProjectionPointer() {
+    const root = useRef(null)
+    const state = useRef({ frame:null, lit:[], x:0, y:0, target:null, stage:null, view:null })
+    const clear = () => {
+      const pending = state.current
+      if (pending.frame !== null) pending.view?.cancelAnimationFrame(pending.frame)
+      pending.frame = null
+      pending.lit.forEach(node => node.removeAttribute('data-specular'))
+      pending.lit = []
+      pending.stage?.removeAttribute('data-pointer')
+      pending.stage = null; pending.target = null; pending.view = null
+    }
+    useEffect(() => clear, [])
+    const move = event => {
+      const stage = root.current, pending = state.current
+      if (!stage) return
+      pending.x = event.clientX; pending.y = event.clientY; pending.target = event.target
+      pending.stage = stage; pending.view = stage.ownerDocument.defaultView
+      if (pending.frame !== null) return
+      pending.frame = pending.view.requestAnimationFrame(() => {
+        pending.frame = null
+        if (!root.current) return
+        const box = stage.getBoundingClientRect()
+        stage.style.setProperty('--mx', `${pending.x - box.left}px`)
+        stage.style.setProperty('--my', `${pending.y - box.top}px`)
+        stage.setAttribute('data-pointer', '')
+        const lit = []
+        let node = pending.target?.closest?.(specularTargets)
+        while (node && stage.contains(node)) { lit.push(node); node = node.parentElement?.closest(specularTargets) }
+        pending.lit.filter(node => !lit.includes(node)).forEach(node => node.removeAttribute('data-specular'))
+        for (const item of lit) {
+          const rect = item.getBoundingClientRect()
+          const scaleX = rect.width ? (item.offsetWidth || rect.width) / rect.width : 1
+          const scaleY = rect.height ? (item.offsetHeight || rect.height) / rect.height : 1
+          item.style.setProperty('--ems-local-x', `${(pending.x - rect.left) * scaleX}px`)
+          item.style.setProperty('--ems-local-y', `${(pending.y - rect.top) * scaleY}px`)
+          item.setAttribute('data-specular', '')
+        }
+        pending.lit = lit
+      })
+    }
+    return { root, move, clear }
   }
   function ConsoleSpaces({ api, t:translate, language, host, mode, cycleTheme, health, offline, status, restart, restartPending, restartState, notify, renderControl, renderGraph, setupNeeded, configVersion }) {
     const locale = (language ? /^en/i.test(language) : translate('档案') === EN.档案) ? 'en' : 'zh-CN'
     const t = key => locale === 'en' ? EN[key] || translate(key) : translate(key)
     const [space, setSpace] = useState('archive')
     const [graphSeen, setGraphSeen] = useState(false)
+    const [transition, setTransition] = useState(null)
+    const projection = useProjectionPointer()
     const [intent, setIntent] = useState(null)
     const [requested, setRequested] = useState(null)
     const [popped, setPopped] = useState(false)
@@ -635,7 +681,39 @@ function createSpaces(React) {
       document.addEventListener('keydown', keys)
       return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', keys) }
     }, [popped])
-    const choose = key => { setSpace(key); if (key === 'graph') setGraphSeen(true); if (key !== 'engine') setRequested(null) }
+    const choose = key => {
+      if (key !== space) {
+        const view = projection.root.current?.ownerDocument.defaultView
+        const reduced = view?.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        const order = ['archive', 'graph', 'engine']
+        setTransition(reduced ? null : { from:space, to:key, direction:order.indexOf(key) > order.indexOf(space) ? 1 : -1 })
+        setSpace(key)
+      }
+      if (key === 'graph') setGraphSeen(true)
+      if (key !== 'engine') setRequested(null)
+    }
+    const finishMotion = (key, event) => {
+      // In archive/engine the scroll surfaces, not the dialog ancestor, animate.
+      if (event.target.closest?.('[data-space]') !== event.currentTarget) return
+      setTransition(current => {
+        if (!current) return current
+        if (event.animationName === 'ems-space-out' && current.from === key) return current.to ? { ...current, from:null } : null
+        if (event.animationName === 'ems-space-in' && current.to === key) return current.from ? { ...current, to:null } : null
+        return current
+      })
+    }
+    const pageProps = key => {
+      const active = space === key
+      const leaving = !active && transition?.from === key
+      const motion = leaving ? 'exit' : active && transition?.to === key ? 'enter' : undefined
+      const direction = transition?.direction || 1
+      return {
+        key, 'data-space':key, 'data-motion':motion, hidden:!active && !leaving,
+        'aria-hidden':!active, ref:node => node?.toggleAttribute('inert', !active),
+        style:{ '--ems-in-x':`${18 * direction}px`, '--ems-out-x':`${-18 * direction}px` },
+        onAnimationEnd:event => finishMotion(key, event),
+      }
+    }
     const jump = target => {
       navigation.current?.querySelector('[data-segment="graph"]')?.focus()
       setIntent({ ...target, seq:++serial.current }); choose('graph')
@@ -647,7 +725,7 @@ function createSpaces(React) {
       finally { setQueueBusy(false) }
     }
     const appearance = t(({ paper:'浅色', obsidian:'暗黑', host:'跟随宿主' })[mode] || '跟随宿主')
-    return h('div', { className:'ems-workspace', 'data-host':host },
+    return h('div', { className:'ems-workspace', 'data-host':host, ref:projection.root, onPointerMove:projection.move, onPointerLeave:projection.clear },
       h('header', { className:'ems-command' },
         h('div', { className:'ems-identity', ref:popref }, h('b', { className:'ems-brand' }, 'EVENTMEM'),
           button(h(React.Fragment, null, statusDot(!offline && Boolean(health), !offline && Boolean(health)), h('span', { role:'status' }, healthLabel)), { ref:statusButton, onClick:() => setPopped(!popped), 'aria-expanded':popped, 'aria-label':`${t('服务状态')} · ${healthLabel}` }),
@@ -662,9 +740,11 @@ function createSpaces(React) {
         h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => setConfirmRestart(false) }),
           button(t('重启服务'), { className:'ems-button strong', onClick:() => { setConfirmRestart(false); restart() } }))) : null,
       h('main', { className:'ems-stage' },
-        space === 'archive' ? h(Archive, { api, t, locale, version:health?.instance_id, jump }) : null,
-        graphSeen ? h('div', { className:'ems-atlas', hidden:space !== 'graph' }, renderGraph(intent)) : null,
-        space === 'engine' ? h(Engine, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested }) : null))
+        space === 'archive' || transition?.from === 'archive' ? h('div', { ...pageProps('archive'), className:'ems-space-page' },
+          h(Archive, { api, t, locale, version:health?.instance_id, jump })) : null,
+        graphSeen ? h('div', { ...pageProps('graph'), className:'ems-space-page ems-atlas' }, renderGraph(intent)) : null,
+        space === 'engine' || transition?.from === 'engine' ? h('div', { ...pageProps('engine'), className:'ems-space-page' },
+          h(Engine, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested })) : null))
   }
   function Select({ label, value, options, onChange, disabled }) {
     const root = useRef(null), toggle = useRef(null), menu = useRef(null)

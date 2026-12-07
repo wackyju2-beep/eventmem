@@ -91,6 +91,8 @@ def alive(pid: Any) -> bool:
         return False
     if pid <= 0:
         return False
+    if os.name == "nt":
+        return _alive_on_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -100,6 +102,31 @@ def alive(pid: Any) -> bool:
     except OSError:
         return False
     return True
+
+
+def _alive_on_windows(pid: int) -> bool:  # pragma: no cover - Windows only
+    """Windows has no signal 0: ``os.kill(pid, 0)`` is ``TerminateProcess``, so ask the kernel."""
+    import ctypes
+    from ctypes import wintypes
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    ERROR_ACCESS_DENIED = 5
+    STILL_ACTIVE = 259
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ctypes.get_last_error() == ERROR_ACCESS_DENIED   # exists, just not ours
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return code.value == STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def free_port() -> int:
@@ -147,7 +174,9 @@ def resolve_command(pack: Pack, port: int) -> list[str]:
         if not any("{port}" in arg for arg in pack.args) and "--port" not in pack.args:
             command += ["--port", str(port)]
     else:
-        command = shlex.split(_substitute(launch, pack, port))
+        # A Windows command line is not POSIX shell syntax: shlex's posix mode eats the
+        # backslashes in "C:\runtimes\llama.cpp\llama-server.exe" and the launch fails.
+        command = shlex.split(_substitute(launch, pack, port), posix=os.name != "nt")
     command += [_substitute(arg, pack, port) for arg in pack.args]
     return command
 

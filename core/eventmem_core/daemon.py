@@ -1380,7 +1380,8 @@ class Daemon:
         project = bound or (selected[0] if selected else "")
         front = mem.front_project_context(project, suggested=not bound, policy=policy)
         return 200, {"block": block, "hint": hint, "count": _rendered_count(block),
-                     "stateless": not bool(session), "project_context": front}
+                     "stateless": not bool(session), "project_context": front,
+                     "context_project": project or "", "context_bound": bool(bound)}
 
     def mem_session_project(self, body: Any) -> tuple[int, dict[str, Any]]:
         """会话的项目粘性：``{session}`` 读，``{session, project}`` 写。
@@ -1803,6 +1804,23 @@ class _Handler(BaseHTTPRequestHandler):
             return None
         return json.loads(raw.decode("utf-8"))
 
+    def _drain_body(self) -> None:
+        """Read and drop the request body before answering a request early.
+
+        Windows resets a socket closed with unread data in its receive buffer, so a 401 or
+        403 sent before the body was read reaches the client as a connection abort instead
+        of a status line. Reading it first keeps the answer readable on both platforms.
+        """
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return
+        if length > 0:
+            try:
+                self.rfile.read(length)
+            except OSError:
+                pass
+
     def _authorized(self) -> bool:
         """Constant-time bearer check; an unset token keeps loopback-only behaviour."""
         token = self.daemon.api_token
@@ -1838,12 +1856,14 @@ class _Handler(BaseHTTPRequestHandler):
         # A browser on another site must not be able to drive a loopback service through a
         # simple cross-origin form POST. Applies to every API write, not only restart.
         if method == "POST" and not self._same_origin():
+            self._drain_body()
             return self._send_json(403, {"error": "cross-origin request forbidden"})
         authorized = self._authorized()
         # Health is the only unauthenticated route, and an unauthenticated caller gets the
         # identity fields only (no db path, pid, or pack names).
         if (path.startswith("/api/") and not (method == "GET" and path == "/api/health")
                 and not authorized):
+            self._drain_body()
             return self._send_json(401, {"error": "missing or invalid API token"})
         try:
             body = self._read_body() if method in ("POST", "PUT") else None

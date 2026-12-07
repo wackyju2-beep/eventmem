@@ -342,7 +342,8 @@ def test_self_pack_defaults():
     check_eq(pack.launch, "auto", "launch defaults to auto")
     check_eq(pack.port, 0, "port 0 = let the daemon pick one")
     check_eq(pack.model, "model", "model defaults to the weight file stem")
-    check_eq(pack.weights, "/tmp/backends/local-judge-4b/model.gguf", "weights are resolved")
+    check_eq(pack.weights, str(Path("/tmp/backends/local-judge-4b") / "model.gguf"),
+             "weights are resolved")
     check_eq(pack.args, (), "no args by default")
 
 
@@ -537,13 +538,16 @@ def test_the_examples_are_real_packs():
     missing_weights = [p for p in problems if "权重文件不存在" in p]
     check_eq([p for p in problems if p not in missing_weights], [], "the example configs parse cleanly")
     check_eq(len(missing_weights), 1, "and only lev refers to weights that are not in the repo")
-    check_eq(sorted(p.name for p in found), ["lev", "lmstudio", "local-judge", "typesafe"],
+    check_eq(sorted(p.name for p in found),
+             ["lev", "lmstudio", "local-judge", "startlux", "typesafe"],
              "one example per shape")
     by_name = {p.name: p for p in found}
     check_eq(by_name["lev"].kind, "self", "lev: we launch it")
     check_eq(by_name["lev"].launch, "auto", "and we launch the llama.cpp we installed")
     check_eq(by_name["local-judge"].kind, "external", "local-judge: someone else runs it")
     check_eq(by_name["lmstudio"].kind, "external", "lmstudio: same shape")
+    check_eq(by_name["startlux"].kind, "external", "startlux: the Mint 4B decision model")
+    check_eq(by_name["startlux"].base_url, "http://127.0.0.1:18090", "start.lux listens on 18090")
     check_eq(by_name["typesafe"].kind, "remote", "typesafe: hosted")
     check_eq(by_name["typesafe"].base_url, "https://api.typesafe.ai", "the documented endpoint")
 

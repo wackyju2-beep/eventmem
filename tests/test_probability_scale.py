@@ -28,8 +28,7 @@ class ProbabilityScaleTests(unittest.TestCase):
         self.assertIsNone(_accepted(answer, _AXIS_RELS, 0.05, EdgePolicy(min_conf_change=0.5)))
 
     def test_conditional_archive_requires_explicit_policy_preserves_raw_edge_probs(self):
-        with tempfile.TemporaryDirectory() as directory:
-            store = Store(str(Path(directory) / 'db'))
+        with tempfile.TemporaryDirectory() as directory, Store(str(Path(directory) / 'db')) as store:
             old = store.add_event('决定', 'old')
             new = store.add_event('变更', 'new')
             axis = {'重复': 0.1, '改变': 0.8, '否定': 0.1, '都不是': 0.4}
@@ -88,8 +87,7 @@ class ProbabilityScaleTests(unittest.TestCase):
         self.assertIsNone(parse_answers('systemone', response, QUESTIONS)[0])
 
     def test_invalid_archive_stays_skipped_even_with_explicit_policy(self):
-        with tempfile.TemporaryDirectory() as directory:
-            store = Store(str(Path(directory) / 'db'))
+        with tempfile.TemporaryDirectory() as directory, Store(str(Path(directory) / 'db')) as store:
             old = store.add_event('决定', 'old')
             new = store.add_event('变更', 'new')
             axis = {'重复': .1, '改变': .6, '否定': .1, '都不是': .5}
@@ -98,15 +96,13 @@ class ProbabilityScaleTests(unittest.TestCase):
             self.assertEqual(store.recalibrate(EdgePolicy(), historical_scale='conditional')['skipped'], 1)
 
     def test_archive_policy_is_bound_to_preview_token(self):
-        with tempfile.TemporaryDirectory() as directory:
-            store = Store(str(Path(directory) / 'db'))
+        with tempfile.TemporaryDirectory() as directory, Store(str(Path(directory) / 'db')) as store:
             preview = store.recalibrate(EdgePolicy(), historical_scale='conditional')
             with self.assertRaisesRegex(ValueError, 'stale preview'):
                 store.recalibrate(EdgePolicy(), token=preview['token'])
 
     def test_surviving_conditional_edge_confidence_is_rescaled(self):
-        with tempfile.TemporaryDirectory() as directory:
-            store = Store(str(Path(directory) / 'db'))
+        with tempfile.TemporaryDirectory() as directory, Store(str(Path(directory) / 'db')) as store:
             old = store.add_event('决定', 'old')
             new = store.add_event('变更', 'new')
             axis = {'重复': .1, '改变': .8, '否定': .1, '都不是': .2}
@@ -121,8 +117,7 @@ class ProbabilityScaleTests(unittest.TestCase):
             self.assertEqual(json.loads(edge[1]), axis)
 
     def test_recalibration_respects_reverse_tombstone(self):
-        with tempfile.TemporaryDirectory() as directory:
-            store = Store(str(Path(directory) / 'db'))
+        with tempfile.TemporaryDirectory() as directory, Store(str(Path(directory) / 'db')) as store:
             old = store.add_event('决定', 'old')
             new = store.add_event('变更', 'new')
             axis = {'重复': .1, '改变': .8, '否定': .1, '都不是': .2}
@@ -135,8 +130,7 @@ class ProbabilityScaleTests(unittest.TestCase):
             self.assertEqual(preview['added']['改变'], 0)
 
     def test_historical_insert_retains_raw_probs_and_matches_next_preview(self):
-        with tempfile.TemporaryDirectory() as directory:
-            store = Store(str(Path(directory) / 'db'))
+        with tempfile.TemporaryDirectory() as directory, Store(str(Path(directory) / 'db')) as store:
             old = store.add_event('决定', 'old')
             new = store.add_event('变更', 'new')
             axis = {'重复': .1, '改变': .8, '否定': .1, '都不是': .2}

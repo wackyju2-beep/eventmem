@@ -61,6 +61,22 @@ test('facets ignore themselves but narrow by all other filters; a missing sessio
   assert.deepEqual([...facets.project.keys()], ['B'])
 })
 
+test('facet counts follow ID hits and other filters without inventing a missing session', () => {
+  let facets = run({ kinds: ['教训'] }).facets
+  assert.equal(facets.session.get('s2').n, 1)
+  assert.equal(facets.session.get('s9').n, 1)
+  assert.equal(facets.session.has('s1'), false)
+  assert.equal(facets.project.get('B').n, 1)
+  assert.equal(facets.project.get(M.UNFILED).n, 1)
+
+  facets = run({}, { hits: new Set([1]) }).facets
+  assert.equal(facets.session.get('s1').n, 1)
+  assert.equal(facets.session.size, 1)
+  facets = run({}, { hits: new Set([6]) }).facets
+  assert.equal(facets.session.size, 0)
+  assert.equal(facets.project.get(M.UNFILED).n, 1)
+})
+
 test('explicit edges supersede grey links but their original model record remains inspectable', () => {
   assert.equal(graph.explicit, 3)
   assert.equal(graph.edges.length, 4)

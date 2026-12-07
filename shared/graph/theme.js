@@ -11,7 +11,7 @@ const PAPER = {
   mark: 'rgba(39, 39, 42, 0.16)',
   outer: LIGHT['text-secondary'],
   grid: 'rgba(39, 39, 42, 0.038)',
-  edge: 'rgba(24, 24, 27, 0.18)',
+  edge: 'rgba(24, 24, 27, 0.28)',
   gray: LIGHT['text-weak'],
 }
 const OBSIDIAN = {
@@ -21,7 +21,7 @@ const OBSIDIAN = {
   mark: 'rgba(228, 228, 231, 0.16)',
   outer: DARK.accent,
   grid: 'rgba(228, 228, 231, 0.045)',
-  edge: 'rgba(228, 228, 231, 0.22)',
+  edge: 'rgba(228, 228, 231, 0.34)',
   gray: '#b5b5bc',
 }
 const ATLAS_CSS = `${themeCss(['.em-atlas'])}

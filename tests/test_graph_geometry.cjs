@@ -22,7 +22,7 @@ const sceneFrom = counts => {
 function outlinedContext() {
   const log = [], path = []
   const ctx = { log, font: '', globalAlpha: 1, measureText: text => ({ width: text.length * 6 }) }
-  for (const name of ['save', 'restore', 'setTransform', 'fillRect', 'strokeRect', 'clip']) ctx[name] = () => {}
+  for (const name of ['save', 'restore', 'setTransform', 'clearRect', 'fillRect', 'strokeRect', 'clip']) ctx[name] = () => {}
   for (const name of ['arc', 'ellipse', 'moveTo', 'lineTo', 'rect', 'quadraticCurveTo', 'bezierCurveTo']) {
     ctx[name] = (...args) => path.push([name, ...args])
   }
@@ -155,11 +155,11 @@ test('only fully safe clouds draw or pick: no geometry snapped at HUD margins', 
   assert.equal(pickGroup(frame, cloud.x, cloud.y), outer.id)
   assert.equal(pickGroup(frame, cloud.x, cloud.yLabel), outer.id)
   assert.match(ctx.log.find(p => p.text === '08.22 · 6').font, /monospace/)
-  assert.ok(ctx.log.some(p => p.op === 'fill' && p.color === palette.outer && p.alpha === .28))
+  assert.ok(ctx.log.some(p => p.op === 'fill' && p.color === palette.outer && p.alpha === .44))
   const hovered = render(750, 250, zoom, outer.id)
   const corners = hovered.ctx.log.find(p => p.op === 'stroke' && p.color === palette.outer)
   assert.equal(corners.path.filter(p => p[0] === 'moveTo').length, 4)
-  assert.ok(hovered.ctx.log.some(p => p.op === 'fill' && p.color === palette.outer && p.alpha > .28))
+  assert.ok(hovered.ctx.log.some(p => p.op === 'fill' && p.color === palette.outer && p.alpha > .44))
   for (const [px, py, scale] of [[100, 250, zoom], [940, 250, zoom], [750, 110, zoom], [750, 570, zoom], [750, 250, 6]]) {
     const omitted = render(px, py, scale, outer.id, { semanticIds: new Set(outer.stars.map(s => s.id)) })
     assert.equal(omitted.frame.outerGroups.size, 0)

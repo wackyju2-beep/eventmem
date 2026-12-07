@@ -19,9 +19,8 @@ const POSITION_V1_UNIT = 32
 const LEGACY_UNIT = 32
 const LIMITS = Object.freeze({ localStars: 1450, outerStars: 540, localEdges: 220, incidentEdges: 180, relationLabels: 30, groupLabels: 34, halos: 1990 })
 const SPRITES = new WeakMap()
-const BACKDROPS = new WeakMap()
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
-const DEPTH_ZOOM = .88
+const ENTRANCE_MS = 520, EXIT_MS = 300, FLIGHT_MS = 520, POINTER_MS = 300
 const MIN_ZOOM = .035, MAX_ZOOM = 6
 const CAMERA_SNAP_PX = .05, CAMERA_SNAP_ZOOM = .0005
 const SCAN = Object.freeze({ localStars: 4500, outerStars: 2600, localEdges: 1800, incidentEdges: 1200, groups: 220 })
@@ -317,12 +316,12 @@ function outerSafeBounds(width, height, hud = EMPTY) {
     x1: width - OUTER_SAFE.right, y1: height - Math.max(OUTER_SAFE.bottom, hud.bottom || 0) }
 }
 
-function measureHud(canvasRect, hud = EMPTY) {
-  const topEdge = element => element ? element.getBoundingClientRect().bottom - canvasRect.top + 4 : 0
+function measureHud(canvasRect, hud = EMPTY, scaleX = 1, scaleY = 1) {
+  const topEdge = element => element ? (element.getBoundingClientRect().bottom - canvasRect.top) * scaleY + 4 : 0
   return {
     top: Math.max(OUTER_SAFE.top, topEdge(hud.context), topEdge(hud.command)),
-    left: Math.max(OUTER_SAFE.left, hud.back ? hud.back.getBoundingClientRect().right - canvasRect.left + 4 : 0),
-    bottom: Math.max(OUTER_SAFE.bottom, hud.dock ? canvasRect.top + canvasRect.height - hud.dock.getBoundingClientRect().top + 4 : 0),
+    left: Math.max(OUTER_SAFE.left, hud.back ? (hud.back.getBoundingClientRect().right - canvasRect.left) * scaleX + 4 : 0),
+    bottom: Math.max(OUTER_SAFE.bottom, hud.dock ? (canvasRect.top + canvasRect.height - hud.dock.getBoundingClientRect().top) * scaleY + 4 : 0),
   }
 }
 
@@ -403,19 +402,20 @@ function drawOuterCorners(ctx, { x, y, r }, palette) {
 function drawOuterStars(ctx, layout, frame, focus, palette) {
   if (!frame.outerGroups.size) return
   const { outerSafe: safe, view: { ox, oy, zoom }, visited, stats } = frame
+  const gyro = frame.effects.gyro || EMPTY, dx = (gyro.x || 0) * 4, dy = (gyro.y || 0) * 4
   const clouds = [[], []], bins = new Set()
-  layout.outerStarGrid.scan((safe.x0 - ox) / zoom, (safe.y0 - oy) / zoom, (safe.x1 - ox) / zoom, (safe.y1 - oy) / zoom, star => {
+  layout.outerStarGrid.scan((safe.x0 - ox - dx) / zoom, (safe.y0 - oy - dy) / zoom, (safe.x1 - ox - dx) / zoom, (safe.y1 - oy - dy) / zoom, star => {
     visited.outerStars++
     const outer = frame.outerGroups.get(star.group.id)
     if (outer) {
-      const x = projectX(star, focus) * zoom + ox, y = projectY(star, focus) * zoom + oy
+      const x = projectX(star, focus) * zoom + ox + dx, y = projectY(star, focus) * zoom + oy + dy
       // A far-away manually dragged atom does not stretch the tiny overview
       // cloud; its real coordinates are again visible when that group is open.
       if (containsPoint(safe, x, y, 2) && (x - outer.x) ** 2 + (y - outer.y) ** 2 <= outer.r ** 2) {
-        const cell = `${Math.floor(x / 3)},${Math.floor(y / 3)}`
+        const cell = `${Math.floor(x / 2)},${Math.floor(y / 2)}`
         if (!bins.has(cell)) {
           bins.add(cell)
-          clouds[Number(outer.bright)].push({ x, y, r: Math.min(1.45, .86 + Math.log2(star.degree + 1) * .12) })
+          clouds[Number(outer.bright)].push({ x, y, r: Math.min(1.65, 1.05 + Math.log2(star.degree + 1) * .12) })
           stats.outerStars++
         }
       }
@@ -425,7 +425,7 @@ function drawOuterStars(ctx, layout, frame, focus, palette) {
   ctx.fillStyle = palette.outer || palette.muted
   for (let i = 0; i < clouds.length; i++) {
     if (!clouds[i].length) continue
-    ctx.globalAlpha = i ? .52 : .28
+    ctx.globalAlpha = i ? .72 : .44
     ctx.beginPath()
     for (const { x, y, r } of clouds[i]) {
       ctx.moveTo(x + r, y)
@@ -434,7 +434,12 @@ function drawOuterStars(ctx, layout, frame, focus, palette) {
     }
     ctx.fill()
   }
-  for (const outer of frame.outerGroups.values()) if (outer.bright) drawOuterCorners(ctx, outer, palette)
+  for (const outer of frame.outerGroups.values()) {
+    ctx.strokeStyle = palette.text || palette.muted; ctx.lineWidth = .7
+    ctx.globalAlpha = outer.bright ? .25 : .13; ctx.setLineDash?.([2, 5]); ctx.beginPath()
+    ctx.arc(outer.x, outer.y, outer.r + 3, 0, TAU); ctx.stroke(); ctx.setLineDash?.([])
+    if (outer.bright) drawOuterCorners(ctx, outer, palette)
+  }
 }
 
 function screenCurve(c, view) {
@@ -477,22 +482,97 @@ function getHighlights(layout, selection, hoverId, focusId) {
   return { selected, semantic, neighbors, incident, seen, scanned: Math.min(scanned, SCAN.incidentEdges) }
 }
 
-function drawSpace(ctx, { width, height }, palette) {
-  const center = palette.spaceCenter || palette.canvas, edge = palette.spaceEdge || palette.canvas
-  let saved = BACKDROPS.get(ctx)
-  if (ctx.createRadialGradient && (saved?.width !== width || saved?.height !== height || saved?.center !== center || saved?.edge !== edge)) {
-    const x = width * .5, y = height * .5
-    const gradient = ctx.createRadialGradient(x, y, 0, x, y, Math.hypot(x, y))
-    gradient.addColorStop(0, center); gradient.addColorStop(1, edge)
-    saved = { width, height, center, edge, gradient }
-    BACKDROPS.set(ctx, saved)
+// Exact CSS easing curve, solved in x so all layers share the same timeline.
+function easeUnfold(x) {
+  x = clamp(x, 0, 1)
+  let lo = 0, hi = 1, t = x
+  for (let i = 0; i < 10; i++) {
+    const q = 1 - t
+    const bx = 3 * q * q * t * .16 + 3 * q * t * t * .3 + t * t * t
+    if (bx < x) lo = t; else hi = t
+    t = (lo + hi) / 2
   }
-  ctx.globalAlpha = 1; ctx.fillStyle = saved?.gradient || center; ctx.fillRect(0, 0, width, height)
+  const q = 1 - t
+  return 3 * q * q * t + 3 * q * t * t + t * t * t
 }
 
-function pathCurve(ctx, c) {
+// Visual coordinates are the single source for drawing, picking, box selection,
+// curve endpoints and hover previews. No camera or stored coordinates are changed.
+function projectStar(star, focus, view, effects = EMPTY) {
+  const { ox, oy, zoom } = view
+  const gyro = effects.gyro || EMPTY
+  const isFocus = star.group === focus
+  let x = projectX(star, focus), y = projectY(star, focus)
+  if (isFocus) {
+    const unfold = effects.unfold == null ? 1 : effects.unfold
+    const delay = seededUnit(star.id, 15731) * .09
+    const p = clamp((unfold - delay) / (1 - delay), 0, 1)
+    const scale = (.38 + .62 * p) * (effects.pulse || 1)
+    const angle = -(effects.closing ? 22 * Math.PI / 180 : .85) * (1 - p)
+    const dx = x - focus.x, dy = y - focus.y
+    x = focus.x + (dx * Math.cos(angle) - dy * Math.sin(angle)) * scale
+    y = focus.y + (dx * Math.sin(angle) + dy * Math.cos(angle)) * scale
+  }
+  const parallax = isFocus ? 11 : 4
+  return { x: x * zoom + ox + (gyro.x || 0) * parallax, y: y * zoom + oy + (gyro.y || 0) * parallax }
+}
+
+function visualCurve(link, focus, view, effects) {
+  const c = screenCurve(curveFor(link, focus), view)
+  const a = projectStar(link.a, focus, view, effects), b = projectStar(link.b, focus, view, effects)
+  const ax = a.x - c.x0, ay = a.y - c.y0, bx = b.x - c.x3, by = b.y - c.y3
+  return { x0: a.x, y0: a.y, x1: c.x1 + ax * .76 + bx * .24, y1: c.y1 + ay * .76 + by * .24,
+    x2: c.x2 + ax * .24 + bx * .76, y2: c.y2 + ay * .24 + by * .76, x3: b.x, y3: b.y }
+}
+
+function pathCurve(ctx, c, t = 1) {
   ctx.moveTo(c.x0, c.y0)
-  ctx.bezierCurveTo(c.x1, c.y1, c.x2, c.y2, c.x3, c.y3)
+  if (t >= 1) { ctx.bezierCurveTo(c.x1, c.y1, c.x2, c.y2, c.x3, c.y3); return }
+  // First half of a de Casteljau split, exactly tracing t = 0…t.
+  const lerp = (a, b) => a + (b - a) * t
+  const x1 = lerp(c.x0, c.x1), y1 = lerp(c.y0, c.y1)
+  const x2 = lerp(c.x1, c.x2), y2 = lerp(c.y1, c.y2)
+  const x3 = lerp(c.x2, c.x3), y3 = lerp(c.y2, c.y3)
+  const x12 = lerp(x1, x2), y12 = lerp(y1, y2)
+  const x23 = lerp(x2, x3), y23 = lerp(y2, y3)
+  ctx.bezierCurveTo(x1, y1, x12, y12, lerp(x12, x23), lerp(y12, y23))
+}
+
+function drawAstrolabe(ctx, group, view, palette, effects = EMPTY) {
+  if (!group?.stars.length) return
+  const { ox, oy, zoom, width, height } = view
+  const gyro = effects.gyro || EMPTY, progress = effects.unfold == null ? 1 : effects.unfold
+  const dial = effects.dial || EMPTY, scale = (.68 + .32 * progress) * (dial.scale || 1)
+  const x = (dial.x ?? group.x) * zoom + ox + (gyro.x || 0) * 7
+  const y = (dial.y ?? group.y) * zoom + oy + (gyro.y || 0) * 7
+  const r = (group.radius * zoom + 12) * scale
+  if (r < 12 || !overlaps({ x0: x-r-25, y0: y-r-25, x1: x+r+25, y1: y+r+25 }, { x0: 0, y0: 0, x1: width, y1: height })) return
+  const angle = (dial.angle || 0) - 42 * Math.PI / 180 * (1 - progress)
+  const color = palette.text || palette.muted
+  ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = .7
+  ctx.globalAlpha = (palette.dark ? .24 : .22) * (.3 + .7 * progress)
+  ctx.beginPath()
+  for (let i = 0; i < 12; i++) {
+    const a = angle + i * TAU / 12, b = a + TAU / 12 * .76
+    ctx.moveTo(x + r * Math.cos(a), y + r * Math.sin(a)); ctx.arc(x, y, r, a, b)
+  }
+  ctx.stroke()
+  ctx.beginPath()
+  for (let i = 0; i < 360; i++) {
+    const a = angle + i * Math.PI / 180, len = i % 30 === 0 ? 7 : i % 5 === 0 ? 3.5 : 1.5
+    const cos = Math.cos(a), sin = Math.sin(a)
+    ctx.moveTo(x + (r + 2) * cos, y + (r + 2) * sin); ctx.lineTo(x + (r + 2 + len) * cos, y + (r + 2 + len) * sin)
+  }
+  ctx.stroke()
+  ctx.font = '500 9px ui-monospace, Consolas, monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+  ctx.globalAlpha = (palette.dark ? .46 : .39) * (.3 + .7 * progress)
+  for (let i = 0; i < 4; i++) {
+    const a = angle - Math.PI / 2 + i * Math.PI / 2
+    ctx.fillText(['00', '90', '180', '270'][i], x + (r + 18) * Math.cos(a), y + (r + 18) * Math.sin(a))
+  }
+  const inner = r * .88, rotation = 24 * Math.PI / 180 * (1 - progress)
+  ctx.globalAlpha = (palette.dark ? .12 : .11) * progress; ctx.setLineDash?.([2, 6]); ctx.beginPath()
+  ctx.arc(x, y, inner, rotation, rotation + TAU); ctx.stroke(); ctx.setLineDash?.([])
 }
 
 function pathArrow(ctx, c) {
@@ -518,12 +598,13 @@ function clipLine(ax, ay, bx, by, width, height, pad = 6) {
   return { ax: ax + lo * dx, ay: ay + lo * dy, bx: ax + hi * dx, by: ay + hi * dy }
 }
 
-function indexCurve(grid, c, edge, width, height) {
+function indexCurve(grid, c, edge, width, height, progress = 1) {
+  if (progress <= 0) return
   const span = Math.hypot(c.x3 - c.x0, c.y3 - c.y0)
   const n = clamp(Math.ceil(span / 28), 10, 48)
   let p = { x: c.x0, y: c.y0 }
   for (let i = 1; i <= n; i++) {
-    const next = cubicAt(c, i / n)
+    const next = cubicAt(c, i / n * progress)
     const seg = clipLine(p.x, p.y, next.x, next.y, width, height)
     if (seg) {
       seg.edge = edge
@@ -556,18 +637,19 @@ function microHalo(ctx, color) {
 
 function drawGraph(ctx, layout, state) {
   const { width, height, camera, focusGroupId, palette, hoverId, hoverGroupId, selection = EMPTY, dim, box, movingStar } = state
+  const effects = state.effects || EMPTY
   const view = viewFor(camera, width, height)
   const points = new Grid(28), edgeHits = new Grid(40), galaxyHits = new Grid(72)
   const stats = { localStars: 0, outerStars: 0, localEdges: 0, incidentEdges: 0, relationLabels: 0, groupLabels: 0, halos: 0 }
   const visited = { localStars: 0, outerStars: 0, localEdges: 0, incidentEdges: 0, groups: 0 }
-  const frame = { points, edgeHits, galaxyHits, stats, visited, view, outerSafe: outerSafeBounds(width, height, state.hudInsets), outerGroups: new Map() }
+  const frame = { points, edgeHits, galaxyHits, stats, visited, view, effects, outerSafe: outerSafeBounds(width, height, state.hudInsets), outerGroups: new Map() }
   if (width <= 0 || height <= 0) return frame
   const { ox, oy, zoom } = view
   const screen = { x0: 0, y0: 0, x1: width, y1: height }
   const focus = layout.byGroup.get(focusGroupId)
   const highlight = getHighlights(layout, selection, hoverId, focusGroupId)
   visited.incidentEdges = highlight.scanned
-  const focusEdges = [], grayEdges = [], incidentEdges = new Map(), incidentPairs = [], relationLabels = [], groupLabels = []
+  const focusEdges = [], grayEdges = [], incidentEdges = new Map(), incidentPairs = [], flowCurves = [], relationLabels = [], groupLabels = []
   const labelGrid = new Grid(46)
   const drawn = new Set()
   const batches = new Map()
@@ -575,18 +657,19 @@ function drawGraph(ctx, layout, state) {
   const groupSeen = new Set()
   ctx.save()
   ctx.globalCompositeOperation = 'source-over'
-  drawSpace(ctx, view, palette)
+  ctx.clearRect(0, 0, width, height)
   ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip()
 
-  drawChartGuide(ctx, focus, view, palette)
-  if (focus) groupLabels.push({ group: focus, x: focus.x * zoom + ox, y: focus.y * zoom + oy - focus.radius * zoom - 15, isFocus: true })
+  drawAstrolabe(ctx, focus, view, palette, effects)
+  drawChartGuide(ctx, focus, { ...view, ox: view.ox + (effects.gyro?.x || 0) * 11, oy: view.oy + (effects.gyro?.y || 0) * 11 }, palette)
+  if (focus) groupLabels.push({ group: focus, x: focus.x * zoom + ox + (effects.gyro?.x || 0) * 11, y: focus.y * zoom + oy + (effects.gyro?.y || 0) * 11 - focus.radius * zoom - 30, isFocus: true })
   ctx.font = OUTER_FONT
   const visitGroup = group => {
     if (groupSeen.has(group)) return
     groupSeen.add(group)
     visited.groups++
     if (group !== focus && group.visibleCount) {
-      const x = group.x * zoom + ox, y = group.y * zoom + oy
+      const x = group.x * zoom + ox + (effects.gyro?.x || 0) * 4, y = group.y * zoom + oy + (effects.gyro?.y || 0) * 4
       const outer = outerCloudGeometry(ctx, group, x, y, zoom)
       if (containsBounds(frame.outerSafe, outer.bounds)) {
         outer.bright = hoverGroupId === group.id
@@ -600,19 +683,20 @@ function drawGraph(ctx, layout, state) {
   }
   const safe = frame.outerSafe
   if (safe.x0 < safe.x1 && safe.y0 < safe.y1) {
-    layout.groupGrid.scan((safe.x0 - ox) / zoom, (safe.y0 - oy) / zoom, (safe.x1 - ox) / zoom, (safe.y1 - oy) / zoom, visitGroup)
+    layout.groupGrid.scan((safe.x0 - ox - (effects.gyro?.x || 0) * 4) / zoom, (safe.y0 - oy - (effects.gyro?.y || 0) * 4) / zoom, (safe.x1 - ox - (effects.gyro?.x || 0) * 4) / zoom, (safe.y1 - oy - (effects.gyro?.y || 0) * 4) / zoom, visitGroup)
   }
 
   const visitEdge = (link, incident) => {
     if (!link.a.visible || !link.b.visible) return
     if (!incident && (highlight.seen.has(link) || link.pair && !layout.showPairs)) return
     if (incident ? stats.incidentEdges >= LIMITS.incidentEdges : stats.localEdges >= LIMITS.localEdges) return
-    const c = curveFor(link, focus)
-    if (!overlaps(curveBounds(c), view, 3 / zoom)) return
-    const sc = screenCurve(c, view)
+    const sc = visualCurve(link, focus, view, effects)
+    if (!overlaps(curveBounds(sc), { x0: 0, y0: 0, x1: width, y1: height }, 3)) return
+    const progress = effects.unfold == null ? 1 : effects.unfold
     if (incident) {
       stats.incidentEdges++
-      indexCurve(edgeHits, sc, link.edge, width, height)
+      indexCurve(edgeHits, sc, link.edge, width, height, progress)
+      if (!link.pair && (link.a.id === hoverId || link.b.id === hoverId)) flowCurves.push(sc)
       if (link.pair) incidentPairs.push(sc)
       else {
         const star = [link.a, link.b].find(s => s.id === hoverId) ||
@@ -653,7 +737,8 @@ function drawGraph(ctx, layout, state) {
       }
       if (stats.localEdges >= LIMITS.localEdges || visited.localEdges >= SCAN.localEdges) break
     }
-    if (stats.localEdges < LIMITS.localEdges && visited.localEdges < SCAN.localEdges) focus.edgeGrid.scan(view.x0, view.y0, view.x1, view.y1, visit)
+    const edgeView = (effects.unfold ?? 1) < 1 ? { x0: Math.min(view.x0, focus.x - LOCAL_LIMIT), y0: Math.min(view.y0, focus.y - LOCAL_LIMIT), x1: Math.max(view.x1, focus.x + LOCAL_LIMIT), y1: Math.max(view.y1, focus.y + LOCAL_LIMIT) } : { x0: view.x0 - 12 / zoom, y0: view.y0 - 12 / zoom, x1: view.x1 + 12 / zoom, y1: view.y1 + 12 / zoom }
+    if (stats.localEdges < LIMITS.localEdges && visited.localEdges < SCAN.localEdges) focus.edgeGrid.scan(edgeView.x0, edgeView.y0, edgeView.x1, edgeView.y1, visit)
     for (const link of focus.longEdges) {
       if (stats.localEdges >= LIMITS.localEdges || visited.localEdges >= SCAN.localEdges) break
       visit(link)
@@ -662,23 +747,35 @@ function drawGraph(ctx, layout, state) {
   const strokeCurves = (curves, color, alpha, weight) => {
     if (!curves.length) return
     ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = weight; ctx.beginPath()
-    for (const c of curves) pathCurve(ctx, c)
+    for (const c of curves) pathCurve(ctx, c, effects.unfold == null ? 1 : effects.unfold)
     ctx.stroke()
   }
   strokeCurves(grayEdges, palette.gray, (palette.dark ? .07 : .11) * attenuation, .7)
-  strokeCurves(focusEdges, palette.edge, attenuation, .88)
+  strokeCurves(focusEdges, palette.edge, attenuation, 1.5)
+  if ((effects.unfold ?? 1) > .8 && focusEdges.length) {
+    ctx.strokeStyle = palette.edge; ctx.globalAlpha = attenuation; ctx.lineWidth = 1.2; ctx.beginPath()
+    for (const c of focusEdges) pathArrow(ctx, c)
+    ctx.stroke()
+  }
   strokeCurves(incidentPairs, palette.gray, .46, .9)
   for (const [color, curves] of incidentEdges) {
-    strokeCurves(curves, color, .95, 1.3)
-    ctx.lineWidth = 1; ctx.beginPath()
-    for (const c of curves) pathArrow(ctx, c)
-    ctx.stroke()
+    strokeCurves(curves, color, .9, 2.2)
+    if ((effects.unfold ?? 1) > .8) {
+      ctx.lineWidth = 1.2; ctx.beginPath()
+      for (const c of curves) pathArrow(ctx, c)
+      ctx.stroke()
+    }
+  }
+  if (effects.flow != null && hoverId != null) {
+    ctx.fillStyle = palette.text; ctx.globalAlpha = .75 * (1 - effects.flow * .5); ctx.beginPath()
+    for (const c of flowCurves) { const p = cubicAt(c, effects.flow); ctx.moveTo(p.x + 1.8, p.y); ctx.arc(p.x, p.y, 1.8, 0, TAU) }
+    ctx.fill()
   }
 
   const focusBins = new Set(), cores = new Map()
   const addStar = (star, priority = false) => {
     if (!star?.visible || drawn.has(star)) return
-    const x = projectX(star, focus) * zoom + ox, y = projectY(star, focus) * zoom + oy
+    const { x, y } = projectStar(star, focus, view, effects)
     if (x < -STAR_PAD || y < -STAR_PAD || x > width + STAR_PAD || y > height + STAR_PAD) return
     const isFocus = star.group === focus
     const selected = highlight.selected.has(star.id), semantic = highlight.semantic.has(star.id)
@@ -688,7 +785,7 @@ function drawGraph(ctx, layout, state) {
     const key = isFocus ? 'localStars' : 'outerStars'
     if (stats[key] >= LIMITS[key]) return
     const hub = star.degree >= Math.max(3, Math.ceil(star.group.peakDegree * .55))
-    const r = (hub ? 2.75 : star.degree ? 2 : 1.25) * (isFocus ? clamp(zoom / .55, .68, 1) : .72)
+    const r = (hub ? 6.25 : star.degree ? 4.25 : 3.5) * (isFocus ? 1 : .72)
     if (zoom < .55 && !hot && !priority) {
       const bin = `${Math.floor(x / 4)},${Math.floor(y / 4)}`
       if (focusBins.has(bin)) return
@@ -720,7 +817,11 @@ function drawGraph(ctx, layout, state) {
   }
   const pad = STAR_PAD / zoom
   const visitStars = (grid, key, accept) => {
-    grid.scan(view.x0 - pad, view.y0 - pad, view.x1 + pad, view.y1 + pad, star => {
+    const expanding = focus && (effects.unfold ?? 1) < 1
+    grid.scan(expanding ? Math.min(view.x0 - pad, focus.x - LOCAL_LIMIT) : view.x0 - pad,
+      expanding ? Math.min(view.y0 - pad, focus.y - LOCAL_LIMIT) : view.y0 - pad,
+      expanding ? Math.max(view.x1 + pad, focus.x + LOCAL_LIMIT) : view.x1 + pad,
+      expanding ? Math.max(view.y1 + pad, focus.y + LOCAL_LIMIT) : view.y1 + pad, star => {
       visited[key]++
       if (accept(star)) addStar(star)
       return stats[key] < LIMITS[key] && visited[key] < SCAN[key]
@@ -752,7 +853,7 @@ function drawGraph(ctx, layout, state) {
     ctx.stroke()
   }
   for (const { color, alpha, active, semantic, neighbor, dots } of batches.values()) {
-    const weight = active || semantic ? 1.45 : 1.3
+    const weight = 1.6
     const offset = weight * .5 + (semantic ? .26 : 0)
     ctx.strokeStyle = color; ctx.lineWidth = weight
     ctx.globalAlpha = alpha * (active ? 1 : semantic ? .94 : neighbor ? .71 : .54)
@@ -789,7 +890,7 @@ function drawGraph(ctx, layout, state) {
   const paintGroup = g => {
     ctx.font = g.isFocus ? '500 13px system-ui, sans-serif' : OUTER_FONT
     const title = g.isFocus ? g.group.label : g.title
-    const opacity = g.isFocus ? .79 : g.bright ? .92 : .64
+    const opacity = g.isFocus ? .79 : g.bright ? .96 : .76
     const bounds = paintLabel(title, g.x, g.y, g.isFocus || g.bright ? palette.text : palette.muted, opacity, g.isFocus ? screen : frame.outerSafe)
     if (!bounds) return
     stats.groupLabels++
@@ -848,21 +949,23 @@ function pickEdge(frame, x, y) {
 function boxIds(layout, frame, box, focusId) {
   if (!frame || box.x1 - box.x0 < 4 || box.y1 - box.y0 < 4) return []
   // Range selection uses true in-view centers even if LOD hid an individual dot.
-  const { ox, oy, zoom, width, height } = frame.view
+  const { width, height } = frame.view
   const left = Math.max(0, box.x0), top = Math.max(0, box.y0)
   const right = Math.min(width, box.x1), bottom = Math.min(height, box.y1)
-  const ids = []
-  layout.starGrid.scan((left - ox) / zoom, (top - oy) / zoom, (right - ox) / zoom, (bottom - oy) / zoom, star => {
-    if (star.group.id !== focusId) return
-    const x = star.x * zoom + ox, y = star.y * zoom + oy
+  const ids = [], focus = layout.byGroup.get(focusId)
+  // Selection is infrequent; inspect actual centers, including stars hidden by
+  // drawing LOD and stars currently following an entry/exit spiral.
+  for (const star of focus?.stars || []) {
+    if (!star.visible) continue
+    const { x, y } = projectStar(star, focus, frame.view, frame.effects)
     if (x >= left && x <= right && y >= top && y <= bottom) ids.push(star.id)
-  })
+  }
   return ids.sort(compare)
 }
 
 function createGraphCanvas(canvas, options) {
   const { onSelect, onSelectEdge, onFocusGroup, onMove, onHover, onHoverAnchor } = options
-  const ctx = canvas.getContext('2d', { alpha: false })
+  const ctx = canvas.getContext('2d', { alpha: true })
   if (!ctx) throw new Error('Canvas2D context is unavailable')
   const win = canvas.ownerDocument?.defaultView || globalThis
   let palette = options.palette, layout = buildLayout(), selection = EMPTY, focusId = null, hoverId = null, hoverGroupId = null, hoverAnchor = null
@@ -871,6 +974,14 @@ function createGraphCanvas(canvas, options) {
   let wheelTarget = false, depthOpen = true, request = null, disposed = false, suspended = false
   let drag = null, box = null, lastPoint = null, externalFocusId, ready = false
   let resolveHover = false, media = null, dim = 0, fade = null
+  let unfold = 1, depthAnimation = null, dialFlight = null, dialAngle = 0
+  let gyro = { x: 0, y: 0 }, gyroTarget = { x: 0, y: 0 }, gyroTime = null, pointerTime = -Infinity
+  const gridHost = canvas.closest?.('.ems-workspace') || canvas.closest?.('.em-atlas')
+  let gridOrigin = null
+  const gridOffset = (x, y) => {
+    gridHost?.style?.setProperty('--ems-grid-x', `${x}px`)
+    gridHost?.style?.setProperty('--ems-grid-y', `${y}px`)
+  }
   const motion = win.matchMedia?.(REDUCED_MOTION)
   let reducedMotion = !!motion?.matches
 
@@ -931,6 +1042,8 @@ function createGraphCanvas(canvas, options) {
   const focusGroup = (id, notify = false) => {
     const group = layout.byGroup.get(id)
     if (!group || id === focusId) return
+    const previous = layout.byGroup.get(focusId)
+    if (previous && !reducedMotion) dialFlight = { from: previous, to: group, start: win.performance?.now() ?? 0, angle: dialAngle }
     focusId = id
     fly(fit(group))
     if (notify) onFocusGroup?.(id)
@@ -940,8 +1053,7 @@ function createGraphCanvas(canvas, options) {
     const star = hoverId == null ? null : layout.byId.get(hoverId), focus = layout.byGroup.get(focusId)
     let next = null
     if (star?.visible && !drag && !moving() && depthOpen && width && height) {
-      const { ox, oy, zoom } = viewFor(camera, width, height)
-      const x = projectX(star, focus) * zoom + ox, y = projectY(star, focus) * zoom + oy
+      const { x, y } = projectStar(star, focus, frame?.view || viewFor(camera, width, height), frame?.effects)
       if (x >= 0 && x <= width && y >= 0 && y <= height && (star.group === focus || frame && outerFitsStar(frame, star, x, y, 8))) next = { id: star.id, x, y }
     }
     if (next?.id === hoverAnchor?.id && next?.x === hoverAnchor?.x && next?.y === hoverAnchor?.y) return
@@ -972,12 +1084,39 @@ function createGraphCanvas(canvas, options) {
   }
   function updateMotion() {
     reducedMotion = !!motion.matches
-    if (reducedMotion) snapCamera()
+    if (reducedMotion) {
+      snapCamera(); unfold = depthOpen ? 1 : 0; depthAnimation = null; dialFlight = null
+      gyro = gyroTarget = { x: 0, y: 0 }; gyroTime = null; pointerTime = -Infinity
+    }
     invalidate()
   }
   function tick(now) {
     request = null
     if (disposed || !width || !height) return
+    if (depthAnimation) {
+      const p = clamp((now - depthAnimation.start) / depthAnimation.duration, 0, 1)
+      unfold = depthAnimation.from + (depthAnimation.to - depthAnimation.from) * easeUnfold(p)
+      if (p === 1) { unfold = depthAnimation.to; depthAnimation = null }
+    }
+    let dial = { angle: dialAngle }, pulse = 1
+    if (dialFlight) {
+      const p = clamp((now - dialFlight.start) / FLIGHT_MS, 0, 1), eased = easeUnfold(p)
+      dial = { x: dialFlight.from.x + (dialFlight.to.x - dialFlight.from.x) * eased,
+        y: dialFlight.from.y + (dialFlight.to.y - dialFlight.from.y) * eased,
+        angle: dialFlight.angle + Math.PI / 6 * eased, scale: 1 - .12 * Math.sin(Math.PI * p) }
+      pulse = 1 + .035 * Math.sin(Math.PI * p)
+      if (p === 1) { dialAngle = dial.angle; dialFlight = null }
+    }
+    const age = now - pointerTime
+    if (!reducedMotion && gyroTime != null) {
+      const dt = Math.max(0, now - gyroTime) / 1000, p = 1 - Math.exp(-dt * 20)
+      gyroTime = now
+      gyro = { x: gyro.x + (gyroTarget.x - gyro.x) * p, y: gyro.y + (gyroTarget.y - gyro.y) * p }
+      if (age >= POINTER_MS || Math.hypot(gyro.x - gyroTarget.x, gyro.y - gyroTarget.y) < .001) {
+        gyro = { ...gyroTarget }; gyroTime = null
+      }
+      resolveHover = !!lastPoint && !drag
+    }
     if (moving()) {
       // Damp the screen transform, not the world-space center. Both endpoints
       // agree at the wheel anchor, so every interpolated frame agrees there too.
@@ -998,20 +1137,26 @@ function createGraphCanvas(canvas, options) {
     if (reducedMotion) { dim = target; fade = null }
     else if ((fade?.target ?? dim) !== target) fade = { target, from: dim, start: now }
     if (fade) {
-      const p = clamp((now - fade.start) / 145, 0, 1)
+      // Pointer-induced emphasis cannot keep repainting beyond the 300ms rest limit.
+      const p = lastPoint && hoverId != null && age >= POINTER_MS ? 1 : clamp((now - fade.start) / 145, 0, 1)
       dim = fade.from + (fade.target - fade.from) * p * (2 - p)
       if (p === 1) fade = null
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    frame = drawGraph(ctx, layout, { width, height, camera, focusGroupId: focusId, hoverId, hoverGroupId, selection, palette, dim, hudInsets,
+    const effects = { gyro, unfold, closing: !depthOpen, dial, pulse,
+      flow: !reducedMotion && hoverId != null && age >= 0 && age < POINTER_MS ? age / POINTER_MS : null }
+    frame = drawGraph(ctx, layout, { width, height, camera, focusGroupId: focusId, hoverId, hoverGroupId, selection, palette, dim, hudInsets, effects,
       box, movingStar: drag?.moved && drag.mode === 'star' ? drag.star : null })
+    if (depthOpen && gridOrigin) gridOffset((gridOrigin.x - camera.x * camera.zoom) * .25, (gridOrigin.y - camera.y * camera.zoom) * .25)
     if (!moving() && resolveHover) { resolveHover = false; if (depthOpen) refreshHover() }
     publishHoverAnchor()
-    if (moving() || fade) invalidate()
+    if (moving() || fade || depthAnimation || dialFlight || gyroTime != null || effects.flow != null) invalidate()
   }
   function resize() {
     const rect = canvas.getBoundingClientRect()
-    const w = Math.max(0, rect.width), h = Math.max(0, rect.height)
+    // client dimensions stay in layout pixels while a parent page is transformed.
+    const w = Math.max(0, typeof canvas.clientWidth === 'number' ? canvas.clientWidth : rect.width)
+    const h = Math.max(0, typeof canvas.clientHeight === 'number' ? canvas.clientHeight : rect.height)
     if (!w || !h) {
       suspended = true
       if (request !== null) { win.cancelAnimationFrame(request); request = null }
@@ -1022,7 +1167,7 @@ function createGraphCanvas(canvas, options) {
     const resuming = suspended
     suspended = false
     const ratio = clamp(win.devicePixelRatio || 1, 1, 3)
-    const nextHud = measureHud(rect, options.hud)
+    const nextHud = measureHud(rect, options.hud, rect.width ? w / rect.width : 1, rect.height ? h / rect.height : 1)
     const resized = w !== width || h !== height || nextHud.top !== hudInsets.top || nextHud.left !== hudInsets.left || nextHud.bottom !== hudInsets.bottom
     if (!resized && ratio === dpr && !resuming) return
     const firstSize = !width || !height
@@ -1031,7 +1176,6 @@ function createGraphCanvas(canvas, options) {
     const target = targetCamera
     const shouldFit = depthOpen && previousFit && Math.abs(target.zoom - previousFit.zoom) < 1e-6 &&
       Math.hypot(target.x - previousFit.x, target.y - previousFit.y) < 1e-6
-    if (ratio !== dpr) BACKDROPS.delete(ctx)
     width = w; height = h; dpr = ratio; hudInsets = nextHud
     const pixelW = Math.round(width * dpr), pixelH = Math.round(height * dpr)
     if (canvas.width !== pixelW) canvas.width = pixelW
@@ -1057,28 +1201,58 @@ function createGraphCanvas(canvas, options) {
 
   const position = e => {
     const rect = canvas.getBoundingClientRect()
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+    return { x: (e.clientX - rect.left) * (rect.width ? width / rect.width : 1),
+      y: (e.clientY - rect.top) * (rect.height ? height / rect.height : 1) }
   }
   const rectangle = (a, b) => ({ x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) })
   function pointerdown(e) {
-    if (drag || (e.button !== 0 && e.button !== 1 && e.button !== 2)) return
+    if (!depthOpen || drag || (e.button !== 0 && e.button !== 1 && e.button !== 2)) return
     e.preventDefault()
     canvas.focus?.({ preventScroll: true })
     const start = position(e), id = pickStar(frame, start.x, start.y)
-    snapCamera(camera); resolveHover = false
+    resolveHover = false
+    gyroTime = null; gyroTarget = { ...gyro }; pointerTime = -Infinity
     const star = layout.byId.get(id)
     const mode = e.button === 2 || (e.shiftKey && !star) ? 'box' : e.button === 0 && star?.group.id === focusId && !e.shiftKey && !e.ctrlKey && !e.metaKey ? 'star' : 'pan'
-    drag = { start, mode, star, camera: { ...camera }, baseX: star?.localX, baseY: star?.localY, moved: false, pointer: e.pointerId, shift: e.shiftKey, toggle: e.ctrlKey || e.metaKey, button: e.button, group: pickGroup(frame, start.x, start.y), edge: pickEdge(frame, start.x, start.y) }
+    // A click on an animating star is not a drag: let the flight/entrance run.
+    // Retain the exact painted center and grab offset until the threshold is crossed.
+    const center = mode === 'star' ? projectStar(star, layout.byGroup.get(focusId), frame.view, frame.effects) : null
+    const identityProjection = mode === 'star' && (frame.effects.unfold ?? 1) === 1 && (frame.effects.pulse ?? 1) === 1
+    if (mode !== 'star') snapCamera(camera)
+    drag = { start, center, startView: mode === 'star' ? frame.view : null, identityProjection, mode, star, camera: { ...camera }, baseX: star?.localX, baseY: star?.localY, originalX: star?.localX, originalY: star?.localY, moved: false, pointer: e.pointerId, shift: e.shiftKey, toggle: e.ctrlKey || e.metaKey, button: e.button, group: pickGroup(frame, start.x, start.y), edge: pickEdge(frame, start.x, start.y) }
     updateHover(null); updateGroupHover(null)
     canvas.setPointerCapture?.(e.pointerId)
   }
   function pointermove(e) {
     lastPoint = position(e)
-    if (!drag) { if (!moving()) refreshHover(); else resolveHover = true; return }
+    if (!drag) {
+      if (!reducedMotion) {
+        gyroTarget = { x: clamp((lastPoint.x - width * .5) / (width * .5 || 1), -1, 1), y: clamp((lastPoint.y - height * .5) / (height * .5 || 1), -1, 1) }
+        pointerTime = win.performance?.now() ?? 0
+        gyroTime = pointerTime
+        invalidate()
+      }
+      if (!moving()) refreshHover(); else resolveHover = true
+      return
+    }
     if (drag.pointer !== e.pointerId) return
     const dx = lastPoint.x - drag.start.x, dy = lastPoint.y - drag.start.y
-    drag.moved ||= Math.hypot(dx, dy) > 4
-    if (!drag.moved) return
+    if (!drag.moved) {
+      if (Math.hypot(dx, dy) <= 4) return
+      drag.moved = true
+      if (drag.mode === 'star') {
+        // Complete the projection animations only after a real drag starts.
+        // Rebase from the center that was actually grabbed, using the current
+        // camera; subsequent world deltas then map exactly to pointer deltas.
+        snapCamera(camera); unfold = 1; depthAnimation = null
+        if (dialFlight) { dialAngle = dialFlight.angle + Math.PI / 6; dialFlight = null }
+        const view = viewFor(camera, width, height), star = drag.star
+        if (!drag.identityProjection || view.ox !== drag.startView.ox || view.oy !== drag.startView.oy || view.zoom !== drag.startView.zoom) {
+          drag.baseX = (drag.center.x - view.ox - gyro.x * 11) / view.zoom - star.group.x
+          drag.baseY = (drag.center.y - view.oy - gyro.y * 11) / view.zoom - star.group.y
+        }
+      }
+    }
     if (drag.mode === 'box' || drag.shift) {
       box = rectangle(drag.start, lastPoint); cursor('crosshair')
     } else if (drag.mode === 'pan') {
@@ -1106,9 +1280,9 @@ function createGraphCanvas(canvas, options) {
     if (done.mode === 'star' && done.moved && !hadBox) {
       const star = done.star
       if (canceled) {
-        star.localX = done.baseX; star.localY = done.baseY
+        star.localX = done.originalX; star.localY = done.originalY
         star.x = star.group.x + star.localX; star.y = star.group.y + star.localY
-      } else if (star.localX !== done.baseX || star.localY !== done.baseY) {
+      } else if (star.localX !== done.originalX || star.localY !== done.originalY) {
         const next = encodePosition(star.id, star.localX, star.localY)
         const positions = scene.positions instanceof Map ? new Map(scene.positions) : new Map((scene.positions || []).map(p => [p.id, p]))
         positions.set(star.id, next)
@@ -1147,7 +1321,10 @@ function createGraphCanvas(canvas, options) {
     const delta = e.deltaY * scale
     if (!delta || !finite(delta)) return
     lastPoint = position(e)
-    const dx = lastPoint.x - width * .5, dy = lastPoint.y - height * .5
+    // Freeze the focal plane during zoom and anchor its visual point, not the
+    // unshifted camera projection, underneath the cursor.
+    gyroTime = null; gyroTarget = { ...gyro }; pointerTime = -Infinity
+    const dx = lastPoint.x - width * .5 - gyro.x * 11, dy = lastPoint.y - height * .5 - gyro.y * 11
     const base = wheelTarget ? targetCamera : camera
     const zoom = clamp(base.zoom * Math.exp(-delta * .0016), MIN_ZOOM, MAX_ZOOM)
     if (zoom === base.zoom && (wheelTarget || !moving())) return
@@ -1160,7 +1337,13 @@ function createGraphCanvas(canvas, options) {
   const listeners = {
     pointerdown, pointermove, pointerup: endPointer,
     pointercancel: e => endPointer(e, true), lostpointercapture: e => endPointer(e, true),
-    pointerleave: () => { lastPoint = null; if (!drag) { updateHover(null); updateGroupHover(null); cursor('grab') } },
+    pointerleave: () => {
+      lastPoint = null
+      if (!drag) {
+        updateHover(null); updateGroupHover(null); cursor('grab')
+        if (!reducedMotion) { gyroTarget = { x: 0, y: 0 }; pointerTime = gyroTime = win.performance?.now() ?? 0; invalidate() }
+      }
+    },
     wheel, contextmenu: e => e.preventDefault(),
   }
   for (const [event, fn] of Object.entries(listeners)) canvas.addEventListener(event, fn, event === 'wheel' ? { passive: false } : undefined)
@@ -1193,10 +1376,12 @@ function createGraphCanvas(canvas, options) {
       if (!ready && first) {
         focusId = first.id; ready = true
         const to = fit(first)
+        snapCamera(to)
+        gridOrigin = { x: to.x * to.zoom, y: to.y * to.zoom }
         if (options.animateEntrance && !reducedMotion) {
-          snapCamera({ ...to, zoom: to.zoom * DEPTH_ZOOM })
-          fly(to)
-        } else snapCamera(to)
+          unfold = 0
+          depthAnimation = { from: 0, to: 1, start: win.performance?.now() ?? 0, duration: ENTRANCE_MS }
+        } else unfold = 1
       } else if (first && first.id !== focusId) focusGroup(first.id)
       else if (!first) { focusId = null; snapCamera(camera) }
       invalidate()
@@ -1204,12 +1389,14 @@ function createGraphCanvas(canvas, options) {
     setDepth(open) {
       if (disposed || depthOpen === open) return
       depthOpen = open
-      if (open) fly(fit(layout.byGroup.get(focusId)))
-      else {
+      if (!open) {
         if (drag) endPointer({ pointerId: drag.pointer }, true)
-        lastPoint = null
-        fly(reducedMotion ? camera : { ...camera, zoom: camera.zoom * DEPTH_ZOOM })
+        lastPoint = null; updateHover(null); updateGroupHover(null); snapCamera(camera)
+        gyroTime = null; pointerTime = -Infinity; gridOffset(0, 0)
       }
+      if (reducedMotion) { unfold = open ? 1 : 0; depthAnimation = null }
+      else depthAnimation = { from: unfold, to: open ? 1 : 0, start: win.performance?.now() ?? 0, duration: open ? ENTRANCE_MS : EXIT_MS }
+      invalidate()
     },
     setSelection(next = EMPTY) {
       if (disposed) return
@@ -1269,6 +1456,7 @@ function createGraphCanvas(canvas, options) {
       observer?.disconnect()
       for (const [event, fn] of Object.entries(listeners)) canvas.removeEventListener(event, fn)
       if (drag && canvas.hasPointerCapture?.(drag.pointer)) canvas.releasePointerCapture(drag.pointer)
+      gridOffset(0, 0)
       cursor(''); drag = null; frame = null
     },
   }

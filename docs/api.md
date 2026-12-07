@@ -96,13 +96,21 @@ SQLite/WAL 不能放网络盘，文件锁在网络文件系统上不可靠，会
 
 ```json
 {"block": "[eventmem] 需要原文用 expand(#id)\n…", "hint": "[eventmem] 可用项目：…",
- "project_context": "[eventmem] 当前项目：…", "count": 3, "stateless": false}
+ "project_context": "[eventmem] 当前项目：小主机\n…", "context_project": "小主机",
+ "context_bound": true, "count": 3, "stateless": false}
 ```
 
 - `block` 是渲染好的召回块（骨架段 + 命中段，行首 `#id`）；`hint` 是项目候选那一行，**分开放**，
-  由宿主决定拼在块尾还是别处（Hermes 是拼块尾）。
-- `project_context` 是绑定项目或本轮第一候选的前置信息（无项目时为空）。请求的 `budget_tokens`
-  只能降低配置中的动态召回上限，不影响项目骨架的独立预算。
+  由宿主决定拼在块尾还是别处（Hermes 是拼块尾）。候选按名称、项目简介和历史事件向量质心的
+  相似度分别以 10%、30%、60% 加权排序；不可用的分量不参与，并对剩余权重重新归一化。
+  编码器不可用时退回按项目活跃度排序。
+- `project_context` 是绑定项目的前置信息；若未绑定，只有语义排序的首名相似度大于零时才提供其
+  候选项目信息，按活跃度回退本身不会选定项目。项目上下文不可用时也可能为空字符串。
+- `context_project` 是本轮选用的项目名：优先使用会话绑定项目，否则使用符合条件的首名语义候选；
+  没有绑定项目和符合条件的候选时为 `""`。
+- `context_bound` 表示会话是否已绑定项目。为 `true` 时 `context_project` 是绑定项目；为 `false`
+  时它可能是本轮候选，也可能为空。选用候选只提供本轮上下文，**不会因此绑定会话**。
+- 请求的 `budget_tokens` 只能降低配置中的动态召回上限，不影响项目骨架的独立预算。
 - `session` 决定「这一轮已经给过什么」的去重状态：同一 session 第二次调用只给 `#id 同上文` 指针。
   新建会话、压缩、撤销时带 `"reset": true` 清掉它。daemon 按 LRU 保留最近 64 个会话。
 - 不传 `session` = 无状态（每次都完整给，`stateless: true`）——适合一次性脚本，不适合对话。
