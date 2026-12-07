@@ -85,6 +85,35 @@ const geometry = layout => [...layout.byId.values()].map(s => [s.id, s.group.id,
 const lastPaint = b => b.context.calls.slice(b.context.calls.findLastIndex(([op]) => op === 'setTransform'))
 const hubPoint = b => lastPaint(b).find(([op, , , r, , , fill]) => op === 'arc' && r >= 6.25 && r <= 7.01 && fill === palette.core).slice(1, 3)
 
+test('idle mouse movement and leave never shift painted stars, satellite clouds or the dial', () => {
+  const b = fakeBrowser(), hovered = []
+  const engine = createGraphCanvas(b.canvas, { palette, onHover: id => hovered.push(id) })
+  engine.setScene({ ...scene, positions: [encodePosition(1, 0, 0)] }); b.settle()
+  const painted = () => {
+    const calls = lastPaint(b)
+    const hub = hubPoint(b)
+    const dial = calls.find(([op, , , , , , , style, width, alpha]) => op === 'arc' && style === palette.text && width === .7 && alpha === .24)
+    const outer = calls.find(([op, , , , , , , style, width, alpha]) => op === 'arc' && style === palette.text && width === .7 && (alpha === .13 || alpha === .25))
+    assert.ok(dial, 'the dial is actually drawn')
+    assert.ok(outer, 'a satellite orbit is actually drawn')
+    return { hub, dial: dial.slice(1, 3), outer: outer.slice(1, 3) }
+  }
+  const baseline = painted(), [x, y] = baseline.hub
+  for (const [px, py] of [[x, y], [900, 100], [50, 500], [x, y]]) {
+    b.emit('pointermove', px, py)
+    b.advance(30)
+    assert.deepEqual(painted(), baseline, `painted positions stay fixed while pointer moves to ${px},${py}`)
+    b.settle()
+    assert.deepEqual(painted(), baseline, 'positions remain fixed after hover animation settles')
+  }
+  assert.ok(hovered.includes(1), 'moving across a star still triggers hover')
+  b.emit('pointerleave'); b.advance(30)
+  assert.deepEqual(painted(), baseline, 'leaving the canvas does not shift the chart')
+  b.settle()
+  assert.deepEqual(painted(), baseline, 'the chart stays fixed after pointerleave settles')
+  engine.dispose()
+})
+
 test('stable chronological arm galaxies under data reordering and filters', () => {
   const a = buildLayout(scene)
   const b = buildLayout({ ...scene, events: [...events].reverse(), edges: [...edges].reverse() })
@@ -250,7 +279,7 @@ test('DPR, dirty RAF, zoom-pan/galaxy flight, drag save and canceled drag', () =
   b.settle()
   b.emit('pointermove', x1 + 1, y1)
   assert.deepEqual(hovered, [1])
-  assert.equal(b.frames.size, 1, 'pointer movement starts bounded parallax and flow')
+  assert.equal(b.frames.size, 1, 'pointer movement starts bounded hover animation and flow')
   b.settle()
   assert.equal(b.frames.size, 0, 'stationary hover eventually sleeps')
   b.emit('pointerdown', x1, y1)
@@ -512,9 +541,9 @@ test('hover anchor is the center in CSS pixels, clears during gestures, and blan
   const [x, y] = hubPoint(b)
   b.emit('pointermove', x + 1, y)
   b.settle()
-  const [parallaxX, parallaxY] = hubPoint(b)
-  assert.deepEqual(anchors.at(-1), { id: 1, x: parallaxX, y: parallaxY })
-  assert.ok(Math.hypot(parallaxX - x, parallaxY - y) <= 11 * Math.SQRT2)
+  const [hoverX, hoverY] = hubPoint(b)
+  assert.deepEqual(anchors.at(-1), { id: 1, x: hoverX, y: hoverY })
+  assert.deepEqual([hoverX, hoverY], [x, y], 'hover does not shift the anchor')
   assert.deepEqual(hovered, [1])
   b.rect.width += 8; b.resize(); b.settle()
   const [rx, ry] = hubPoint(b)
@@ -581,20 +610,20 @@ test('4000-node view enforces draw and scan budgets, and dense selection is not 
   assert.ok(frame.visited.outerStars <= 2600)
 })
 
-test('parallax and spiral share exact star, outer-group, edge and box hit geometry in both themes', () => {
+test('spiral shares exact star, outer-group, edge and box hit geometry in both themes', () => {
   for (const theme of [palette, paperPalette]) for (const unfold of [1, .45]) {
     const layout = buildLayout({ ...scene, positions: [encodePosition(1, 0, 0), encodePosition(2, 60, 40)] })
     const common = { width: 1000, height: 600, camera: { x: 0, y: 0, zoom: .8 }, focusGroupId: 'A', palette: theme, hoverId: 1 }
-    const base = drawGraph(fakeContext(), layout, { ...common, effects: { gyro: { x: 0, y: 0 }, unfold } })
-    const shifted = drawGraph(fakeContext(), layout, { ...common, effects: { gyro: { x: 1, y: -1 }, unfold, flow: .5 } })
+    const base = drawGraph(fakeContext(), layout, { ...common, effects: { unfold } })
+    const shifted = drawGraph(fakeContext(), layout, { ...common, effects: { unfold, flow: .5 } })
     const point = frame => { let found; frame.points.scan(0, 0, 1000, 600, p => { if (p.id === 1) found = p }); return found }
     const a = point(base), b = point(shifted)
-    assert.ok(a && b); assert.ok(Math.abs(b.x - a.x - 11) < 1e-8 && Math.abs(b.y - a.y + 11) < 1e-8)
+    assert.ok(a && b); assert.deepEqual([b.x, b.y], [a.x, a.y], 'flow does not shift a star')
     assert.equal(pickStar(shifted, b.x, b.y), 1)
     assert.ok(boxIds(layout, shifted, { x0: b.x - 3, y0: b.y - 3, x1: b.x + 3, y1: b.y + 3 }, 'A').includes(1))
     const outerA = base.outerGroups.get('B'), outerB = shifted.outerGroups.get('B')
     if (outerA && outerB) {
-      assert.equal(outerB.x - outerA.x, 4); assert.equal(outerB.y - outerA.y, -4)
+      assert.deepEqual([outerB.x, outerB.y], [outerA.x, outerA.y], 'flow does not shift a satellite')
       assert.equal(pickGroup(shifted, outerB.x, outerB.y), 'B')
     }
     let segment
@@ -624,7 +653,7 @@ test('page transform preserves DPR, HUD and picks; grid follows pan and pointer 
   assert.deepEqual(hubPoint(b), hubPoint(plain.b), 'HUD insets use layout pixels, not transformed rect pixels')
   let [x, y] = hubPoint(b)
   b.emit('pointermove', x * .985, y * .985); b.advance(150); b.advance(150)
-  assert.equal(b.frames.size, 0, 'gyro and hover flow stop at 300ms')
+  assert.equal(b.frames.size, 0, 'hover flow stops at 300ms')
   ;[x, y] = hubPoint(b)
   b.emit('pointerdown', x * .985, y * .985); b.emit('pointerup', x * .985, y * .985)
   assert.equal(selected.pop().primaryId, 1, 'hit matches painted star during page scale')

@@ -62,6 +62,22 @@ def curves(scene):
     return [op for stroke in scene['strokes'] for op, _ in stroke['path'] if op in ('quadraticCurveTo', 'bezierCurveTo')]
 
 
+DIAL_TICKS = ('00', '90', '180', '270')
+
+
+def scene_coordinates(scene):
+    """Painted coordinates that must not depend on where the pointer rests.
+
+    Hover is allowed to repaint colour, alpha and radius; the projection of every
+    star and of the four compass ticks is not. Coordinates are compared on their
+    own, so a hover-grown core or a gem-coloured neighbour still matches.
+    """
+    stars = sorted((round(dot['x'], 3), round(dot['y'], 3)) for dot in core_dots(scene))
+    dial = {text['text']: (round(text['x'], 3), round(text['y'], 3))
+            for text in scene['texts'] if text['text'] in DIAL_TICKS}
+    return stars, dial
+
+
 def rgba(style):
     if isinstance(style, str) and style.startswith('#') and len(style) == 7:
         return (*[int(style[i:i + 2], 16) for i in [1, 3, 5]], 1)
@@ -386,6 +402,60 @@ def verify(page, host, screenshot_dir):
                            arg=after_zoom['last']['dots'])
     assert paint(page)['last']['dots'] != after_zoom['last']['dots'], 'Pan did not change the current scene'
     button('重置视角').click()
+    move_off_canvas()
+    quiet(page)
+
+    section('idle pointer movement keeps painted stars and dial ticks fixed')
+    scene = paint(page)['last']
+    assert scene, 'the chart has not painted'
+    reference = scene_coordinates(scene)
+    assert len(reference[0]) == 4, reference[0]
+    assert set(reference[1]) == set(DIAL_TICKS), reference[1]
+    box = canvas.bounding_box()
+    # Blank means the canvas is what the pointer actually lands on: the HUD floats
+    # above it and a hovered point must stay clear of every painted star.
+    def on_canvas(point):
+        return page.evaluate('''([x, y]) => document.elementFromPoint(x, y) ===
+          document.querySelector('.em-atlas canvas')''', [point[0], point[1]])
+
+    stars = [(box['x'] + x, box['y'] + y) for x, y in reference[0]]
+    blank = next((point for point in (
+        (box['x'] + box['width'] * .5, box['y'] + box['height'] * .84),
+        (box['x'] + box['width'] * .22, box['y'] + box['height'] * .76),
+        (box['x'] + box['width'] * .78, box['y'] + box['height'] * .76),
+        (box['x'] + box['width'] * .5, box['y'] + box['height'] * .7),
+    ) if on_canvas(point) and min(hypot(point[0] - x, point[1] - y) for x, y in stars) > 32), None)
+    assert blank, 'no blank canvas point away from the HUD and every star'
+
+    def holds(label, point, repaint=True):
+        """Move the pointer there; no frame, moving or settled, may move the chart."""
+        draws = paint(page)['draws']
+        page.mouse.move(*point)
+        if repaint:
+            page.wait_for_function('draws => window.smoke.paint.draws > draws', arg=draws)
+        else:
+            page.wait_for_timeout(120)
+        # The first frame after the move can still be mid hover animation; the
+        # settled frame is taken after the hover flow has run out.
+        for moment, wait in (('moving', 0), ('settled', 520)):
+            if wait:
+                page.wait_for_timeout(wait)
+            current, dial = scene_coordinates(paint(page)['last'])
+            stray = [point for point in reference[0] if point not in current]
+            assert not stray, f'{label}: the {moment} frame moved painted stars to {stray}'
+            assert dial == reference[1], f'{label}: the {moment} frame moved the dial ticks'
+
+    holds('blank canvas', blank)
+    holds('focus star', stars[0])
+    expect(atlas.locator('.em-atlas-preview')).to_have_class(re.compile(r'\bis-visible\b'))
+    hud = button('返回入口').bounding_box()
+    # The HUD sits above the stage: hovering it is what a pointer leaving the
+    # canvas looks like, so the hover ink must be dropped without any shift.
+    holds('HUD above the canvas', (hud['x'] + hud['width'] / 2, hud['y'] + hud['height'] / 2))
+    away = title('切换日期或项目').bounding_box()
+    # The pointer already left the canvas above, so no repaint is owed here.
+    holds('off the canvas', (away['x'] + away['width'] / 2, away['y'] + away['height'] / 2), repaint=False)
+    holds('blank canvas again', blank)
     move_off_canvas()
     quiet(page)
 

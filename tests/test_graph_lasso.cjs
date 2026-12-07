@@ -38,10 +38,11 @@ test('box selection clips to viewport and rejects sub-four-pixel boxes', () => {
   assert.deepEqual(boxIds(layout, null, { x0: 0, y0: 0, x1: 100, y1: 100 }, 'focus'), [])
 })
 
-test('box selection uses projected gyro coordinates without moving source stars', () => {
-  const { layout, frame } = fixture({ gyro: { x: 1, y: -1 } })
+test('box selection uses the projected view transform without moving source stars', () => {
+  const { layout, frame } = fixture()
+  frame.view = { ...frame.view, ox: 10, oy: -10, zoom: 2 }
   const focus = layout.byGroup.get('focus')
-  assert.deepEqual(boxIds(layout, frame, { x0: 31, y0: 9, x1: 35, y1: 13 }, 'focus'), [1])
+  assert.deepEqual(boxIds(layout, frame, { x0: 49, y0: 29, x1: 53, y1: 33 }, 'focus'), [1])
   assert.deepEqual([focus.stars[1].x, focus.stars[1].y], [20, 20])
 })
 

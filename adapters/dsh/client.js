@@ -1949,13 +1949,12 @@ const { createGraphPage } = (() => {
     function drawOuterStars(ctx, layout, frame, focus, palette) {
       if (!frame.outerGroups.size) return
       const { outerSafe: safe, view: { ox, oy, zoom }, visited, stats } = frame
-      const gyro = frame.effects.gyro || EMPTY, dx = (gyro.x || 0) * 4, dy = (gyro.y || 0) * 4
       const clouds = [[], []], bins = new Set()
-      layout.outerStarGrid.scan((safe.x0 - ox - dx) / zoom, (safe.y0 - oy - dy) / zoom, (safe.x1 - ox - dx) / zoom, (safe.y1 - oy - dy) / zoom, star => {
+      layout.outerStarGrid.scan((safe.x0 - ox) / zoom, (safe.y0 - oy) / zoom, (safe.x1 - ox) / zoom, (safe.y1 - oy) / zoom, star => {
         visited.outerStars++
         const outer = frame.outerGroups.get(star.group.id)
         if (outer) {
-          const x = projectX(star, focus) * zoom + ox + dx, y = projectY(star, focus) * zoom + oy + dy
+          const x = projectX(star, focus) * zoom + ox, y = projectY(star, focus) * zoom + oy
           // A far-away manually dragged atom does not stretch the tiny overview
           // cloud; its real coordinates are again visible when that group is open.
           if (containsPoint(safe, x, y, 2) && (x - outer.x) ** 2 + (y - outer.y) ** 2 <= outer.r ** 2) {
@@ -2055,7 +2054,6 @@ const { createGraphPage } = (() => {
     // curve endpoints and hover previews. No camera or stored coordinates are changed.
     function projectStar(star, focus, view, effects = EMPTY) {
       const { ox, oy, zoom } = view
-      const gyro = effects.gyro || EMPTY
       const isFocus = star.group === focus
       let x = projectX(star, focus), y = projectY(star, focus)
       if (isFocus) {
@@ -2068,8 +2066,7 @@ const { createGraphPage } = (() => {
         x = focus.x + (dx * Math.cos(angle) - dy * Math.sin(angle)) * scale
         y = focus.y + (dx * Math.sin(angle) + dy * Math.cos(angle)) * scale
       }
-      const parallax = isFocus ? 11 : 4
-      return { x: x * zoom + ox + (gyro.x || 0) * parallax, y: y * zoom + oy + (gyro.y || 0) * parallax }
+      return { x: x * zoom + ox, y: y * zoom + oy }
     }
 
     function visualCurve(link, focus, view, effects) {
@@ -2096,10 +2093,10 @@ const { createGraphPage } = (() => {
     function drawAstrolabe(ctx, group, view, palette, effects = EMPTY) {
       if (!group?.stars.length) return
       const { ox, oy, zoom, width, height } = view
-      const gyro = effects.gyro || EMPTY, progress = effects.unfold == null ? 1 : effects.unfold
+      const progress = effects.unfold == null ? 1 : effects.unfold
       const dial = effects.dial || EMPTY, scale = (.68 + .32 * progress) * (dial.scale || 1)
-      const x = (dial.x ?? group.x) * zoom + ox + (gyro.x || 0) * 7
-      const y = (dial.y ?? group.y) * zoom + oy + (gyro.y || 0) * 7
+      const x = (dial.x ?? group.x) * zoom + ox
+      const y = (dial.y ?? group.y) * zoom + oy
       const r = ((group.extent || group.radius) * zoom + 12) * scale
       if (r < 12 || !overlaps({ x0: x-r-25, y0: y-r-25, x1: x+r+25, y1: y+r+25 }, { x0: 0, y0: 0, x1: width, y1: height })) return
       const angle = (dial.angle || 0) - 42 * Math.PI / 180 * (1 - progress)
@@ -2234,15 +2231,15 @@ const { createGraphPage } = (() => {
       ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip()
 
       drawAstrolabe(ctx, focus, view, palette, effects)
-      drawChartGuide(ctx, focus, { ...view, ox: view.ox + (effects.gyro?.x || 0) * 11, oy: view.oy + (effects.gyro?.y || 0) * 11 }, palette)
-      if (focus) groupLabels.push({ group: focus, x: focus.x * zoom + ox + (effects.gyro?.x || 0) * 11, y: focus.y * zoom + oy + (effects.gyro?.y || 0) * 11 - (focus.extent || focus.radius) * zoom - 30, isFocus: true })
+      drawChartGuide(ctx, focus, view, palette)
+      if (focus) groupLabels.push({ group: focus, x: focus.x * zoom + ox, y: focus.y * zoom + oy - (focus.extent || focus.radius) * zoom - 30, isFocus: true })
       ctx.font = OUTER_FONT
       const visitGroup = group => {
         if (groupSeen.has(group)) return
         groupSeen.add(group)
         visited.groups++
         if (group !== focus && group.visibleCount) {
-          const x = group.x * zoom + ox + (effects.gyro?.x || 0) * 4, y = group.y * zoom + oy + (effects.gyro?.y || 0) * 4
+          const x = group.x * zoom + ox, y = group.y * zoom + oy
           const outer = outerCloudGeometry(ctx, group, x, y, zoom)
           if (containsBounds(frame.outerSafe, outer.bounds)) {
             outer.bright = hoverGroupId === group.id
@@ -2256,7 +2253,7 @@ const { createGraphPage } = (() => {
       }
       const safe = frame.outerSafe
       if (safe.x0 < safe.x1 && safe.y0 < safe.y1) {
-        layout.groupGrid.scan((safe.x0 - ox - (effects.gyro?.x || 0) * 4) / zoom, (safe.y0 - oy - (effects.gyro?.y || 0) * 4) / zoom, (safe.x1 - ox - (effects.gyro?.x || 0) * 4) / zoom, (safe.y1 - oy - (effects.gyro?.y || 0) * 4) / zoom, visitGroup)
+        layout.groupGrid.scan((safe.x0 - ox) / zoom, (safe.y0 - oy) / zoom, (safe.x1 - ox) / zoom, (safe.y1 - oy) / zoom, visitGroup)
       }
 
       const visitEdge = (link, incident) => {
@@ -2714,7 +2711,7 @@ const { createGraphPage } = (() => {
       let resolveHover = false, media = null, dim = 0, hoverTime = null
       const hoverWeights = new Map()
       let unfold = 1, depthAnimation = null, dialFlight = null, dialAngle = 0
-      let gyro = { x: 0, y: 0 }, gyroTarget = { x: 0, y: 0 }, gyroTime = null, pointerTime = -Infinity
+      let pointerTime = -Infinity
       const gridHost = canvas.closest?.('.ems-workspace') || canvas.closest?.('.em-atlas')
       let gridOrigin = null
       // Filtering never deletes what it can still dissolve: both maps hold only rows
@@ -2880,7 +2877,7 @@ const { createGraphPage } = (() => {
         reducedMotion = !!motion.matches
         if (reducedMotion) {
           snapCamera(); unfold = depthOpen ? 1 : 0; depthAnimation = null; dialFlight = null
-          gyro = gyroTarget = { x: 0, y: 0 }; gyroTime = null; pointerTime = -Infinity
+          pointerTime = -Infinity
           // Motion is off, so every pending crossfade resolves at once.
           fadeStars.clear(); fadeEdges.clear(); fadeSeeded = false; fadeAnimating = false; fadeTime = null
         }
@@ -2904,15 +2901,6 @@ const { createGraphPage } = (() => {
           if (p === 1) { dialAngle = dial.angle; dialFlight = null }
         }
         const age = now - pointerTime
-        if (!reducedMotion && gyroTime != null) {
-          const dt = Math.max(0, now - gyroTime) / 1000, p = 1 - Math.exp(-dt * 20)
-          gyroTime = now
-          gyro = { x: gyro.x + (gyroTarget.x - gyro.x) * p, y: gyro.y + (gyroTarget.y - gyro.y) * p }
-          if (age >= POINTER_MS || Math.hypot(gyro.x - gyroTarget.x, gyro.y - gyroTarget.y) < .001) {
-            gyro = { ...gyroTarget }; gyroTime = null
-          }
-          resolveHover = !!lastPoint && !drag
-        }
         if (moving()) {
           // Damp the screen transform, not the world-space center. Both endpoints
           // agree at the wheel anchor, so every interpolated frame agrees there too.
@@ -2975,14 +2963,14 @@ const { createGraphPage } = (() => {
           else breathe = Math.sin(Math.PI * p) * (1 - p)
         }
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-        const effects = { gyro, unfold, closing: !depthOpen, dial, pulse, breathe,
+        const effects = { unfold, closing: !depthOpen, dial, pulse, breathe,
           flow: !reducedMotion && hoverId != null && age >= 0 && age < POINTER_MS ? age / POINTER_MS : null }
         frame = drawGraph(ctx, layout, { width, height, camera, focusGroupId: focusId, hoverId, hoverWeights, hoverGroupId, selection, palette, dim, hudInsets, effects,
           fadeStars, fadeEdges, box, movingStar: drag?.moved && drag.mode === 'star' ? drag.star : null })
         if (depthOpen && gridOrigin) gridOffset((gridOrigin.x - camera.x * camera.zoom) * .25, (gridOrigin.y - camera.y * camera.zoom) * .25)
         if (!moving() && resolveHover) { resolveHover = false; if (depthOpen) refreshHover() }
         publishHoverAnchor()
-        if (moving() || hoverAnimating || fadeAnimating || breatheTime != null || depthAnimation || dialFlight || gyroTime != null || effects.flow != null) invalidate()
+        if (moving() || hoverAnimating || fadeAnimating || breatheTime != null || depthAnimation || dialFlight || effects.flow != null) invalidate()
       }
       function resize() {
         const rect = canvas.getBoundingClientRect()
@@ -3045,7 +3033,7 @@ const { createGraphPage } = (() => {
         // not addressable, so the click falls through to pickGroup and flies there.
         const start = position(e), id = pickStar(frame, start.x, start.y, { focusOnly: true })
         resolveHover = false
-        gyroTime = null; gyroTarget = { ...gyro }; pointerTime = -Infinity
+        pointerTime = -Infinity
         const star = layout.byId.get(id)
         const mode = e.button === 2 || (e.shiftKey && !star) ? 'box' : e.button === 0 && star?.group.id === focusId && !e.shiftKey && !e.ctrlKey && !e.metaKey ? 'star' : 'pan'
         // A click on an animating star is not a drag: let the flight/entrance run.
@@ -3061,9 +3049,7 @@ const { createGraphPage } = (() => {
         lastPoint = position(e)
         if (!drag) {
           if (!reducedMotion) {
-            gyroTarget = { x: clamp((lastPoint.x - width * .5) / (width * .5 || 1), -1, 1), y: clamp((lastPoint.y - height * .5) / (height * .5 || 1), -1, 1) }
             pointerTime = win.performance?.now() ?? 0
-            gyroTime = pointerTime
             invalidate()
           }
           if (!moving()) refreshHover(); else resolveHover = true
@@ -3082,8 +3068,8 @@ const { createGraphPage } = (() => {
             if (dialFlight) { dialAngle = dialFlight.angle + Math.PI / 6; dialFlight = null }
             const view = viewFor(camera, width, height), star = drag.star
             if (!drag.identityProjection || view.ox !== drag.startView.ox || view.oy !== drag.startView.oy || view.zoom !== drag.startView.zoom) {
-              drag.baseX = (drag.center.x - view.ox - gyro.x * 11) / view.zoom - star.group.x
-              drag.baseY = (drag.center.y - view.oy - gyro.y * 11) / view.zoom - star.group.y
+              drag.baseX = (drag.center.x - view.ox) / view.zoom - star.group.x
+              drag.baseY = (drag.center.y - view.oy) / view.zoom - star.group.y
             }
           }
         }
@@ -3155,10 +3141,9 @@ const { createGraphPage } = (() => {
         const delta = e.deltaY * scale
         if (!delta || !finite(delta)) return
         lastPoint = position(e)
-        // Freeze the focal plane during zoom and anchor its visual point, not the
-        // unshifted camera projection, underneath the cursor.
-        gyroTime = null; gyroTarget = { ...gyro }; pointerTime = -Infinity
-        const dx = lastPoint.x - width * .5 - gyro.x * 11, dy = lastPoint.y - height * .5 - gyro.y * 11
+        // Anchor the visual point underneath the cursor.
+        pointerTime = -Infinity
+        const dx = lastPoint.x - width * .5, dy = lastPoint.y - height * .5
         const base = wheelTarget ? targetCamera : camera
         const zoom = clamp(base.zoom * Math.exp(-delta * .0016), MIN_ZOOM, MAX_ZOOM)
         if (zoom === base.zoom && (wheelTarget || !moving())) return
@@ -3175,7 +3160,7 @@ const { createGraphPage } = (() => {
           lastPoint = null
           if (!drag) {
             updateHover(null); updateGroupHover(null); cursor('grab')
-            if (!reducedMotion) { gyroTarget = { x: 0, y: 0 }; pointerTime = gyroTime = win.performance?.now() ?? 0; invalidate() }
+            pointerTime = -Infinity
           }
         },
         wheel, contextmenu: e => e.preventDefault(),
@@ -3227,7 +3212,7 @@ const { createGraphPage } = (() => {
           if (!open) {
             if (drag) endPointer({ pointerId: drag.pointer }, true)
             lastPoint = null; updateHover(null); updateGroupHover(null); snapCamera(camera)
-            gyroTime = null; pointerTime = -Infinity; gridOffset(0, 0)
+            pointerTime = -Infinity; gridOffset(0, 0)
           }
           if (reducedMotion) { unfold = open ? 1 : 0; depthAnimation = null }
           else depthAnimation = { from: unfold, to: open ? 1 : 0, start: win.performance?.now() ?? 0, duration: open ? ENTRANCE_MS : EXIT_MS }
