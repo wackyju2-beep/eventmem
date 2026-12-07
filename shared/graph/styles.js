@@ -11,7 +11,7 @@ const LAYOUT_CSS = `
   --em-atlas-reveal-top: 72px;
   --em-atlas-reveal-side: 36px;
   --em-atlas-depth-transform: 420ms cubic-bezier(.22, 1, .36, 1);
-  --em-atlas-depth-opacity: 320ms ease;
+  --em-atlas-depth-opacity: 220ms cubic-bezier(.16, 1, .3, 1);
   position: relative;
   isolation: isolate;
   container: em-atlas / size;
@@ -52,7 +52,7 @@ const LAYOUT_CSS = `
   pointer-events: none;
   transition: opacity var(--em-atlas-depth-opacity);
 }
-.em-atlas[data-view='chart'] > .em-atlas-stage { opacity: 1; pointer-events: auto; transition-duration:90ms; transition-timing-function:ease-out; }
+.em-atlas[data-view='chart'] > .em-atlas-stage { opacity: 1; pointer-events: auto; transition-duration: 220ms; }
 .em-atlas-stage > canvas {
   position: absolute;
   inset: 0;
@@ -80,13 +80,13 @@ const LAYOUT_CSS = `
 }
 .em-atlas-context {
   grid-area: hud / 1 / hud-second / 2;
-  z-index: 5;
+  z-index: 20;
   justify-self: start;
   max-inline-size: 100%;
 }
 .em-atlas-command {
   grid-area: hud / 2 / hud-second / 3;
-  z-index: 6;
+  z-index: 21;
   justify-self: center;
   inline-size: min(100%, 36rem);
   margin: 0;
@@ -236,12 +236,12 @@ const LAYOUT_CSS = `
   transition: transform 220ms cubic-bezier(.16,1,.3,1), opacity 220ms ease;
 }
 .em-atlas[data-view='chart'] .em-atlas-stack {
-  transform: perspective(1000px) rotateX(5deg) scale(.94);
+  transform: perspective(1000px) rotateX(5deg) scale(.93);
   opacity: 0;
 }
 .em-atlas[data-view='entry'] .em-atlas-stack { animation: em-atlas-stack-return 320ms cubic-bezier(.16,1,.3,1) both; }
 @keyframes em-atlas-stack-return {
-  from { opacity:0; transform:perspective(1000px) rotateX(-4deg) scale(.96); }
+  from { opacity:0; transform:perspective(1000px) rotateX(-4deg) scale(.95); }
   to { opacity:1; transform:perspective(1000px) rotateX(0deg) scale(1); }
 }
 .em-atlas[data-view='chart'] > :is(.em-atlas-context,.em-atlas-command,.em-atlas-dock) { animation:em-atlas-hud-in 280ms cubic-bezier(.16,1,.3,1) both; }
@@ -258,15 +258,19 @@ const LAYOUT_CSS = `
   background: var(--em-panel);
   box-shadow: var(--em-shadow);
   transform-origin: 0 0;
-  transition: transform var(--em-atlas-depth-transform);
+  transition: transform var(--em-atlas-depth-transform), opacity var(--em-atlas-depth-transform), filter var(--em-atlas-depth-transform);
 }
 .em-atlas-card[data-active='true'] {
   z-index: 2;
+  opacity: 1;
+  filter: brightness(1);
   transform: translate(0, 0) scale(1);
   pointer-events: auto;
 }
 .em-atlas-card[data-active='false'] {
   z-index: 1;
+  opacity: .86;
+  filter: brightness(.96);
   transform: translate(var(--em-atlas-rear-x), var(--em-atlas-rear-y)) scale(var(--em-atlas-rear-scale));
   pointer-events: none;
 }
@@ -504,7 +508,11 @@ const LAYOUT_CSS = `
   border-radius: var(--em-atlas-radius);
   overflow: auto;
   overscroll-behavior: contain;
-  animation: em-atlas-inspector-in 220ms cubic-bezier(.22, 1, .36, 1) both;
+  animation: em-atlas-inspector-in 260ms cubic-bezier(.16, 1, .3, 1) both;
+}
+.em-atlas-inspector[data-open='false'] {
+  animation: em-atlas-inspector-out 180ms cubic-bezier(.16, 1, .3, 1) both;
+  pointer-events: none;
 }
 .em-atlas-peek {
   align-self: end;
@@ -568,8 +576,12 @@ const LAYOUT_CSS = `
   to { opacity: 1; transform: translateY(0); }
 }
 @keyframes em-atlas-inspector-in {
-  from { opacity: 0; transform: translateX(12px); }
-  to { opacity: 1; transform: translateX(0); }
+  from { opacity: 0; transform: translate3d(24px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes em-atlas-inspector-out {
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 0; transform: translate3d(24px, 0, 0); }
 }
 @keyframes em-atlas-sheet-in {
   from { opacity: 0; transform: translateY(12px); }

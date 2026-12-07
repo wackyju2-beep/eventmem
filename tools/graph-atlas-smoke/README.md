@@ -47,7 +47,7 @@ No Node process is required for the smoke run. If you lack a system browser,
   artifact bytes, resolves `react` via an import map, and invokes the plugin's
   real registration/export/disposal path. It only mocks the host REST API.
 - The two entry cards, date navigation, project metadata, inactive-card native
-  inertness, chart-only Canvas mount, keyboard focus, host theme changes and
+  inertness, persistent Canvas with inert entry state, keyboard focus, host theme changes and
   manual overrides, multiple type/relationship toggles, session and nested
   range filters, ordinal and semantic searches, painted highlights, and
   matches-only counts are asserted in both hosts.
@@ -55,8 +55,7 @@ No Node process is required for the smoke run. If you lack a system browser,
   zoom, middle-button pan, clicking a painted star, Ctrl-click batch selection,
   and idle draw/rAF stability after camera flight. Batch applies only to the
   two known fixture IDs; the exact method, route, and request payload are
-  checked along with the subsequent fixture reload. Returning to an entry card
-  removes the Canvas and disposing the host unmounts the graph.
+  checked along with the subsequent fixture reload. Returning to an entry card keeps the same inert Canvas, and disposing the host unmounts the graph.
 - The console edit pass opens 档案, adds and deletes one standing preference,
   asserts the exact raw `expected`/`text` snapshots posted to
   `mem/front/preferences`, then saves `budget_tokens` from the 引擎 budget card

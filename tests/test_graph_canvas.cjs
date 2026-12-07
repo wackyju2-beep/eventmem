@@ -22,7 +22,8 @@ function fakeContext(record = true) {
   const calls = []
   const log = name => (...args) => { if (record) calls.push([name, ...args]) }
   const context = { calls, measureText: text => ({ width: text.length * 7 }) }
-  for (const method of ['save', 'restore', 'setTransform', 'clearRect', 'fillRect', 'strokeRect', 'beginPath', 'rect', 'clip', 'moveTo', 'lineTo', 'arc', 'ellipse', 'setLineDash', 'stroke', 'fill', 'bezierCurveTo', 'fillText']) context[method] = log(method)
+  for (const method of ['save', 'restore', 'setTransform', 'clearRect', 'fillRect', 'strokeRect', 'beginPath', 'rect', 'clip', 'moveTo', 'lineTo', 'arc', 'ellipse', 'setLineDash', 'stroke', 'fill', 'bezierCurveTo']) context[method] = log(method)
+  context.fillText = (...args) => log('fillText')(...args, context.fillStyle, context.globalAlpha)
   context.arc = (...args) => log('arc')(...args, context.fillStyle, context.strokeStyle, context.lineWidth, context.globalAlpha)
   context.stroke = () => log('stroke')(context.strokeStyle, context.lineWidth, context.globalAlpha)
   context.createRadialGradient = (...args) => { log('radialGradient')(...args); return { addColorStop: log('gradientStop') } }
@@ -185,6 +186,7 @@ test('neutral 3.5/4.25/6.25 px star radii, sharp type rings, hub needles and bou
   const paints = []
   ctx.drawImage = (_, x, y, w, h) => paints.push({ blend: ctx.globalCompositeOperation, alpha: ctx.globalAlpha, x: x + w / 2, y: y + h / 2, r: w / 2 })
   const state = { width: 1000, height: 600, palette, camera: { x: 0, y: 0, zoom: 1 }, focusGroupId: 'A' }
+  const haloAlpha = {}
   for (const theme of [palette, paperPalette]) {
     paints.length = 0; ctx.calls.length = 0
     const frame = drawGraph(ctx, layout, { ...state, palette: theme })
@@ -193,10 +195,14 @@ test('neutral 3.5/4.25/6.25 px star radii, sharp type rings, hub needles and bou
     assert.deepEqual([...new Set(coreByCenter.values())].sort((a, b) => a - b), [3.5, 4.25, 6.25])
     assert.equal(frame.stats.halos, frame.stats.localStars)
     assert.ok(paints.every(({ x, y, r, blend, alpha }) => r <= coreByCenter.get(`${x},${y}`) * 2.2 + 1e-8 && blend === 'source-over' && alpha <= .18))
+    haloAlpha[theme.dark ? 'dark' : 'paper'] = Math.max(...paints.map(paint => paint.alpha))
     assert.ok(ctx.calls.some(([op, color, weight, alpha]) => op === 'stroke' && color === theme.kinds.decision && weight === 1.6 && alpha < .6))
     assert.ok(ctx.calls.some(([op, color, weight]) => op === 'stroke' && color === theme.core && weight === 1))
     assert.ok(ctx.calls.some(([op, color, , alpha]) => op === 'stroke' && color === theme.edge && alpha === 1))
   }
+  // Quiet paper stars want the spec's faint 0.14 aura; lighting one only lifts it a little.
+  assert.ok(Math.abs(haloAlpha.paper - .14) < .01, `paper halo settles at 0.14, got ${haloAlpha.paper}`)
+  assert.ok(haloAlpha.dark < haloAlpha.paper, 'the dark theme keeps its tighter aura')
   assert.equal(sprites, 2, 'one cached mask per actual type color')
   drawGraph(ctx, layout, { ...state, hoverId: 1 })
   assert.equal(gradients, sprites, 'hover reuses the existing theme sprites')
@@ -538,7 +544,7 @@ test('a visible search hit stays highlighted without keeping RAF awake', () => {
   const arc = () => {
     const [x, y] = hubPoint(b)
     return lastPaint(b).findLast(([op, cx, cy, r, , , , stroke, weight]) =>
-      op === 'arc' && cx === x && cy === y && r > 6.25 && stroke === palette.kinds.decision && weight === 1.6)
+      op === 'arc' && cx === x && cy === y && r > 6.25 && stroke === palette.gems.decision && weight === 1.6)
   }
   b.settle(); const first = arc(); assert.ok(first)
   b.advance(250); assert.deepEqual(arc(), first, 'stationary search rings do not repaint')
@@ -631,6 +637,273 @@ test('page transform preserves DPR, HUD and picks; grid follows pan and pointer 
   assert.ok(Math.abs(parseFloat(vars['--ems-grid-y']) - 5) < .01)
   engine.dispose(); plain.engine.dispose()
   assert.equal(vars['--ems-grid-x'], '0px'); assert.equal(vars['--ems-grid-y'], '0px')
+})
+
+test('filtering crossfades dropped stars and edges in place, then sleeps', () => {
+  const b = fakeBrowser(), engine = createGraphCanvas(b.canvas, { palette })
+  const allEdges = [...edges, ...pairs]
+  // Ring strokes reuse the last fillStyle, so only the core radii count as star bodies.
+  const cores = () => lastPaint(b)
+    .filter(([op, , , r, , , fill]) => op === 'arc' && r >= 1.8 && r <= 6.3 && fill === palette.core)
+    .map(([, x, y, r, , , , , , alpha]) => ({ x, y, r, alpha }))
+  const inks = () => lastPaint(b).filter(([op]) => op === 'stroke').map(([, style, , alpha]) => ({ style, alpha }))
+  engine.setScene({ ...scene, allEdges, positions: [encodePosition(1, 0, 0)] }); b.settle()
+  const before = cores()
+  assert.ok(before.every(p => p.alpha > .9), 'a settled filter paints stars at full alpha')
+  assert.equal(b.frames.size, 0)
+  // Star 2 and every edge touching it leave the filter; the rest is untouched.
+  const kept = edges.filter(e => e.src !== 2 && e.dst !== 2)
+  engine.setScene({ ...scene, allEdges, edges: kept, pairs: [pairs[0]], visibleIds: new Set(events.map(e => e.id).filter(id => id !== 2)) })
+  b.advance(70)
+  const ghosts = cores().filter(p => p.alpha < .9)
+  assert.equal(ghosts.length, 1, 'exactly the dropped star dissolves')
+  const nearest = Math.min(...before.map(p => Math.hypot(p.x - ghosts[0].x, p.y - ghosts[0].y)))
+  // Losing an edge re-runs the neighbor pull, so the ghost may settle a few px off its old spot.
+  assert.ok(nearest <= 16, `the ghost stays where it was, drifted ${nearest}`)
+  // The ghost shrinks with its fade, so it sits between a grain and a full star.
+  assert.ok(ghosts[0].r > 0 && ghosts[0].r < 4.25, `the ghost contracts, got ${ghosts[0].r}`)
+  assert.ok(ghosts[0].alpha > 0 && ghosts[0].alpha < .9, `ghost alpha ramps, got ${ghosts[0].alpha}`)
+  const fadingEdge = inks().filter(i => i.style === palette.edge && i.alpha > 0 && i.alpha < 1)
+  assert.ok(fadingEdge.length, 'a dropped edge fades instead of disappearing')
+  const gone = buildLayout({ ...scene, allEdges, edges: kept, pairs: [pairs[0]], visibleIds: new Set(events.map(e => e.id).filter(id => id !== 2)) })
+  assert.equal(gone.links.some(link => link.key === 'r|1|2|细化'), false)
+  assert.ok(gone.allByKey.has('r|1|2|细化'), 'the dropped edge keeps geometry for the crossfade')
+  assert.ok(gone.visibleKeys.has('p|1|3') && !gone.visibleKeys.has('p|2|6'))
+  b.settle()
+  assert.equal(cores().filter(p => p.alpha < .9).length, 0, 'the ghost is gone once the fade settles')
+  assert.equal(inks().filter(i => i.style === palette.edge && i.alpha > 0 && i.alpha < 1).length, 0)
+  assert.equal(b.frames.size, 0, 'a finished crossfade leaves RAF asleep')
+  b.reducedMotion(true)
+  engine.setScene({ ...scene, allEdges, edges, pairs, visibleIds: new Set(events.map(e => e.id)) }); b.settle()
+  assert.equal(b.frames.size, 0, 'restoring the filter under reduced motion snaps without animating')
+  engine.dispose()
+})
+
+test('a crowded galaxy dissolves at its own micro-star size instead of popping back', () => {
+  const members = Array.from({ length: 800 }, (_, i) => event(i + 1))
+  const links = members.slice(1).map(e => edge(1, e.id))
+  const allEdges = [...links]
+  const dense = { events: members, edges: links, groups: [{ id: 'A', ids: members.map(e => e.id) }], focusGroupId: 'A', allEdges }
+  const b = fakeBrowser(), engine = createGraphCanvas(b.canvas, { palette })
+  // Ring strokes stamp their own fillStyle now, so a core is exactly a core-coloured
+  // arc; the radius bound keeps the astrolabe's stale-ink arcs out of the set.
+  const cores = () => lastPaint(b)
+    .filter(([op, , , r, , , fill]) => op === 'arc' && r <= 7 && fill === palette.core)
+    .map(([, x, y, r, , , , , , alpha]) => ({ x, y, r, alpha }))
+  engine.setScene({ ...dense, positions: [encodePosition(1, 0, 0)] }); b.settle()
+  const before = cores()
+  assert.ok(before.length > 100, `the crowded galaxy paints its grains, got ${before.length}`)
+  assert.ok(before.every(p => p.r < 3.5), `crowding already shrunk every mark, got ${[...new Set(before.map(p => p.r))]}`)
+  engine.setScene({ ...dense, visibleIds: new Set([1]) }); b.advance(70)
+  const ghosts = cores().filter(p => p.alpha < .9)
+  assert.ok(ghosts.length > 100, `the dropped grains dissolve, got ${ghosts.length}`)
+  assert.ok(ghosts.every(p => p.r < 3.5), 'a ghost keeps its micro-star size instead of popping back to 3.5px')
+  assert.ok(ghosts.every(p => p.alpha > 0 && p.alpha < .9), 'and it fades out')
+  b.settle()
+  assert.equal(cores().filter(p => p.alpha < .9).length, 0, 'the dissolve finishes')
+  assert.equal(b.frames.size, 0, 'and the crowded fade lets RAF sleep too')
+  engine.dispose()
+})
+
+test('density shrinks crowded galaxies into granular micro-stars, sparse ones keep precious radii', () => {
+  const make = n => {
+    const members = Array.from({ length: n }, (_, i) => event(i + 1))
+    const links = []
+    for (let i = 2; i <= n; i++) links.push(edge(1, i))
+    return { events: members, edges: links, groups: [{ id: 'A', ids: members.map(e => e.id) }], focusGroupId: 'A' }
+  }
+  // `frame.points` is the hit grid, which only ever receives core dots — ring arcs
+  // share the core fillStyle and would otherwise pollute the radius set.
+  const radii = layout => {
+    const ctx = fakeContext()
+    const frame = drawGraph(ctx, layout, { width: 1200, height: 800, palette, camera: { x: 0, y: 0, zoom: 1 }, focusGroupId: 'A' })
+    const found = new Set()
+    frame.points.scan(-1e4, -1e4, 1e4, 1e4, p => { found.add(p.r) })
+    return { layout, values: [...found].sort((a, b) => a - b) }
+  }
+  const roomy = radii(buildLayout(make(40))), dense = radii(buildLayout(make(800)))
+  assert.equal(roomy.layout.byGroup.get('A').densityScale, 1, 'forty nodes is the density knee')
+  assert.ok(roomy.values.length && roomy.values.every(r => r >= 3.5), `a sparse galaxy keeps its full radii, got ${roomy.values}`)
+  const density = dense.layout.byGroup.get('A').densityScale
+  assert.ok(density >= .46 && density <= 1, `densityScale ${density} stays in its band`)
+  assert.ok(dense.values.every(r => r >= 1.8 && r < 3.5), `dense radii ${dense.values}`)
+  assert.ok(dense.values.length >= 2, 'crowding still separates hubs from grains')
+  assert.ok(dense.layout.byGroup.get('A').spread > 1, 'a crowded spiral widens so the arms stay readable')
+  const frame = drawGraph(fakeContext(), dense.layout, { width: 1200, height: 800, palette, camera: { x: 0, y: 0, zoom: .43 }, focusGroupId: 'A' })
+  assert.ok(frame.stats.localStars <= LIMITS.localStars, 'crowding never pushes the budget past its ceiling')
+})
+
+test('search results light up as gems, everything unmatched softens, and the breath settles', () => {
+  const layout = buildLayout(scene)
+  const searching = draw(layout, { selection: { semanticIds: [1] } })
+  assert.ok(searching.ctx.calls.some(([op, style]) => op === 'stroke' && style === palette.mute),
+    'unmatched stars fall back to the muted ink')
+  assert.ok(searching.ctx.calls.some(([op, style]) => op === 'stroke' && style === palette.gems.decision),
+    'the hit lifts to its saturated gemstone, not the muted kind ink')
+  const hovered = draw(layout, { hoverId: 1 })
+  assert.ok(hovered.ctx.calls.some(([op, style]) => op === 'stroke' && style === palette.gems.decision),
+    'a hovered star lifts to its saturated gemstone')
+  assert.ok(hovered.ctx.calls.some(([op, , , , , , fill]) => op === 'arc' && fill === palette.specular),
+    'focus hubs get a specular bead')
+
+  const b = fakeBrowser(), engine = createGraphCanvas(b.canvas, { palette })
+  engine.setScene({ ...scene, positions: [encodePosition(1, 0, 0)] }); b.settle()
+  const rings = () => lastPaint(b).filter(([op, , , , , , , style, weight]) =>
+    op === 'arc' && style === palette.gems.decision && weight === 1.6).map(([, , , r]) => r)
+  // Resting baseline for the same hit, with motion off so no breath is scheduled.
+  const still = fakeBrowser(), stillEngine = createGraphCanvas(still.canvas, { palette })
+  still.reducedMotion(true)
+  stillEngine.setScene({ ...scene, positions: [encodePosition(1, 0, 0)] }); still.settle()
+  stillEngine.setSelection({ semanticIds: [1] }); still.settle()
+  const resting = lastPaint(still).filter(([op, , , , , , , style, weight]) =>
+    op === 'arc' && style === palette.gems.decision && weight === 1.6).map(([, , , r]) => r)
+  assert.ok(resting.length, 'the resting semantic ring is painted')
+  engine.setSelection({ semanticIds: [1] })
+  b.advance(60)
+  const breathing = rings()
+  assert.ok(breathing.some(r => r > Math.max(...resting)), 'the hit breathes outward once')
+  b.settle()
+  const settled = rings()
+  assert.ok(settled.length && settled.every(r => resting.includes(r)), `the breath collapses back to the resting ring, got ${settled}`)
+  b.advance(250)
+  assert.deepEqual(rings(), settled, 'a settled breath stops repainting')
+  assert.equal(b.frames.size, 0, 'a finished breath lets RAF sleep')
+  engine.setSelection({ semanticIds: [1] }); b.advance(16)
+  assert.equal(b.frames.size, 0, 'repeating the same hits does not restart the breath')
+  engine.dispose(); stillEngine.dispose()
+})
+
+test('only the focused galaxy publishes a single-star anchor; a satellite stays whole-galaxy', () => {
+  const b = fakeBrowser(), hovered = [], anchors = [], groups2 = []
+  const engine = createGraphCanvas(b.canvas, {
+    palette, onHover: id => hovered.push(id), onHoverAnchor: a => anchors.push(a), onFocusGroup: id => groups2.push(id),
+  })
+  engine.setScene({ ...scene, positions: [encodePosition(1, 0, 0)] }); b.settle()
+  const [x, y] = hubPoint(b)
+  b.emit('pointermove', x, y); b.settle()
+  assert.equal(hovered.at(-1), 1, 'the focused hub still hovers')
+  assert.deepEqual(anchors.at(-1) && { id: anchors.at(-1).id }, { id: 1 }, 'and it publishes its preview anchor')
+  // Sweep everything on screen that is not the focus hub: satellite clouds and their
+  // dots may highlight, but none of them may become a single-star preview.
+  anchors.length = 0
+  for (let gx = 0; gx <= b.rect.width; gx += 23) {
+    for (let gy = 0; gy <= b.rect.height; gy += 23) {
+      if (Math.hypot(gx - x, gy - y) < 30) continue
+      b.emit('pointermove', gx, gy)
+    }
+  }
+  b.settle()
+  assert.ok(anchors.every(a => a === null), `satellite hits never publish an anchor, got ${JSON.stringify(anchors.filter(Boolean))}`)
+  const dot = (isFocus) => ({ points: { scan: (x0, y0, x1, y1, visit) => visit({ x: 0, y: 0, r: 3, id: 4, isFocus }) } })
+  assert.equal(pickStar(dot(false), 0, 0, { focusOnly: true }), null, 'focus-only picking rejects a satellite dot')
+  assert.equal(pickStar(dot(true), 0, 0, { focusOnly: true }), 4, 'and still resolves a focus dot')
+  engine.dispose()
+})
+
+test('a satellite dot is a galaxy gesture: clicking it flies there instead of picking it', () => {
+  const b = fakeBrowser(), selected = [], focused = []
+  const engine = createGraphCanvas(b.canvas, {
+    palette, onSelect: (ids, id, mode) => selected.push({ ids, id, mode }), onFocusGroup: id => focused.push(id),
+  })
+  engine.setScene({ ...scene, positions: [encodePosition(1, 0, 0)] }); b.settle()
+  // Highlighting is the only thing that paints a satellite star at the overview
+  // scale, so this is also the only state in which it is hittable at all.
+  engine.setSelection({ ids: [4], primaryId: 4 }); b.settle()
+  const dots = lastPaint(b).filter(([op, , , r, , , fill]) =>
+    op === 'arc' && fill === palette.core && r < 3.4)
+  assert.ok(dots.length >= 1, 'the highlighted satellite stars are painted at the overview scale')
+  const [, x, y] = dots[0]
+  b.emit('pointerdown', x, y)
+  b.emit('pointerup', x, y)
+  b.settle()
+  assert.deepEqual(selected, [], 'a satellite click never emits a single-star selection')
+  assert.deepEqual(focused, ['B'], 'it flies to the satellite galaxy instead')
+  engine.dispose()
+})
+
+test('paper dial digits and inner ring are legible: the ink is not faded twice', () => {
+  const b = fakeBrowser(), engine = createGraphCanvas(b.canvas, { palette: paperPalette })
+  engine.setScene({ ...scene, positions: [encodePosition(1, 0, 0)] }); b.settle()
+  const marks = lastPaint(b).filter(([op, text]) => op === 'fillText' && /^\d{2,3}$/.test(String(text)))
+  assert.equal(marks.length, 4, 'the four cardinal digits are painted')
+  for (const [, text, x, y, fill, alpha] of marks) {
+    assert.ok(alpha > .85, `cardinal ${text} keeps the dial ink, got ${alpha}`)
+    assert.notEqual(fill, '#18181b', 'and never falls back to the forbidden ink black')
+  }
+  assert.ok(!lastPaint(b).some(([op, , , , , , fill]) => op === 'arc' && fill === '#18181b'))
+  engine.dispose()
+})
+
+test('a crowded spiral really reaches outward, and one extent owns every ring', () => {
+  const galaxy = n => {
+    const members = Array.from({ length: n }, (_, i) => event(i + 1))
+    return buildLayout({
+      events: members, edges: [{ src: 1, dst: 2, rel: '细化', kind: 'rel', key: 'r|1|2|细化' }],
+      groups: [{ id: 'A', label: 'Alpha', ids: members.map(e => e.id) }], focusGroupId: 'A',
+    })
+  }
+  const reach = n => {
+    const group = galaxy(n).byGroup.get('A')
+    let far = 0
+    for (const star of group.stars) far = Math.max(far, Math.hypot(star.baseX, star.baseY))
+    return { group, far }
+  }
+  const roomy = reach(40), dense = reach(800)
+  // The spread must move real coordinates, not just a number on the layout.
+  assert.ok(dense.far > dense.group.radius * 1.3, `crowding pushes actual stars beyond 1.3 nominal radii, got ${(dense.far / dense.group.radius).toFixed(3)}`)
+  assert.ok(dense.far <= dense.group.extent + 1e-6, 'every drawn star stays inside the measured extent')
+  assert.ok(roomy.far <= roomy.group.extent + 1e-6)
+  assert.ok(dense.group.extent > dense.group.radius, 'the extent grows with the spread, so rings and clouds follow')
+  // The focus title must hang off the *measured* extent, not the nominal radius,
+  // or a crowded galaxy paints its own name on top of its outer stars.
+  const title = n => {
+    const ctx = fakeContext()
+    const layout = galaxy(n)
+    drawGraph(ctx, layout, { width: 1200, height: 800, palette, camera: { x: 0, y: 0, zoom: 1 }, focusGroupId: 'A' })
+    const group = layout.byGroup.get('A')
+    const mark = ctx.calls.find(([op, text]) => op === 'fillText' && text === group.label)
+    assert.ok(mark, `the focus title is painted for ${n} nodes`)
+    return { group, y: mark[3] }
+  }
+  const roomyTitle = title(40), denseTitle = title(800)
+  const center = 400
+  assert.ok(Math.abs(roomyTitle.y - (center - (roomyTitle.group.extent || roomyTitle.group.radius) - 30)) < .5,
+    `a sparse title sits one extent above the center, got ${roomyTitle.y}`)
+  assert.ok(Math.abs(denseTitle.y - (center - denseTitle.group.extent - 30)) < .5,
+    `a crowded title follows the extent, got ${denseTitle.y}`)
+  assert.ok(denseTitle.y < center - denseTitle.group.radius - 30 - 40,
+    'a crowded title clears the nominal radius by more than a label height')
+  // The satellite title hangs below the drawn cloud instead of inside the star field.
+  const members = Array.from({ length: 800 }, (_, i) => event(i + 1))
+  const frame = drawGraph(fakeContext(), buildLayout({
+    events: [...members, event(900)], edges: [], pairs: [],
+    groups: [{ id: 'A', label: 'Alpha', ids: [900] }, { id: 'B', label: 'Beta', ids: members.map(e => e.id) }],
+    focusGroupId: 'A', positions: [encodePosition(900, 0, 0)],
+  }), { width: 1600, height: 1100, palette, camera: { x: 0, y: 0, zoom: .3 }, focusGroupId: 'A' })
+  const cloud = [...frame.outerGroups.values()].find(outer => outer.group.id === 'B')
+  assert.ok(cloud, 'the crowded satellite cloud is drawn at all')
+  assert.ok(cloud.yLabel >= cloud.y + cloud.r, 'the cloud label clears the cloud radius')
+})
+
+test('a same-galaxy search hit is framed inside the HUD safe band, not under the command bar', () => {
+  const pinned = { events: [event(1), event(2)], groups: [{ id: 'A', label: 'Alpha', ids: [1, 2] }],
+    edges: [edge(1, 2)], pairs: [], focusGroupId: 'A',
+    positions: [encodePosition(1, 0, 0), encodePosition(2, 60, 0)] }
+  const spot = (commandBottom) => {
+    const b = fakeBrowser()
+    const hud = commandBottom == null ? {} : { command: { getBoundingClientRect: () => ({ bottom: commandBottom + b.rect.top }) } }
+    const engine = createGraphCanvas(b.canvas, { palette, animateEntrance: false, hud })
+    engine.setScene(pinned); b.settle()
+    engine.setSelection({ semanticIds: [1] }); engine.focusIds([1]); b.settle()
+    const hit = lastPaint(b).find(([op, , , r, , , fill]) => op === 'arc' && r > 6.25 && fill === palette.core)
+    engine.dispose()
+    return hit && { x: hit[1], y: hit[2] }
+  }
+  const loose = spot(null), tight = spot(340)
+  assert.ok(loose && tight)
+  assert.ok(Math.abs(loose.y - 300) < 1, `an unobstructed search still centers, got ${loose.y}`)
+  // With a 340px command bar the safe top edge is 344 and the safe bottom is 508.
+  assert.ok(tight.y >= 344 - 1 && tight.y <= 508 + 1, `the hit moves into the safe band, got ${tight.y}`)
 })
 
 test('hover smoothly grows and recovers, then lets animation frames sleep', () => {

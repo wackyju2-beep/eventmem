@@ -297,7 +297,7 @@ const eventmemTheme = (() => {
     .ems-button[aria-pressed='true'] {background:var(--em-selected); border-color:var(--em-border-hover)}
     .ems-queue {overflow:hidden; text-overflow:ellipsis; animation:ems-appear 250ms var(--ems-ease) both; font-size:11px !important}
     .ems-segments {position:relative; isolation:isolate; flex:none; display:grid; grid-template-columns:repeat(var(--ems-count),minmax(max-content,1fr)); padding:3px; border:1px solid var(--em-border); background:var(--em-canvas-bg); border-radius:999px; align-items:stretch}
-    .ems-segments > i {position:absolute; z-index:-1; pointer-events:none; top:3px; bottom:3px; left:3px; width:calc((100% - 6px) / var(--ems-count)); transform:translateX(calc(var(--ems-index) * 100%)); background:var(--em-primary-bg); border-radius:999px; transition:transform 280ms var(--ems-ease)}
+    .ems-segments > i {position:absolute; z-index:-1; pointer-events:none; top:3px; bottom:3px; left:0; width:0; transform:translate3d(0,0,0); background:var(--em-primary-bg); border-radius:999px; transition:transform 300ms cubic-bezier(.22,1,.36,1), width 300ms cubic-bezier(.22,1,.36,1); will-change:transform,width}
     .ems-segments > button {border:0; padding:4px 13px; border-radius:999px; background:none; white-space:nowrap; color:var(--em-text-secondary); cursor:pointer; transition:color 170ms,transform 140ms var(--ems-ease)}
     .ems-segments > button[aria-pressed='true'] {color:var(--em-primary-fg)}
     .ems-segments > button:active {transform:scale(.985)}
@@ -310,14 +310,18 @@ const eventmemTheme = (() => {
     .ems-space-page {grid-area:1 / 1; display:flex; flex-direction:column; min-width:0; min-height:0}
     .ems-space-page[hidden] {display:none}
     .ems-space-page[data-motion='exit'] {pointer-events:none}
+    .ems-space-page[data-motion] {will-change:opacity,transform}
     .ems-space-page[data-motion='enter'] > .ems-scroll,
     .ems-space-page[data-motion='enter'] > .ems-engine > :is(.ems-engine-switch,.ems-scroll,.ems-terminal),
     .ems-space-page.ems-atlas[data-motion='enter'] {animation:ems-space-in 240ms cubic-bezier(.16,1,.3,1) both}
     .ems-space-page[data-motion='exit'] > .ems-scroll,
     .ems-space-page[data-motion='exit'] > .ems-engine > :is(.ems-engine-switch,.ems-scroll,.ems-terminal),
-    .ems-space-page.ems-atlas[data-motion='exit'] {animation:ems-space-out 180ms ease-in both}
-    @keyframes ems-space-in {from {opacity:0; transform:translateX(var(--ems-in-x)) scale(.985)} to {opacity:1; transform:none}}
-    @keyframes ems-space-out {from {opacity:1; transform:none} to {opacity:0; transform:translateX(var(--ems-out-x)) scale(.985)}}
+    .ems-space-page.ems-atlas[data-motion='exit'] {animation:ems-space-out 220ms cubic-bezier(.4,0,1,1) both}
+    /* Direction comes from --ems-in-x/--ems-out-x (set per transition), so the same
+       pair of keyframes slides right when moving to an earlier space and left when
+       moving to a later one. */
+    @keyframes ems-space-in {from {opacity:0; transform:translate3d(var(--ems-in-x,12px),0,0) scale(.985)} to {opacity:1; transform:translate3d(0,0,0) scale(1)}}
+    @keyframes ems-space-out {from {opacity:1; transform:translate3d(0,0,0) scale(1)} to {opacity:0; transform:translate3d(var(--ems-out-x,-12px),0,0) scale(.985)}}
     .ems-scroll {flex:1; min-height:0; overflow:auto; padding:4px 4px 9px; scrollbar-color:var(--em-border-hover) transparent}
     .ems-atlas {flex:1; min-height:0; display:flex; flex-direction:column; min-width:0}
     .ems-atlas > * {flex:1; min-height:0}
@@ -412,13 +416,22 @@ const eventmemTheme = (() => {
     .ems-terminal-screen [data-level='WARNING'] b {color:var(--em-warning)}
     .ems-terminal-screen [data-level='ERROR'] b,.ems-terminal-screen [data-level='CRITICAL'] b {color:var(--em-danger)}
     .ems-error {display:flex; gap:8px; align-items:center; flex-wrap:wrap; border:1px solid var(--em-border); color:var(--em-danger); border-radius:12px; padding:8px; overflow-wrap:anywhere}
-    .ems-veil {position:absolute; inset:0; z-index:10; background:var(--em-overlay); display:flex; justify-content:flex-end}
-    .ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-glass-bg); backdrop-filter:blur(var(--em-blur)); box-shadow:var(--em-shadow); animation:ems-dock 280ms var(--ems-ease) both; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-veil {position:absolute; inset:0; z-index:10; background:var(--em-overlay); display:flex; justify-content:flex-end; animation:ems-veil-in 200ms ease both}
+    .ems-veil[data-leaving] {pointer-events:none; animation:ems-veil-out 180ms ease both}
+    .ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-glass-bg); backdrop-filter:blur(var(--em-blur)); box-shadow:var(--em-shadow); animation:ems-dock 260ms cubic-bezier(.16,1,.3,1) both; scrollbar-color:var(--em-border-hover) transparent}
     .ems-drawer.wide {width:min(100%,760px)}
     .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px}
     .ems-veil.center > .ems-drawer {flex:none; height:auto; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
     .ems-dialog-actions {display:flex; justify-content:flex-end; gap:7px}
-    @keyframes ems-dock {from {opacity:0;transform:translate3d(35px,0,0)} to {opacity:1;transform:none}}
+    /* Exit mirrors the entrance; the dialog defers its close callback until this
+       animation's animationend, so the panel is never torn down mid-flight. */
+    .ems-veil[data-leaving] > .ems-drawer {animation:ems-undock 180ms cubic-bezier(.4,0,1,1) both}
+    .ems-veil.center[data-leaving] > .ems-drawer {animation-name:ems-undock-center}
+    @keyframes ems-dock {from {opacity:0;transform:translate3d(24px,0,0)} to {opacity:1;transform:translate3d(0,0,0)}}
+    @keyframes ems-undock {from {opacity:1;transform:translate3d(0,0,0)} to {opacity:0;transform:translate3d(24px,0,0)}}
+    @keyframes ems-undock-center {from {opacity:1;transform:scale(1)} to {opacity:0;transform:scale(.97)}}
+    @keyframes ems-veil-in {from {opacity:0} to {opacity:1}}
+    @keyframes ems-veil-out {from {opacity:1} to {opacity:0}}
     .ems-drawer-head {border-bottom:1px solid var(--em-border); padding-bottom:10px}
     .ems-drawer h3 {margin:12px 0 5px; font-size:13px}
     .ems-document {background:var(--em-surface); border:1px solid var(--em-border); border-radius:12px; padding:10px 12px; margin:0 0 10px; white-space:pre-wrap; overflow-wrap:anywhere}
@@ -604,7 +617,7 @@ const eventmemTheme = (() => {
     }
 
     function createSpaces(React) {
-      const { createElement: h, useCallback, useEffect, useRef, useState, useMemo } = React
+      const { createElement: h, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } = React
       const button = (label, props) => h('button', { type:'button', className:'ems-button', ...props }, label)
       const dim = (text, props = {}) => h('div', { className:'ems-dim', ...props }, text)
       const statusDot = (on, pulse = false) => h('i', { className:'ems-dot', 'data-on':on || undefined, 'data-pulse':pulse || undefined, 'aria-hidden':true })
@@ -638,23 +651,113 @@ const eventmemTheme = (() => {
         return h('section', { className:`ems-card ${className}`, style:{ '--ems-n':nth || 0 } },
           h('header', { className:'ems-card-head' }, h('div', null, h('div', { className:'ems-kicker' }, label), h('h2', null, title)), action), children)
       }
-      function Segments({ entries, value, change, label, groupRef }) {
+      function Segments({ entries, value, change, label, groupRef, controls }) {
         const ix = Math.max(0, entries.findIndex(([key]) => key === value))
-        return h('div', { ref:groupRef, className:'ems-segments', role:'group', 'aria-label':label, style:{ '--ems-count':entries.length, '--ems-index':ix } },
-          h('i', { 'aria-hidden':true }), entries.map(([key, name]) => h('button', { type:'button', key, 'data-segment':key, 'aria-pressed':key === value, onClick:() => change(key) }, name)))
+        const group = useRef(null)
+        const pill = useRef(null)
+        // The pill tracks the measured active button instead of an equal share of the
+        // track, so padding, long labels and localized text all keep it aligned.
+        const measure = () => {
+          const node = group.current, indicator = pill.current
+          if (!node || !indicator) return
+          const active = [...node.querySelectorAll('[data-segment]')].find(button => button.dataset.segment === value)
+          // Layout offsets, not client rects: a space page that is still scaling in or out
+          // moves every rect with it, while offsetLeft/offsetWidth stay in layout units.
+          // Both the track and a static button sit on the same containing block, so the
+          // padding-box origin the indicator is positioned against needs no correction.
+          if (!active || active.offsetParent !== node) return
+          indicator.style.width = `${active.offsetWidth}px`
+          indicator.style.transform = `translate3d(${active.offsetLeft}px,0,0)`
+        }
+        useLayoutEffect(measure)
+        useEffect(() => {
+          const node = group.current
+          if (!node) return
+          const view = node.ownerDocument?.defaultView
+          const Observer = view?.ResizeObserver
+          if (Observer) {
+            const observer = new Observer(measure)
+            observer.observe(node)
+            for (const button of node.querySelectorAll('[data-segment]')) observer.observe(button)
+            return () => observer.disconnect()
+          }
+          view?.addEventListener?.('resize', measure)
+          return () => view?.removeEventListener?.('resize', measure)
+        }, [value, entries.length])
+        // Roving focus: one tab stop for the whole group, arrows move the selection
+        // (and the sliding pill) in either direction, Home/End jump to an edge.
+        const keys = event => {
+          const last = entries.length - 1
+          const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1
+            : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0
+          let next
+          if (event.key === 'Home') next = 0
+          else if (event.key === 'End') next = last
+          else if (step) next = (ix + step + entries.length) % entries.length
+          else return
+          event.preventDefault()
+          const key = entries[next][0]
+          if (key !== value) change(key)
+          event.currentTarget.querySelectorAll('[data-segment]')[next]?.focus()
+        }
+        const attach = node => {
+          group.current = node
+          if (typeof groupRef === 'function') groupRef(node)
+          else if (groupRef) groupRef.current = node
+        }
+        return h('div', { ref:attach, className:'ems-segments', role:'group', 'aria-label':label, style:{ '--ems-count':entries.length, '--ems-index':ix }, onKeyDown:keys },
+          h('i', { ref:pill, 'aria-hidden':true }), entries.map(([key, name]) => h('button', {
+            type:'button', key, id:`ems-tab-${key}`, 'data-segment':key,
+            'aria-pressed':key === value, 'aria-controls':controls ? `ems-page-${key}` : undefined,
+            tabIndex:key === value ? 0 : -1, onClick:() => change(key),
+          }, name)))
       }
       function Dialog({ title, close, closeLabel, eyebrow, children, wide, center, busy }) {
         const panel = useRef(null)
         const closeRef = useRef(close)
         closeRef.current = close
+        const [leaving, setLeaving] = useState(false)
+        const alive = useRef(true)
+        useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
         useEffect(() => {
           const before = document.activeElement
           panel.current?.querySelector('button')?.focus()
           return () => { if (before?.isConnected) before.focus() }
         }, [])
+        // The host unmounts a dialog by returning from `close`, so an exit animation
+        // has to finish first. When the host keeps this panel mounted (a confirmation
+        // stacked above it), restore it instead of leaving it invisible.
+        // Internal actions (save, cancel, confirm) hand over the work that closes the
+        // dialog, so they animate exactly like the close button instead of unmounting
+        // the panel mid-render.
+        const finish = useRef(null)
+        const leave = next => {
+          if (leaving) return
+          const node = panel.current
+          const view = node?.ownerDocument?.defaultView
+          const style = node && view?.getComputedStyle ? view.getComputedStyle(node) : null
+          const duration = parseFloat(style?.animationDuration) || 0
+          const settleWith = typeof next === 'function' ? next : closeRef.current
+          // A busy dialog only closes from its own flow, never from a bare dismiss.
+          if (typeof next !== 'function' && busy) return
+          if (!duration || view?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) { settleWith(); return }
+          finish.current = settleWith
+          setLeaving(true)
+        }
+        const settle = event => {
+          if (event.target !== panel.current || (event.animationName !== 'ems-undock' && event.animationName !== 'ems-undock-center')) return
+          const run = finish.current || closeRef.current
+          finish.current = null
+          run()
+          // Let the host's decision commit before deciding the panel survived it.
+          const view = panel.current?.ownerDocument?.defaultView
+          const restore = () => { if (alive.current) setLeaving(false) }
+          if (view?.requestAnimationFrame) view.requestAnimationFrame(() => view.requestAnimationFrame(restore))
+          else setTimeout(restore, 32)
+        }
         const keys = event => {
-          if (event.key === 'Escape') { event.stopPropagation(); closeRef.current(); return }
-          if (event.key !== 'Tab') return
+          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); leave(); return }
+          if (leaving || event.key !== 'Tab') return
           event.stopPropagation()
           const visible = [...(panel.current?.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]') || [])].filter(el => el.closest('[role="dialog"]') === panel.current && el.getClientRects().length)
           if (!visible.length) { event.preventDefault(); return }
@@ -662,8 +765,11 @@ const eventmemTheme = (() => {
           if (event.shiftKey && event.target === first) { event.preventDefault(); last.focus() }
           else if (!event.shiftKey && event.target === last) { event.preventDefault(); first.focus() }
         }
-        return h('div', { className: center ? 'ems-veil center' : 'ems-veil', onClick:e => { e.stopPropagation(); close() } }, h('aside', { className:`ems-drawer${wide ? ' wide' : ''}`, ref:panel, role:'dialog', 'aria-modal':true, 'aria-label':title, onClick:e => e.stopPropagation(), onKeyDown:keys },
-          h('header', { className:'ems-drawer-head' }, h('div', null, h('div', { className:'ems-kicker' }, eyebrow), h('h2', null, title)), button('×', { onClick:close, disabled:busy, 'aria-label':closeLabel })), children))
+        // A render function receives the animated dismiss so content can close the dialog
+        // through the same exit handshake as the close button.
+        const body = typeof children === 'function' ? children(leave) : children
+        return h('div', { className: center ? 'ems-veil center' : 'ems-veil', 'data-leaving':leaving || undefined, onClick:e => { e.stopPropagation(); leave() }, onAnimationEnd:settle }, h('aside', { className:`ems-drawer${wide ? ' wide' : ''}`, ref:panel, role:'dialog', 'aria-modal':true, 'aria-label':title, onClick:e => e.stopPropagation(), onKeyDown:keys },
+          h('header', { className:'ems-drawer-head' }, h('div', null, h('div', { className:'ems-kicker' }, eyebrow), h('h2', null, title)), button('×', { onClick:() => leave(), disabled:busy, 'aria-label':closeLabel })), body))
       }
       function ErrorLine({ view, t }) {
         return view.error ? h('div', { className:'ems-error', role:'alert' }, h('span', null, view.error), button(t('重试'), { onClick:view.reload })) : null
@@ -747,7 +853,7 @@ const eventmemTheme = (() => {
       function RemovePreference({ api, t, original, notes, close, done }) {
         const [error, setError] = useState('')
         const [busy, setBusy] = useState(false)
-        const remove = async () => {
+        const remove = async dismiss => {
           if (busy) return
           setError('')
           setBusy(true)
@@ -755,18 +861,18 @@ const eventmemTheme = (() => {
             const text = [...notes].sort((a, b) => b.start - a.start)
               .reduce((source, note) => removePreference(source, note), original)
             await api('mem/front/preferences', { text, expected:original })
-            done()
+            dismiss(done)
           } catch (error) { setError(editError(error, t)) }
           finally { setBusy(false) }
         }
         return h(Dialog, { title:t('删除常驻偏好'), eyebrow:'01 / PREFERENCES', center:true,
-          closeLabel:t('关闭'), close:() => { if (!busy) close() }, busy },
+          closeLabel:t('关闭'), close:() => { if (!busy) close() }, busy }, dismiss => h(React.Fragment, null,
           h('p', null, t(notes.length === 1 ? '删除这条常驻偏好？' : '删除选中的常驻偏好？')),
           h('div', { className:'ems-document' }, notes.map(note => note.text).join('\n\n')),
           error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
           h('div', { className:'ems-edit-actions' },
-            button(t('取消'), { disabled:busy, onClick:close }),
-            button(t('删除'), { className:'ems-button strong', disabled:busy, onClick:remove })))
+            button(t('取消'), { disabled:busy, onClick:() => dismiss() }),
+            button(t('删除'), { className:'ems-button strong', disabled:busy, onClick:() => remove(dismiss) }))))
       }
       function ProjectDetail({ project:p, api, t, locale, jump, saved, editState, close }) {
         const [editing, setEditing] = useState(false)
@@ -925,19 +1031,19 @@ const eventmemTheme = (() => {
               dim(project.description || t('暂无项目简介')), h('small', { title:`${t('最近活跃')} · ${guardDate(project.last, locale)}` }, guardDate(project.created_ts, locale, false), ' · ', relative(project.last, locale, t)))))
               : dim(data ? t('暂无项目') : archive.error ? '—' : t('载入中'))),
           h(Pulse, { stats:stats.data, t, locale, jump }))),
-          detail && !removing ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), eyebrow:p ? '02 / PROJECTS' : '01 / PREFERENCES', closeLabel:t('关闭'), close, busy:editor.busy },
-            p ? h(ProjectDetail, { project:p, api, t, locale, editState, close, saved:message => saved(detail, message), jump:target => { setDetail(null); jump(target) } })
-              : h(NoteDetail, { note:detail.note, original:detail.original, fileTime:detail.fileTime, api, t, editState, close, saved:() => saved(detail),
+          detail && !removing ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), eyebrow:p ? '02 / PROJECTS' : '01 / PREFERENCES', closeLabel:t('关闭'), close, busy:editor.busy }, dismiss =>
+            p ? h(ProjectDetail, { project:p, api, t, locale, editState, close:dismiss, saved:message => dismiss(() => saved(detail, message)), jump:target => dismiss(() => { setDetail(null); jump(target) }) })
+              : h(NoteDetail, { note:detail.note, original:detail.original, fileTime:detail.fileTime, api, t, editState, close:dismiss, saved:() => dismiss(() => saved(detail)),
                 remove:() => setRemoving({ notes:[detail.note], original:detail.original }) })) : null,
-          adding && preferences ? h(Dialog, { title:t('新增常驻偏好'), eyebrow:'01 / PREFERENCES', center:true, closeLabel:t('关闭'), close:() => setAdding(false) },
+          adding && preferences ? h(Dialog, { title:t('新增常驻偏好'), eyebrow:'01 / PREFERENCES', center:true, closeLabel:t('关闭'), close:() => setAdding(false) }, dismiss =>
             h(AddPreference, {
               api, t, original:preferences.text ?? '', category,
               anchor:category === null ? null : [...notes].reverse().find(note => note.category === category) || null,
-              close:() => setAdding(false), done:() => completed(),
+              close:() => dismiss(), done:() => dismiss(() => completed()),
             })) : null,
           removing ? h(RemovePreference, { api, t, ...removing, close:() => setRemoving(null), done:() => completed() }) : null,
-          confirmClose ? h(Dialog, { title:t('有未保存的修改，确定放弃吗？'), closeLabel:t('关闭'), center:true, close:() => setConfirmClose(false) },
-            h('div', { className:'ems-edit-actions' }, button(t('取消'), { onClick:() => setConfirmClose(false) }), button(t('放弃修改'), { className:'ems-button strong', onClick:() => { resetEditor(); setDetail(null) } }))) : null)
+          confirmClose ? h(Dialog, { title:t('有未保存的修改，确定放弃吗？'), closeLabel:t('关闭'), center:true, close:() => setConfirmClose(false) }, dismiss =>
+            h('div', { className:'ems-edit-actions' }, button(t('取消'), { onClick:() => dismiss() }), button(t('放弃修改'), { className:'ems-button strong', onClick:() => dismiss(() => { resetEditor(); setDetail(null) }) }))) : null)
       }
       function Logs({ api, locale, t }) {
         const view = useResource(api, 'logs', '', 3000)
@@ -1172,9 +1278,9 @@ const eventmemTheme = (() => {
           const motion = leaving ? 'exit' : active && transition?.to === key ? 'enter' : undefined
           const direction = transition?.direction || 1
           return {
-            key, 'data-space':key, 'data-motion':motion, hidden:!active && !leaving,
+            key, id:`ems-page-${key}`, 'data-space':key, 'data-motion':motion, hidden:!active && !leaving,
             'aria-hidden':!active, ref:node => node?.toggleAttribute('inert', !active),
-            style:{ '--ems-in-x':`${18 * direction}px`, '--ems-out-x':`${-18 * direction}px` },
+            style:{ '--ems-in-x':`${12 * direction}px`, '--ems-out-x':`${-12 * direction}px` },
             onAnimationEnd:event => finishMotion(key, event),
           }
         }
@@ -1194,15 +1300,15 @@ const eventmemTheme = (() => {
             h('div', { className:'ems-identity', ref:popref }, h('b', { className:'ems-brand' }, 'EVENTMEM'),
               button(h(React.Fragment, null, statusDot(!offline && Boolean(health), !offline && Boolean(health)), h('span', { role:'status' }, healthLabel)), { ref:statusButton, onClick:() => setPopped(!popped), 'aria-expanded':popped, 'aria-label':`${t('服务状态')} · ${healthLabel}` }),
               popped ? h('section', { className:'ems-health-pop', 'aria-label':t('服务状态') }, h('div', { className:'ems-kicker' }, 'SERVICE / STATUS'), h('code', null, health?.db || '—'), dim(`PID · ${health?.pid ?? '—'}`), button(t('重启服务'), { onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmRestart(true) }, disabled:offline || !health?.instance_id || restartPending })) : null),
-            h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['engine',t('引擎')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation }),
+            h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['engine',t('引擎')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation, controls:true }),
             h('div', { className:'ems-command-actions' },
               queuePending || queued ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { className:'ems-button strong ems-queue', disabled:queueBusy || queued || offline, onClick:queue }) : null,
               button(h(React.Fragment, null, h('span', { 'aria-hidden':true }, mode === 'paper' ? '☀' : mode === 'obsidian' ? '☾' : '◐'), h('span', { className:'ems-theme-label' }, appearance)), { onClick:cycleTheme, title:appearance, 'aria-label':appearance }))),
           restartState ? h('div', { className:'ems-restart', role:'status' }, restartState) : null,
-          confirmRestart ? h(Dialog, { title:t('重启服务'), center:true, eyebrow:'SERVICE / RESTART', closeLabel:t('关闭'), close:() => setConfirmRestart(false) },
+          confirmRestart ? h(Dialog, { title:t('重启服务'), center:true, eyebrow:'SERVICE / RESTART', closeLabel:t('关闭'), close:() => setConfirmRestart(false) }, dismiss => h(React.Fragment, null,
             h('p', null, t('重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。')),
-            h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => setConfirmRestart(false) }),
-              button(t('重启服务'), { className:'ems-button strong', onClick:() => { setConfirmRestart(false); restart() } }))) : null,
+            h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => dismiss() }),
+              button(t('重启服务'), { className:'ems-button strong', onClick:() => dismiss(() => { setConfirmRestart(false); restart() }) })))) : null,
           h('main', { className:'ems-stage' },
             space === 'archive' || transition?.from === 'archive' ? h('div', { ...pageProps('archive'), className:'ems-space-page' },
               h(Archive, { api, t, locale, version:health?.instance_id, jump })) : null,

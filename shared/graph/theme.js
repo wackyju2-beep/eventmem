@@ -8,11 +8,18 @@ const PAPER = {
   'space-center': LIGHT.panel,
   'space-edge': '#f0efea',
   guide: 'rgba(15, 23, 42, 0.055)',
-  mark: 'rgba(39, 39, 42, 0.16)',
+  mark: 'rgba(15, 23, 42, 0.16)',
   outer: LIGHT['text-secondary'],
   grid: 'rgba(39, 39, 42, 0.038)',
-  edge: 'rgba(24, 24, 27, 0.28)',
+  edge: 'rgba(51, 65, 85, 0.24)',
   gray: LIGHT['text-weak'],
+  // Stars read as mineral beads on paper, never as black dots.
+  core: '#475569',
+  'core-deep': '#334155',
+  specular: 'rgba(255, 255, 255, 0.85)',
+  // Off-hit ink. Opaque on purpose: the canvas supplies the 0.22 strength as an
+  // alpha, so baking it into the colour too would square it down to 0.033.
+  mute: '#64748b',
 }
 const OBSIDIAN = {
   'space-center': '#161618',
@@ -23,11 +30,14 @@ const OBSIDIAN = {
   grid: 'rgba(228, 228, 231, 0.045)',
   edge: 'rgba(228, 228, 231, 0.34)',
   gray: '#b5b5bc',
+  core: DARK['text-primary'],
+  'core-deep': '#e4e4e7',
+  specular: 'rgba(255, 255, 255, 0.92)',
+  mute: '#a1a1aa',
 }
 const ATLAS_CSS = `${themeCss(['.em-atlas'])}
 .em-atlas {
 ${declarations(PAPER)}
-  --em-core: var(--em-text-primary);
 }
 .em-atlas[data-em-theme='dark'] {
 ${declarations(OBSIDIAN)}
@@ -35,10 +45,19 @@ ${declarations(OBSIDIAN)}
 `
 const COLOR_FIELDS = {
   canvas: 'canvas-bg', grid: 'grid', text: 'text-primary', muted: 'text-secondary',
-  edge: 'edge', gray: 'gray', accent: 'accent', core: 'text-primary', guide: 'guide', mark: 'mark', outer: 'outer',
+  edge: 'edge', gray: 'gray', accent: 'accent', core: 'core', guide: 'guide', mark: 'mark', outer: 'outer',
   spaceCenter: 'space-center', spaceEdge: 'space-edge',
+  coreDeep: 'core-deep', specular: 'specular', mute: 'mute',
 }
 const HEX = /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i
+// Hover and search hits lift a star to its saturated gemstone, so the lit colour
+// stays legible against its own pale mineral ring instead of just getting louder.
+const GEMS = Object.freeze({
+  decision: '#3b5bdb', attempt: '#d97706', result: '#0d9488', change: '#9333ea', lesson: '#dc2626',
+})
+const GEMS_DARK = Object.freeze({
+  decision: '#6d8bff', attempt: '#f0a94a', result: '#2dd4bf', change: '#c084fc', lesson: '#f87171',
+})
 const colorContexts = new WeakMap()
 function concreteColor(value, doc) {
   const color = value?.trim()
@@ -66,7 +85,11 @@ function resolveCanvasTheme(containerEl) {
   const tokens = dark ? DARK : LIGHT, chart = dark ? OBSIDIAN : PAPER
   const read = token => concreteColor(style?.getPropertyValue(`--em-${token}`), doc) || chart[token] || tokens[token]
   const palette = Object.fromEntries(Object.entries(COLOR_FIELDS).map(([field, token]) => [field, read(token)]))
+  // One scalar, not another ink: a paper chart paints its cores as translucent
+  // mineral beads, while obsidian already sits on near-black and stays solid.
+  palette.coreAlpha = dark ? 1 : .78
   palette.kinds = Object.fromEntries(KINDS.map(kind => [kind, read(`kind-${kind}`)]))
+  palette.gems = Object.fromEntries(KINDS.map(kind => [kind, (dark ? GEMS_DARK : GEMS)[kind] || read(`kind-${kind}`)]))
   palette.dark = dark
   return palette
 }

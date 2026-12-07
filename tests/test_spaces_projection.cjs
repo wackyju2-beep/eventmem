@@ -61,8 +61,8 @@ test('neutral grid and border masks use theme text in both light and dark modes'
   assert.doesNotMatch(css, /animation:[^;{}]*\binfinite\b/, 'the idle workspace owns no perpetual CSS animation')
   assert.match(LAYOUT_CSS, /\.em-atlas-stage\s*\{[^}]*background:\s*transparent/s)
   assert.match(LAYOUT_CSS, /\.em-atlas:not\(\.ems-workspace \.em-atlas\)\s*\{[^}]*background-size:30px 30px/s)
-  assert.match(LAYOUT_CSS, /--em-atlas-depth-opacity:\s*320ms/)
-  assert.match(LAYOUT_CSS, /\.em-atlas\[data-view='chart'\] > \.em-atlas-stage\s*\{[^}]*transition-duration:90ms/s)
+  assert.match(LAYOUT_CSS, /--em-atlas-depth-opacity:\s*220ms/)
+  assert.match(LAYOUT_CSS, /\.em-atlas\[data-view='chart'\] > \.em-atlas-stage\s*\{[^}]*transition-duration:\s*220ms/s)
   assert.match(LAYOUT_CSS, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.em-atlas\[data-view\] :is\([^}]*animation: none; transition: none;/s,
     'independent graph reduced-motion rule matches the new animation specificity')
   const stageRule = css.match(/\.ems-stage\s*\{([^}]*)\}/)[1]
@@ -117,7 +117,7 @@ test('directional pages disable the outgoing page, handle fast switches and reta
     assert.equal(page('archive').getAttribute('aria-hidden'), 'true')
     assert.ok(page('archive').hasAttribute('inert'))
     assert.equal(page('graph').dataset.motion, 'enter')
-    assert.equal(page('graph').style.getPropertyValue('--ems-in-x'), '18px')
+    assert.equal(page('graph').style.getPropertyValue('--ems-in-x'), '12px')
     const graphButton = document.querySelector('#graph-count')
     await click(graphButton)
     assert.equal(graphButton.textContent, 'graph 1')
@@ -129,7 +129,7 @@ test('directional pages disable the outgoing page, handle fast switches and reta
     assert.ok(page('graph').hidden, 'retained graph is hidden after its exit')
     await end(page('engine').querySelector('.ems-engine-switch'), 'ems-space-in')
     await click(tab('graph'))
-    assert.equal(page('graph').style.getPropertyValue('--ems-in-x'), '-18px')
+    assert.equal(page('graph').style.getPropertyValue('--ems-in-x'), '-12px')
     assert.equal(document.querySelector('#graph-count'), graphButton)
     assert.equal(graphButton.textContent, 'graph 1', 'existing graph state survives the hidden interval')
     assert.equal(page('engine').getAttribute('aria-hidden'), 'true')

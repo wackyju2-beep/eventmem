@@ -8,7 +8,7 @@ const { LIGHT, DARK } = require('../shared/theme/tokens.js')
 const { nextThemeMode, observeThemeMode } = require('../shared/theme/mode.js')
 
 const KIND_KEYS = ['decision', 'attempt', 'result', 'change', 'lesson']
-const COLOR_KEYS = ['canvas', 'grid', 'text', 'muted', 'edge', 'gray', 'accent', 'core', 'guide', 'mark', 'outer', 'spaceCenter', 'spaceEdge']
+const COLOR_KEYS = ['canvas', 'grid', 'text', 'muted', 'edge', 'gray', 'accent', 'core', 'guide', 'mark', 'outer', 'spaceCenter', 'spaceEdge', 'coreDeep', 'specular', 'mute']
 const flush = () => new Promise(queueMicrotask)
 
 function fixture({ darkMedia = false, legacyMedia = false } = {}) {
@@ -154,11 +154,11 @@ test('paper and obsidian are synchronous fixed local themes', async () => {
   assert.equal(modeOf(f), 'dark')
   assert.equal(obsidian[0].dark, true)
   assert.equal(obsidian[0].canvas, '#0e0e10')
-  assert.deepEqual([paper[0].spaceCenter, paper[0].spaceEdge, paper[0].core], ['#faf9f6', '#f0efea', '#18181b'])
+  assert.deepEqual([paper[0].spaceCenter, paper[0].spaceEdge, paper[0].core], ['#faf9f6', '#f0efea', '#475569'])
   assert.deepEqual([obsidian[0].spaceCenter, obsidian[0].spaceEdge, obsidian[0].core], ['#161618', '#0e0e10', '#f4f4f5'])
   assert.equal(paper[0].guide, 'rgba(15, 23, 42, 0.055)')
   assert.equal(obsidian[0].guide, 'rgba(255, 255, 255, 0.045)')
-  assert.equal(paper[0].edge, 'rgba(24, 24, 27, 0.28)')
+  assert.equal(paper[0].edge, 'rgba(51, 65, 85, 0.24)')
   assert.equal(obsidian[0].edge, 'rgba(228, 228, 231, 0.34)')
   assert.deepEqual(Object.values(obsidian[0].kinds), ['#9baec5', '#c5ad86', '#86b1a3', '#b2a0be', '#c39895'])
   for (const field of ['canvas', 'grid', 'guide', 'outer', 'text', 'accent', 'edge']) assert.notEqual(paper[0][field], obsidian[0][field])
@@ -284,8 +284,9 @@ test('palette exposes only concrete CSS colors from one container snapshot', () 
   f.atlas.css.set('--em-kind-result', 'inherit')
   const palette = resolveCanvasTheme(f.atlas)
   assert.deepEqual(f.styleReads, [f.atlas])
-  assert.deepEqual(Object.keys(palette), [...COLOR_KEYS, 'kinds', 'dark'])
+  assert.deepEqual(Object.keys(palette), [...COLOR_KEYS, 'coreAlpha', 'kinds', 'gems', 'dark'])
   assert.deepEqual(Object.keys(palette.kinds), KIND_KEYS)
+  assert.deepEqual(Object.keys(palette.gems), KIND_KEYS)
   assert.equal(palette.canvas, '#123456')
   assert.equal(palette.spaceCenter, '#161618')
   assert.equal(palette.spaceEdge, '#0e0e10')

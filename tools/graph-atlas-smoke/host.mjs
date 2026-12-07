@@ -37,18 +37,19 @@ const shape = (op, args, paintStyle, alpha, width) => {
   return { x, y, radius, halfWidth, halfHeight, op, color: paintStyle, alpha, width,
     full: Math.abs(end - start) >= Math.PI * 2 - 1e-8 }
 }
-for (const name of perf ? ['fillRect'] : ['fillRect', ...ops]) {
+// The chart canvas is transparent: one full-surface clearRect opens every frame,
+// and the page/console surface shows through behind it. Either a full clearRect
+// (current artifact) or a full fillRect (older artifact) marks a real paint.
+for (const name of perf ? ['clearRect', 'fillRect'] : ['clearRect', 'fillRect', ...ops]) {
   const original = Ctx2D[name]
   Ctx2D[name] = function (...args) {
     const result = original.apply(this, args)
     if (!this.canvas.parentElement?.matches('.em-atlas-stage')) return result
-    if (name === 'fillRect' && args[0] === 0 && args[1] === 0 &&
+    if ((name === 'clearRect' || name === 'fillRect') && args[0] === 0 && args[1] === 0 &&
         Math.round(args[2] * devicePixelRatio) === this.canvas.width && Math.round(args[3] * devicePixelRatio) === this.canvas.height) {
       paint.draws++
       // Keep perf on its original fill-only fast path.
-      paint.last = perf ? null : {
-        background: gradients.get(this.fillStyle) || this.fillStyle, dots: [], rings: [], texts: [], strokes: [], halos: [],
-      }
+      paint.last = perf ? null : { dots: [], rings: [], texts: [], strokes: [], halos: [] }
       if (!perf) pen.set(this, [])
     }
     const frame = paint.last
@@ -81,7 +82,7 @@ for (const name of perf ? ['fillRect'] : ['fillRect', ...ops]) {
         left: x - m.actualBoundingBoxLeft * scale, right: x + m.actualBoundingBoxRight * scale,
         top: y - m.actualBoundingBoxAscent, bottom: y + m.actualBoundingBoxDescent,
       } })
-    } else if (name !== 'fillRect') pen.get(this)?.push([name, args])
+    } else if (name !== 'fillRect' && name !== 'clearRect') pen.get(this)?.push([name, args])
     return result
   }
 }

@@ -46,7 +46,7 @@ module.exports = `
 .ems-button[aria-pressed='true'] {background:var(--em-selected); border-color:var(--em-border-hover)}
 .ems-queue {overflow:hidden; text-overflow:ellipsis; animation:ems-appear 250ms var(--ems-ease) both; font-size:11px !important}
 .ems-segments {position:relative; isolation:isolate; flex:none; display:grid; grid-template-columns:repeat(var(--ems-count),minmax(max-content,1fr)); padding:3px; border:1px solid var(--em-border); background:var(--em-canvas-bg); border-radius:999px; align-items:stretch}
-.ems-segments > i {position:absolute; z-index:-1; pointer-events:none; top:3px; bottom:3px; left:3px; width:calc((100% - 6px) / var(--ems-count)); transform:translateX(calc(var(--ems-index) * 100%)); background:var(--em-primary-bg); border-radius:999px; transition:transform 280ms var(--ems-ease)}
+.ems-segments > i {position:absolute; z-index:-1; pointer-events:none; top:3px; bottom:3px; left:0; width:0; transform:translate3d(0,0,0); background:var(--em-primary-bg); border-radius:999px; transition:transform 300ms cubic-bezier(.22,1,.36,1), width 300ms cubic-bezier(.22,1,.36,1); will-change:transform,width}
 .ems-segments > button {border:0; padding:4px 13px; border-radius:999px; background:none; white-space:nowrap; color:var(--em-text-secondary); cursor:pointer; transition:color 170ms,transform 140ms var(--ems-ease)}
 .ems-segments > button[aria-pressed='true'] {color:var(--em-primary-fg)}
 .ems-segments > button:active {transform:scale(.985)}
@@ -59,14 +59,18 @@ module.exports = `
 .ems-space-page {grid-area:1 / 1; display:flex; flex-direction:column; min-width:0; min-height:0}
 .ems-space-page[hidden] {display:none}
 .ems-space-page[data-motion='exit'] {pointer-events:none}
+.ems-space-page[data-motion] {will-change:opacity,transform}
 .ems-space-page[data-motion='enter'] > .ems-scroll,
 .ems-space-page[data-motion='enter'] > .ems-engine > :is(.ems-engine-switch,.ems-scroll,.ems-terminal),
 .ems-space-page.ems-atlas[data-motion='enter'] {animation:ems-space-in 240ms cubic-bezier(.16,1,.3,1) both}
 .ems-space-page[data-motion='exit'] > .ems-scroll,
 .ems-space-page[data-motion='exit'] > .ems-engine > :is(.ems-engine-switch,.ems-scroll,.ems-terminal),
-.ems-space-page.ems-atlas[data-motion='exit'] {animation:ems-space-out 180ms ease-in both}
-@keyframes ems-space-in {from {opacity:0; transform:translateX(var(--ems-in-x)) scale(.985)} to {opacity:1; transform:none}}
-@keyframes ems-space-out {from {opacity:1; transform:none} to {opacity:0; transform:translateX(var(--ems-out-x)) scale(.985)}}
+.ems-space-page.ems-atlas[data-motion='exit'] {animation:ems-space-out 220ms cubic-bezier(.4,0,1,1) both}
+/* Direction comes from --ems-in-x/--ems-out-x (set per transition), so the same
+   pair of keyframes slides right when moving to an earlier space and left when
+   moving to a later one. */
+@keyframes ems-space-in {from {opacity:0; transform:translate3d(var(--ems-in-x,12px),0,0) scale(.985)} to {opacity:1; transform:translate3d(0,0,0) scale(1)}}
+@keyframes ems-space-out {from {opacity:1; transform:translate3d(0,0,0) scale(1)} to {opacity:0; transform:translate3d(var(--ems-out-x,-12px),0,0) scale(.985)}}
 .ems-scroll {flex:1; min-height:0; overflow:auto; padding:4px 4px 9px; scrollbar-color:var(--em-border-hover) transparent}
 .ems-atlas {flex:1; min-height:0; display:flex; flex-direction:column; min-width:0}
 .ems-atlas > * {flex:1; min-height:0}
@@ -161,13 +165,22 @@ module.exports = `
 .ems-terminal-screen [data-level='WARNING'] b {color:var(--em-warning)}
 .ems-terminal-screen [data-level='ERROR'] b,.ems-terminal-screen [data-level='CRITICAL'] b {color:var(--em-danger)}
 .ems-error {display:flex; gap:8px; align-items:center; flex-wrap:wrap; border:1px solid var(--em-border); color:var(--em-danger); border-radius:12px; padding:8px; overflow-wrap:anywhere}
-.ems-veil {position:absolute; inset:0; z-index:10; background:var(--em-overlay); display:flex; justify-content:flex-end}
-.ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-glass-bg); backdrop-filter:blur(var(--em-blur)); box-shadow:var(--em-shadow); animation:ems-dock 280ms var(--ems-ease) both; scrollbar-color:var(--em-border-hover) transparent}
+.ems-veil {position:absolute; inset:0; z-index:10; background:var(--em-overlay); display:flex; justify-content:flex-end; animation:ems-veil-in 200ms ease both}
+.ems-veil[data-leaving] {pointer-events:none; animation:ems-veil-out 180ms ease both}
+.ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-glass-bg); backdrop-filter:blur(var(--em-blur)); box-shadow:var(--em-shadow); animation:ems-dock 260ms cubic-bezier(.16,1,.3,1) both; scrollbar-color:var(--em-border-hover) transparent}
 .ems-drawer.wide {width:min(100%,760px)}
 .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px}
 .ems-veil.center > .ems-drawer {flex:none; height:auto; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
 .ems-dialog-actions {display:flex; justify-content:flex-end; gap:7px}
-@keyframes ems-dock {from {opacity:0;transform:translate3d(35px,0,0)} to {opacity:1;transform:none}}
+/* Exit mirrors the entrance; the dialog defers its close callback until this
+   animation's animationend, so the panel is never torn down mid-flight. */
+.ems-veil[data-leaving] > .ems-drawer {animation:ems-undock 180ms cubic-bezier(.4,0,1,1) both}
+.ems-veil.center[data-leaving] > .ems-drawer {animation-name:ems-undock-center}
+@keyframes ems-dock {from {opacity:0;transform:translate3d(24px,0,0)} to {opacity:1;transform:translate3d(0,0,0)}}
+@keyframes ems-undock {from {opacity:1;transform:translate3d(0,0,0)} to {opacity:0;transform:translate3d(24px,0,0)}}
+@keyframes ems-undock-center {from {opacity:1;transform:scale(1)} to {opacity:0;transform:scale(.97)}}
+@keyframes ems-veil-in {from {opacity:0} to {opacity:1}}
+@keyframes ems-veil-out {from {opacity:1} to {opacity:0}}
 .ems-drawer-head {border-bottom:1px solid var(--em-border); padding-bottom:10px}
 .ems-drawer h3 {margin:12px 0 5px; font-size:13px}
 .ems-document {background:var(--em-surface); border:1px solid var(--em-border); border-radius:12px; padding:10px 12px; margin:0 0 10px; white-space:pre-wrap; overflow-wrap:anywhere}

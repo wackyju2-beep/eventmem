@@ -2,12 +2,12 @@
 
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { createGraphPage, fitMenu } = require('../shared/graph/page.js')
+const { createGraphPage, fitMenu, placePreview } = require('../shared/graph/page.js')
 const { INSPECTOR_CSS } = require('../shared/graph/inspector.js')
 const { dayKey } = require('../shared/graph/model.js')
 
 // Exercise the shared page's hooks/intents without mounting a host or a real
-// canvas. The fake CSS fade below supplies the same Web Animations lifetime.
+// canvas. The graph stage remains mounted across transitions.
 function renderGraph(initial) {
   const hooks = []
   let index, dirty, effects, layouts, props = initial, tree
@@ -105,7 +105,7 @@ test('project intent waits for graph data, resolves by ID, and is not replayed a
   assert.ok(find(tree, (node) => node.type === 'canvas'), 'canvas is retained during the simultaneous fade')
   endFade(); await tick()
   tree = render()
-  assert.equal(find(tree, (node) => node.type === 'canvas'), undefined)
+  assert.ok(find(tree, (node) => node.type === 'canvas'), 'canvas stays mounted after exit')
 
   byLabel(tree, '刷新数据').props.onClick()
   await tick(); complete({ ...data }); await tick()
@@ -151,6 +151,14 @@ test('both cards stay in the entry tree with a shared viewport-sized stack', asy
   assert.deepEqual(cards().map(({ props }) => [props.key, props['data-active']]), [['date', false], ['project', true]])
 })
 
+test('drawer-safe preview prefers left and clamps even an out-of-bounds anchor', () => {
+  const left = placePreview(500, 100, 700, 500, 200, 100, true)
+  assert.equal(left.left, 284)
+  const outside = placePreview(1000, 100, 360, 500, 200, 100, true)
+  assert.equal(outside.left, 150)
+  assert.ok(outside.left + 200 <= 360 - 10)
+})
+
 test('a drawer menu opens toward the free side and never past the body', () => {
   // Tall batch drawer: plenty of room below the fields.
   assert.deepEqual(fitMenu({ top: 100, bottom: 134 }, { top: 51, bottom: 480 }), { side: 'down', maxHeight: 320 })
@@ -180,5 +188,5 @@ test('create starts with project context and refreshes the focused galaxy', asyn
   await inspector.props.onCreated(4, { kind: '决定', project: 'Harbor', date: dayKey(newer) })
   tree = render()
   assert.equal(stats(tree), '3 原子 · 0 边')
-  assert.equal(byClass(tree, 'em-atlas-inspector'), undefined, 'the creation card closes without opening an atom editor that a timer would later dismiss')
+  assert.equal(byClass(tree, 'em-atlas-inspector').props['data-open'], false, 'the creation card begins its exit without opening an atom editor')
 })

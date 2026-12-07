@@ -37,12 +37,12 @@ const EMPTY_GRAPH = M.indexGraph({})
 const EMPTY_LIST = []
 
 // Both the anchor and the result are in root CSS pixels, independent of canvas DPR.
-function placePreview(x, y, width, height, cardWidth, cardHeight) {
+function placePreview(x, y, width, height, cardWidth, cardHeight, preferLeft = false) {
   const inset = 10, gap = 16
   const fit = (v, extent, size) => Math.max(inset, Math.min(v, extent - size - inset))
   const right = x + gap, left = x - cardWidth - gap
   if (right + cardWidth + inset <= width || left >= inset) {
-    return { left: right + cardWidth + inset <= width ? right : left,
+    return { left: fit(preferLeft && left >= inset ? left : right + cardWidth + inset <= width ? right : left, width, cardWidth),
       top: fit(y - 24, height, cardHeight) }
   }
   const below = y + gap, above = y - cardHeight - gap
@@ -156,7 +156,7 @@ function createGraphPage(React) {
   }
   const Inspector = createInspector(React, Choice)
 
-  function StarPreview({ atom, anchor, graph, t, rootRef, canvasRef }) {
+  function StarPreview({ atom, anchor, graph, t, rootRef, canvasRef, drawerRef, drawerOpen }) {
     const cardRef = useRef(null), cached = useRef(null)
     const [visible, setVisible] = useState(false)
     if (atom && anchor) cached.current = { atom, anchor }
@@ -165,14 +165,27 @@ function createGraphPage(React) {
       if (!atom || !anchor) { setVisible(false); return }
       const root = rootRef.current, canvas = canvasRef.current, card = cardRef.current
       if (!root || !canvas || !card) return
-      const r = root.getBoundingClientRect(), c = canvas.getBoundingClientRect()
-      const placement = placePreview(c.left - r.left + anchor.x, c.top - r.top + anchor.y,
-        root.clientWidth, root.clientHeight, card.offsetWidth, card.offsetHeight)
-      card.style.left = `${placement.left}px`; card.style.top = `${placement.top}px`
       const win = card.ownerDocument.defaultView
-      const frame = win.requestAnimationFrame(() => setVisible(true))
-      return () => win.cancelAnimationFrame(frame)
-    }, [anchor, atom, rootRef, canvasRef])
+      let frame = 0
+      const place = () => {
+        const r = root.getBoundingClientRect(), c = canvas.getBoundingClientRect()
+        const drawer = drawerOpen && drawerRef.current
+        // offsetLeft is the final grid position, unlike the animated bounding rect.
+        const safeWidth = drawer ? Math.max(0, Math.min(root.clientWidth, drawer.offsetLeft - 16)) : root.clientWidth
+        card.style.maxWidth = `${Math.max(0, safeWidth - 20)}px`
+        if (safeWidth < 100) { card.style.visibility = 'hidden'; setVisible(false); return }
+        card.style.visibility = ''
+        const placement = placePreview(c.left - r.left + anchor.x, c.top - r.top + anchor.y,
+          safeWidth, root.clientHeight, card.offsetWidth, card.offsetHeight, Boolean(drawer))
+        card.style.left = `${placement.left}px`; card.style.top = `${placement.top}px`
+        win.cancelAnimationFrame(frame)
+        frame = win.requestAnimationFrame(() => setVisible(true))
+      }
+      place()
+      const observer = new win.ResizeObserver(place)
+      observer.observe(root)
+      return () => { observer.disconnect(); win.cancelAnimationFrame(frame) }
+    }, [anchor, atom, rootRef, canvasRef, drawerRef, drawerOpen])
     if (!item) return null
     atom = item.atom
     const related = (graph.adjacency.get(atom.id) || []).filter((edge) => edge.kind === 'rel').length
@@ -243,7 +256,6 @@ function createGraphPage(React) {
     const cycleTheme = onCycleTheme ?? (() => setLocalTheme(nextThemeMode))
     const [dimension, setDimension] = useState('date')
     const [focus, setFocus] = useState(null)
-    const [retainStage, setRetainStage] = useState(false)
     const [month, setMonth] = useState(() => M.monthKey(new Date()))
     const [filters, setFilters] = useState(M.freshFilters)
     const [neighbors, setNeighbors] = useState(false)
@@ -267,7 +279,7 @@ function createGraphPage(React) {
     const [actionError, setActionError] = useState('')
     const [layoutBusy, setLayoutBusy] = useState(false)
     const rootRef = useRef(null), canvasRef = useRef(null), engineRef = useRef(null), paletteRef = useRef(null)
-    const stageRef = useRef(null), exitRef = useRef(null), entryFocusRef = useRef(false)
+    const drawerRef = useRef(null), exitRef = useRef(null), entryFocusRef = useRef(false)
     const mounted = useRef(false), initial = useRef(true), request = useRef(0), searchRequest = useRef(0), handledIntent = useRef()
     const moves = useRef(Promise.resolve()), positionVersion = useRef(0)
 
@@ -328,10 +340,10 @@ function createGraphPage(React) {
       const ids = new Set(group?.atoms.filter((a) => visibleIds.has(a.id)).map((a) => a.id))
       return { atoms: ids.size, edges: fittedEdges.edges.filter((e) => ids.has(e.src) && ids.has(e.dst)).length }
     }, [focus, sourceGroups, visibleIds, fittedEdges])
-    const showStage = focus !== null, stageMounted = showStage || retainStage
-    const scene = useMemo(() => ({ events: graph.events, layoutEdges: graph.layoutEdges, groups, ...fittedEdges, positions, focusGroupId: focus,
+    const showStage = focus !== null
+    const scene = useMemo(() => ({ events: graph.events, layoutEdges: graph.layoutEdges, allEdges: graph.edges, groups, ...fittedEdges, positions, focusGroupId: focus,
       visibleIds, showPairs: showPairs || filters.rels.includes('none'), showLabels,
-    }), [graph.events, graph.layoutEdges, groups, fittedEdges, positions, focus, visibleIds, showPairs, showLabels, filters.rels])
+    }), [graph.events, graph.layoutEdges, graph.edges, groups, fittedEdges, positions, focus, visibleIds, showPairs, showLabels, filters.rels])
 
     const clearSelection = useCallback(() => { setSelection(null); setHoverAnchor(null) }, [])
     const patch = (change) => { setFilters((f) => ({ ...f, ...change })); clearSelection() }
@@ -351,7 +363,6 @@ function createGraphPage(React) {
       enter(next.dimension, next.key)
     }, [data, loading, intent, graph, projectGroups, dimension, focus, filters, onlyHits, hits, enter])
     const back = (nextDimension = dimension) => {
-      if (showStage) setRetainStage(true)
       setDimension(nextDimension); setFocus(null); clearSelection(); setCameraTarget(null)
       entryFocusRef.current = true
     }
@@ -420,7 +431,7 @@ function createGraphPage(React) {
       onMove: saveMoves,
     }
     useLayoutEffect(() => {
-      if (!stageMounted || !canvasRef.current || !paletteRef.current) return
+      if (!canvasRef.current || !paletteRef.current) return
       const relay = (key) => (...args) => engineCallbacks.current[key](...args)
       const hud = Object.fromEntries(['context', 'command', 'back', 'dock'].map(name =>
         [name, rootRef.current.querySelector(`:scope > .em-atlas-${name}`)]))
@@ -428,22 +439,9 @@ function createGraphPage(React) {
         onSelect: relay('onSelect'), onFocusGroup: relay('onFocusGroup'), onSelectEdge: relay('onSelectEdge'), onMove: relay('onMove'), onHoverAnchor: relay('onHoverAnchor') })
       engineRef.current = engine
       return () => { engineRef.current = null; engine.dispose() }
-    }, [stageMounted])
+    }, [])
     useLayoutEffect(() => { if (showStage) engineRef.current?.setScene(scene) }, [showStage, scene])
-    useLayoutEffect(() => {
-      if (!stageMounted) return
-      engineRef.current?.setDepth(showStage)
-      if (showStage) return
-      // Use the actual CSS fade instead of a timeout. With reduced motion (or
-      // if React reverses before a fade starts) the canvas can go immediately.
-      const animations = stageRef.current?.getAnimations?.() || []
-      if (!animations.length) { setRetainStage(false); return }
-      let current = true
-      void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
-        if (current) setRetainStage(false)
-      })
-      return () => { current = false }
-    }, [showStage, stageMounted])
+    useLayoutEffect(() => { engineRef.current?.setDepth(showStage) }, [showStage])
     useLayoutEffect(() => {
       if (!showStage) return
       const edge = selection?.type === 'edge' ? graph.edgeByKey.get(selection.key) : null
@@ -475,7 +473,7 @@ function createGraphPage(React) {
         if (scoped.length) {
           const group = M.facetValue(graph.byId.get(scoped[0].id), dimension)
           if (group) enter(dimension, group)
-          setCameraTarget(scoped.map((hit) => hit.id))
+          setCameraTarget(scoped.filter((hit) => M.facetValue(graph.byId.get(hit.id), dimension) === group).map((hit) => hit.id))
         }
       } catch (err) {
         if (mounted.current && seq === searchRequest.current) setSearch({ q, error: String(err?.message || err), hits: [] })
@@ -499,7 +497,7 @@ function createGraphPage(React) {
         return { value: v, label: title, count: row.n, title: v }
       })]
     }
-    const peek = !selection && hoverAnchor && visibleIds.has(hoverAnchor.id) ? graph.byId.get(hoverAnchor.id) : null
+    const peek = hoverAnchor && visibleIds.has(hoverAnchor.id) ? graph.byId.get(hoverAnchor.id) : null
     const stats = focusStats || { atoms: filtered.visible.size, edges: fittedEdges.edges.length }
     const icon = (name, label, onClick, extra = {}) => btn(svg(name, name === 'back' ? 22 : 16), {
       className: 'em-atlas-icon', title: t(label), 'aria-label': t(label), onClick, ...extra,
@@ -512,14 +510,21 @@ function createGraphPage(React) {
       btn(t('清空筛选'), { onClick: () => { clearAll(); close() } }))
     const scoped = Boolean(filters.project || filters.date)
     const inspectorSelection = selection?.type === 'edge' && !graph.edgeByKey.has(selection.key) ? null : selection
+    const inspectorOpen = Boolean(inspectorSelection && (showStage || inspectorSelection.type === 'create'))
+    const cachedInspector = useRef(null)
+    const [retainInspector, setRetainInspector] = useState(false)
+    if (inspectorOpen) cachedInspector.current = inspectorSelection
+    useLayoutEffect(() => {
+      if (inspectorOpen) { setRetainInspector(true); return }
+      const timer = setTimeout(() => setRetainInspector(false), 180)
+      return () => clearTimeout(timer)
+    }, [inspectorOpen])
 
     return h('div', { className: 'em-atlas', ref: rootRef, 'data-em-host': host, 'data-view': showStage ? 'chart' : 'entry', 'aria-label': t('记忆图谱'),
       onKeyDown: (event) => { if (event.key === 'Escape' && selection) { event.stopPropagation(); clearSelection() } } },
       h('style', null, contents),
-      h('div', { className: 'em-atlas-stage', 'aria-hidden': !showStage, ref: (el) => {
-        stageRef.current = el
-        el?.toggleAttribute('inert', !showStage)
-      } }, stageMounted && h('canvas', { ref: canvasRef, tabIndex: 0, 'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
+      h('div', { className: 'em-atlas-stage', 'aria-hidden': !showStage, ref: (el) => el?.toggleAttribute('inert', !showStage) },
+        h('canvas', { ref: canvasRef, tabIndex: 0, 'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
         showStage && !focusStats?.atoms && h('p', { className: 'em-atlas-status em-atlas-empty' }, t('这个星系没有符合当前筛选的原子。'))),
       h(Entrance, { t, ready: Boolean(data), active: Boolean(data) && !showStage, dimension, setDimension, month, setMonth, dateGroups, projectGroups, facets: filtered.facets, enter }),
       icon('back', '返回入口', () => back(), { hidden: !showStage, ref: exitRef, className: 'em-atlas-icon em-atlas-back' }),
@@ -579,7 +584,9 @@ function createGraphPage(React) {
           (!themeMode || onCycleTheme) && icon(theme, MODE_TITLE[theme], cycleTheme))),
       (loadError || actionError || !data && loading) && h('div', { className: 'em-atlas-status', role: loadError || actionError ? 'alert' : 'status' },
         loadError || actionError || t('载入记忆图谱…'), loadError && btn(t('重试'), { onClick: load })),
-      (showStage || inspectorSelection?.type === 'create') && inspectorSelection && h('div', { className: 'em-atlas-inspector' }, h(Inspector, { t, api, graph, projects, selection: inspectorSelection,
+      (inspectorOpen || retainInspector) && cachedInspector.current && h('div', { className: 'em-atlas-inspector',
+        'data-open': inspectorOpen, 'aria-hidden': !inspectorOpen, onPointerEnter: () => setHoverAnchor(null),
+        ref: (el) => { drawerRef.current = el; el?.toggleAttribute('inert', !inspectorOpen) } }, h(Inspector, { t, api, graph, projects, selection: cachedInspector.current,
         onSelectAtom: selectAtom, onSelectEdge: selectEdge, onClose: clearSelection, onSaved: saved, kinds, rels,
         onCreated: async (id, fields) => {
           clearSelection()
@@ -597,7 +604,7 @@ function createGraphPage(React) {
             setActionError(t('记忆已创建，但刷新失败：') + String(err?.message || err))
           }
         } })),
-      showStage && h(StarPreview, { atom: inspectorSelection ? null : peek, anchor: hoverAnchor, graph, t, rootRef, canvasRef }))
+      showStage && h(StarPreview, { atom: peek, anchor: hoverAnchor, graph, t, rootRef, canvasRef, drawerRef, drawerOpen: inspectorOpen || retainInspector }))
   }
 
   // The inspector renders the same Choice, so expose both for the layout probe
@@ -606,4 +613,4 @@ function createGraphPage(React) {
   return GraphPage
 }
 
-module.exports = { createGraphPage, fitMenu }
+module.exports = { createGraphPage, fitMenu, placePreview }

@@ -382,8 +382,10 @@ const { createGraphPage } = (() => {
     const LIMITS = Object.freeze({ localStars: 1450, outerStars: 540, localEdges: 220, incidentEdges: 180, relationLabels: 30, groupLabels: 34, halos: 1990 })
     const SPRITES = new WeakMap()
     const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
-    const ENTRANCE_MS = 520, EXIT_MS = 300, FLIGHT_MS = 520, POINTER_MS = 300
+    const ENTRANCE_MS = 520, EXIT_MS = 220, FLIGHT_MS = 520, POINTER_MS = 300, BREATHE_MS = 620
     const MIN_ZOOM = .035, MAX_ZOOM = 6
+    // Light-mode dial ticks: the spec's slate, not a dimmed text ink.
+    const PAPER_DIAL = 'rgba(15, 23, 42, 0.16)'
     const CAMERA_SNAP_PX = .05, CAMERA_SNAP_ZOOM = .0005
     const SCAN = Object.freeze({ localStars: 4500, outerStars: 2600, localEdges: 1800, incidentEdges: 1200, groups: 220 })
     const KIND = { '决定': 'decision', '尝试': 'attempt', '结果': 'result', '变更': 'change', '教训': 'lesson' }
@@ -391,6 +393,10 @@ const { createGraphPage } = (() => {
     const clamp = (n, min, max) => Math.max(min, Math.min(max, n))
     const compare = (a, b) => typeof a === 'number' && typeof b === 'number' ? a - b : String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0
     const finite = Number.isFinite
+    // Filtering swaps every edge object, so fade state must key on data, not identity.
+    // Prefer the model's own key and only rebuild one when a caller omits it.
+    const linkKey = edge => edge?.key ||
+      (edge?.kind === 'none' || !edge?.rel ? `p|${edge?.src}|${edge?.dst}` : `r|${edge?.src}|${edge?.dst}|${edge?.rel}`)
 
     // atom_pos has no version field. V1 reserves one exact binary z near zero,
     // so an old client sees a normal XY-plane point in its own lattice units.
@@ -490,7 +496,11 @@ const { createGraphPage } = (() => {
 
     function spiralPoint(group, arm, t, angularJitter = 0, radialJitter = 0) {
       const angle = group.phase + arm * Math.PI + group.sweep * t + angularJitter
-      const r = group.radius * (group.inner * Math.exp(Math.log(.95 / group.inner) * t) + radialJitter)
+      // `spread` widens the outer lanes of a crowded galaxy. It scales the spiral's
+      // outer radius, so the marks really do occupy more room instead of only
+      // carrying a bigger number in the layout.
+      const outer = .95 * (group.spread || 1)
+      const r = group.radius * (group.inner * Math.exp(Math.log(outer / group.inner) * t) + radialJitter)
       return { x: r * Math.cos(angle), y: r * Math.sin(angle) }
     }
 
@@ -525,10 +535,19 @@ const { createGraphPage } = (() => {
         // The fixed logarithmic lanes are chronological; seeded scatter is optical
         // thickness, not a force simulation that would change on filters or redraw.
         const radius = clamp(94 + Math.sqrt(members.length) * 5.3, 110, 165)
-        const group = { id, label: shortText(label ?? id, 32), x: 0, y: 0, radius, arms: members.length > 2 ? 2 : 1,
+        // Density is a property of the galaxy, not of the current filter: the count is
+        // the full membership, so toggling kinds never resizes or reseeds the marks.
+        const densityScale = clamp(1 / Math.pow(Math.max(members.length, 40) / 40, .28), .46, 1)
+        // `radius` is the nominal lane radius: it sizes the pitch between galaxies and
+        // the inner lane, so it must not absorb density. `spread` widens the outer
+        // lanes of a crowded galaxy, and `extent` is the one true drawn reach derived
+        // from it — every dial ring, guide circle, cloud and fit frames with `extent`.
+        const spread = 1 + (1 - densityScale) * .55
+        const group = { id, label: shortText(label ?? id, 32), x: 0, y: 0, radius,
+          densityScale, spread, arms: members.length > 2 ? 2 : 1,
           phase: -.76 + (seededUnit(id, 2166136261) - .5) * .6,
           inner: members.length <= 3 ? .43 : .20, sweep: members.length <= 3 ? Math.PI : 4.82,
-          stars: [], visibleCount: 0, peakDegree: 0,
+          stars: [], visibleCount: 0, peakDegree: 0, reach: 1,
           starGrid: new Grid(WORLD_CELL), edgeGrid: new Grid(WORLD_CELL * 2), longEdges: [] }
         groups.push(group); byGroup.set(id, group)
         for (let n = 0; n < members.length; n++) {
@@ -537,8 +556,13 @@ const { createGraphPage } = (() => {
           const count = Math.ceil((members.length - arm) / group.arms)
           const t = count === 1 ? (members.length > 1 ? .52 : .13) : (row + arm * .14) / (count - 1 + arm * .14)
           const jitter = Math.min(1, members.length / 18)
+          // Dense galaxies spread their seeded scatter wider across the lane so the
+          // micro-stars stay granular instead of collapsing onto one arc. Angular
+          // scatter stays put: it is what keeps each arm reading as one lane.
+          const widen = 1 + (1 - densityScale) * 1.6
           const { x: baseX, y: baseY } = spiralPoint(group, arm, t,
-            (seededUnit(member, 3977415923) - .5) * .43 * jitter, (seededUnit(member, 3266489917) - .5) * .19 * jitter)
+            (seededUnit(member, 3977415923) - .5) * .43 * jitter,
+            (seededUnit(member, 3266489917) - .5) * .19 * jitter * widen)
           const saved = decodePosition(positions.get(member))
           const star = {
             id: member, group, kind: KIND[kind] || kind,
@@ -547,7 +571,11 @@ const { createGraphPage } = (() => {
           }
           if (star.visible) group.visibleCount++
           byId.set(member, star); group.stars.push(star)
+          group.reach = Math.max(group.reach, Math.hypot(baseX, baseY) / group.radius)
         }
+        // One extent owns the dial, the guide circle, the satellite cloud and the
+        // search framing, so a crowded galaxy cannot paint wider than it is measured.
+        group.extent = group.radius * Math.max(group.reach, .95)
       }
       for (const group of scene.groups || []) assign(group.id, group.label, group.ids || [], true)
       let ungrouped = '__eventmem_canvas_ungrouped__'
@@ -575,13 +603,29 @@ const { createGraphPage } = (() => {
         for (const edge of rows || []) {
           const a = byId.get(edge.src), b = byId.get(edge.dst)
           if (!a || !b || a === b) continue
-          const link = { edge, a, b, pair }
+          const link = { edge, a, b, pair, key: linkKey(edge) }
           links.push(link)
           add(neighbors, a.id, link); add(neighbors, b.id, link)
         }
         return links
       }
       const links = makeLinks(scene.edges, false, adjacency).concat(makeLinks(scene.pairs, true, pairAdjacency))
+      const visibleKeys = new Set(links.map(link => link.key))
+      // Filtering never removes geometry mid-flight: every edge that the unfiltered
+      // graph knows about stays drawable, and the renderer only fades its alpha out.
+      // These links are deliberately kept out of adjacency/edge indices so pointer
+      // semantics and edge budgets still describe what is actually visible.
+      const allLinks = [], allByKey = new Map()
+      if (scene.allEdges) {
+        for (const edge of scene.allEdges) {
+          const a = byId.get(edge.src), b = byId.get(edge.dst)
+          if (!a || !b || a === b) continue
+          const key = linkKey(edge)
+          if (allByKey.has(key)) continue
+          const link = { edge, a, b, key, pair: edge.kind === 'none' || !edge.rel }
+          allLinks.push(link); allByKey.set(key, link)
+        }
+      }
       // Keep the eight smallest local neighbor IDs per star; bounded storage and a
       // single edge pass, even with hubs. The bounded pull is based on the full
       // relationship data rather than whichever relationships a filter displays.
@@ -618,7 +662,7 @@ const { createGraphPage } = (() => {
       const starGrid = new Grid(WORLD_CELL), outerStarGrid = new Grid(WORLD_CELL), groupGrid = new Grid(WORLD_CELL * 2)
       for (const group of groups) {
         group.focusGeometry = measureFocus(group)
-        const r = group.radius * OUTER_SCALE
+        const r = (group.extent || group.radius) * OUTER_SCALE
         if (group.visibleCount) groupGrid.add(group, group.x - r, group.y - r, group.x + r, group.y + r)
         for (const star of group.stars) {
           star.x = group.x + star.localX; star.y = group.y + star.localY
@@ -639,7 +683,7 @@ const { createGraphPage } = (() => {
         else a.group.edgeGrid.add(link, box.x0, box.y0, box.x1, box.y1)
       }
       for (const link of links) indexLink(link)
-      return { groups, byGroup, byId, adjacency, pairAdjacency, starGrid, outerStarGrid, groupGrid, links, showPairs: !!scene.showPairs, showLabels: !!scene.showLabels }
+      return { groups, byGroup, byId, adjacency, pairAdjacency, starGrid, outerStarGrid, groupGrid, links, allLinks, allByKey, visibleKeys, showPairs: !!scene.showPairs, showLabels: !!scene.showLabels }
     }
 
     // Mini galaxies use actual star positions with a smaller visual scale. Their
@@ -693,7 +737,7 @@ const { createGraphPage } = (() => {
     }
 
     function outerCloudGeometry(ctx, group, x, y, zoom) {
-      const r = Math.max(10, group.radius * OUTER_SCALE * zoom * 1.1)
+      const r = Math.max(10, (group.extent || group.radius) * OUTER_SCALE * zoom * 1.1)
       const title = outerTitle(group), yLabel = y + r + 12
       const labelHalf = ctx.measureText(title).width * .5 + 4
       const half = Math.max(r + OUTER_PAD, labelHalf)
@@ -709,7 +753,7 @@ const { createGraphPage } = (() => {
     function drawChartGuide(ctx, group, view, palette) {
       if (!group?.stars.length) return
       const { ox, oy, zoom, width, height } = view
-      const x = group.x * zoom + ox, y = group.y * zoom + oy, r = group.radius * zoom
+      const x = group.x * zoom + ox, y = group.y * zoom + oy, r = (group.extent || group.radius) * zoom
       if (r < 12 || !overlaps({ x0: x - r, y0: y - r, x1: x + r, y1: y + r }, { x0: 0, y0: 0, x1: width, y1: height })) return
       ctx.globalAlpha = 1
       ctx.lineWidth = .65
@@ -797,7 +841,10 @@ const { createGraphPage } = (() => {
         ctx.fill()
       }
       for (const outer of frame.outerGroups.values()) {
-        ctx.strokeStyle = palette.text || palette.muted; ctx.lineWidth = .7
+        // A satellite orbit is chart ink. Paper mode must never paint the console's
+        // near-black text ink, so it borrows the weak slate the labels already use.
+        ctx.strokeStyle = palette.dark ? palette.text || palette.muted : palette.gray || palette.muted
+        ctx.lineWidth = .7
         ctx.globalAlpha = outer.bright ? .25 : .13; ctx.setLineDash?.([2, 5]); ctx.beginPath()
         ctx.arc(outer.x, outer.y, outer.r + 3, 0, TAU); ctx.stroke(); ctx.setLineDash?.([])
         if (outer.bright) drawOuterCorners(ctx, outer, palette)
@@ -912,12 +959,15 @@ const { createGraphPage } = (() => {
       const dial = effects.dial || EMPTY, scale = (.68 + .32 * progress) * (dial.scale || 1)
       const x = (dial.x ?? group.x) * zoom + ox + (gyro.x || 0) * 7
       const y = (dial.y ?? group.y) * zoom + oy + (gyro.y || 0) * 7
-      const r = (group.radius * zoom + 12) * scale
+      const r = ((group.extent || group.radius) * zoom + 12) * scale
       if (r < 12 || !overlaps({ x0: x-r-25, y0: y-r-25, x1: x+r+25, y1: y+r+25 }, { x0: 0, y0: 0, x1: width, y1: height })) return
       const angle = (dial.angle || 0) - 42 * Math.PI / 180 * (1 - progress)
-      const color = palette.text || palette.muted
+      // The paper chart wants a slate dial, not ink-black. This literal is the spec's
+      // rgba(15, 23, 42, 0.16) at full strength; dark mode keeps the old text ink scale.
+      const paper = !palette.dark
+      const color = paper ? PAPER_DIAL : palette.text || palette.muted
       ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = .7
-      ctx.globalAlpha = (palette.dark ? .24 : .22) * (.3 + .7 * progress)
+      ctx.globalAlpha = (paper ? 1 : .24) * (.3 + .7 * progress)
       ctx.beginPath()
       for (let i = 0; i < 12; i++) {
         const a = angle + i * TAU / 12, b = a + TAU / 12 * .76
@@ -932,13 +982,15 @@ const { createGraphPage } = (() => {
       }
       ctx.stroke()
       ctx.font = '500 9px ui-monospace, Consolas, monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-      ctx.globalAlpha = (palette.dark ? .46 : .39) * (.3 + .7 * progress)
+      // The paper dial ink is already the spec's 0.16; scaling it down again left the
+      // cardinal digits at 0.06, i.e. invisible. Dark mode keeps its text-ink scale.
+      ctx.globalAlpha = (palette.dark ? .46 : 1) * (.3 + .7 * progress)
       for (let i = 0; i < 4; i++) {
         const a = angle - Math.PI / 2 + i * Math.PI / 2
         ctx.fillText(['00', '90', '180', '270'][i], x + (r + 18) * Math.cos(a), y + (r + 18) * Math.sin(a))
       }
       const inner = r * .88, rotation = 24 * Math.PI / 180 * (1 - progress)
-      ctx.globalAlpha = (palette.dark ? .12 : .11) * progress; ctx.setLineDash?.([2, 6]); ctx.beginPath()
+      ctx.globalAlpha = (palette.dark ? .12 : 1) * progress; ctx.setLineDash?.([2, 6]); ctx.beginPath()
       ctx.arc(x, y, inner, rotation, rotation + TAU); ctx.stroke(); ctx.setLineDash?.([])
     }
 
@@ -1021,6 +1073,18 @@ const { createGraphPage } = (() => {
       const labelGrid = new Grid(46)
       const drawn = new Set()
       const batches = new Map()
+      const fadeStars = state.fadeStars, fadeEdges = state.fadeEdges
+      // Filtering is a fade, not a deletion: kept edges still need a stroke pass, and
+      // their alpha has to stay exactly 1 when nothing is fading (tests rely on it).
+      const banded = !!(fadeEdges && fadeEdges.size)
+      const edgeBands = new Map()
+      const bandFor = value => {
+        const q = Math.max(0, Math.min(1, value))
+        const k = Math.round(q * 20)
+        let band = edgeBands.get(k)
+        if (!band) edgeBands.set(k, band = { v: k / 20, rel: [], pair: [] })
+        return band
+      }
       const attenuation = 1 - .78 * (dim ?? Number(!!(highlight.selected.size || hoverId != null)))
       const groupSeen = new Set()
       ctx.save()
@@ -1030,7 +1094,7 @@ const { createGraphPage } = (() => {
 
       drawAstrolabe(ctx, focus, view, palette, effects)
       drawChartGuide(ctx, focus, { ...view, ox: view.ox + (effects.gyro?.x || 0) * 11, oy: view.oy + (effects.gyro?.y || 0) * 11 }, palette)
-      if (focus) groupLabels.push({ group: focus, x: focus.x * zoom + ox + (effects.gyro?.x || 0) * 11, y: focus.y * zoom + oy + (effects.gyro?.y || 0) * 11 - focus.radius * zoom - 30, isFocus: true })
+      if (focus) groupLabels.push({ group: focus, x: focus.x * zoom + ox + (effects.gyro?.x || 0) * 11, y: focus.y * zoom + oy + (effects.gyro?.y || 0) * 11 - (focus.extent || focus.radius) * zoom - 30, isFocus: true })
       ctx.font = OUTER_FONT
       const visitGroup = group => {
         if (groupSeen.has(group)) return
@@ -1061,6 +1125,7 @@ const { createGraphPage } = (() => {
         const sc = visualCurve(link, focus, view, effects)
         if (!overlaps(curveBounds(sc), { x0: 0, y0: 0, x1: width, y1: height }, 3)) return
         const progress = effects.unfold == null ? 1 : effects.unfold
+        let fade = 1
         if (incident) {
           stats.incidentEdges++
           indexCurve(edgeHits, sc, link.edge, width, height, progress)
@@ -1078,7 +1143,10 @@ const { createGraphPage } = (() => {
           }
         } else {
           stats.localEdges++
-          ;(link.pair ? grayEdges : focusEdges).push(sc)
+          if (banded) {
+            const gone = fadeEdges.get(link.key)
+            bandFor(gone ? gone.v : 1)[link.pair ? 'pair' : 'rel'].push(sc)
+          } else (link.pair ? grayEdges : focusEdges).push(sc)
         }
         if (!link.pair && (incident || layout.showLabels && zoom >= .52) && link.edge.rel && relationLabels.length < LIMITS.relationLabels * 3) {
           const p = cubicAt(sc, .5)
@@ -1120,12 +1188,43 @@ const { createGraphPage } = (() => {
         for (const c of curves) pathCurve(ctx, c, effects.unfold == null ? 1 : effects.unfold)
         ctx.stroke()
       }
-      strokeCurves(grayEdges, palette.gray, (palette.dark ? .07 : .11) * attenuation, .7)
-      strokeCurves(focusEdges, palette.edge, attenuation, 1.5)
-      if ((effects.unfold ?? 1) > .8 && focusEdges.length) {
-        ctx.strokeStyle = palette.edge; ctx.globalAlpha = attenuation; ctx.lineWidth = 1.2; ctx.beginPath()
-        for (const c of focusEdges) pathArrow(ctx, c)
-        ctx.stroke()
+      const pairInk = palette.dark ? .07 : .11
+      if (!banded) {
+        strokeCurves(grayEdges, palette.gray, pairInk * attenuation, .7)
+        strokeCurves(focusEdges, palette.edge, attenuation, 1.5)
+        if ((effects.unfold ?? 1) > .8 && focusEdges.length) {
+          ctx.strokeStyle = palette.edge; ctx.globalAlpha = attenuation; ctx.lineWidth = 1.2; ctx.beginPath()
+          for (const c of focusEdges) pathArrow(ctx, c)
+          ctx.stroke()
+        }
+      } else {
+        // One stroke call per alpha band keeps a 200-edge filter animation cheap.
+        const bands = [...edgeBands.values()].sort((a, b) => b.v - a.v)
+        for (const band of bands) {
+          strokeCurves(band.pair, palette.gray, pairInk * attenuation * band.v, .7)
+          strokeCurves(band.rel, palette.edge, attenuation * band.v, 1.5)
+          if ((effects.unfold ?? 1) > .8 && band.v >= .8 && band.rel.length) {
+            ctx.strokeStyle = palette.edge; ctx.globalAlpha = attenuation * band.v; ctx.lineWidth = 1.2; ctx.beginPath()
+            for (const c of band.rel) pathArrow(ctx, c)
+            ctx.stroke()
+          }
+        }
+        // A filtered-out edge keeps its last geometry long enough to dissolve. It is
+        // drawn only here: out of edgeHits, out of the edge budgets, and unlabelled.
+        let ghosts = 0
+        for (const [key, fade] of fadeEdges) {
+          if (ghosts >= 260) break
+          if (layout.visibleKeys.has(key)) continue
+          const link = layout.allByKey?.get(key)
+          // Endpoints may already be invisible: an edge that leaves the filter
+          // together with its star still has to dissolve, and its geometry is valid.
+          if (!link) continue
+          const sc = visualCurve(link, focus, view, effects)
+          if (!overlaps(curveBounds(sc), { x0: 0, y0: 0, x1: width, y1: height }, 3)) continue
+          ghosts++
+          strokeCurves([sc], link.pair ? palette.gray : palette.edge,
+            link.pair ? pairInk * attenuation * fade.v : attenuation * fade.v, link.pair ? .7 : 1.5)
+        }
       }
       for (const { curve, weight } of incidentPairs) strokeCurves([curve], palette.gray, (palette.dark ? .07 : .11) * attenuation * (1 - weight) + .46 * weight, .9)
       for (const { color, weight, curves } of incidentEdges.values()) {
@@ -1142,9 +1241,24 @@ const { createGraphPage } = (() => {
         ctx.fill()
       }
 
-      const focusBins = new Set(), cores = new Map()
+      const focusBins = new Set(), cores = new Map(), hitDots = []
+      // Filtering keeps a star's identity, so its alpha survives the relayout that
+      // visibleIds causes. Quantizing to twentieths keeps the core batch count flat.
+      const starFade = id => {
+        const row = fadeStars?.get(id)
+        return row ? Math.round(row.v * 20) / 20 : 1
+      }
+      // Chart ink, not page ink: a paper chart needs translucent mineral cores, so the
+      // theme owns the core opacity. A hand-built palette without one stays opaque.
+      const coreInk = palette.coreAlpha ?? 1
+      // Opaque slate, never a pre-faded rgba: the strength is supplied as an alpha below,
+      // so baking 0.22 into the colour too would square it down to 0.033.
+      const quietInk = palette.mute || (palette.dark ? '#a1a1aa' : '#64748b')
+      const searching = highlight.semantic.size > 0
       const addStar = (star, priority = false) => {
         if (!star?.visible || drawn.has(star)) return
+        const gain = starFade(star.id)
+        if (gain <= 0) return
         const { x, y } = projectStar(star, focus, view, effects)
         if (x < -STAR_PAD || y < -STAR_PAD || x > width + STAR_PAD || y > height + STAR_PAD) return
         const isFocus = star.group === focus
@@ -1155,7 +1269,15 @@ const { createGraphPage } = (() => {
         const key = isFocus ? 'localStars' : 'outerStars'
         if (stats[key] >= LIMITS[key]) return
         const hub = star.degree >= Math.max(3, Math.ceil(star.group.peakDegree * .55))
-        const r = (hub ? 6.25 : star.degree ? 4.25 : 3.5) * (isFocus ? 1 : .72) * (1 + .12 * over)
+        // A crowded galaxy keeps its arms by shrinking every mark instead of hiding
+        // them; a sparse one stays byte-identical to the fixed 3.5/4.25/6.25 set.
+        const density = star.group.densityScale || 1
+        const crowding = clamp((1 - density) / .4, 0, 1)
+        const base = (hub ? 6.25 : star.degree ? 4.25 : 3.5) * (isFocus ? 1 : .72) *
+          (1 + .12 * over) * (gain === 1 ? 1 : .7 + .3 * gain)
+        // The spec's dense-galaxy band bottoms out at 1.8px; the formula alone would
+        // take a 3.5px dot to 1.6px, which stops reading as a star at all.
+        const r = density < 1 ? Math.max(1.8, base * density) : base
         if (zoom < .55 && !hot && !priority) {
           const bin = `${Math.floor(x / 4)},${Math.floor(y / 4)}`
           if (focusBins.has(bin)) return
@@ -1164,13 +1286,29 @@ const { createGraphPage } = (() => {
         drawn.add(star); stats[key]++
         const active = selected ? 1 : over
         const emphasis = Math.max(active, neighbor, semantic ? 1 : 0)
-        const alpha = .94 * attenuation + (1 - .94 * attenuation) * emphasis
-        const color = palette.kinds?.[star.kind] || palette.text
+        // Hundreds of overlapping dots at full ink read as a smudge; damping only the
+        // non-hub marks keeps the individual grains legible. Sparse galaxies see 1.
+        const ink = hub ? 1 : 1 - .32 * crowding
+        // A search that matched something dims everything it did not, so the hits are
+        // the only saturated marks left on the chart.
+        // The spec's unmatched ink is slate at 0.22 alpha. Base ink is .94, so the hush
+        // factor is that ratio: the colour carries no alpha of its own (squaring it made
+        // the ring 0.033), and hover dimming is already carried by `attenuation`.
+        const hush = searching && !semantic && !hot
+        const quiet = hush || (dim > .5 && !semantic && !hot)
+        const alpha = (.94 * attenuation + (1 - .94 * attenuation) * emphasis) * gain * ink *
+          (hush ? .22 / .94 : 1)
+        // A search hit is the one moment the chart is allowed saturated gem colour;
+        // hovering a hit keeps it. Everything else stays mineral ink.
+        const gem = (over > 0 || semantic) && palette.gems?.[star.kind]
+        const color = quiet ? quietInk : gem || palette.kinds?.[star.kind] || palette.text
         const style = `${color}|${alpha}|${active}|${neighbor}|${semantic}`
         let batch = batches.get(style)
         if (!batch) batches.set(style, batch = { color, alpha, active, semantic, neighbor, dots: [] })
-        const entry = { x, y, r, needle: hub && isFocus && zoom >= .43 }
+        const entry = { x, y, r, needle: hub && isFocus && zoom >= .43, specular: hub && isFocus,
+          semantic, quiet, gem: palette.gems?.[star.kind] || palette.kinds?.[star.kind] || palette.text }
         batch.dots.push(entry)
+        if (semantic) hitDots.push(entry)
         let core = cores.get(alpha)
         if (!core) cores.set(alpha, core = [])
         core.push(entry)
@@ -1205,7 +1343,10 @@ const { createGraphPage } = (() => {
         for (const { color, alpha, active, semantic, dots } of batches.values()) {
           const halo = microHalo(ctx, color)
           if (!halo) continue
-          ctx.globalAlpha = alpha * (.10 + .07 * Math.max(active, semantic ? 1 : 0))
+          // Paper wants a faint translucent aura (the spec's 0.14 once a settled star's
+          // .94 alpha is applied), the dark theme keeps its tighter 0.10; lit stars add
+          // a third of that on top.
+          ctx.globalAlpha = alpha * ((palette.dark ? .10 : .15) + .03 * Math.max(active, semantic ? 1 : 0))
           for (const { x, y, r } of dots) {
             const reach = Math.min(2.2 * r, r + 2.4)
             ctx.drawImage(halo, x - reach, y - reach, reach * 2, reach * 2)
@@ -1213,7 +1354,10 @@ const { createGraphPage } = (() => {
           }
         }
       }
-      const coreColor = palette.core || (palette.dark ? '#f4f4f5' : '#18181b')
+      // The theme owns the core ink; the fallbacks only serve hand-built palettes, so
+      // light mode falls back to the mineral slate rather than the forbidden ink black.
+      const coreColor = palette.core || palette.text || (palette.dark ? '#f4f4f5' : '#475569')
+      const specular = palette.specular || 'rgba(255, 255, 255, .85)'
       for (const [alpha, dots] of cores) {
         if (!dots.some(dot => dot.needle)) continue
         ctx.strokeStyle = coreColor; ctx.lineWidth = 1; ctx.globalAlpha = alpha * .48; ctx.beginPath()
@@ -1227,7 +1371,7 @@ const { createGraphPage } = (() => {
       for (const { color, alpha, active, semantic, neighbor, dots } of batches.values()) {
         const weight = 1.6
         const offset = weight * .5 + (semantic ? .26 : 0)
-        ctx.strokeStyle = color; ctx.lineWidth = weight
+        ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = weight
         ctx.globalAlpha = alpha * (.54 + .46 * Math.max(active, semantic ? .87 : 0, neighbor * .37))
         ctx.beginPath()
         for (const { x, y, r } of dots) {
@@ -1236,11 +1380,91 @@ const { createGraphPage } = (() => {
         }
         ctx.stroke()
       }
+      // A search result breathes once and then holds still: the ring is a cue, not a
+      // loop, so a satisfied search still lets the renderer sleep. It carries the hit's
+      // own gemstone so the pulse reads as the result lighting up, not as a second mark.
+      if (effects.breathe > 0 && hitDots.length) {
+        const grow = 2.4 + 3.2 * effects.breathe
+        const pulses = new Map()
+        for (const dot of hitDots) {
+          let rows = pulses.get(dot.gem)
+          if (!rows) pulses.set(dot.gem, rows = [])
+          rows.push(dot)
+        }
+        ctx.lineWidth = 1.6; ctx.globalAlpha = .9 * effects.breathe
+        for (const [color, dots] of pulses) {
+          ctx.strokeStyle = color; ctx.beginPath()
+          for (const { x, y, r } of dots) { ctx.moveTo(x + r + grow, y); ctx.arc(x, y, r + grow, 0, Math.PI * 2) }
+          ctx.stroke()
+        }
+      }
+      // Translucent mineral cores, not opaque discs: the paper shows through, which is
+      // what makes a chart mark read as a crystal instead of a black dot.
       ctx.fillStyle = coreColor
       for (const [alpha, dots] of cores) {
-        ctx.globalAlpha = alpha; ctx.beginPath()
+        ctx.globalAlpha = alpha * coreInk; ctx.beginPath()
         for (const { x, y, r } of dots) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2) }
         ctx.fill()
+      }
+      // One tiny specular bead per hub sells the glass-bead read at every zoom.
+      for (const [alpha, dots] of cores) {
+        if (!dots.some(dot => dot.specular)) continue
+        ctx.fillStyle = specular; ctx.globalAlpha = alpha * .9; ctx.beginPath()
+        for (const { x, y, r, specular: bead } of dots) {
+          if (!bead) continue
+          const q = Math.max(1.1, r * .3), cx = x - r * .3, cy = y - r * .34
+          ctx.moveTo(cx + q, cy); ctx.arc(cx, cy, q, 0, Math.PI * 2)
+        }
+        ctx.fill()
+      }
+      // A star the filter just dropped still has a position and a last alpha, so it
+      // dissolves in place instead of vanishing. Ghosts are paint-only: no halo, no
+      // needle, no stats, and no hit point, so budgets and picking stay unchanged.
+      if (fadeStars?.size) {
+        const rings = new Map(), discs = new Map()
+        for (const [id, fade] of fadeStars) {
+          const star = layout.byId.get(id)
+          if (!star || star.visible) continue
+          const gain = Math.round(fade.v * 20) / 20
+          if (gain <= 0) continue
+          const { x, y } = projectStar(star, focus, view, effects)
+          if (x < -STAR_PAD || y < -STAR_PAD || x > width + STAR_PAD || y > height + STAR_PAD) continue
+          const isFocus = star.group === focus
+          if (!isFocus && !outerFitsStar(frame, star, x, y, 8)) continue
+          const hub = star.degree >= Math.max(3, Math.ceil(star.group.peakDegree * .55))
+          // A ghost keeps the size and ink it had while visible; otherwise dropping a
+          // filter would pop a 1.8px micro-star back to 3.5px and brighten it on the way out.
+          // The same gain term that sizes a fading star above shrinks it here, so the
+          // dissolve reads as the mark contracting instead of a flat alpha drop.
+          const density = star.group.densityScale || 1
+          const crowding = clamp((1 - density) / .4, 0, 1)
+          const ink = (hub || star.group !== focus) ? 1 : 1 - .32 * crowding
+          const base = (hub ? 6.25 : star.degree ? 4.25 : 3.5) * (isFocus ? 1 : .72) * (.7 + .3 * gain)
+          const r = density < 1 ? Math.max(1.8, base * density) : base
+          const color = palette.kinds?.[star.kind] || palette.text
+          const key = `${color}|${gain}|${ink}`
+          let ring = rings.get(key)
+          if (!ring) rings.set(key, ring = { color, gain, ink, dots: [] })
+          ring.dots.push({ x, y, r })
+          const discKey = `${gain}|${ink}`
+          let disc = discs.get(discKey)
+          if (!disc) discs.set(discKey, disc = { gain, ink, dots: [] })
+          disc.dots.push({ x, y, r })
+        }
+        for (const { color, gain, ink, dots } of rings.values()) {
+          // Keep fillStyle on the ring colour as well: the ring pass paints nothing but
+          // strokes, and a stale core fillStyle here would mislabel these arcs as cores.
+          ctx.strokeStyle = color; ctx.fillStyle = color
+          ctx.lineWidth = 1.6; ctx.globalAlpha = gain * .54 * ink; ctx.beginPath()
+          for (const { x, y, r } of dots) { ctx.moveTo(x + r + .8, y); ctx.arc(x, y, r + .8, 0, Math.PI * 2) }
+          ctx.stroke()
+        }
+        ctx.fillStyle = coreColor
+        for (const { gain, ink, dots } of discs.values()) {
+          ctx.globalAlpha = gain * coreInk * ink; ctx.beginPath()
+          for (const { x, y, r } of dots) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2) }
+          ctx.fill()
+        }
       }
       const paintLabel = (text, center, y, color, alpha, region = screen) => {
         const w = ctx.measureText(text).width
@@ -1283,9 +1507,10 @@ const { createGraphPage } = (() => {
       return frame
     }
 
-    function pickStar(frame, x, y) {
+    function pickStar(frame, x, y, { focusOnly = false } = {}) {
       let best = null, distance = Infinity
       frame?.points.scan(x - 9, y - 9, x + 9, y + 9, p => {
+        if (focusOnly && !p.isFocus) return
         const d = (p.x - x) ** 2 + (p.y - y) ** 2
         if (d > Math.max(7, p.r + 3) ** 2) return
         if (d < distance || d === distance && compare(p.id, best.id) < 0) { best = p; distance = d }
@@ -1351,6 +1576,11 @@ const { createGraphPage } = (() => {
       let gyro = { x: 0, y: 0 }, gyroTarget = { x: 0, y: 0 }, gyroTime = null, pointerTime = -Infinity
       const gridHost = canvas.closest?.('.ems-workspace') || canvas.closest?.('.em-atlas')
       let gridOrigin = null
+      // Filtering never deletes what it can still dissolve: both maps hold only rows
+      // that are between two alphas, so a settled scene costs nothing and sleeps.
+      const fadeStars = new Map(), fadeEdges = new Map()
+      const lastStars = new Set(), lastEdges = new Set()
+      let fadeSeeded = false, fadeAnimating = false, fadeTime = null, breatheTime = null
       const gridOffset = (x, y) => {
         gridHost?.style?.setProperty('--ems-grid-x', `${x}px`)
         gridHost?.style?.setProperty('--ems-grid-y', `${y}px`)
@@ -1421,13 +1651,58 @@ const { createGraphPage } = (() => {
         fly(fit(group))
         if (notify) onFocusGroup?.(id)
       }
+      // Reconcile the fade maps with the membership of the layout that was just
+      // built. Appearing rows grow from zero, disappearing rows shrink to zero, and
+      // a row is dropped the moment it settles, so a still scene never animates.
+      const syncFade = () => {
+        const stars = fadeStars, edges = fadeEdges
+        if (!fadeSeeded || reducedMotion) {
+          stars.clear(); edges.clear()
+          lastStars.clear(); lastEdges.clear()
+          for (const star of layout.byId.values()) if (star.visible) lastStars.add(star.id)
+          for (const link of layout.links) lastEdges.add(link.key)
+          fadeSeeded = true; fadeAnimating = false; fadeTime = null
+          return
+        }
+        for (const star of layout.byId.values()) {
+          const row = stars.get(star.id)
+          if (star.visible) { if (!row && !lastStars.has(star.id)) stars.set(star.id, { v: 0, goal: 1 }); else if (row) row.goal = 1 }
+          else if (row) row.goal = 0
+          else if (lastStars.has(star.id)) stars.set(star.id, { v: 1, goal: 0 })
+        }
+        lastStars.clear()
+        for (const star of layout.byId.values()) if (star.visible) lastStars.add(star.id)
+        for (const link of layout.links) {
+          const row = edges.get(link.key)
+          if (row) row.goal = 1
+          else if (!lastEdges.has(link.key)) edges.set(link.key, { v: 0, goal: 1 })
+        }
+        for (const link of layout.allLinks) {
+          if (layout.visibleKeys.has(link.key) || edges.has(link.key)) continue
+          if (lastEdges.has(link.key)) edges.set(link.key, { v: 1, goal: 0 })
+        }
+        lastEdges.clear()
+        for (const link of layout.links) lastEdges.add(link.key)
+        for (const [id, row] of stars) {
+          if (!layout.byId.has(id)) stars.delete(id)
+          else if (row.goal === 1 && row.v >= 1) stars.delete(id)
+        }
+        for (const [key, row] of edges) {
+          if (!layout.allByKey.has(key) && !layout.visibleKeys.has(key)) edges.delete(key)
+          else if (row.goal === 1 && row.v >= 1) edges.delete(key)
+        }
+        fadeAnimating = stars.size > 0 || edges.size > 0
+        if (fadeAnimating) fadeTime = win.performance?.now() ?? 0
+      }
       const publishHoverAnchor = () => {
         if (!onHoverAnchor) return
         const star = hoverId == null ? null : layout.byId.get(hoverId), focus = layout.byGroup.get(focusId)
         let next = null
-        if (star?.visible && !drag && !moving() && depthOpen && width && height) {
+        // A preview card is a claim about one event, so only the magnified galaxy may
+        // make it. A dot in a satellite cloud still highlights, but never previews.
+        if (star?.visible && star.group === focus && !drag && !moving() && depthOpen && width && height) {
           const { x, y } = projectStar(star, focus, frame?.view || viewFor(camera, width, height), frame?.effects)
-          if (x >= 0 && x <= width && y >= 0 && y <= height && (star.group === focus || frame && outerFitsStar(frame, star, x, y, 8))) next = { id: star.id, x, y }
+          if (x >= 0 && x <= width && y >= 0 && y <= height) next = { id: star.id, x, y }
         }
         if (next?.id === hoverAnchor?.id && next?.x === hoverAnchor?.x && next?.y === hoverAnchor?.y) return
         hoverAnchor = next
@@ -1449,7 +1724,9 @@ const { createGraphPage } = (() => {
       const refreshHover = () => {
         if (drag || !lastPoint) return
         const { x, y } = lastPoint
-        const id = pickStar(frame, x, y)
+        // Hover identity is focus-only: a satellite dot may brighten its galaxy, but
+        // it must not hijack the preview card or the selection cursor.
+        const id = pickStar(frame, x, y, { focusOnly: true })
         // Keep an arc picked while crossing from its hovered source. Requiring the
         // arc to have been incident to that source prevents stale unrelated picks.
         const edge = id == null && onSelectEdge ? pickEdge(frame, x, y) : null
@@ -1463,6 +1740,8 @@ const { createGraphPage } = (() => {
         if (reducedMotion) {
           snapCamera(); unfold = depthOpen ? 1 : 0; depthAnimation = null; dialFlight = null
           gyro = gyroTarget = { x: 0, y: 0 }; gyroTime = null; pointerTime = -Infinity
+          // Motion is off, so every pending crossfade resolves at once.
+          fadeStars.clear(); fadeEdges.clear(); fadeSeeded = false; fadeAnimating = false; fadeTime = null
         }
         invalidate()
       }
@@ -1525,15 +1804,44 @@ const { createGraphPage } = (() => {
           else hoverWeights.set(id, next)
         }
         hoverTime = hoverAnimating ? now : null
+        if (fadeAnimating) {
+          const fdt = Math.max(0, now - (fadeTime ?? (now - 16))) / 1000
+          // ~180ms to settle: an exponential with a 45ms time constant crosses the 2%
+          // threshold at roughly four constants, which is the damping the filter spec asks for.
+          const step = reducedMotion ? 1 : 1 - Math.exp(-fdt * 22)
+          let live = false
+          for (const [id, row] of fadeStars) {
+            row.v += (row.goal - row.v) * step
+            if (Math.abs(row.goal - row.v) < .02) row.v = row.goal
+            if (row.v === row.goal) fadeStars.delete(id)
+            else live = true
+          }
+          for (const [key, row] of fadeEdges) {
+            row.v += (row.goal - row.v) * step
+            if (Math.abs(row.goal - row.v) < .02) row.v = row.goal
+            if (row.v === row.goal) fadeEdges.delete(key)
+            else live = true
+          }
+          fadeAnimating = live
+          fadeTime = live ? now : null
+        }
+        // One damped breath per search: it decays to exactly zero and then the frame
+        // loop is allowed to sleep again.
+        let breathe = 0
+        if (breatheTime != null) {
+          const p = (now - breatheTime) / BREATHE_MS
+          if (reducedMotion || p >= 1) breatheTime = null
+          else breathe = Math.sin(Math.PI * p) * (1 - p)
+        }
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-        const effects = { gyro, unfold, closing: !depthOpen, dial, pulse,
+        const effects = { gyro, unfold, closing: !depthOpen, dial, pulse, breathe,
           flow: !reducedMotion && hoverId != null && age >= 0 && age < POINTER_MS ? age / POINTER_MS : null }
         frame = drawGraph(ctx, layout, { width, height, camera, focusGroupId: focusId, hoverId, hoverWeights, hoverGroupId, selection, palette, dim, hudInsets, effects,
-          box, movingStar: drag?.moved && drag.mode === 'star' ? drag.star : null })
+          fadeStars, fadeEdges, box, movingStar: drag?.moved && drag.mode === 'star' ? drag.star : null })
         if (depthOpen && gridOrigin) gridOffset((gridOrigin.x - camera.x * camera.zoom) * .25, (gridOrigin.y - camera.y * camera.zoom) * .25)
         if (!moving() && resolveHover) { resolveHover = false; if (depthOpen) refreshHover() }
         publishHoverAnchor()
-        if (moving() || hoverAnimating || depthAnimation || dialFlight || gyroTime != null || effects.flow != null) invalidate()
+        if (moving() || hoverAnimating || fadeAnimating || breatheTime != null || depthAnimation || dialFlight || gyroTime != null || effects.flow != null) invalidate()
       }
       function resize() {
         const rect = canvas.getBoundingClientRect()
@@ -1592,7 +1900,9 @@ const { createGraphPage } = (() => {
         if (!depthOpen || drag || (e.button !== 0 && e.button !== 1 && e.button !== 2)) return
         e.preventDefault()
         canvas.focus?.({ preventScroll: true })
-        const start = position(e), id = pickStar(frame, start.x, start.y)
+        // Single-star picking is a focus-galaxy gesture only. A dot in a satellite is
+        // not addressable, so the click falls through to pickGroup and flies there.
+        const start = position(e), id = pickStar(frame, start.x, start.y, { focusOnly: true })
         resolveHover = false
         gyroTime = null; gyroTarget = { ...gyro }; pointerTime = -Infinity
         const star = layout.byId.get(id)
@@ -1734,7 +2044,7 @@ const { createGraphPage } = (() => {
       return {
         setScene(next = EMPTY) {
           if (disposed) return
-          const rebuild = ['events', 'groups', 'edges', 'layoutEdges', 'pairs', 'positions'].some(key => scene[key] !== next[key]) || !sameIds(scene.visibleIds, next.visibleIds)
+          const rebuild = ['events', 'groups', 'edges', 'layoutEdges', 'pairs', 'positions', 'allEdges'].some(key => scene[key] !== next[key]) || !sameIds(scene.visibleIds, next.visibleIds)
           if (rebuild) {
             if (drag) {
               const { pointer } = drag
@@ -1742,6 +2052,7 @@ const { createGraphPage } = (() => {
               if (canvas.hasPointerCapture?.(pointer)) canvas.releasePointerCapture(pointer)
             }
             layout = buildLayout(next)
+            syncFade()
             resolveHover = !!lastPoint
           } else {
             layout.showPairs = !!next.showPairs
@@ -1783,7 +2094,11 @@ const { createGraphPage } = (() => {
         },
         setSelection(next = EMPTY) {
           if (disposed) return
+          const before = [...(selection.semanticIds || [])].join(',')
           selection = { ...next, ids: idSet(next?.ids), semanticIds: idSet(next?.semanticIds) }
+          // A fresh set of semantic hits gets one breath; re-setting the same hits is
+          // a no-op so the renderer does not wake for a redundant React update.
+          if (!reducedMotion && selection.semanticIds.size && [...selection.semanticIds].join(',') !== before) breatheTime = win.performance?.now() ?? 0
           invalidate()
         },
         setPalette(next) { if (!disposed) { palette = next; invalidate() } },
@@ -1805,6 +2120,18 @@ const { createGraphPage } = (() => {
           }
           const zoom = clamp(Math.min(width * .76 / Math.max(40, x1 - x0), height * .76 / Math.max(40, y1 - y0)), .035, stars.length === 1 ? 2.45 : 3.15)
           const target = { x: (x0 + x1) * .5, y: (y0 + y1) * .5, zoom }
+          // A hit must land where it can be seen: with a wrapping command bar or dock
+          // the canvas center can sit under the HUD. Nudge the camera just enough to
+          // bring the framed hits into the safe band, never more than needed.
+          const safeArea = outerSafeBounds(width, height, hudInsets)
+          const halfW = Math.max(20, x1 - x0) * .5 * zoom, halfH = Math.max(20, y1 - y0) * .5 * zoom
+          const axis = (lo, hi, half, size) => half * 2 >= hi - lo ? (lo + hi) * .5
+            : clamp(size * .5, lo + half, hi - half)
+          const shiftX = axis(safeArea.x0, safeArea.x1, halfW, width) - width * .5
+          const shiftY = axis(safeArea.y0, safeArea.y1, halfH, height) - height * .5
+          // Screen = (world - camera) * zoom + size / 2, so moving the marks by `shift`
+          // means moving the camera the other way.
+          if (shiftX || shiftY) { target.x -= shiftX / zoom; target.y -= shiftY / zoom }
           if (satellites.size) {
             // A hit in an outer group only paints if its whole cloud and label fit.
             // Frame the cloud footprints and text gutters, not just the hit centers.
@@ -1813,7 +2140,7 @@ const { createGraphPage } = (() => {
             ctx.font = OUTER_FONT
             let pad = 18
             for (const other of satellites) {
-              include(other.x, other.y, other.radius * OUTER_SCALE * 1.1)
+              include(other.x, other.y, (other.extent || other.radius) * OUTER_SCALE * 1.1)
               pad = Math.max(pad, ctx.measureText(outerTitle(other)).width * .5 + 5)
             }
             ctx.font = previousFont
@@ -1862,11 +2189,18 @@ const { createGraphPage } = (() => {
       'space-center': LIGHT.panel,
       'space-edge': '#f0efea',
       guide: 'rgba(15, 23, 42, 0.055)',
-      mark: 'rgba(39, 39, 42, 0.16)',
+      mark: 'rgba(15, 23, 42, 0.16)',
       outer: LIGHT['text-secondary'],
       grid: 'rgba(39, 39, 42, 0.038)',
-      edge: 'rgba(24, 24, 27, 0.28)',
+      edge: 'rgba(51, 65, 85, 0.24)',
       gray: LIGHT['text-weak'],
+      // Stars read as mineral beads on paper, never as black dots.
+      core: '#475569',
+      'core-deep': '#334155',
+      specular: 'rgba(255, 255, 255, 0.85)',
+      // Off-hit ink. Opaque on purpose: the canvas supplies the 0.22 strength as an
+      // alpha, so baking it into the colour too would square it down to 0.033.
+      mute: '#64748b',
     }
     const OBSIDIAN = {
       'space-center': '#161618',
@@ -1877,11 +2211,14 @@ const { createGraphPage } = (() => {
       grid: 'rgba(228, 228, 231, 0.045)',
       edge: 'rgba(228, 228, 231, 0.34)',
       gray: '#b5b5bc',
+      core: DARK['text-primary'],
+      'core-deep': '#e4e4e7',
+      specular: 'rgba(255, 255, 255, 0.92)',
+      mute: '#a1a1aa',
     }
     const ATLAS_CSS = `${themeCss(['.em-atlas'])}
     .em-atlas {
     ${declarations(PAPER)}
-      --em-core: var(--em-text-primary);
     }
     .em-atlas[data-em-theme='dark'] {
     ${declarations(OBSIDIAN)}
@@ -1889,10 +2226,19 @@ const { createGraphPage } = (() => {
     `
     const COLOR_FIELDS = {
       canvas: 'canvas-bg', grid: 'grid', text: 'text-primary', muted: 'text-secondary',
-      edge: 'edge', gray: 'gray', accent: 'accent', core: 'text-primary', guide: 'guide', mark: 'mark', outer: 'outer',
+      edge: 'edge', gray: 'gray', accent: 'accent', core: 'core', guide: 'guide', mark: 'mark', outer: 'outer',
       spaceCenter: 'space-center', spaceEdge: 'space-edge',
+      coreDeep: 'core-deep', specular: 'specular', mute: 'mute',
     }
     const HEX = /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i
+    // Hover and search hits lift a star to its saturated gemstone, so the lit colour
+    // stays legible against its own pale mineral ring instead of just getting louder.
+    const GEMS = Object.freeze({
+      decision: '#3b5bdb', attempt: '#d97706', result: '#0d9488', change: '#9333ea', lesson: '#dc2626',
+    })
+    const GEMS_DARK = Object.freeze({
+      decision: '#6d8bff', attempt: '#f0a94a', result: '#2dd4bf', change: '#c084fc', lesson: '#f87171',
+    })
     const colorContexts = new WeakMap()
     function concreteColor(value, doc) {
       const color = value?.trim()
@@ -1920,7 +2266,11 @@ const { createGraphPage } = (() => {
       const tokens = dark ? DARK : LIGHT, chart = dark ? OBSIDIAN : PAPER
       const read = token => concreteColor(style?.getPropertyValue(`--em-${token}`), doc) || chart[token] || tokens[token]
       const palette = Object.fromEntries(Object.entries(COLOR_FIELDS).map(([field, token]) => [field, read(token)]))
+      // One scalar, not another ink: a paper chart paints its cores as translucent
+      // mineral beads, while obsidian already sits on near-black and stays solid.
+      palette.coreAlpha = dark ? 1 : .78
       palette.kinds = Object.fromEntries(KINDS.map(kind => [kind, read(`kind-${kind}`)]))
+      palette.gems = Object.fromEntries(KINDS.map(kind => [kind, (dark ? GEMS_DARK : GEMS)[kind] || read(`kind-${kind}`)]))
       palette.dark = dark
       return palette
     }
@@ -1949,7 +2299,7 @@ const { createGraphPage } = (() => {
       --em-atlas-reveal-top: 72px;
       --em-atlas-reveal-side: 36px;
       --em-atlas-depth-transform: 420ms cubic-bezier(.22, 1, .36, 1);
-      --em-atlas-depth-opacity: 320ms ease;
+      --em-atlas-depth-opacity: 220ms cubic-bezier(.16, 1, .3, 1);
       position: relative;
       isolation: isolate;
       container: em-atlas / size;
@@ -1990,7 +2340,7 @@ const { createGraphPage } = (() => {
       pointer-events: none;
       transition: opacity var(--em-atlas-depth-opacity);
     }
-    .em-atlas[data-view='chart'] > .em-atlas-stage { opacity: 1; pointer-events: auto; transition-duration:90ms; transition-timing-function:ease-out; }
+    .em-atlas[data-view='chart'] > .em-atlas-stage { opacity: 1; pointer-events: auto; transition-duration: 220ms; }
     .em-atlas-stage > canvas {
       position: absolute;
       inset: 0;
@@ -2018,13 +2368,13 @@ const { createGraphPage } = (() => {
     }
     .em-atlas-context {
       grid-area: hud / 1 / hud-second / 2;
-      z-index: 5;
+      z-index: 20;
       justify-self: start;
       max-inline-size: 100%;
     }
     .em-atlas-command {
       grid-area: hud / 2 / hud-second / 3;
-      z-index: 6;
+      z-index: 21;
       justify-self: center;
       inline-size: min(100%, 36rem);
       margin: 0;
@@ -2174,12 +2524,12 @@ const { createGraphPage } = (() => {
       transition: transform 220ms cubic-bezier(.16,1,.3,1), opacity 220ms ease;
     }
     .em-atlas[data-view='chart'] .em-atlas-stack {
-      transform: perspective(1000px) rotateX(5deg) scale(.94);
+      transform: perspective(1000px) rotateX(5deg) scale(.93);
       opacity: 0;
     }
     .em-atlas[data-view='entry'] .em-atlas-stack { animation: em-atlas-stack-return 320ms cubic-bezier(.16,1,.3,1) both; }
     @keyframes em-atlas-stack-return {
-      from { opacity:0; transform:perspective(1000px) rotateX(-4deg) scale(.96); }
+      from { opacity:0; transform:perspective(1000px) rotateX(-4deg) scale(.95); }
       to { opacity:1; transform:perspective(1000px) rotateX(0deg) scale(1); }
     }
     .em-atlas[data-view='chart'] > :is(.em-atlas-context,.em-atlas-command,.em-atlas-dock) { animation:em-atlas-hud-in 280ms cubic-bezier(.16,1,.3,1) both; }
@@ -2196,15 +2546,19 @@ const { createGraphPage } = (() => {
       background: var(--em-panel);
       box-shadow: var(--em-shadow);
       transform-origin: 0 0;
-      transition: transform var(--em-atlas-depth-transform);
+      transition: transform var(--em-atlas-depth-transform), opacity var(--em-atlas-depth-transform), filter var(--em-atlas-depth-transform);
     }
     .em-atlas-card[data-active='true'] {
       z-index: 2;
+      opacity: 1;
+      filter: brightness(1);
       transform: translate(0, 0) scale(1);
       pointer-events: auto;
     }
     .em-atlas-card[data-active='false'] {
       z-index: 1;
+      opacity: .86;
+      filter: brightness(.96);
       transform: translate(var(--em-atlas-rear-x), var(--em-atlas-rear-y)) scale(var(--em-atlas-rear-scale));
       pointer-events: none;
     }
@@ -2442,7 +2796,11 @@ const { createGraphPage } = (() => {
       border-radius: var(--em-atlas-radius);
       overflow: auto;
       overscroll-behavior: contain;
-      animation: em-atlas-inspector-in 220ms cubic-bezier(.22, 1, .36, 1) both;
+      animation: em-atlas-inspector-in 260ms cubic-bezier(.16, 1, .3, 1) both;
+    }
+    .em-atlas-inspector[data-open='false'] {
+      animation: em-atlas-inspector-out 180ms cubic-bezier(.16, 1, .3, 1) both;
+      pointer-events: none;
     }
     .em-atlas-peek {
       align-self: end;
@@ -2506,8 +2864,12 @@ const { createGraphPage } = (() => {
       to { opacity: 1; transform: translateY(0); }
     }
     @keyframes em-atlas-inspector-in {
-      from { opacity: 0; transform: translateX(12px); }
-      to { opacity: 1; transform: translateX(0); }
+      from { opacity: 0; transform: translate3d(24px, 0, 0); }
+      to { opacity: 1; transform: translate3d(0, 0, 0); }
+    }
+    @keyframes em-atlas-inspector-out {
+      from { opacity: 1; transform: translate3d(0, 0, 0); }
+      to { opacity: 0; transform: translate3d(24px, 0, 0); }
     }
     @keyframes em-atlas-sheet-in {
       from { opacity: 0; transform: translateY(12px); }
@@ -3291,12 +3653,12 @@ const { createGraphPage } = (() => {
     const EMPTY_LIST = []
 
     // Both the anchor and the result are in root CSS pixels, independent of canvas DPR.
-    function placePreview(x, y, width, height, cardWidth, cardHeight) {
+    function placePreview(x, y, width, height, cardWidth, cardHeight, preferLeft = false) {
       const inset = 10, gap = 16
       const fit = (v, extent, size) => Math.max(inset, Math.min(v, extent - size - inset))
       const right = x + gap, left = x - cardWidth - gap
       if (right + cardWidth + inset <= width || left >= inset) {
-        return { left: right + cardWidth + inset <= width ? right : left,
+        return { left: fit(preferLeft && left >= inset ? left : right + cardWidth + inset <= width ? right : left, width, cardWidth),
           top: fit(y - 24, height, cardHeight) }
       }
       const below = y + gap, above = y - cardHeight - gap
@@ -3410,7 +3772,7 @@ const { createGraphPage } = (() => {
       }
       const Inspector = createInspector(React, Choice)
 
-      function StarPreview({ atom, anchor, graph, t, rootRef, canvasRef }) {
+      function StarPreview({ atom, anchor, graph, t, rootRef, canvasRef, drawerRef, drawerOpen }) {
         const cardRef = useRef(null), cached = useRef(null)
         const [visible, setVisible] = useState(false)
         if (atom && anchor) cached.current = { atom, anchor }
@@ -3419,14 +3781,27 @@ const { createGraphPage } = (() => {
           if (!atom || !anchor) { setVisible(false); return }
           const root = rootRef.current, canvas = canvasRef.current, card = cardRef.current
           if (!root || !canvas || !card) return
-          const r = root.getBoundingClientRect(), c = canvas.getBoundingClientRect()
-          const placement = placePreview(c.left - r.left + anchor.x, c.top - r.top + anchor.y,
-            root.clientWidth, root.clientHeight, card.offsetWidth, card.offsetHeight)
-          card.style.left = `${placement.left}px`; card.style.top = `${placement.top}px`
           const win = card.ownerDocument.defaultView
-          const frame = win.requestAnimationFrame(() => setVisible(true))
-          return () => win.cancelAnimationFrame(frame)
-        }, [anchor, atom, rootRef, canvasRef])
+          let frame = 0
+          const place = () => {
+            const r = root.getBoundingClientRect(), c = canvas.getBoundingClientRect()
+            const drawer = drawerOpen && drawerRef.current
+            // offsetLeft is the final grid position, unlike the animated bounding rect.
+            const safeWidth = drawer ? Math.max(0, Math.min(root.clientWidth, drawer.offsetLeft - 16)) : root.clientWidth
+            card.style.maxWidth = `${Math.max(0, safeWidth - 20)}px`
+            if (safeWidth < 100) { card.style.visibility = 'hidden'; setVisible(false); return }
+            card.style.visibility = ''
+            const placement = placePreview(c.left - r.left + anchor.x, c.top - r.top + anchor.y,
+              safeWidth, root.clientHeight, card.offsetWidth, card.offsetHeight, Boolean(drawer))
+            card.style.left = `${placement.left}px`; card.style.top = `${placement.top}px`
+            win.cancelAnimationFrame(frame)
+            frame = win.requestAnimationFrame(() => setVisible(true))
+          }
+          place()
+          const observer = new win.ResizeObserver(place)
+          observer.observe(root)
+          return () => { observer.disconnect(); win.cancelAnimationFrame(frame) }
+        }, [anchor, atom, rootRef, canvasRef, drawerRef, drawerOpen])
         if (!item) return null
         atom = item.atom
         const related = (graph.adjacency.get(atom.id) || []).filter((edge) => edge.kind === 'rel').length
@@ -3497,7 +3872,6 @@ const { createGraphPage } = (() => {
         const cycleTheme = onCycleTheme ?? (() => setLocalTheme(nextThemeMode))
         const [dimension, setDimension] = useState('date')
         const [focus, setFocus] = useState(null)
-        const [retainStage, setRetainStage] = useState(false)
         const [month, setMonth] = useState(() => M.monthKey(new Date()))
         const [filters, setFilters] = useState(M.freshFilters)
         const [neighbors, setNeighbors] = useState(false)
@@ -3521,7 +3895,7 @@ const { createGraphPage } = (() => {
         const [actionError, setActionError] = useState('')
         const [layoutBusy, setLayoutBusy] = useState(false)
         const rootRef = useRef(null), canvasRef = useRef(null), engineRef = useRef(null), paletteRef = useRef(null)
-        const stageRef = useRef(null), exitRef = useRef(null), entryFocusRef = useRef(false)
+        const drawerRef = useRef(null), exitRef = useRef(null), entryFocusRef = useRef(false)
         const mounted = useRef(false), initial = useRef(true), request = useRef(0), searchRequest = useRef(0), handledIntent = useRef()
         const moves = useRef(Promise.resolve()), positionVersion = useRef(0)
 
@@ -3582,10 +3956,10 @@ const { createGraphPage } = (() => {
           const ids = new Set(group?.atoms.filter((a) => visibleIds.has(a.id)).map((a) => a.id))
           return { atoms: ids.size, edges: fittedEdges.edges.filter((e) => ids.has(e.src) && ids.has(e.dst)).length }
         }, [focus, sourceGroups, visibleIds, fittedEdges])
-        const showStage = focus !== null, stageMounted = showStage || retainStage
-        const scene = useMemo(() => ({ events: graph.events, layoutEdges: graph.layoutEdges, groups, ...fittedEdges, positions, focusGroupId: focus,
+        const showStage = focus !== null
+        const scene = useMemo(() => ({ events: graph.events, layoutEdges: graph.layoutEdges, allEdges: graph.edges, groups, ...fittedEdges, positions, focusGroupId: focus,
           visibleIds, showPairs: showPairs || filters.rels.includes('none'), showLabels,
-        }), [graph.events, graph.layoutEdges, groups, fittedEdges, positions, focus, visibleIds, showPairs, showLabels, filters.rels])
+        }), [graph.events, graph.layoutEdges, graph.edges, groups, fittedEdges, positions, focus, visibleIds, showPairs, showLabels, filters.rels])
 
         const clearSelection = useCallback(() => { setSelection(null); setHoverAnchor(null) }, [])
         const patch = (change) => { setFilters((f) => ({ ...f, ...change })); clearSelection() }
@@ -3605,7 +3979,6 @@ const { createGraphPage } = (() => {
           enter(next.dimension, next.key)
         }, [data, loading, intent, graph, projectGroups, dimension, focus, filters, onlyHits, hits, enter])
         const back = (nextDimension = dimension) => {
-          if (showStage) setRetainStage(true)
           setDimension(nextDimension); setFocus(null); clearSelection(); setCameraTarget(null)
           entryFocusRef.current = true
         }
@@ -3674,7 +4047,7 @@ const { createGraphPage } = (() => {
           onMove: saveMoves,
         }
         useLayoutEffect(() => {
-          if (!stageMounted || !canvasRef.current || !paletteRef.current) return
+          if (!canvasRef.current || !paletteRef.current) return
           const relay = (key) => (...args) => engineCallbacks.current[key](...args)
           const hud = Object.fromEntries(['context', 'command', 'back', 'dock'].map(name =>
             [name, rootRef.current.querySelector(`:scope > .em-atlas-${name}`)]))
@@ -3682,22 +4055,9 @@ const { createGraphPage } = (() => {
             onSelect: relay('onSelect'), onFocusGroup: relay('onFocusGroup'), onSelectEdge: relay('onSelectEdge'), onMove: relay('onMove'), onHoverAnchor: relay('onHoverAnchor') })
           engineRef.current = engine
           return () => { engineRef.current = null; engine.dispose() }
-        }, [stageMounted])
+        }, [])
         useLayoutEffect(() => { if (showStage) engineRef.current?.setScene(scene) }, [showStage, scene])
-        useLayoutEffect(() => {
-          if (!stageMounted) return
-          engineRef.current?.setDepth(showStage)
-          if (showStage) return
-          // Use the actual CSS fade instead of a timeout. With reduced motion (or
-          // if React reverses before a fade starts) the canvas can go immediately.
-          const animations = stageRef.current?.getAnimations?.() || []
-          if (!animations.length) { setRetainStage(false); return }
-          let current = true
-          void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
-            if (current) setRetainStage(false)
-          })
-          return () => { current = false }
-        }, [showStage, stageMounted])
+        useLayoutEffect(() => { engineRef.current?.setDepth(showStage) }, [showStage])
         useLayoutEffect(() => {
           if (!showStage) return
           const edge = selection?.type === 'edge' ? graph.edgeByKey.get(selection.key) : null
@@ -3729,7 +4089,7 @@ const { createGraphPage } = (() => {
             if (scoped.length) {
               const group = M.facetValue(graph.byId.get(scoped[0].id), dimension)
               if (group) enter(dimension, group)
-              setCameraTarget(scoped.map((hit) => hit.id))
+              setCameraTarget(scoped.filter((hit) => M.facetValue(graph.byId.get(hit.id), dimension) === group).map((hit) => hit.id))
             }
           } catch (err) {
             if (mounted.current && seq === searchRequest.current) setSearch({ q, error: String(err?.message || err), hits: [] })
@@ -3753,7 +4113,7 @@ const { createGraphPage } = (() => {
             return { value: v, label: title, count: row.n, title: v }
           })]
         }
-        const peek = !selection && hoverAnchor && visibleIds.has(hoverAnchor.id) ? graph.byId.get(hoverAnchor.id) : null
+        const peek = hoverAnchor && visibleIds.has(hoverAnchor.id) ? graph.byId.get(hoverAnchor.id) : null
         const stats = focusStats || { atoms: filtered.visible.size, edges: fittedEdges.edges.length }
         const icon = (name, label, onClick, extra = {}) => btn(svg(name, name === 'back' ? 22 : 16), {
           className: 'em-atlas-icon', title: t(label), 'aria-label': t(label), onClick, ...extra,
@@ -3766,14 +4126,21 @@ const { createGraphPage } = (() => {
           btn(t('清空筛选'), { onClick: () => { clearAll(); close() } }))
         const scoped = Boolean(filters.project || filters.date)
         const inspectorSelection = selection?.type === 'edge' && !graph.edgeByKey.has(selection.key) ? null : selection
+        const inspectorOpen = Boolean(inspectorSelection && (showStage || inspectorSelection.type === 'create'))
+        const cachedInspector = useRef(null)
+        const [retainInspector, setRetainInspector] = useState(false)
+        if (inspectorOpen) cachedInspector.current = inspectorSelection
+        useLayoutEffect(() => {
+          if (inspectorOpen) { setRetainInspector(true); return }
+          const timer = setTimeout(() => setRetainInspector(false), 180)
+          return () => clearTimeout(timer)
+        }, [inspectorOpen])
 
         return h('div', { className: 'em-atlas', ref: rootRef, 'data-em-host': host, 'data-view': showStage ? 'chart' : 'entry', 'aria-label': t('记忆图谱'),
           onKeyDown: (event) => { if (event.key === 'Escape' && selection) { event.stopPropagation(); clearSelection() } } },
           h('style', null, contents),
-          h('div', { className: 'em-atlas-stage', 'aria-hidden': !showStage, ref: (el) => {
-            stageRef.current = el
-            el?.toggleAttribute('inert', !showStage)
-          } }, stageMounted && h('canvas', { ref: canvasRef, tabIndex: 0, 'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
+          h('div', { className: 'em-atlas-stage', 'aria-hidden': !showStage, ref: (el) => el?.toggleAttribute('inert', !showStage) },
+            h('canvas', { ref: canvasRef, tabIndex: 0, 'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
             showStage && !focusStats?.atoms && h('p', { className: 'em-atlas-status em-atlas-empty' }, t('这个星系没有符合当前筛选的原子。'))),
           h(Entrance, { t, ready: Boolean(data), active: Boolean(data) && !showStage, dimension, setDimension, month, setMonth, dateGroups, projectGroups, facets: filtered.facets, enter }),
           icon('back', '返回入口', () => back(), { hidden: !showStage, ref: exitRef, className: 'em-atlas-icon em-atlas-back' }),
@@ -3833,7 +4200,9 @@ const { createGraphPage } = (() => {
               (!themeMode || onCycleTheme) && icon(theme, MODE_TITLE[theme], cycleTheme))),
           (loadError || actionError || !data && loading) && h('div', { className: 'em-atlas-status', role: loadError || actionError ? 'alert' : 'status' },
             loadError || actionError || t('载入记忆图谱…'), loadError && btn(t('重试'), { onClick: load })),
-          (showStage || inspectorSelection?.type === 'create') && inspectorSelection && h('div', { className: 'em-atlas-inspector' }, h(Inspector, { t, api, graph, projects, selection: inspectorSelection,
+          (inspectorOpen || retainInspector) && cachedInspector.current && h('div', { className: 'em-atlas-inspector',
+            'data-open': inspectorOpen, 'aria-hidden': !inspectorOpen, onPointerEnter: () => setHoverAnchor(null),
+            ref: (el) => { drawerRef.current = el; el?.toggleAttribute('inert', !inspectorOpen) } }, h(Inspector, { t, api, graph, projects, selection: cachedInspector.current,
             onSelectAtom: selectAtom, onSelectEdge: selectEdge, onClose: clearSelection, onSaved: saved, kinds, rels,
             onCreated: async (id, fields) => {
               clearSelection()
@@ -3851,7 +4220,7 @@ const { createGraphPage } = (() => {
                 setActionError(t('记忆已创建，但刷新失败：') + String(err?.message || err))
               }
             } })),
-          showStage && h(StarPreview, { atom: inspectorSelection ? null : peek, anchor: hoverAnchor, graph, t, rootRef, canvasRef }))
+          showStage && h(StarPreview, { atom: peek, anchor: hoverAnchor, graph, t, rootRef, canvasRef, drawerRef, drawerOpen: inspectorOpen || retainInspector }))
       }
 
       // The inspector renders the same Choice, so expose both for the layout probe
@@ -3860,7 +4229,7 @@ const { createGraphPage } = (() => {
       return GraphPage
     }
 
-    module.exports = { createGraphPage, fitMenu }
+    module.exports = { createGraphPage, fitMenu, placePreview }
     return module.exports
   })()
   return modules['./page']

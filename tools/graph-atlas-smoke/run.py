@@ -40,17 +40,18 @@ def quiet(page):
     return after['draws']
 
 
-CORE = {'light': '#18181b', 'dark': '#f4f4f5'}
-SPACE = {'light': ('#faf9f6', '#f0efea'), 'dark': ('#161618', '#0e0e10')}
+CORE = {'light': '#475569', 'dark': '#f4f4f5'}
 
 
-def wait_for_radial(page, darkness):
-    center, edge = SPACE[darkness]
-    page.wait_for_function('''stops => {
-        const background = window.smoke.paint.last?.background;
-        return background?.kind === 'radial' && background.args[2] === 0 && background.args[5] > 0 &&
-            JSON.stringify(background.stops) === JSON.stringify(stops);
-    }''', arg=[[0, center], [1, edge]])
+def wait_for_frame(page, darkness):
+    """Wait for the chart to hold this theme's core ink.
+
+    The canvas is transparent and the space surface is CSS behind it, so palette
+    application is proven on the painted star cores rather than a background fill.
+    """
+    page.wait_for_function('''color => {
+        return window.smoke.paint.last?.dots.some(dot => dot.color === color);
+    }''', arg=CORE[darkness])
 
 
 def core_dots(scene, darkness='light'):
@@ -126,10 +127,8 @@ def verify(page, host, screenshot_dir):
         expect(atlas).to_have_attribute('data-em-theme', darkness)
         expect(atlas).to_have_css('--em-canvas-bg', background)
         expect(atlas).to_have_css('--em-accent', accent)
-        if canvas.count():
-            wait_for_radial(page, darkness)
-            page.wait_for_function('color => window.smoke.paint.last?.dots.some(dot => dot.color === color)',
-                                   arg=CORE[darkness])
+        if atlas.get_attribute('data-view') == 'chart':
+            wait_for_frame(page, darkness)
 
     def move_off_canvas():
         p = title('切换日期或项目').bounding_box()
@@ -143,7 +142,8 @@ def verify(page, host, screenshot_dir):
     page.wait_for_function('window.smoke?.ready || window.smoke?.bootError')
     assert not page.evaluate('window.smoke.bootError'), page.evaluate('window.smoke.bootError')
     if host == 'dsh':
-        nav('tab', name='图谱', exact=True).click()
+        # The console opens on 档案; its three-space Segments group navigates to 星图.
+        nav('button', name='星图', exact=True).click()
     expect(atlas).to_have_attribute('data-view', 'entry')
     expect(atlas).to_have_attribute('data-em-host', host)
     expect(atlas.locator('.em-atlas-card')).to_have_count(2)
@@ -152,7 +152,9 @@ def verify(page, host, screenshot_dir):
     expect(dates).to_have_attribute('aria-pressed', 'true')
     expect(projects).to_have_attribute('aria-pressed', 'false')
     inactive_is_inert = atlas.locator('.em-atlas-card[data-active="false"] .em-atlas-card-body').evaluate('(el) => el.inert')
-    expect(canvas).to_have_count(0)
+    expect(canvas).to_have_count(1)
+    canvas.evaluate('(el) => { window.smoke.originalCanvas = el }')
+    expect(atlas.locator('.em-atlas-stage')).to_have_attribute('inert', '')
     expect(atlas.locator('.em-atlas-calendar button')).to_have_count(42)
     button('上个月').click()
     expect(atlas.locator('.em-atlas-month')).to_contain_text('2025 / 07')
@@ -172,16 +174,28 @@ def verify(page, host, screenshot_dir):
     section('project card, actual displayed metadata and chart remount')
     button('返回入口').click()
     expect(dates).to_be_focused()
-    expect(canvas).to_have_count(0)
+    expect(canvas).to_have_count(1)
     projects.click()
     expect(dates).to_have_attribute('aria-pressed', 'false')
     expect(projects).to_have_attribute('aria-pressed', 'true')
-    expect(canvas).to_have_count(0)
+    expect(canvas).to_have_count(1)
     orchard = button('Atlas Orchard · 4 原子')
     expect(orchard).to_contain_text('An orchard fixture')
     expect(orchard).to_contain_text('Long-form orchard metadata')
     expect(orchard.locator('time')).to_have_attribute('datetime', '2025-07-12')
     expect(button('Atlas Harbor · 2 原子')).to_be_visible()
+    # Entry popovers must stay clickable above the stacked project card.
+    atlas.locator('.em-atlas-session-choice > button').click()
+    # Session options are labelled with the session's title (here its first event
+    # text) and show the atom count in a separate span, not "<id> · <n>".
+    option = menu.get_by_role('button', name=re.compile(r'^Fixture pear decision\s+2$'))
+    expect(option).to_be_visible()
+    expect(option.locator('.em-atlas-session-count')).to_have_text('2')
+    assert option.evaluate('''el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }'''), 'Session menu is occluded by the entry card'
+    page.keyboard.press('Escape')
     if screenshot_dir:
         page.screenshot(path=screenshot_dir / f'{host}-project-entry.png')
     orchard.click()
@@ -190,9 +204,18 @@ def verify(page, host, screenshot_dir):
 
     section('clean canvas, visible peripheral group, fly back; HUD geometry')
     page.wait_for_function("window.smoke.paint.last?.texts.some(({ text }) => text === 'Atlas Harbor · 2')")
+    # Let the previous filter's ghost stars finish dissolving before sampling.
+    quiet(page)
     scene = paint(page)['last']
-    assert set(t['text'] for t in scene['texts']) == {'Atlas Harbor · 2', 'Atlas Orchard'}, scene['texts']
-    assert all(ring['radius'] <= 9 and 1.2 <= ring['width'] <= 1.5 for ring in scene['rings']), scene['rings']
+    # The canvas also paints numeric compass bearings; peripheral group labels are
+    # the only non-numeric text in this scene.
+    labels = [t['text'] for t in scene['texts'] if not re.fullmatch(r'\d+', t['text'])]
+    assert sorted(labels) == ['Atlas Harbor · 2', 'Atlas Orchard'], scene['texts']
+    # Star halos are 1.6px rings around the small cores; the larger astrolabe /
+    # orbit arcs stay hairline-thin.
+    halos = [ring for ring in scene['rings'] if ring['radius'] <= 9]
+    assert halos and all(abs(ring['width'] - 1.6) < 1e-6 and ring['alpha'] <= .55 for ring in halos), scene['rings']
+    assert all(ring['width'] <= .71 for ring in scene['rings'] if ring['radius'] > 9), scene['rings']
     assert curves(scene) == ['bezierCurveTo'] * 2, curves(scene)
     box = canvas.bounding_box()
     back = button('返回入口').bounding_box()
@@ -201,7 +224,10 @@ def verify(page, host, screenshot_dir):
       const b = el.getBoundingClientRect(), svg = el.querySelector('svg'), s = svg.getBoundingClientRect();
       return [b.width, b.height, s.width, s.height, svg.getAttribute('stroke-width'), s.x - b.x, s.y - b.y];
     })''')
-    assert len(sizes) == 4 and all(x == [28, 28, 16, 16, '1.75', 6, 6] for x in sizes), sizes
+    # DSH keeps the theme switch in the console and passes only themeMode, so the
+    # chart exposes reset/restore/refresh; Hermes lets the chart cycle the theme.
+    expected_actions = 4 if host == 'hermes' else 3
+    assert len(sizes) == expected_actions and all(x == [28, 28, 16, 16, '1.75', 6, 6] for x in sizes), sizes
     if screenshot_dir:
         page.screenshot(path=screenshot_dir / f'{host}-light-chart.png')
     remote = next(t for t in scene['texts'] if t['text'] == 'Atlas Harbor · 2')
@@ -261,7 +287,7 @@ def verify(page, host, screenshot_dir):
     expect(session).to_be_focused()
     session.fill('orchard-alpha')
     expect(menu.get_by_role('button')).to_have_count(1)
-    menu.get_by_role('button', name='orchard-alpha · 2', exact=True).click()
+    menu.get_by_role('button', name=re.compile(r'^Fixture pear decision\s+2$')).click()
     expect(stats).to_have_text('2 原子 · 1 边')
     expect(session_button).to_be_focused()
     session_button.click()
@@ -309,16 +335,18 @@ def verify(page, host, screenshot_dir):
     move_off_canvas()
     page.wait_for_function('''color => {
       const frame = window.smoke.paint.last;
-      return frame?.rings.filter(ring => ring.width > 1.4 && ring.width <= 1.5 &&
+      return frame?.rings.filter(ring => Math.abs(ring.width - 1.6) < .01 &&
           frame.dots.some(dot => dot.color === color && dot.x === ring.x && dot.y === ring.y)).length >= 2;
     }''', arg=CORE['light'])
-    page.wait_for_timeout(550)  # Let the search camera settle before isolating the pulse.
+    # The search ring grows for one 620ms breath, then holds still; sample early
+    # enough to catch the expansion (the camera can still be easing).
+    page.wait_for_timeout(120)
     prior = paint(page)
     page.wait_for_function('''before => {
       const { draws, last } = window.smoke.paint;
       return draws > before.draws + 3 && before.last.rings.filter(r => r.width > 1.4).some(r =>
-          last.rings.some(now => now.width > 1.4 && Math.abs(now.x - r.x) < .01 &&
-              Math.abs(now.y - r.y) < .01 && Math.abs(now.radius - r.radius) > .02));
+          last.rings.some(now => now.width > 1.4 && Math.hypot(now.x - r.x, now.y - r.y) < 2 &&
+              Math.abs(now.radius - r.radius) > .02));
     }''', arg=prior)
     hits.click()
     expect(menu.get_by_text('扫描 6 · 跳过 0')).to_be_visible()
@@ -345,14 +373,17 @@ def verify(page, host, screenshot_dir):
     before = paint(page)
     page.mouse.move(*center)
     page.mouse.wheel(0, -140)
-    page.wait_for_function('n => window.smoke.paint.draws > n', arg=before['draws'])
+    # The camera eases toward the wheel target, so wait for the painted stars to
+    # actually move instead of sampling the first frame after the event.
+    page.wait_for_function('''before => JSON.stringify(window.smoke.paint.last?.dots) !== JSON.stringify(before)''',
+                           arg=before['last']['dots'])
     after_zoom = paint(page)
-    assert after_zoom['last']['dots'] != before['last']['dots'], 'Wheel did not change the current scene'
     page.mouse.move(*center)
     page.mouse.down(button='middle')
     page.mouse.move(center[0] + 80, center[1] + 45, steps=4)
     page.mouse.up(button='middle')
-    page.wait_for_function('n => window.smoke.paint.draws > n', arg=after_zoom['draws'])
+    page.wait_for_function('''before => JSON.stringify(window.smoke.paint.last?.dots) !== JSON.stringify(before)''',
+                           arg=after_zoom['last']['dots'])
     assert paint(page)['last']['dots'] != after_zoom['last']['dots'], 'Pan did not change the current scene'
     button('重置视角').click()
     move_off_canvas()
@@ -368,7 +399,8 @@ def verify(page, host, screenshot_dir):
     by_id = {}
     for dot in dots:
         move_off_canvas()
-        expect(preview).to_have_count(0)
+        if preview.count():
+            expect(preview).not_to_have_class(re.compile(r'\bis-visible\b'))
         page.mouse.move(*xy(dot))
         expect(preview).to_contain_text(re.compile(r'#\d+'))
         ident = int(re.search(r'#(\d+)', preview.inner_text())[1])
@@ -380,10 +412,13 @@ def verify(page, host, screenshot_dir):
     expect(preview).to_contain_text('Fixture pear decision')
     expect(preview).to_contain_text('2 条显式关联')
     p = preview.bounding_box()
-    assert p['width'] == 280 and box['x'] <= p['x'] <= box['x'] + box['width'] - p['width'], p
+    # The card is 280 wide unless the current stage is narrower, then it clamps.
+    assert 200 <= p['width'] <= 280 and box['x'] <= p['x'] <= box['x'] + box['width'] - p['width'], (p, box)
     page.wait_for_function("window.smoke.paint.last?.texts.some(({ text }) => text === '改变')")
+    # Hovering 101 dims unrelated 104. The camera keeps easing, so match the
+    # nearest core within a couple of pixels rather than an exact stale position.
     page.wait_for_function('''({ x, y, color }) => window.smoke.paint.last?.dots.some(d =>
-        d.color === color && Math.abs(d.x - x) < .01 && Math.abs(d.y - y) < .01 && d.alpha <= .30)''',
+        d.color === color && Math.hypot(d.x - x, d.y - y) < 1.5 && d.alpha <= .40)''',
                            arg={**by_id[104], 'color': CORE['light']})
     hover = paint(page)['last']
     assert len(joined_corners(hover, right_angle=False)) >= 2, hover['strokes']
@@ -391,8 +426,18 @@ def verify(page, host, screenshot_dir):
         page.screenshot(path=screenshot_dir / f'{host}-hover.png')
     page.mouse.click(*xy(first))
     inspector = atlas.locator('.em-atlas-inspector')
-    expect(preview).to_have_count(0)
     expect(inspector.locator('.em-ins-prose')).to_have_text('Fixture pear decision')
+    drawer = inspector.bounding_box()
+    candidates = [(ident, dot) for ident, dot in by_id.items() if ident != 101 and xy(dot)[0] < drawer['x'] - 16]
+    assert candidates, 'Fixture has no visible star left of the inspector'
+    ident, candidate = candidates[0]
+    page.mouse.move(*xy(candidate))
+    expect(preview).to_contain_text(f'#{ident}')
+    expect(preview).to_have_class(re.compile(r'\bis-visible\b'))
+    preview_box = preview.bounding_box()
+    assert preview_box['x'] + preview_box['width'] <= drawer['x'] - 15, (preview_box, drawer)
+    page.mouse.move(drawer['x'] + drawer['width'] / 2, drawer['y'] + 20)
+    expect(preview).not_to_have_class(re.compile(r'\bis-visible\b'))
     expect(inspector.get_by_text('上游关联')).to_be_visible()
     expect(inspector.locator('textarea')).to_have_count(0)
     inspector.get_by_role('button', name='编辑记忆').click()
@@ -426,7 +471,9 @@ def verify(page, host, screenshot_dir):
     button('返回入口').click()
     expect(atlas).to_have_attribute('data-view', 'entry')
     expect(projects).to_be_focused()
-    expect(canvas).to_have_count(0)
+    expect(canvas).to_have_count(1)
+    expect(atlas.locator('.em-atlas-stage')).to_have_attribute('inert', '')
+    assert canvas.evaluate('(el) => el === window.smoke.originalCanvas'), 'Canvas was recreated across scene transitions'
     final_draws = quiet(page)
     page.evaluate('window.smoke.dispose()')
     expect(atlas).to_have_count(0)
@@ -447,8 +494,9 @@ def verify_catalog(page, host, screenshot_dir):
     page.wait_for_function('window.smoke?.ready || window.smoke?.bootError')
     assert not page.evaluate('window.smoke.bootError'), page.evaluate('window.smoke.bootError')
     if host == 'dsh':
-        page.get_by_role('tab', name='图谱', exact=True).click()
+        page.get_by_role('button', name='星图', exact=True).click()
     page.get_by_role('button', name='2025-08-22 · 54 原子', exact=True).click()
+    quiet(page)
     atlas = page.locator('.em-atlas')
     canvas = atlas.locator('canvas')
     box = canvas.bounding_box()
@@ -474,7 +522,7 @@ def verify_catalog(page, host, screenshot_dir):
         darkness = 'dark' if dark else 'light'
         page.evaluate('on => window.smoke.dark(on)', dark)
         expect(atlas).to_have_attribute('data-em-theme', darkness)
-        wait_for_radial(page, darkness)
+        wait_for_frame(page, darkness)
         scene = paint(page)['last']
         cores = core_dots(scene, darkness)
         assert len(cores) == 54, f'{darkness} focus must draw 54 circular cores, got {len(cores)}'
@@ -486,30 +534,34 @@ def verify_catalog(page, host, screenshot_dir):
         magnitudes = sorted({round(2 * d['radius'], 2) for d in cores})
         assert len(magnitudes) >= 3, f'{darkness} magnitude tiers: {magnitudes}'
         if box['width'] >= 1000 and box['height'] >= 550:
-            assert all(any(abs(size - expected) < .12 for size in magnitudes) for expected in [2.5, 4, 5.5]), magnitudes
+            # Three neutral magnitude tiers for the 54-atom fixture (diameters).
+            assert all(any(abs(size - expected) < .12 for size in magnitudes) for expected in [6.44, 7.81, 11.49]), magnitudes
             diameter = max(hypot(a['x'] - b['x'], a['y'] - b['y']) + a['radius'] + b['radius']
                            for a, b in combinations(cores, 2))
             ratio = diameter / box['height']
             assert .50 <= ratio <= .58, f'{darkness} real focus diameter {diameter:.1f}px / {box["height"]:.1f}px = {ratio:.2%}'
             section['ratio'] = f'{ratio:.1%}'
         rings = scene['rings']
-        assert {(r['x'], r['y']) for r in rings} == focus_centers and len(rings) == len(cores), rings
-        assert all(r['radius'] <= 9 and 1.2 <= r['width'] <= 1.5 and r['color'] != CORE[darkness] for r in rings), rings
+        core_rings = [r for r in rings if (r['x'], r['y']) in focus_centers and r['radius'] <= 9]
+        assert {(r['x'], r['y']) for r in core_rings} == focus_centers and len(core_rings) == len(cores), rings
+        assert all(abs(r['width'] - 1.6) < 1e-6 and r['color'] != CORE[darkness] for r in core_rings), rings
+        assert all(r['width'] <= .71 for r in rings if r not in core_rings), rings
         halo_contract(scene, cores)
         guide_color, guide_alpha = ((255, 255, 255), .045) if dark else ((15, 23, 42), .055)
         assert any(s['dash'] and 0 < s['width'] <= 1 for s in strokes_of(scene, guide_color, guide_alpha)), (
             f'{darkness} missing fine, dashed Canvas guide at specified RGBA')
-        edge_color, edge_alpha = ((228, 228, 231), .22) if dark else ((24, 24, 27), .18)
+        edge_color, edge_alpha = ((228, 228, 231), .34) if dark else ((51, 65, 85), .24)
         link_strokes = strokes_of(scene, edge_color, edge_alpha)
         assert sum(op == 'bezierCurveTo' for stroke in link_strokes for op, _ in stroke['path']) == 25, link_strokes
         assert 'quadraticCurveTo' not in curves(scene), 'Legacy edge path persisted'
 
-        dots = [d for d in scene['dots'] if d['op'] == 'ellipse' and abs(d['alpha'] - .28) < .015 and d['halfWidth'] > d['halfHeight']]
+        dots = [d for d in scene['dots'] if d['op'] == 'ellipse' and abs(d['alpha'] - .44) < .015 and d['halfWidth'] > d['halfHeight']]
         labels = [label for label in scene['texts'] if re.fullmatch(r'\d{2}\.\d{2} · \d+', label['text'])]
         assert dots and labels, f'{darkness} no real satellite ellipses or labels: {scene["texts"]}'
         assert {label['text'] for label in labels} <= {'08.21 · 7', '08.20 · 6', '08.19 · 5'}, labels
         assert len({label['text'] for label in labels}) == len(labels), labels
-        assert not [label['text'] for label in scene['texts'] if label not in labels and label['text'] != '2025-08-22'], scene['texts']
+        assert not [label['text'] for label in scene['texts'] if label not in labels and label['text'] != '2025-08-22'
+                    and not re.fullmatch(r'\d{2,3}', label['text'])], scene['texts']
         for dot in dots:
             bounds = (dot['x'] - dot['halfWidth'], dot['y'] - dot['halfHeight'],
                       dot['x'] + dot['halfWidth'], dot['y'] + dot['halfHeight'])
@@ -541,17 +593,24 @@ def verify_console(page, host, screenshot_dir):
     page.wait_for_function('window.smoke?.ready || window.smoke?.bootError')
     assert not page.evaluate('window.smoke.bootError'), page.evaluate('window.smoke.bootError')
     console = page.locator('.em-console')
-    prefix = 'emc' if host == 'dsh' else 'emg'
-    head = console.locator(f'.{prefix}-head')
-    mode = head.locator(f'.{prefix}-theme')
-    bars = console.locator('.emc-bar.kind > i' if host == 'dsh' else '.emg-kind-track > i')
-    expect(head.get_by_text('EVENTMEM / MEMORY ATLAS', exact=True)).to_be_visible()
-    expect(head.get_by_text(re.compile(r'ok · schema 12'))).to_be_visible()
-    expect(head.get_by_role('button', name='重启服务', exact=True)).to_be_enabled()
-    expect(bars).to_have_count(5)
-    expect(console.get_by_text('METRICS', exact=True)).to_be_visible()
-    expect(console.get_by_text('KIND DISTRIBUTION', exact=True)).to_be_visible()
-    expect(console.get_by_text('PROJECTS', exact=True)).to_be_visible()
+    expect(console.locator('.ems-workspace')).to_be_visible()
+    expect(console.locator('.ems-brand')).to_have_text('EVENTMEM')
+    status = console.locator('.ems-identity button[aria-expanded]')
+    expect(status).to_have_attribute('aria-label', re.compile(r'服务状态 · ok · schema 12'))
+    status.click()
+    expect(console.get_by_role('button', name='重启服务', exact=True)).to_be_enabled()
+    page.keyboard.press('Escape')
+    segments = console.locator('.ems-command .ems-segments')
+    expect(segments).to_have_attribute('role', 'group')
+    expect(segments.get_by_role('button', name='档案', exact=True)).to_have_attribute('aria-pressed', 'true')
+    kinds = console.locator('.ems-kind-grid .ems-kind')
+    expect(kinds).to_have_count(5)
+    expect(console.get_by_text('常驻用户偏好与画像', exact=True)).to_be_visible()
+    expect(console.get_by_text('项目档案', exact=True)).to_be_visible()
+    expect(console.get_by_text('记忆脉搏', exact=True)).to_be_visible()
+    expect(console.get_by_text('Atlas Orchard', exact=True)).to_be_visible()
+    theme_button = console.locator('.ems-command-actions button[title]')
+    expect(theme_button).to_have_attribute('aria-label', '跟随宿主')
 
     def check(darkness):
         light = darkness == 'light'
@@ -560,21 +619,24 @@ def verify_console(page, host, screenshot_dir):
         expect(console).to_have_css('color-scheme', darkness)
         expect(console).to_have_css('--em-canvas-bg', canvas)
         expect(console).to_have_css('--em-primary-bg', action)
-        expect(console.get_by_role('button', name='应用切换并排队重算', exact=True)).to_have_css(
-            'background-color', 'rgb(24, 24, 27)' if light else 'rgb(244, 244, 245)')
-        actual = bars.evaluate_all('''els => els.map(el => [getComputedStyle(el).backgroundColor,
-            getComputedStyle(el.parentElement).height]).sort()''')
         expected = console.evaluate('''el => {
           const style = getComputedStyle(el), probe = document.createElement('span');
           el.append(probe);
           const colors = ['decision','attempt','result','change','lesson'].map(kind => {
             probe.style.color = style.getPropertyValue(`--em-kind-${kind}`).trim();
-            return [getComputedStyle(probe).color, '4px'];
-          }).sort();
+            return getComputedStyle(probe).color;
+          });
           probe.remove();
           return colors;
         }''')
-        assert actual == expected, (actual, expected)
+        dots = kinds.evaluate_all('''els => els.map(el =>
+            getComputedStyle(el.querySelector('.ems-kind-name i')).backgroundColor)''')
+        assert dots == expected, (dots, expected)
+        bars = console.locator('.ems-spectrum span')
+        expect(bars).to_have_count(5)
+        actual = bars.evaluate_all('''els => els.map(el => [getComputedStyle(el).backgroundColor,
+            Math.round(el.getBoundingClientRect().height)])''')
+        assert [color for color, _ in actual] == expected and all(height == 11 for _, height in actual), actual
 
     check('light')
     page.evaluate('window.smoke.brand()')
@@ -583,23 +645,23 @@ def verify_console(page, host, screenshot_dir):
     check('dark')
     if screenshot_dir:
         page.screenshot(path=screenshot_dir / f'{host}-overview-dark.png')
-    mode.click()  # follow -> pinned paper
+    theme_button.click()  # follow -> pinned paper
+    expect(theme_button).to_have_attribute('aria-label', '浅色')
     check('light')
     if screenshot_dir:
         page.screenshot(path=screenshot_dir / f'{host}-overview-light.png')
-    nav_role = 'tab' if host == 'dsh' else 'button'
-    head.get_by_role(nav_role, name='图谱', exact=True).click()
+    console.get_by_role('button', name='星图', exact=True).click()
     atlas = console.locator('.em-atlas')
     expect(atlas).to_have_attribute('data-em-mode', 'paper')
     expect(atlas).to_have_attribute('data-em-theme', 'light')
-    atlas.get_by_title('浅色', exact=True).click()  # both surfaces share the preference
+    theme_button.click()  # paper -> obsidian, both surfaces share the preference
     expect(atlas).to_have_attribute('data-em-theme', 'dark')
     expect(console).to_have_attribute('data-em-theme', 'dark')
-    head.get_by_role(nav_role, name='概览', exact=True).click()
+    console.get_by_role('button', name='档案', exact=True).click()
     check('dark')
     page.evaluate('window.smoke.dark(false)')
     check('dark')
-    mode.click()  # obsidian -> follow
+    theme_button.click()  # obsidian -> follow
     check('light')
     page.evaluate('window.smoke.dispose()')
     assert not page.evaluate('window.smoke.unexpected'), page.evaluate('window.smoke.unexpected')
@@ -611,7 +673,7 @@ def benchmark(page, host):
     page.wait_for_function('window.smoke?.ready || window.smoke?.bootError')
     assert not page.evaluate('window.smoke.bootError'), page.evaluate('window.smoke.bootError')
     if host == 'dsh':
-        page.get_by_role('tab', name='图谱', exact=True).click()
+        page.get_by_role('button', name='星图', exact=True).click()
     atlas = page.locator('.em-atlas')
     page.get_by_role('button', name='2025-08-19 · 100 原子', exact=True).click()
     summary = atlas.locator('.em-atlas-stats').get_attribute('title')
