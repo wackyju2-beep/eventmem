@@ -17,7 +17,7 @@ const server = createServer(async (req, res) => {
   if (req.url === '/api/health') response = { status: 'ok', service: 'eventmem-daemon', api: 1, schema: 12, db_id: '12345678', auth: 'none' }
   else if (req.url === '/api/mem/front/user') {
     frontRequests++
-    if (held) await held
+    if (held) await held.promise
     status = frontStatus
     response = status === 200 ? { system_prompt: prompt } : { error: 'offline' }
   } else if (req.url === '/api/mem/projects') response = { projects: [] }
@@ -32,9 +32,10 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const hooks = new Map()
 let section
 let disposed = false
+const debug = []
 const tools = new Map()
 const ctx = {
-  logger: { warn() {}, debug() {}, info() {} },
+  logger: { warn() {}, debug(message) { debug.push(message) }, info() {} },
   on(name, fn) { const list = hooks.get(name) || []; list.push(fn); hooks.set(name, list); return () => {} },
   effect(fn) { return fn() }, inject() {}, get() {},
   systemPrompt: { section(s) { assert.equal(section, undefined); section = s; return () => { disposed = true } } },
@@ -48,7 +49,34 @@ const preStep = async (agent, decision, step = 1) => {
   for (const fn of [...(hooks.get('agent/pre-step') || [])].reverse()) { const previous = next; next = () => fn({ agent, step, signal: new AbortController().signal }, previous) }
   return next()
 }
-const until = async (f) => { for (let i = 0; i < 200; i++) { if (f()) return; await new Promise(r => setTimeout(r, 5)) } throw new Error('timeout waiting for condition') }
+function holdFront() {
+  assert.equal(held, null)
+  held = Promise.withResolvers()
+  return frontRequests
+}
+function releaseFront() {
+  const gate = held
+  held = null
+  gate?.resolve()
+}
+async function waitForFrontRequest(before) {
+  for (let i = 0; i < 200 && frontRequests === before; i++) {
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.equal(frontRequests, before + 1, 'expected one new preference request')
+}
+async function finishBackgroundRefresh(agent, trigger) {
+  const before = holdFront()
+  const result = await trigger()
+  await waitForFrontRequest(before)
+  // The request reaching the server says nothing about the adapter having processed it.
+  // Join the in-flight refresh through the creation hook before releasing its response.
+  const finished = created(agent)
+  releaseFront()
+  await finished
+  assert.equal(frontRequests, before + 1, 'creation shares the background request')
+  return result
+}
 try {
   assert.ok(inject.includes('systemPrompt'))
   const agent = { session: { id: 's' } }
@@ -57,57 +85,53 @@ try {
   assert.equal(section.interpolate, false)
   assert.equal(section.text(), prompt)
   const old = section.text()
-  const result = await preStep(agent, { kind: 'enter', startsRequestSeries: true, messages: [{ role: 'user', content: [{ type: 'text', text: 'question' }] }] })
+  const result = await finishBackgroundRefresh(agent, () => preStep(agent, {
+    kind: 'enter', startsRequestSeries: true, messages: [{ role: 'user', content: [{ type: 'text', text: 'question' }] }],
+  }))
   assert.equal(result.startsRequestSeries, true)
   assert.equal(result.messages.at(-1).role, 'user')
   assert.equal(result.messages.at(-1).content[0].text, 'PROJECT DETAILS\n\nRECALL\n\nHINT')
   assert.equal(recallBody.session, 'dsh:s')
   assert.equal(section.text(), old)
   // A failed refresh leaves the previous stable prefix intact; a later turn recovers.
-  await until(() => frontRequests >= 2)
+  const turnEnd = () => emit({ type: 'turn/end' })
   frontStatus = 503
-  const beforeFailure = frontRequests
-  emit({ type: 'turn/end' })
-  await until(() => frontRequests > beforeFailure)
-  await new Promise(r => setTimeout(r, 30))
+  await finishBackgroundRefresh(agent, turnEnd)
+  assert.ok(debug.some(message => message.includes('user front refresh skipped: HTTP 503')))
   assert.equal(section.text(), old)
   frontStatus = 200
   prompt = 'updated preference'
-  emit({ type: 'turn/end' })
-  await until(() => section.text() === prompt)
+  await finishBackgroundRefresh(agent, turnEnd)
+  assert.equal(section.text(), prompt)
   // Creation awaits an in-flight refresh and concurrent creators share it.
-  await new Promise(r => setTimeout(r, 30))
-  let release
-  held = new Promise(resolve => { release = resolve })
+  const countBefore = holdFront()
   prompt = 'fresh before first assembly'
-  const countBefore = frontRequests
   let ready = false
   const first = created({ session: { id: 'new-1' } }).then(() => { ready = true })
   const second = created({ session: { id: 'new-2' } })
-  await until(() => frontRequests > countBefore)
+  await waitForFrontRequest(countBefore)
   assert.equal(ready, false)
-  assert.equal(frontRequests, countBefore + 1)
-  held = null
-  release()
+  releaseFront()
   await Promise.all([first, second])
+  assert.equal(frontRequests, countBefore + 1)
   assert.equal(section.text(), prompt)
-  await new Promise(r => setTimeout(r, 30))
   prompt = ''
-  emit({ type: 'turn/end' })
-  await until(() => section.text() === '')
+  await finishBackgroundRefresh(agent, turnEnd)
+  assert.equal(section.text(), '')
   const rejected = { kind: 'reject' }
   assert.equal(await preStep(agent, rejected), rejected)
   // A wedged front endpoint must not indefinitely block agent creation.
-  await new Promise(r => setTimeout(r, 30))
-  held = new Promise(resolve => { release = resolve })
+  const beforeTimeout = holdFront()
   const started = Date.now()
-  await created({ session: { id: 'timeout' } })
+  const creation = created({ session: { id: 'timeout' } })
+  await waitForFrontRequest(beforeTimeout)
+  await creation
   assert.ok(Date.now() - started < 2500, 'creation has bounded wait')
-  held = null
-  release()
+  releaseFront()
   assert.equal(section.text(), '')
   console.log('PASS stable section, refresh/recovery/empty clear, recall, rejection and bounded creation')
 } finally {
+  releaseFront()
   dispose()
   assert.equal(disposed, true)
   await new Promise(resolve => server.close(resolve))
