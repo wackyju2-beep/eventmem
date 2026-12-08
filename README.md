@@ -1,111 +1,159 @@
 # eventmem
 
-[![tests](https://github.com/wackyju2-beep/eventmem/actions/workflows/tests.yml/badge.svg)](https://github.com/wackyju2-beep/eventmem/actions/workflows/tests.yml)
-[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![tests](https://github.com/wackyju2-beep/eventmem/actions/workflows/tests.yml/badge.svg)](https://github.com/wackyju2-beep/eventmem/actions/workflows/tests.yml) [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**English** · [中文](README.zh-CN.md "README.zh-CN.md")  
+**English** · [简体中文](README.zh-CN.md)
 
-***Memory that remembers what changed.***  
-A persistent, change-aware memory layer shared across AI agents. With the included [DeepSeek Harness (DSH) and Hermes adapters, one agent can record a project's decisions and results for another to recall—without sharing their conversation histories. Both must be configured to use the same eventmem database.](adapters/dsh/README.md "adapters/dsh/README.md")  
-- **Share work across agents:** record a result in DSH and retrieve it in Hermes, or the other way around.  
-- **Track changing facts:** keep earlier events and record when a newer event changes or negates them.  
-- **Inspect and correct:** explore events and relations in a graph, inspect decisions and make manual corrections.  
-**Why eventmem?**  
-**A fact changes.** Instead of leaving two competing chunks for an agent to interpret, eventmem can link a newer event to an older one:  
+*Memory that remembers what changed.*
+
+A local, persistent memory layer for AI agents. It records decisions, attempts, results, changes and lessons as events, and can link a later event to the one it changes.
+
+![The Star chart: a focused spiral galaxy of events, directed relations, and kind and relation filters](docs/img/graph-view.png)
+
+*The screenshots show the DSH console in Simplified Chinese, running in a test host against a temporary database of synthetic events. They show neither personal data nor benchmark results.*
+
+## Why eventmem?
+
+**Facts change.** Instead of leaving two conflicting chunks for an agent to reconcile, store the old event, the new event, and their relationship:
+
+```text
+[11-05] decision  Use a 256 GB SSD as the mini PC's system disk.
+[11-06] change    Switch the system disk to a 2 TB NVMe drive. → changes the decision above
 ```
-[11-05] decision  The mini PC uses a 256 GB SSD as its system disk.
- [11-06] change    The mini PC switched to a 2 TB NVMe system disk. → changes the decision above
 
-```
-When recall finds the old event and the relation exists, it can mark that event as superseded and surface the newer one. Relations may be missed or wrong; see [Limitations.](#anchor-1 "#anchor-1")  
-**Work moves between agents.** For example, DSH records a deployment result in the shared project; later, a Hermes session searching for that project can retrieve it. This is shared *memory*, not shared conversation context. Recall depends on what was actually recorded and on the query; it does not guarantee that every relevant event will be returned.  
-The examples above illustrate intended behavior, not a recorded end-to-end demo. The two screenshots below come from the same local database: the memory console overview, and the graph view of that data. The figures are only a snapshot.  
+When recall finds the old decision and has that link, it can mark the decision as superseded and bring in the newer event. A missing or incorrect link can still change what the agent sees; see [Limitations](#limitations).
 
-![Memory console: 570 events, 224 edges, 55 awaiting a verdict, plus kind and project breakdowns](docs/img/console-overview.png)
+**Work moves between hosts.** DSH can record a deployment result under a project, and Hermes can recall it in a separate session, or vice versa. Both use the same eventmem database, not the same conversation history. Recall depends on what was recorded and on the query.
 
-![Memory graph: events as nodes, judged relations as edges](docs/img/graph-view.png)
+## Console: three workspaces
 
-**Quick start**  
-**What is required?**  
+Open **Memory console** (记忆后台) from the DSH sidebar or the Hermes desktop status bar. The host console supports English and Simplified Chinese, though the Hermes Star chart still has Chinese controls. Appearance can follow the host's light/dark mode or use a fixed **Light** (paper) or **Dark** (obsidian) palette, without inheriting the host's accent colors.
 
-|  |  |  
-| - | - |  
-| **Capability** |  **Requirements** |  
-| Event storage and literal recall |  Python 3.11+, SQLite with FTS5 and its trigram tokenizer, and an adapter; no relation judge required |  
-| Semantic recall |  Optional vector dependencies and an embedding model |  
-| Automatic relations |  A running daemon and a configured decision backend; a local CPU backend is possible |  
-| Shared memory and graph |  Adapters configured for the same database, plus the daemon/console; cross-machine access uses its HTTP API over SSH |  
+### Archive
 
+Edit standing preferences in place, or open a project to edit its one-line summary and longer context. Project and event-kind cards lead into the Star chart. The session view shows event counts and activity times, not transcripts or AI summaries. Preference edits check the original Markdown before saving, so a concurrent edit is not silently overwritten.
 
-The host model may be local or remote and is used by the adapter for turn-end extraction. A remote decision backend may also need credentials. Neither GPU nor a judge is required for basic storage and literal recall.  
-**Windows + DSH**  
-```
+![Archive with standing preferences, project files and event counts](docs/img/archive.png)
+
+### Star chart
+
+Start with the **Calendar** and **Projects** card stack: pick a day on the heatmap or a project to open its spiral galaxy. Pan and zoom, filter by kind or relation in the dock, or narrow by date, project and session. The search bar accepts semantic text queries when the encoder is available, and exact IDs or ranges such as `#56` and `30-42` without it.
+
+Select an atom (one event) or relation to inspect and correct it. **New** starts with the focused or filtered date and project. Deleting an atom requires a second click and permanently removes it and its connected relations in one transaction. You can also select multiple atoms to edit their kind or project together.
+
+![Star chart entrance with stacked calendar and project cards and an activity heatmap](docs/img/console-overview.png)
+
+### Engine
+
+**Schedule pulse** shows the queue and run controls. Automatic runs can be triggered by new events, a polling interval, or a daily or weekly time on the daemon host; **Off** leaves manual runs available. **Hardware bay** opens the connection, ordered backend chain, and model controls. **Recent passes** and **Live logs** show what the worker did.
+
+**Memory budget** separates the character limits for standing preferences and injected project context (3,000 and 4,000 by default) from the estimated token limits for event recall and the project skeleton (600 and 850 by default). Lowering a limit does not truncate stored text; over-budget preference writes are rejected. Saving future judgement settings does not rewrite history: historical recalibration previews the effect on saved judgements and requires a matching preview token to apply. Recorded manual edge deletions are respected; older deletions without a record cannot be inferred. Historical backfill is separate and asks a backend to judge previously unjudged pairs.
+
+![Engine with the scheduler, backend chain, recent passes and memory budgets](docs/img/engine.png)
+
+## Quick start
+
+| Capability | Requirements |
+| --- | --- |
+| Store events and search literal matches | Python 3.11+, SQLite with FTS5 and the trigram tokenizer, and a host adapter for agent integration. No GPU or relation judge required. |
+| Add semantic recall and Star chart text search | Optional vector runtime and Qwen3-Embedding-0.6B ONNX files (`tokenizer.json` and `model_int8.onnx`) in the [model directory](docs/settings.md). Without the encoder, ordinary recall uses FTS5; Star chart ID search still works. |
+| Extract events at turn end | A working auxiliary model in the host; it can be local or remote. |
+| Build relations automatically | A daemon and a configured decision backend; a CPU backend is an option. |
+| Use the full console or share across hosts | Full host integrations and one daemon per database. For cross-machine sharing, tunnel the HTTP API over SSH. |
+
+### Windows + DSH
+
+```powershell
 git clone https://github.com/wackyju2-beep/eventmem.git D:\eventmem
-cd D:\eventmem
+Set-Location D:\eventmem
 .\install.cmd
+```
 
-```
-The installer creates a virtual environment, installs core and the optional vector runtime, starts a local daemon and sets up login autostart. If Python is missing it may install Python 3.12 using winget. Use `-NoPythonInstall`, `-NoVector`, or `-NoAutostart` with `install.cmd` to opt out of those steps. Data defaults to `%USERPROFILE%\.hermes\eventmem` (or `%HERMES_HOME%\eventmem`).  
-In DSH, open **Plugins → Add plugin** and select `D:\eventmem\adapters\dsh`. The adapter can use the local daemon at `http://127.0.0.1:9123`; its [guide covers remote SSH and configuration. Open the memory console to configure an optional relation backend or download a model. For semantic recall, put the Qwen3-Embedding-0.6B ONNX files `tokenizer.json` and `model_int8.onnx` in `<HERMES_HOME>\eventmem\models\` (default `%USERPROFILE%\.hermes\eventmem\models\`); installing the vector runtime alone is not enough.](adapters/dsh/README.md "adapters/dsh/README.md")  
-Self-check from the repository directory:  
-```
-~\.hermes\eventmem\venv\Scripts\python.exe tools\selfcheck.py
+The installer creates a venv, installs core, PyYAML and the optional vector runtime, starts the daemon on `127.0.0.1:9123`, sets up login autostart and runs a self-check. It can install Python 3.12 with `winget` if needed. Use `-NoPythonInstall`, `-NoVector`, or `-NoAutostart` to opt out of those steps. The data directory is `%HERMES_HOME%\eventmem` if set, otherwise `%USERPROFILE%\.hermes\eventmem`.
 
-```
-Adjust the path if `HERMES_HOME` is set.  
-**Linux + Hermes**  
-With Hermes installed, clone the repository and link the adapter:  
-```
+In DSH, choose **Plugins → Add plugin** and select `D:\eventmem\adapters\dsh`. The bundle is a separate install and uses local mode by default. Open **Memory console → Engine → Service connection**. If you installed with `-RequireToken`, point **token file (optional)** (`tokenFile`) at the `daemon.token` path printed by the installer. See the [DSH adapter guide](adapters/dsh/README.md) for version compatibility, options and manual self-check commands.
+
+### Linux + Hermes
+
+With Hermes installed, link the full integration:
+
+```bash
 git clone https://github.com/wackyju2-beep/eventmem.git ~/eventmem
 cd ~/eventmem && bash ./install.sh
+```
 
-```
-In Hermes' `~/.hermes/config.yaml`, select the provider:  
-```
+Merge this into `${HERMES_HOME:-$HOME/.hermes}/config.yaml`, keeping any existing enabled plugins. Both listed plugins are needed for the full console:
+
+```yaml
 memory:
-  provider: 'eventmem'
+  provider: eventmem
 plugins:
-  entries:
-    eventmem:
-      settings: {}
+  enabled: [eventmem-graph, eventmem-gui]
+```
 
-```
-Restart the relevant Hermes host processes and start a new session. `install.sh` only creates symlinks; it does not start a daemon. To run the daemon in the foreground for the default database, using the Python environment in which Hermes is installed:  
-```
-~/.hermes/hermes-agent/.venv/bin/python ~/eventmem/adapters/hermes/run.py daemon --db "$HOME/.hermes/eventmem/events.db"
+Restart the relevant Hermes host processes, start a new session, and use **Cmd/Ctrl+K → Reload desktop plugins** in the desktop app. `install.sh` makes symlinks; it does not start the daemon. For the console and worker, run the following from the clone with the Python environment used by your Hermes installation (adjust the interpreter path if needed):
 
+```bash
+em_home="${HERMES_HOME:-$HOME/.hermes}"
+"$HOME/.hermes/hermes-agent/.venv/bin/python" adapters/hermes/run.py daemon \
+  --hermes-home "$em_home" --db "$em_home/eventmem/events.db" --host 127.0.0.1 --port 9123
 ```
-Adjust the Python and database paths for your installation and `HERMES_HOME`. In another terminal check `curl http://127.0.0.1:9123/api/health`. For the Hermes graph/console, enable **both** `eventmem-graph` and `eventmem-gui` under `plugins.enabled`; `install.sh` prints further setup steps. Run the daemon under a service manager if you need it to survive logout. The optional judge and embedding setup are described in [backends and](docs/backends.md "docs/backends.md") [settings.](docs/settings.md "docs/settings.md")  
-To share with DSH on another machine, start the daemon on the Hermes machine with **the same database Hermes uses**. In DSH open **记忆后台 → 引擎 → 服务连接**, choose **远程记忆**, and set the SSH alias there (or configure `mode: remote` and `tunnelHost` through the adapter guide); use a working passwordless SSH alias for that machine. The default DSH configuration is local and will not open a tunnel. If the Windows installer already started a local daemon on port 9123, the default local mode adopts it; the adapter also verifies the daemon's service id, API version, and (when configured) database id, so a different service on the port is rejected. You can carefully inspect matching processes and autostart entries before running `.\install.cmd -Uninstall` from the repository. That command force-stops Python processes whose command lines contain `run.py`, `daemon` and the configured database path, including other same-database services; it removes the fixed `eventmem-daemon` scheduled task and startup shortcut but keeps the database. Alternatively choose an unused local port and set both `baseUrl` (for example `http://127.0.0.1:9124`) and `tunnelLocalPort` (`9124`), leaving `tunnelRemotePort` at the remote daemon's port. See the [DSH guide for the connection settings. Do not put SQLite/WAL on a network share.](adapters/dsh/README.md "adapters/dsh/README.md")
-**Try the handoff:** ask DSH to record a distinctive result under a project, then ask a new Hermes session to recall that result. Use `expand` on the returned event to check its source and project. Try the reverse direction too. These are suggested verification steps, not a claim that this walkthrough was recorded or tested in your setup; recall depends on what was written and the query.  
-**How it works**  
-1. **Record:** the agent writes an event, or the adapter asks the host's auxiliary model to extract events at turn end. Commands, logs and other long material can be stored as artifacts.  
-2. **Relate:** an optional background worker selects candidate pairs and asks a configured decision backend; accepted relations are stored for later inspection.  
-3. **Recall:** literal search, and semantic search if configured, find relevant events. Stored correction relations and nearby context can be included in the result.  
-Events have five kinds: decision, attempt, result, change and lesson. Relations describe **change, negate, repeat, because** and **refine**. Stored kind and relation names are Chinese. Projects group memories; `mem_recall`, `mem_neighbors` and `expand` help an agent retrieve events, follow their history and inspect artifacts. Events and relations can also be corrected in the graph.  
-**Architecture**  
-```
- Hermes adapter ──────┐
-                       ├── eventmem Core ── Shared SQLite memory
-  DSH adapter ─ daemon ┘    storage · recall   events · projects · relations
-                            relation judging
 
+In another terminal, run `curl -fsS http://127.0.0.1:9123/api/health`. The daemon's own `/` serves a smaller operations UI; use the desktop status bar's **Memory console** for the three workspaces. The [Hermes catalog edition](adapters/hermes-catalog/eventmem/README.md) is an alternative **provider-only** install, not the full daemon or console.
+
+### Share over SSH
+
+Start the daemon on the machine that owns the database, using the same database as Hermes. In DSH, choose **Memory console → Engine → Service connection → Remote memory**, enter a working non-interactive SSH alias, then **Test connection** and **Save and reload**. If local port `9123` is already in use, set the daemon address to `http://127.0.0.1:9124` to use local port `9124`, leaving the remote port at `9123`. In manual adapter config, set both `baseUrl` and `tunnelLocalPort`, and set `tunnelRemotePort` to the actual remote port. Pin `expectDbId` from the intended daemon's health response so the client cannot silently adopt a different eventmem database on the local port.
+
+Alternatively, keep DSH in local mode at `http://127.0.0.1:9124` and run the forward yourself, replacing `my-server` with your SSH alias:
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9124:127.0.0.1:9123 my-server
 ```
-The Hermes adapter calls core locally; the DSH adapter talks to the daemon's HTTP data plane. The adapters integrate with their hosts and call the host model for extraction—core is not a general-purpose extraction model. Agent/session labels preserve the source of new writes. Other hosts need their own adapter or API integration; they are not supported automatically.  
-Use **one daemon per database**. The API and management console default to loopback and can require a bearer token (`--token` or `--token-file`); when a token is set, every route except the minimal health probe needs it, and a non-loopback bind without a token is refused at startup. A POST that carries a foreign `Origin` is rejected, so a page on another site cannot write to the daemon, while the console and host proxies — server-to-server, no origin — are unaffected. Without a token, any local process that can reach the port is trusted, so enable one on shared machines and do not expose the daemon to an untrusted network. See [architecture and](docs/architecture.md "docs/architecture.md") [data-plane API.](docs/api.md "docs/api.md")  
-**Documentation**  
-- [Memory atlas: use, compatibility and development](docs/graph-atlas.md)
-- [Architecture and data flow ·](docs/architecture.md "docs/architecture.md") [Relations and edge building](docs/relations.md "docs/relations.md")  
-- [Decision backends and model setup ·](docs/backends.md "docs/backends.md") [Settings ·](docs/settings.md "docs/settings.md") [API](docs/api.md "docs/api.md")  
-- [DSH adapter, console and SSH ·](adapters/dsh/README.md "adapters/dsh/README.md") [Backend examples](examples/backends/ "examples/backends/")  
-**Limitations and design choices**  
-- eventmem focuses on changing facts, project history and explicit event relationships. For a static document collection, ordinary RAG may be simpler.  
-- Automatic judgments are fallible. The conservative policy prefers omitting an uncertain edge to permanently recording an unsupported relation; fewer edges alone do **not** prove higher accuracy. Human-labelled evaluation is needed to measure both false positives and missed relations. Ordinary search can still find events without an edge, but may not identify their relationship.  
-- Existing chunks from another memory system are not automatically migrated. The agent can choose the wrong existing project; inspect and correct important entries.  
-- DSH's `evt_add` validates supplied links but currently skips writing them; automatic linking happens separately and may not recreate them. See the [adapter guide.](adapters/dsh/README.md "adapters/dsh/README.md")  
-- This is a personal project, not a hosted service. Schema and interfaces may change; graph labels and stored event/relation names are Chinese.  
-**Motivation**  
-I built eventmem for my own agent on a mini PC without a GPU. Chunked recall kept returning paragraphs in which some facts had already been replaced, without saying which ones. The agent had to guess, and sometimes repeated an old number as current. I wanted the change itself to be data: a relation that could be traced and corrected, rather than rediscovered on every recall.  
-**Development and license**  
-The CI workflow runs the Python scripts under `tests/test_*.py` with Python 3.11 and 3.12, the DSH adapter's Node contract/host tests on Ubuntu and Windows, and the installer contract on Windows; `python benchmarks/run.py` is the reproducible ruler for literal recall ranking plus a lexical relation baseline (not a model-accuracy claim — see [benchmarks/README.md](benchmarks/README.md)). See [the workflow for dependencies and the current commands. Test results and model timings depend on the revision and environment.](.github/workflows/tests.yml ".github/workflows/tests.yml")  
-MIT; see [LICENSE. Third-party model weights are not distributed here and have their own licenses.](LICENSE "LICENSE")  
+
+**Verify the handoff:** record a distinctive result in DSH, recall it in a new Hermes session, then use `expand` on the returned ID to check the event's source and project. Try the reverse direction too. This is a suggested check, not a guarantee that a particular query will match.
+
+## How it works and architecture
+
+1. **Record.** An agent writes an event, or the adapter asks the host's auxiliary model to extract events at turn end. Long material such as logs can be attached as an artifact.
+2. **Relate.** The worker selects candidate pairs. The daemon probes the ordered decision chain at the start of a pass, chooses the first available backend, and uses it for the whole pass. Managed local models, externally run services and remote endpoints can be combined. A failed pass does not advance the cursor or switch models midway; the next pass probes again.
+3. **Recall.** FTS5 and optional local embeddings find relevant events. Existing links can surface corrections and nearby context; `mem_recall`, `mem_neighbors` and `expand` let an agent search, follow links and read the source. Standing preferences and project notes are stored as Markdown, separate from the event rows in SQLite. The host can inject preferences as stable system context and project notes as turn-specific context.
+
+Core (`eventmem_core`) owns storage, recall and relation logic. Hermes calls it locally; DSH uses the daemon's HTTP data plane (`/api/mem/*`), without opening SQLite. `shared/graph` and `shared/theme` supply the generated host console UI. In Hermes, Archive and Engine reach the daemon through the dashboard proxy, while the Star chart uses the current profile's database via its own dashboard API. A custom daemon target does not redirect the Hermes Star chart: keep them pointed at the same database.
+
+The UI and model-facing strings can be localized. The stored/API values stay Chinese in both languages: kinds are `决定/尝试/结果/变更/教训` (decision, attempt, result, change, lesson); relations are `改变/否定/重复/因为/细化` (change, negate, repeat, because, refine).
+
+**Security boundary.** Keep SQLite and its WAL on the database host's local disk, never on a network share. Run only one daemon per database. The daemon binds to loopback by default and refuses a non-loopback bind without a bearer token (`--token` or `--token-file`). With a token configured, API calls require it except for a minimal `/api/health` response; static console assets are public. POSTs with a foreign `Origin` are rejected; server-to-server calls without `Origin` are allowed. Enable a token on shared machines, keep the service on trusted loopback, and use SSH rather than exposing it on an untrusted network. Local storage does not mean all model calls are local: remote extraction and decision backends receive the text they are asked to process.
+
+## Documentation
+
+| Topic | Guide |
+| --- | --- |
+| Core, hosts and data flow | [Architecture](docs/architecture.md) |
+| Console interaction and shared renderer | [Memory atlas](docs/graph-atlas.md) |
+| Relation meanings, evidence and thresholds | [Relations](docs/relations.md) |
+| Preview/apply, manual edits and historical limits | [Recalibration safety](docs/recalibration-safety.md) |
+| Decision protocols, backend packs and models | [Backends](docs/backends.md) · [Example packs](examples/backends/) |
+| Configuration layers, schedule and recall budgets | [Settings](docs/settings.md) |
+| HTTP data plane, identity and authentication | [API](docs/api.md) |
+| Host integration | [DSH adapter](adapters/dsh/README.md) · [Hermes catalog provider](adapters/hermes-catalog/eventmem/README.md) · [Original adapter handoff (historical)](docs/ADAPTER-BRIEF.md) |
+| Reproducible fixtures and what they measure | [Benchmarks](benchmarks/README.md) |
+
+<a id="limitations"></a>
+
+## Limitations and design choices
+
+- eventmem is for changing facts and project history. For a static document collection, ordinary RAG may be simpler. Existing chunks from other systems are not imported automatically, and an agent can choose the wrong project.
+- Automatic judgement is fallible. The policy prefers to omit uncertain edges; fewer edges do not prove better accuracy. Measuring false positives and missed links requires human-labelled data. Search still works without edges but may not recognize the relationship between events.
+- DSH's `evt_add` validates and reports supplied `links` as skipped; it does not write them. The worker and the graph's manual relation editor are separate paths and the worker need not recreate the same links.
+- This is a personal project, not a hosted service or an immutable audit log. Events and relations can be edited or permanently deleted. Back up important data; interfaces and schema can change.
+
+## Motivation
+
+I built eventmem for my own agent on a mini PC without a GPU. Chunked recall kept returning paragraphs with outdated facts but no indication of what had changed. The agent had to guess, and sometimes repeated an old number as current. I wanted the change itself to be data: a relationship I could trace and correct instead of rediscovering it on every recall.
+
+## Development and license
+
+The [CI workflow](.github/workflows/tests.yml) runs `tests/test_*.py` with Python 3.11 and 3.12 on Ubuntu, checks the Hermes catalog copy, and runs a benchmark smoke test. On Ubuntu and Windows, Node 22 runs the DSH adapter and host contracts, plus selected front-end regressions in `tests/test_*.cjs` and `tests/test_dsh_front.mjs`: Archive/preferences, budgets, scheduling, workspace layout, and the Star chart's canvas, geometry, filters, selection, flight and themes. It also checks generated graph assets and adapter syntax. A Windows job checks the installer contract and parses the DSH package metadata.
+
+`python benchmarks/run.py` measures literal recall ranking and a lexical relation baseline, not semantic recall or decision-model accuracy. MIT; see [LICENSE](LICENSE). Third-party model weights are not bundled and have their own licenses.

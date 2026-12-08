@@ -1,110 +1,159 @@
 # eventmem
 
-[![tests](https://github.com/wackyju2-beep/eventmem/actions/workflows/tests.yml/badge.svg)](https://github.com/wackyju2-beep/eventmem/actions/workflows/tests.yml)
-[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![tests](https://github.com/wackyju2-beep/eventmem/actions/workflows/tests.yml/badge.svg)](https://github.com/wackyju2-beep/eventmem/actions/workflows/tests.yml) [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[English](README.md "README.md") · **中文**  
+[English](README.md) · **简体中文**
 
-***记住「变化」本身.***  
-一套可由多个 AI Agent 共享的持久记忆，不仅记住项目历史，也记录事实如何变化。通过现有的 [DeepSeek Harness（DSH）和 Hermes 适配器，一个 Agent 可以记录决定和结果，另一个 Agent 可以在需要时召回，不必共享各自的会话上下文。前提是两个适配器都配置到同一份 eventmem 数据库。](adapters/dsh/README.md "adapters/dsh/README.md")  
-- **跨 Agent 交接**：DSH 记录的工作，Hermes 可以检索；反过来也一样。  
-- **追踪事实变化**：保留旧事件，并记录新事件对旧事实的改变或否定。  
-- **可检查、可纠错**：在图谱里查看事件和关系，检查判定并手动修正。  
-**为什么用 eventmem？**  
-**事实变了。** 不必只留下两段相互竞争的文本，让 Agent 自己判断哪个更新：eventmem 可以把新旧事件连起来。  
+*记住「变化」本身。*
+
+给 AI Agent 用的本地持久记忆。它把决定、尝试、结果、变更和教训记成事件，也可以把新事件与它改变的旧事件连起来。
+
+![星图中的螺旋星系、有向关系边，以及底部的类型和关系筛选栏](docs/img/graph-view.png)
+
+*截图使用测试宿主加载 DSH 控制台的简体中文界面，连接同一份临时合成演示库，不含个人记忆，也不是性能实测。*
+
+## 为什么用 eventmem？
+
+**事实会变。** 与其留两段互相矛盾的切片，让 Agent 自己猜哪段是最新的，不如把变化也记下来：
+
+```text
+[11-05] 决定  小主机用 256 GB SSD 做系统盘。
+[11-06] 变更  系统盘换成 2 TB NVMe。→ 改变上面的决定
 ```
-[11-05] 决定  小主机用 256 GB SSD 做系统盘
- [11-06] 变更  小主机换成 2 TB NVMe 系统盘 → 改变上面的决定
 
-```
-当召回命中旧事件、且关系已经存在时，系统可以标记旧事实已被取代，并带出新事件。关系也可能漏判或误判，见[局限与取舍。](#anchor-1 "#anchor-1")  
-**工作换了 Agent。** 比如 DSH 将一次部署结果记入共享项目，稍后 Hermes 会话查询这个项目时就可以召回它。共享的是*记忆*，不是对话上下文；能否召回取决于实际写入的内容与查询，不保证每次都找到所有相关事件。  
-上面是功能示意，并非已录制的端到端演示。下面两张截图取自同一份本地数据库：记忆后台的概览页，以及这份数据的图谱视图，数字只是截图时的快照。  
+如果召回命中旧决定，且库里已有这条关系，系统可以标记旧决定已被取代，并带出新事件。漏判和误判仍会影响 Agent 看到的内容，见[局限与取舍](#limitations)。
 
-![记忆后台概览：事件 570 条、224 条边、55 条待判，另有 kind 分布和项目排行](docs/img/console-overview.png)
+**工作会在宿主间交接。** DSH 把一次部署结果记进项目，Hermes 可以在另一个会话里召回它，反过来也一样。两端共享的是同一份 eventmem 数据库，不是对话历史。能否召回取决于实际写入的内容和查询。
 
-![记忆图谱：事件为节点，判定出的关系为连线](docs/img/graph-view.png)
+## 记忆后台：三个工作空间
 
-**快速开始**  
-**需要安装什么？**  
+从 DSH 侧栏或 Hermes 桌面版状态栏打开**记忆后台**。宿主控制台支持简体中文和英文，但 Hermes 的星图内仍有中文控件。外观可跟随宿主深浅色模式，也可固定为**浅色**（Paper）或**暗黑**（Obsidian），不继承宿主的强调色。
 
-|  |  |  
-| - | - |  
-| **能力** |  **依赖** |  
-| 事件存储和字面检索 |  Python 3.11+、带 FTS5 及其 trigram tokenizer 的 SQLite 和适配器；不需要关系判定模型 |  
-| 语义检索 |  可选的向量依赖和 embedding 模型 |  
-| 自动判定关系 |  运行 daemon 并配置决策后端；可以使用本地 CPU 后端 |  
-| 共享记忆和图谱 |  各适配器指向同一数据库，加上 daemon/控制台；跨机器通过 SSH 访问 HTTP API |  
+### 档案
 
+在档案里编辑常驻偏好，也可以打开项目，编辑一句话简介和较长的项目基本信息。项目卡和事件类型卡都能跳到星图。「会话活动」只显示事件数和活动时间，不是聊天记录或模型生成的摘要。保存偏好时会核对编辑前的 Markdown 原文，避免覆盖其他地方刚写入的改动。
 
-适配器会调用宿主的辅助模型进行回合末抽取，宿主模型可以是本地或远端。远端决策后端也可能需要凭据。基础存储和字面检索不需要 GPU 或判边模型。  
-**Windows + DSH**  
-```
+![档案中的常驻偏好、项目档案和事件统计](docs/img/archive.png)
+
+### 星图
+
+入口是「按日期探索」和「按项目探索」两张叠卡。从热力日历选一天，或选一个项目，即可进入对应的螺旋星系。支持平移、缩放，可在底栏筛选类型和关系，也可按日期、项目和会话收窄范围。配置编码器后可用语义文本搜索；没有编码器也能查 `#56` 这样的编号或 `30-42` 这样的区间。
+
+选中原子（一条事件）或关系，即可检查和修正。**新建**会带入当前焦点或筛选中的日期和项目。删除原子须点第二次确认；原子及其关联边会在同一事务中永久删除。多选原子可批量修改类型或项目。
+
+![星图入口：叠放的日期卡、项目卡和活动热力日历](docs/img/console-overview.png)
+
+### 引擎
+
+**调度脉冲**显示队列和运行控制。可以在新事件到达后自动跑一轮、按间隔检查，或按 daemon 所在机器的本地时间每天／每周运行；关闭自动运行后仍可手动触发。**硬件控制舱**可打开服务连接、有序后端链路和模型控制；**最近几轮 pass** 和**实时日志**用来看 worker 实际做了什么。
+
+**记忆预算**分别控制常驻偏好和项目基本信息注入的字符数（默认 3,000 和 4,000），以及事件召回和项目骨架的估算 token 数（默认 600 和 850）。调低预算不会截断磁盘上的原文；超限的偏好写入会被拒绝。保存未来的判边设置不会改写历史：历史重校准用已有判定预览影响，执行必须带匹配的预览令牌。已留痕的人工断边会保留，无法识别未留痕的旧删除。历史补算是单独的操作，会调用后端去判以前未判过的事件对。
+
+![引擎中的调度、后端链路、最近几轮运行和记忆预算](docs/img/engine.png)
+
+## 快速开始
+
+| 能力 | 依赖 |
+| --- | --- |
+| 存储事件、按字面检索 | Python 3.11+、支持 FTS5 及 trigram tokenizer 的 SQLite；接入 Agent 还需宿主适配器。不需要 GPU 或判边模型。 |
+| 语义召回与星图文本搜索 | 可选向量运行时，以及放到[模型目录](docs/settings.md)的 Qwen3-Embedding-0.6B ONNX 文件（`tokenizer.json` 和 `model_int8.onnx`）。没有编码器时，普通召回走 FTS5，星图仍可查编号。 |
+| 回合结束时抽取事件 | 宿主有可用的辅助模型，本地或远程均可。 |
+| 自动判定关系 | 运行 daemon，配置决策后端；可以选本地 CPU 后端。 |
+| 完整控制台或跨宿主共享 | 启用完整的宿主集成，每个库只运行一个 daemon。跨机器时用 SSH 隧道访问 HTTP API。 |
+
+### Windows + DSH
+
+```powershell
 git clone https://github.com/wackyju2-beep/eventmem.git D:\eventmem
-cd D:\eventmem
+Set-Location D:\eventmem
 .\install.cmd
+```
 
-```
-安装器会创建虚拟环境，安装 core 和可选的向量运行时，启动本地 daemon 并设置登录自启。如果缺少 Python，它可能通过 winget 安装 Python 3.12。给 `install.cmd` 加上 `-NoPythonInstall`、`-NoVector` 或 `-NoAutostart`，可分别跳过这些操作。数据默认保存在 `%USERPROFILE%\.hermes\eventmem`（设置了 `%HERMES_HOME%` 时则在其下）。  
-在 DSH 中打开**插件 → 添加插件**，选择 `D:\eventmem\adapters\dsh`。适配器可以连接 `http://127.0.0.1:9123` 上的本地 daemon；远程 SSH 和配置见 [DSH 指南。需要自动判边时，在记忆后台配置后端或下载模型；需要语义检索时，还要把 Qwen3-Embedding-0.6B ONNX 的 `tokenizer.json` 和 `model_int8.onnx` 放进 `<HERMES_HOME>\eventmem\models\`（默认 `%USERPROFILE%\.hermes\eventmem\models\`），仅安装向量运行时不够。](adapters/dsh/README.md "adapters/dsh/README.md")  
-在仓库目录下可随时自检：  
-```
-~\.hermes\eventmem\venv\Scripts\python.exe tools\selfcheck.py
+安装器创建虚拟环境，安装 core、PyYAML 和可选向量运行时，在 `127.0.0.1:9123` 启动 daemon，设置登录自启并运行自检。缺少 Python 时可以通过 `winget` 安装 Python 3.12；用 `-NoPythonInstall`、`-NoVector` 或 `-NoAutostart` 跳过相应步骤。设了 `HERMES_HOME` 时，数据目录是 `%HERMES_HOME%\eventmem`；否则用 `%USERPROFILE%\.hermes\eventmem`。
 
-```
-如果设置了 `HERMES_HOME`，请相应调整路径。  
-**Linux + Hermes**  
-安装 Hermes 后，克隆仓库并链接适配器：  
-```
+在 DSH 中打开**插件 → 添加插件**，选择 `D:\eventmem\adapters\dsh`。插件需单独安装，默认走本地模式。打开**记忆后台 → 引擎 → 服务连接**；如果安装时用了 `-RequireToken`，把安装器打印的 `daemon.token` 路径填入 **token 文件（可选）**（`tokenFile`）。兼容版本、安装选项、手动自检命令见 [DSH 适配器指南](adapters/dsh/README.md)。
+
+### Linux + Hermes
+
+安装 Hermes 后，链接完整集成：
+
+```bash
 git clone https://github.com/wackyju2-beep/eventmem.git ~/eventmem
 cd ~/eventmem && bash ./install.sh
+```
 
-```
-在 Hermes 的 `~/.hermes/config.yaml` 中选择 provider：  
-```
+将以下配置合并到 `${HERMES_HOME:-$HOME/.hermes}/config.yaml`，不要移除已经启用的插件。完整控制台需要下面两个插件：
+
+```yaml
 memory:
-  provider: 'eventmem'
+  provider: eventmem
 plugins:
-  entries:
-    eventmem:
-      settings: {}
+  enabled: [eventmem-graph, eventmem-gui]
+```
 
-```
-重启提供会话的 Hermes 进程，并开始新会话。`install.sh` 只建立软链接，不会启动 daemon。若使用默认数据库，可以用安装 Hermes 的 Python 环境在前台启动：  
-```
-~/.hermes/hermes-agent/.venv/bin/python ~/eventmem/adapters/hermes/run.py daemon --db "$HOME/.hermes/eventmem/events.db"
+重启相关 Hermes 宿主进程并开启新会话；桌面版用 **Cmd/Ctrl+K → Reload desktop plugins** 重载桌面插件。`install.sh` 只建软链接，不启动 daemon。要用控制台和 worker，请在克隆目录下用 Hermes 的 Python 环境启动 daemon；解释器路径按实际安装位置调整：
 
+```bash
+em_home="${HERMES_HOME:-$HOME/.hermes}"
+"$HOME/.hermes/hermes-agent/.venv/bin/python" adapters/hermes/run.py daemon \
+  --hermes-home "$em_home" --db "$em_home/eventmem/events.db" --host 127.0.0.1 --port 9123
 ```
-请按实际安装位置和 `HERMES_HOME` 调整 Python 与数据库路径；在另一个终端运行 `curl http://127.0.0.1:9123/api/health` 检查服务。需要 Hermes 图谱/控制台时，在 `plugins.enabled` 中启用 `eventmem-graph` 和 `eventmem-gui` **两个**插件；`install.sh` 会打印更多步骤。需要退出登录后继续运行时，请使用服务管理器启动 daemon。可选的判定模型和 embedding 配置见[后端和](docs/backends.md "docs/backends.md")[设置。](docs/settings.md "docs/settings.md")  
-要与另一台机器上的 DSH 共享，请在 Hermes 所在机器启动使用 **Hermes 同一数据库**的 daemon。在 DSH 中打开 **记忆后台 → 连接**，选择 **远程记忆** 并填入可免交互登录的 SSH 别名（也可按适配器指南配置 `mode: remote` 与 `tunnelHost`）。DSH 默认是本地模式，不会主动建立隧道。如果 Windows 安装器已经在 9123 启动本地 daemon，本地模式会直接连接它；适配器会校验服务标识、API 版本和（配置了的话）数据库 ID，占用端口的其他服务会被拒绝。此时可先仔细检查匹配的进程和自启项，再在仓库目录运行 `.\install.cmd -Uninstall`。该命令会强制终止命令行同时包含 `run.py`、`daemon` 和配置数据库路径的 Python 进程，可能影响其他同库服务；还会删除固定名 `eventmem-daemon` 的计划任务和启动快捷方式，但保留数据库。也可以选择未占用的本地端口，同时设置 `baseUrl`（如 `http://127.0.0.1:9124`）和 `tunnelLocalPort`（`9124`），`tunnelRemotePort` 保持为远端 daemon 的端口。连接设置详见 [DSH 指南。不要把 SQLite/WAL 放到网络共享目录。](adapters/dsh/README.md "adapters/dsh/README.md")
-\*\*试一次交接：\*\*让 DSH 把一条容易辨认的结果记入某个项目，再让新的 Hermes 会话召回它，并用 `expand` 查看返回事件的来源和项目；反过来也可以试。这里是建议的验证步骤，不代表已经在你的环境中录制或实测；召回效果取决于实际写入和查询。  
-**工作流程**  
-1. **记录**：Agent 写入事件，或由适配器在回合末调用宿主辅助模型抽取事件。命令、日志等较长内容可以存为 artifact。  
-2. **建立关系**：可选的后台 worker 选择候选事件对，交给配置好的决策后端判定，再保存被接受的关系。  
-3. **召回**：字面检索以及配置后的语义检索找出相关事件，结果可以包含已保存的修正关系和邻近上下文。  
-事件分为**决定、尝试、结果、变更、教训**；关系分为**改变、否定、重复、因为、细化**。项目用于组织记忆；Agent 可通过 `mem_recall`、`mem_neighbors` 和 `expand` 搜索事件、查看变化历史和读取 artifact。图谱也允许人工修正事件及关系。  
-**架构**  
-```
- Hermes adapter ──────┐
-                       ├── eventmem Core ── 共享 SQLite 记忆
-  DSH adapter ─ daemon ┘    存储 · 召回       事件 · 项目 · 关系
-                            关系判定
 
+在另一个终端运行 `curl -fsS http://127.0.0.1:9123/api/health` 自检。daemon 的 `/` 是简化的运维网页；要用三个工作空间，请从桌面状态栏打开**记忆后台**。[Hermes 目录版](adapters/hermes-catalog/eventmem/README.md)是另一个安装选项，**只提供记忆 provider**，不包含完整的 daemon 或控制台。
+
+### 通过 SSH 跨机共享
+
+在数据库所在机器上启动 daemon，让它和 Hermes 使用同一个库。在 DSH 里打开**记忆后台 → 引擎 → 服务连接 → 远程记忆**，填入可非交互登录的 SSH 别名，然后点**测试连接**、**保存并重新加载**。如果本地 `9123` 已占用，将 daemon 地址设为 `http://127.0.0.1:9124`，本地改走 `9124`，远端仍用 `9123`。手动配适配器时，要同时改 `baseUrl` 和 `tunnelLocalPort`，并让 `tunnelRemotePort` 对齐远端实际端口。把目标 daemon 的 health 返回中的数据库 ID 填入 `expectDbId`，免得适配器接到本地端口上另一个 eventmem 库。
+
+也可以让 DSH 保持本地模式，连接 `http://127.0.0.1:9124`，手动运行转发；把 `my-server` 换成你的 SSH 别名：
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9124:127.0.0.1:9123 my-server
 ```
-Hermes 适配器在本机调用 core；DSH 适配器通过 HTTP 数据面连接 daemon。适配器负责对接宿主和调用宿主模型进行抽取，core 本身不是通用的事件抽取模型。新写入的数据带有 Agent/会话标记。其他宿主需要单独开发适配器或 API 集成，并非自动支持。  
-**每个数据库只运行一个 daemon。** API 和管理台默认只监听本机回环地址，并可要求 bearer token（`--token` 或 `--token-file`）；设置 token 后，除最小化的 health 探测外所有路由都需要它，非回环绑定且没有 token 时 daemon 拒绝启动。带有外站 `Origin` 的 POST 会被拒绝，浏览器里其他站点的页面无法写入；管理台和宿主代理是服务端到服务端调用、不带 Origin，不受影响。没有 token 时，任何能访问该端口的本地进程都被信任；共享机器上应启用 token，不要暴露到不可信网络。详见[架构与](docs/architecture.md "docs/architecture.md")[数据面 API。](docs/api.md "docs/api.md")  
-**文档**  
-- [架构与数据流 ·](docs/architecture.md "docs/architecture.md") [关系与连边](docs/relations.md "docs/relations.md")  
-- [决策后端与模型安装 ·](docs/backends.md "docs/backends.md") [设置 ·](docs/settings.md "docs/settings.md") [API](docs/api.md "docs/api.md")  
-- [DSH 适配器、控制台和 SSH ·](adapters/dsh/README.md "adapters/dsh/README.md") [后端配置示例](examples/backends/ "examples/backends/")  
-**局限与取舍**  
-- eventmem 主要面向动态事实、项目历史和明确的事件关系；如果只是检索大量静态文档，普通 RAG 可能更简单。  
-- 自动关系判定并不保证正确。策略倾向于漏掉不确定的边，也不把缺乏证据的关系永久写入；**连边更少并不等于准确率更高**，仍需要人工标注评估误连和漏连。没有边的事件仍可通过普通检索找到，但检索未必能识别它们的关系。  
-- 其他记忆系统里的旧文本不会自动迁移；Agent 也可能选错一个已存在的项目。重要内容应检查并修正。  
-- DSH 的 `evt_add` 会校验传入的 links，但目前不会写入这些边；后台连边单独进行，也不保证重建相同关系。详见[适配器指南。](adapters/dsh/README.md "adapters/dsh/README.md")  
-- 这是个人项目，不提供托管服务；schema 和接口可能变化。图谱标签及存储的事件/关系名为中文。  
-**为什么做它**  
-这套东西最初是给我自己的 Agent 写的，机器是一台没有显卡的小主机。切块记忆经常递来一整段话，其中一些事实早已被更新的内容取代，库里却没有告诉我哪一些。模型只能猜，猜错时就把旧参数当成当前值。我想把「变化」本身写成数据：一条可以追溯、也可以纠错的关系，而不是每次召回时重新猜。  
-**开发与许可**  
-CI 使用 Python 3.11 和 3.12 运行 `tests/test_*.py`，并在 Ubuntu/Windows 上运行 DSH 适配器的 Node 契约与宿主集成测试、Windows 安装契约测试；`python benchmarks/run.py` 是可复现的字面召回排序标尺，外带一个词法关系基线（不是模型准确率声明，见 [benchmarks/README.md](benchmarks/README.md)）。依赖及当前命令见 [CI 配置。测试数量和模型速度随版本及环境变化。](.github/workflows/tests.yml ".github/workflows/tests.yml")  
-MIT，见 [LICENSE。第三方模型权重不随仓库分发，其许可另行规定。](LICENSE "LICENSE")  
+
+**试一次交接：**让 DSH 记一条容易辨认的结果，在新的 Hermes 会话里召回，用 `expand` 核对返回事件的来源和项目。也可以反过来试。这是建议的验证步骤，不保证某个查询一定命中。
+
+## 工作流程与架构
+
+1. **记录。** Agent 主动写事件，或适配器在回合结束时请宿主辅助模型抽取。日志等较长的材料可以作为 artifact 附在事件上。
+2. **连边。** worker 选出候选事件对。每轮开始时，daemon 按顺序探测决策链路，整轮使用第一个可用后端。链路可组合 daemon 自管的本地模型、外部运行的服务和远端接口。判定失败的一轮不推进游标，也不会在轮中换模型；下一轮会重新探测。
+3. **召回。** FTS5 和可选的本地向量检索找出相关事件，已有关系可以带出纠正记录和邻近上下文。Agent 可用 `mem_recall`、`mem_neighbors` 和 `expand` 搜索、追踪关系及查看原文。常驻偏好和项目笔记是独立于 SQLite 事件表的 Markdown；宿主可将偏好作为稳定的系统上下文、将项目笔记按回合注入。
+
+Core（`eventmem_core`）负责存储、召回和判边逻辑。Hermes 在本机调用 core；DSH 通过 daemon 的 HTTP 数据面（`/api/mem/*`）访问，不直接打开 SQLite。宿主界面由 `shared/graph` 和 `shared/theme` 的共享源码生成。在 Hermes 中，档案和引擎通过 dashboard 代理访问 daemon；星图则用自己的 dashboard API 访问当前 profile 的数据库。改了 daemon 的目标库不会自动切换 Hermes 星图，应确认两边指向同一个库。
+
+界面和面向模型的文案可以本地化，数据库和 API 的取值仍为中文：类型是 `决定/尝试/结果/变更/教训`（decision、attempt、result、change、lesson）；关系是 `改变/否定/重复/因为/细化`（change、negate、repeat、because、refine）。
+
+**安全边界。** SQLite 和 WAL 留在数据库主机的本地磁盘，不要放网络共享目录。每个数据库只运行一个 daemon。daemon 默认绑定回环地址；非回环绑定未配置 Bearer Token（`--token` 或 `--token-file`）会被拒绝。配置 token 后，除只返回最少信息的 `/api/health` 外，API 请求都要鉴权；静态页面资源可直接访问。带外站 `Origin` 的 POST 会被拒绝，不带 `Origin` 的服务端调用仍可访问。共享机器应启用 token，把服务留在可信回环上，跨机用 SSH，而不是暴露在不可信网络中。本地存储不代表模型调用也在本地：远程抽取模型和决策后端会收到需要处理的文本。
+
+## 文档导航
+
+| 主题 | 文档 |
+| --- | --- |
+| Core、宿主与数据流 | [架构](docs/architecture.md) |
+| 控制台交互和共享绘制层 | [星图指南](docs/graph-atlas.md) |
+| 关系含义、判定证据和阈值 | [关系与连边](docs/relations.md) |
+| 预览与应用、人工修改和历史边界 | [重校准的安全机制](docs/recalibration-safety.md) |
+| 决策协议、后端包与模型 | [后端](docs/backends.md) · [后端包示例](examples/backends/) |
+| 配置优先级、调度与召回预算 | [设置](docs/settings.md) |
+| HTTP 数据面、身份与鉴权 | [API](docs/api.md) |
+| 宿主集成 | [DSH 适配器](adapters/dsh/README.md) · [Hermes 目录版 provider](adapters/hermes-catalog/eventmem/README.md) · [早期适配器交接（历史资料）](docs/ADAPTER-BRIEF.md) |
+| 可复现实验和测量范围 | [基准测试](benchmarks/README.md) |
+
+<a id="limitations"></a>
+
+## 局限与取舍
+
+- eventmem 面向会变化的事实和项目历史。只检索静态文档时，普通 RAG 可能更简单。其他系统的旧切片不会自动导入，Agent 也可能选错项目。
+- 自动判边会错。策略倾向于不写证据不足的边；边少并不等于更准。要衡量误判和漏判，仍需要人工标注数据。没有边也能搜索事件，但系统未必能识别它们的关系。
+- DSH 的 `evt_add` 会校验传入的 `links` 并报告跳过，不会写边。后台判边和星图的人工关系编辑是两条独立路径，后台不保证重建同样的边。
+- 这是个人项目，不是托管服务，也不是不可变的审计日志。事件和关系可以修改或永久删除。请备份重要数据；接口和数据库结构可能变化。
+
+## 为什么做它
+
+我最初把 eventmem 写给我自己的 Agent，跑在一台没有显卡的小主机上。切块召回常给出一整段文字，里面有些事实早已过时，却看不出什么变了。Agent 只能猜，猜错时就把旧参数当成当前值。我想把「变化」本身写成数据：一条能追溯、能纠正的关系，不必每次召回都重新猜。
+
+## 开发与许可
+
+[CI 配置](.github/workflows/tests.yml)在 Ubuntu 上用 Python 3.11 和 3.12 运行 `tests/test_*.py`，检查 Hermes 目录版副本并跑基准冒烟。在 Ubuntu 和 Windows 上用 Node 22 跑 DSH 适配器和宿主契约，以及工作流显式列出的 `tests/test_*.cjs` 和 `tests/test_dsh_front.mjs` 前端回归：档案／偏好、预算、调度、工作空间布局，以及星图的画布、几何、筛选、选区、飞行和主题。CI 还检查星图生成物和适配器语法；另有 Windows 安装契约与 DSH 包元数据解析检查。
+
+`python benchmarks/run.py` 测的是字面召回排序和词法关系基线，不代表语义召回或判边模型准确率。项目按 MIT 许可发布，见 [LICENSE](LICENSE)。第三方模型权重不随仓库分发，其许可另行规定。
