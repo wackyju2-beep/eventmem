@@ -5945,8 +5945,35 @@ window.__ModuleLoader__.load({
 .emc-field{display:flex;flex-direction:column;gap:5px;min-width:0}
 .emc-field > span{font-size:11.5px;color:var(--em-text-secondary)}
 .emc-grid{display:grid;gap:12px 14px}
+.emc-grid.c1{grid-template-columns:minmax(0,1fr)}
 .emc-grid.c2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .emc-grid.c3{grid-template-columns:repeat(3,minmax(0,1fr))}
+/* 自动运行卡片：模式字段用固定七条轨道，列间距也做成轨道（0 或 14px）。字段按模式
+   条件渲染，空出来的轨道靠轨道宽度连续收束；新出现的字段只做一次很短的渐入。
+   抽屉里另有一条通用的 .ems-drawer .emc-grid 轨道规则由控制台主题在运行期后注入，
+   同特异性会盖掉这张卡片，所以这里的网格规则统一落在 .ems-drawer 下多一层类，
+   保证无论样式表先后都由本卡片的七轨模板决定。 */
+.ems-drawer .emc-grid.emc-schedule{column-gap:0;
+  grid-template-columns:minmax(0,1fr) 0px minmax(0,0fr) 0px minmax(0,0fr) 0px minmax(0,0fr);
+  transition:grid-template-columns 180ms cubic-bezier(.22,1,.36,1)}
+.ems-drawer .emc-grid.emc-schedule[data-mode="interval"]{grid-template-columns:minmax(0,1fr) 14px minmax(0,1fr) 0px minmax(0,0fr) 0px minmax(0,0fr)}
+.ems-drawer .emc-grid.emc-schedule[data-mode="daily"]{grid-template-columns:minmax(0,1fr) 0px minmax(0,0fr) 14px minmax(0,1fr) 0px minmax(0,0fr)}
+.ems-drawer .emc-grid.emc-schedule[data-mode="weekly"]{grid-template-columns:minmax(0,1fr) 0px minmax(0,0fr) 14px minmax(0,1fr) 14px minmax(0,1fr)}
+.emc-schedule-mode{grid-column:1}
+.emc-schedule-poll{grid-column:3}
+.emc-schedule-at{grid-column:5}
+.emc-schedule-weekday{grid-column:7}
+.emc-schedule-field{min-width:0;animation:emc-schedule-in 160ms cubic-bezier(.22,1,.36,1) both}
+@keyframes emc-schedule-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+@media (max-width:720px){
+  /* 模式模板是 0,4,0，窄屏这里必须同样带上 [data-mode] 才能压回单列；否则七轨会把
+     三个控件挤成一排。 */
+  .ems-drawer .emc-grid.emc-schedule,
+  .ems-drawer .emc-grid.emc-schedule[data-mode]{grid-template-columns:minmax(0,1fr)}
+  .emc-schedule-field{grid-column:auto}}
+@media (prefers-reduced-motion:reduce){
+  .ems-drawer .emc-grid.emc-schedule{transition:none}
+  .emc-schedule-field{animation:none}}
 @media (max-width:720px){.emc-grid.c2,.emc-grid.c3{grid-template-columns:1fr}}
 .emc-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .emc-row .emc-input,.emc-row .emc-select{width:auto;min-width:160px;flex:1}
@@ -6080,8 +6107,8 @@ window.__ModuleLoader__.load({
       return h('span', { className: 'emc-pill ' + (ok ? 'ok' : 'bad') }, h('i'), children)
     }
 
-    function Field({ label, children }) {
-      return h('label', { className: 'emc-field' }, h('span', null, label), children)
+    function Field({ label, className, children }) {
+      return h('label', { className: 'emc-field' + (className ? ' ' + className : '') }, h('span', null, label), children)
     }
 
     function Card({ title, actions, eyebrow, children }) {
@@ -6696,6 +6723,22 @@ window.__ModuleLoader__.load({
     const MODES = ['immediate', 'interval', 'daily', 'weekly', 'off']
     const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 
+    /**
+     * 每个模式真正需要的字段：立即执行与关闭只用模式本身，间隔只要秒数，每天要时间，
+     * 每周要时间和星期。渲染与 `edgeValues` 都以这张表为准，隐藏的字段既不留空位，
+     * 也不参与时间校验。
+     */
+    const SCHEDULE_FIELDS = Object.freeze({
+      immediate: [],
+      interval: ['poll'],
+      daily: ['at'],
+      weekly: ['at', 'weekday'],
+      off: [],
+    })
+    const scheduleFields = (mode) => SCHEDULE_FIELDS[mode] || []
+    // 后端按 00:00–23:59 校验（settings.py:252-259），前端只认合法时刻，不只看形状。
+    const timeValue = (value) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(String(value == null ? '' : value).trim())
+
     const PRESETS = {
       light: { heads_vec_top_k: 5, session_heads_top_k: 3, unclosed_lessons: 1, decision_skeleton: 3, cross_top_k: 1 },
       normal: { heads_vec_top_k: 10, session_heads_top_k: 10, unclosed_lessons: 2, decision_skeleton: 5, cross_top_k: 3 },
@@ -6794,8 +6837,19 @@ window.__ModuleLoader__.load({
 
       /** The form as the daemon wants it: numbers where numbers, strings where strings. */
       const edgeValues = (source = form) => {
+        const stored = (config && config.effective && config.effective.edges) || {}
+        const storedAt = String(stored.schedule_at == null ? '' : stored.schedule_at).trim()
+        const typedAt = String(source.schedule_at == null ? '' : source.schedule_at).trim()
+        // 时间字段只在每天 / 每周里出现：那里必须自己填一个合法时刻，清空就提示，不偷偷替换
+        // 成默认值。立即执行 / 间隔 / 关闭里没有这个输入，保存时保留已存的有效时间；已存值
+        // 本身不合法（历史脏数据）才退回默认值，且不因此拦住非定时模式的保存。
+        const wantsTime = scheduleFields(String(source.schedule || '')).includes('at')
+        const scheduleAt = wantsTime
+          ? typedAt
+          : (timeValue(typedAt) ? typedAt : timeValue(storedAt) ? storedAt : SCHEDULE_DEFAULTS.schedule_at)
         const edges = {}
         for (const [key, fallback] of Object.entries(SCHEDULE_DEFAULTS)) {
+          if (key === 'schedule_at') { edges[key] = scheduleAt; continue }
           if (TEXT_KEYS.includes(key)) { edges[key] = String(source[key] || fallback); continue }
           const raw = String(source[key]).trim()
           const value = Number(raw)
@@ -6806,7 +6860,7 @@ window.__ModuleLoader__.load({
           edges[key] = value
         }
         if (!MODES.includes(edges.schedule)) throw new Error(t('运行模式无效'))
-        if (!/^\d{1,2}:\d{2}$/.test(edges.schedule_at)) throw new Error(t('时间要写成 HH:MM'))
+        if (!timeValue(edges.schedule_at)) throw new Error(t('时间要写成 HH:MM'))
         if (!(edges.schedule_weekday >= 0 && edges.schedule_weekday <= 6)) throw new Error(t('星期要在 0–6'))
         return edges
       }
@@ -6943,6 +6997,10 @@ window.__ModuleLoader__.load({
       const savedEdges = (config && config.effective && config.effective.edges) || {}
       const acceptanceDirty = ACCEPT_FIELDS.some(([key]) =>
         Number(form[key]) !== Number(savedEdges[key] === undefined ? SCHEDULE_DEFAULTS[key] : savedEdges[key]))
+      // 模式决定这张卡片呈现哪些字段：不在模式表里的字段整项不渲染（DOM 里连输入也没有），
+      // 空出来的轨道靠 grid-template-columns 的过渡连续收束。
+      const fields = scheduleFields(form.schedule)
+      const needs = key => fields.includes(key)
 
       /** One numeric input; the unit lives in the label, the validation in `edgeValues`. */
       const numberField = (key, label, step, max) => h(Field, { label: t(label) },
@@ -6959,25 +7017,28 @@ window.__ModuleLoader__.load({
           actions: h('span', { className: 'emc-hint', style: { margin: 0 } },
             paused ? t('已暂停（不开新的一轮）') : t('运行中')),
         },
-        h('div', { className: 'emc-grid c3' },
-          h(Field, { label: t('什么时候算') },
+        h('div', { className: 'emc-grid emc-schedule', 'data-mode': form.schedule },
+          h(Field, { label: t('什么时候算'), className: 'emc-schedule-mode' },
             h(Select, { label:t('什么时候算'), value:form.schedule, onChange:value => setField('schedule')({ target:{ value } }), options:[
               { value:'immediate', label:t('新事件到达后立即执行') }, { value:'interval', label:t('每 N 分钟检查一次（有新事件才跑）') },
               { value:'daily', label:t('每天固定时间') }, { value:'weekly', label:t('每周固定一天') }, { value:'off', label:t('关闭自动运行（只用按钮）') },
             ] })),
-          form.schedule === 'interval'
-            ? h(Field, { label: t('间隔（秒）') },
+          needs('poll')
+            ? h(Field, { key:'poll', className:'emc-schedule-field emc-schedule-poll', label: t('间隔（秒）') },
                 h('input', {
                   className: 'emc-input', type: 'number', min: 5, value: form.poll_seconds,
                   onChange: setField('poll_seconds'),
                 }))
-            : h(Field, { label: t('时间') },
+            : null,
+          needs('at')
+            ? h(Field, { key:'at', className:'emc-schedule-field emc-schedule-at', label: t('时间') },
                 h('input', {
                   className: 'emc-input', type: 'time', value: form.schedule_at,
                   onChange: setField('schedule_at'),
-                })),
-          form.schedule === 'weekly'
-            ? h(Field, { label: t('星期') },
+                }))
+            : null,
+          needs('weekday')
+            ? h(Field, { key:'weekday', className:'emc-schedule-field emc-schedule-weekday', label: t('星期') },
                 h(Select, { label:t('星期'), value:String(form.schedule_weekday), onChange:value => setField('schedule_weekday')({ target:{ value } }),
                   options:WEEKDAYS.map((label, index) => ({ value:String(index), label:t(label) })) }))
             : null),

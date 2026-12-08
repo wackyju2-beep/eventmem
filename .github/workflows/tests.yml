@@ -60,7 +60,7 @@ jobs:
           EVENTMEM_TEST_NODE_MODULES: ${{ github.workspace }}/tools/dsh-console-smoke/node_modules
         run: |
           npm ci --prefix tools/dsh-console-smoke
-          node --test tests/test_archive_editor.cjs tests/test_dsh_front.mjs tests/test_budget_card.cjs tests/test_schedule_ui.cjs tests/test_spaces_projection.cjs
+          node --test tests/test_archive_editor.cjs tests/test_dsh_front.mjs tests/test_budget_card.cjs tests/test_schedule_ui.cjs tests/test_schedule_modes.cjs tests/test_spaces_projection.cjs
       - name: graph source, generation and renderer contracts
         run: |
           node tools/build-graph.mjs --check

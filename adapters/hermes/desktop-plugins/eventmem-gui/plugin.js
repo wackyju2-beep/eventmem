@@ -2297,6 +2297,17 @@ const TEXT_KEYS = ['schedule', 'schedule_at']
 const MODES = ['immediate', 'interval', 'daily', 'weekly', 'off']
 const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 
+/* 每个模式真正需要的字段：只有每天 / 每周才显示并校验时间，其余模式隐藏时间。 */
+const SCHEDULE_FIELDS = Object.freeze({
+  immediate: [],
+  interval: ['poll'],
+  daily: ['at'],
+  weekly: ['at', 'wd'],
+  off: []
+})
+const scheduleFields = (mode) => SCHEDULE_FIELDS[mode] || []
+const timeValue = (value) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(String(value == null ? '' : value).trim())
+
 
 const fillText = (translate, text, ...args) => translate(text).replace(/\{(\d+)\}/g, (m, i) => args[+i] ?? m);
 function recalText(r, tr) {
@@ -2376,8 +2387,19 @@ function Schedule({ ctx, notify }) {
     }
   }
   const edgeValues = (source = form) => {
+    const storedEdges = ((config.data || {}).effective || {}).edges || {}
+    const storedAt = String(storedEdges.schedule_at == null ? '' : storedEdges.schedule_at).trim()
+    const typedAt = String(source.schedule_at == null ? '' : source.schedule_at).trim()
+    // 时间字段只在每天 / 每周里出现：那里必须自己填一个合法时刻，清空就提示，不偷偷替换
+    // 成默认值。立即执行 / 间隔 / 关闭里保留已存的有效时间；已存值本身不合法才退回默认，
+    // 也不因此拦住非定时模式的保存。
+    const wantsTime = scheduleFields(source.schedule).includes('at')
+    const scheduleAt = wantsTime
+      ? typedAt
+      : (timeValue(typedAt) ? typedAt : timeValue(storedAt) ? storedAt : DEFAULTS.schedule_at)
     const edges = {}
     for (const key of Object.keys(DEFAULTS)) {
+      if (key === 'schedule_at') { edges[key] = scheduleAt; continue }
       if (TEXT_KEYS.includes(key)) { edges[key] = String(source[key] ?? DEFAULTS[key]); continue }
       const value = Number(source[key])
       if (String(source[key]).trim() === '' || !Number.isFinite(value) || value < 0 ||
@@ -2385,7 +2407,7 @@ function Schedule({ ctx, notify }) {
       edges[key] = value
     }
     if (!MODES.includes(edges.schedule)) throw new Error(t('运行模式无效'))
-    if (!/^\d{1,2}:\d{2}$/.test(edges.schedule_at)) throw new Error(t('时间要写成 HH:MM'))
+    if (!timeValue(edges.schedule_at)) throw new Error(t('时间要写成 HH:MM'))
     if (!(edges.schedule_weekday >= 0 && edges.schedule_weekday <= 6)) throw new Error(t('星期要在 0–6'))
     return edges
   }
