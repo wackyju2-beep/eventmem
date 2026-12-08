@@ -20,7 +20,10 @@ from __future__ import annotations
 import logging
 import math
 import struct
+import threading
 import time
+import weakref
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
@@ -399,6 +402,28 @@ def _encode_query(encoder, query: str):
     except TypeError:
         try:
             vec = fn(query)
+        except Exception:  # noqa: BLE001
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    if vec is None:
+        return None
+    values = _to_floats(vec)
+    return values or None
+
+
+def _encode_doc(encoder, text: str):
+    """Encode stored/project content without the query instruction prefix."""
+    if encoder is None:
+        return None
+    fn = getattr(encoder, "encode", None)
+    if fn is None:
+        return None
+    try:
+        vec = fn(text, is_query=False)
+    except TypeError:
+        try:
+            vec = fn(text)
         except Exception:  # noqa: BLE001
             return None
     except Exception:  # noqa: BLE001
@@ -1116,16 +1141,61 @@ def neighbours(store, eid: Any, *, rels: "Iterable[str] | None" = None, depth: i
 PROJECT_HINT_LIMIT = _POLICY.project_hint_limit
 
 
+#: All project-vector caches are bounded; accessed entries move to the MRU end.
+_VECTOR_CACHE_LIMIT = 512
+_VECTOR_CACHE_LOCK = threading.RLock()
+_CACHE_MISS = object()
+_NAME_VECS: OrderedDict[tuple[str, int], list[float]] = OrderedDict()
+_SUMMARY_VECS: OrderedDict[tuple[str, str, int], list[float]] = OrderedDict()
+# Keys use id(store), but the weak reference in each entry guards against id reuse
+# without keeping closed stores alive. Entries also carry their database version.
+_CENTROID_VECS: OrderedDict[tuple[int, int], tuple[Any, Any, list[float], int]] = OrderedDict()
+
+
+def _lru_get(cache, key):
+    with _VECTOR_CACHE_LOCK:
+        if key not in cache:
+            return _CACHE_MISS
+        cache.move_to_end(key)
+        return cache[key]
+
+
+def _lru_put(cache, key, value) -> None:
+    with _VECTOR_CACHE_LOCK:
+        cache[key] = value
+        cache.move_to_end(key)
+        while len(cache) > _VECTOR_CACHE_LIMIT:
+            cache.popitem(last=False)
+
+
 def _project_centroid(store, project_id: Any) -> tuple[list[float], int]:
-    """该项目所有事件向量的均值（向量本来就按 ``[项目名] 类型 text`` 编码）。"""
+    """该项目所有事件向量的均值；无可靠版本的 store 不缓存。"""
     fn = getattr(store, "project_events", None)
     if not callable(fn):
         return [], 0
     try:
-        rows = fn(int(project_id)) or []
+        pid = int(project_id)
+    except (TypeError, ValueError):
+        return [], 0
+    version_fn = getattr(store, "cache_version", None)
+    version = None
+    store_ref = None
+    if callable(version_fn):
+        try:
+            store_ref = weakref.ref(store)
+            version = version_fn()
+        except Exception:  # noqa: BLE001 - unknown stores must not return stale data
+            pass
+    key = (id(store), pid)
+    if store_ref is not None and version is not None:
+        cached = _lru_get(_CENTROID_VECS, key)
+        if cached is not _CACHE_MISS and cached[0]() is store and cached[1] == version:
+            return cached[2], cached[3]
+    try:
+        rows = fn(pid) or []
     except Exception:  # noqa: BLE001 - 候选是锦上添花，绝不拖垮 prefetch
         return [], 0
-    acc: "list[float] | None" = None
+    acc = None
     n = 0
     for ev in rows:
         if not isinstance(ev, dict):
@@ -1134,45 +1204,54 @@ def _project_centroid(store, project_id: Any) -> tuple[list[float], int]:
         if not vec:
             continue
         if acc is None:
-            acc = [0.0] * len(vec)
+            acc = _np.zeros(len(vec), dtype=_np.float64) if _np is not None else [0.0] * len(vec)
         if len(vec) != len(acc):
             continue
-        for i, x in enumerate(vec):
-            acc[i] += x
+        if _np is not None:
+            acc += vec
+        else:
+            for i, x in enumerate(vec):
+                acc[i] += x
         n += 1
     if acc is None or not n:
-        return [], 0
-    return [x / n for x in acc], n
-
-
-#: 项目名向量缓存。键里带维度——测试会换不同维度的假编码器，别让它们互相串味。
-_NAME_VECS: dict[tuple[str, int], list[float]] = {}
-#: 一句话简介向量缓存。内容进入 key，手工修改 summary.md 后自动换一条缓存。
-_SUMMARY_VECS: dict[tuple[str, str, int], list[float]] = {}
+        result = ([], 0)
+    elif _np is not None:
+        result = ((acc / n).tolist(), n)
+    else:
+        result = ([x / n for x in acc], n)
+    # A concurrent write during the read/mean must not populate an obsolete entry.
+    if store_ref is not None and version is not None:
+        try:
+            if version_fn() == version:
+                _lru_put(_CENTROID_VECS, key, (store_ref, version, result[0], result[1]))
+        except Exception:  # noqa: BLE001
+            pass
+    return result
 
 
 def _name_vector(encoder, name: str, dim: int) -> list[float]:
     key = (name, dim)
-    if key in _NAME_VECS:
-        return _NAME_VECS[key]
-    vec = _encode_query(encoder, "[%s]" % name) or []
+    cached = _lru_get(_NAME_VECS, key)
+    if cached is not _CACHE_MISS:
+        return cached
+    vec = _encode_doc(encoder, "[%s]" % name) or []
     if len(vec) != dim:
         vec = []
-    _NAME_VECS[key] = vec
+    _lru_put(_NAME_VECS, key, vec)
     return vec
 
 
 def _summary_vector(encoder, name: str, summary: str, dim: int) -> list[float]:
     key = (name, summary, dim)
-    if key in _SUMMARY_VECS:
-        return _SUMMARY_VECS[key]
-    vec = _encode_query(encoder, summary) or []
+    cached = _lru_get(_SUMMARY_VECS, key)
+    if cached is not _CACHE_MISS:
+        return cached
+    vec = _encode_doc(encoder, summary) or []
     if len(vec) != dim:
         # Never cache a failed encode: a later project_hint (or an explicit warm-up)
         # must be able to retry the same text instead of being stuck with [].
-        _SUMMARY_VECS.pop(key, None)
         return []
-    _SUMMARY_VECS[key] = vec
+    _lru_put(_SUMMARY_VECS, key, vec)
     return vec
 
 

@@ -4,8 +4,7 @@
  * Every handler is a thin translation layer over one `/api/mem/*` endpoint: validate what
  * the model sent, then let the daemon decide. Batch limits, project stickiness, the
  * closed project vocabulary and redaction live here because the data plane deliberately
- * does not do them. Links are validated but not written: the event endpoint does not
- * accept them; the graph endpoint is for separate manual corrections.
+ * does not do them. Validated batch links are sent separately after the event writes.
  */
 
 import { KINDS, RELS, UNFILED } from './text.js'
@@ -197,20 +196,30 @@ export function registerTools(ctx, deps) {
 
     const sessionProject = written.filter((row) => row.project !== UNFILED).map((row) => row.project).pop()
 
-    // Links: validated against the batch, never written through the event endpoint.
-    let skipped = 0
+    // Events must exist before the daemon can enforce chronology and create edges.
     const edgeErrors = []
     for (let pos = 0; pos < prepared.length; pos += 1) {
+      const src = written[pos].id
       for (const link of prepared[pos].links) {
-        const check = validateLink(link, pos, prepared.length, written[pos] && written[pos].id)
-        if (check.error) edgeErrors.push(`#${written[pos] && written[pos].id}: ${check.error}`)
-        else skipped += 1
+        const check = validateLink(link, pos, written)
+        if (check.error) {
+          edgeErrors.push(`#${src}: ${check.error}`)
+          continue
+        }
+        try {
+          const outcome = await net.post('/api/mem/links', {
+            src, dst: check.dst, rel: check.rel, conf: check.conf,
+          }, { timeoutMs: cfg.timeoutMs })
+          if (!outcome || !outcome.ok) edgeErrors.push(`#${src} → #${check.dst} ${check.rel}: ${outcome?.error || 'link write failed'}`)
+        } catch (error) {
+          const detail = error?.body?.error || error?.message || String(error)
+          edgeErrors.push(`#${src} → #${check.dst} ${check.rel}: ${detail}`)
+        }
       }
     }
 
     const result = { ok: true, count: written.length, events: written }
     if (sessionProject) result.session_project = sessionProject
-    if (skipped > 0) result.notes = [t.noteLinksSkipped(skipped)]
     if (edgeErrors.length) result.edge_errors = edgeErrors
     return result
   })
@@ -360,33 +369,50 @@ export function registerTools(ctx, deps) {
   })
 
   /**
-   * Global user preferences: the only resident layer the model may rewrite. Reading is
-   * the same route with `content` omitted, which returns the exact on-disk text plus the
-   * daemon's character budget. A write always carries a CAS `expected`; when the model
+   * Global preferences or project front memory. Omitting `content` returns exact on-disk
+   * text; preferences also include the daemon's character budget. A write carries CAS
+   * `expected`; when the model
    * omits it, this adapter reads the current text first instead of writing blind. A
    * conflict is returned, never retried: a retry would overwrite whoever won the race.
    */
   const frontUpdate = define('front_update', t.frontUpdate, {
     type: 'object',
     properties: {
-      target: { type: 'string', enum: ['user-preferences'], description: t.pFrontTarget },
+      target: { type: 'string', enum: ['user-preferences', 'project-summary', 'project-context'], description: t.pFrontTarget },
+      project: { type: 'string', description: t.pFrontProject },
       content: { type: 'string', description: t.pFrontContent },
       expected: { type: 'string', description: t.pFrontExpected },
     },
     required: ['target'],
   }, async (args, exec) => {
     const target = String(args.target ?? '').trim()
-    if (target !== 'user-preferences') {
-      return { error: t.errFrontTarget, targets: ['user-preferences'] }
+    const targets = ['user-preferences', 'project-summary', 'project-context']
+    if (!targets.includes(target)) return { error: t.errFrontTarget, targets }
+    const isUser = target === 'user-preferences'
+    const project = isUser ? '' : String(args.project ?? '').trim()
+    if (!isUser && !project) return { error: t.errFrontProject }
+    const field = isUser ? 'text' : target === 'project-summary' ? 'summary' : 'context'
+    const route = isUser ? '/api/mem/front/preferences' : '/api/mem/front/project'
+    const readCurrent = async () => {
+      const data = isUser
+        ? await net.get(route, { timeoutMs: cfg.timeoutMs })
+        : await net.post(route, { project }, { timeoutMs: cfg.timeoutMs })
+      if (!data || typeof data[field] !== 'string') return null
+      return {
+        text: data[field],
+        updated_ts: isUser ? data.updated_ts : data[`${field}_ts`],
+        chars: data.chars,
+        limit_chars: data.limit_chars,
+      }
     }
-    const readPreferences = () => net.get('/api/mem/front/preferences', { timeoutMs: cfg.timeoutMs })
     const hasContent = args.content !== undefined && args.content !== null
     if (!hasContent) {
       try {
-        const data = await readPreferences()
+        const data = await readCurrent()
         if (!data || typeof data.text !== 'string') return { error: t.errFrontResponse }
         const out = {
           target,
+          ...(!isUser ? { project } : {}),
           text: data.text,
           updated_ts: data.updated_ts === undefined ? null : data.updated_ts,
           chars: Number.isInteger(data.chars) ? data.chars : charCount(data.text),
@@ -411,7 +437,7 @@ export function registerTools(ctx, deps) {
     }
     if (expected === undefined || expected === null) {
       try {
-        const current = await readPreferences()
+        const current = await readCurrent()
         if (!current || typeof current.text !== 'string') return { error: t.errFrontResponse }
         expected = current.text
       } catch (error) {
@@ -421,28 +447,29 @@ export function registerTools(ctx, deps) {
 
     try {
       const content = redact(args.content)
-      const data = await net.post('/api/mem/front/preferences', {
-        text: content,
-        expected,
-      }, { timeoutMs: cfg.timeoutMs })
-      const text = data && typeof data.text === 'string' ? data.text : content
+      const payload = isUser
+        ? { text: content, expected }
+        : { project, [field]: content, [`expected_${field}`]: expected }
+      const data = await net.post(route, payload, { timeoutMs: cfg.timeoutMs })
+      const text = data && typeof data[field] === 'string' ? data[field] : content
+      const updated = isUser ? data?.updated_ts : data?.[`${field}_ts`]
       return {
         ok: true,
         target,
+        ...(!isUser ? { project } : {}),
         text,
-        updated_ts: data && data.updated_ts !== undefined ? data.updated_ts : null,
+        updated_ts: updated === undefined ? null : updated,
         chars: data && Number.isInteger(data.chars) ? data.chars : charCount(text),
       }
     } catch (error) {
       const body = error && error.body && typeof error.body === 'object' ? error.body : null
       if (error && error.kind === 'http' && error.status === 409) {
         const current = body ? body.current : undefined
-        const out = { error: 'conflict', target, hint: t.errFrontConflict }
+        const out = { error: 'conflict', target, ...(!isUser ? { project } : {}), hint: t.errFrontConflict }
         if (typeof current === 'string') out.current = current
-        else if (current && typeof current.text === 'string') out.current = current.text
-        if (current && typeof current === 'object' && current.updated_ts !== undefined) {
-          out.updated_ts = current.updated_ts
-        }
+        else if (current && typeof current[field] === 'string') out.current = current[field]
+        const updated = isUser ? current?.updated_ts : current?.[`${field}_ts`]
+        if (updated !== undefined) out.updated_ts = updated
         if (current && typeof current === 'object' && Number.isInteger(current.limit_chars)) {
           out.limit_chars = current.limit_chars
         }
@@ -521,27 +548,27 @@ function resolveExtras(item, known, pos, t) {
   return { names }
 }
 
-/**
- * Validate one batch-internal link the way the data plane's DAG rule would: only
- * backwards in time. The edge itself is not written (no endpoint cross-machine).
- */
-function validateLink(link, pos, total, newId) {
+/** Resolve batch indices locally; the daemon enforces chronology on actual timestamps. */
+function validateLink(link, pos, written) {
   if (!link || typeof link !== 'object' || Array.isArray(link)) return { error: 'link is not an object' }
   const rel = String(link.rel ?? '').trim()
   if (!RELS.includes(rel)) return { error: `invalid rel=${JSON.stringify(rel)}` }
+  const conf = link.conf == null ? 1.0 : link.conf
+  if (typeof conf !== 'number' || !Number.isFinite(conf) || conf < 0 || conf > 1) {
+    return { error: 'conf must be a finite number between 0 and 1' }
+  }
+  let dst
   if (link.index !== undefined && link.index !== null) {
     const index = asInt(link.index)
-    if (index === null || index < 1 || index > total) return { error: `index=${String(link.index)} is out of range` }
+    if (index === null || index < 1 || index > written.length) return { error: `index=${String(link.index)} is out of range` }
     if (index - 1 >= pos) return { error: `index=${index} must point to an earlier event in this batch` }
-    return { rel }
+    dst = written[index - 1].id
+  } else if (link.event_id !== undefined && link.event_id !== null) {
+    dst = asInt(link.event_id)
+    if (dst === null || dst < 1) return { error: 'event_id must be a positive integer' }
+  } else {
+    return { error: 'link needs index or event_id' }
   }
-  if (link.event_id !== undefined && link.event_id !== null) {
-    const target = asInt(link.event_id)
-    if (target === null) return { error: 'event_id is not an integer' }
-    if (newId !== undefined && newId !== null && target >= newId) {
-      return { error: `event_id=${target} is not older than this event; links only go back` }
-    }
-    return { rel }
-  }
-  return { error: 'link needs index or event_id' }
+  if (dst === written[pos].id) return { error: 'an event cannot link to itself' }
+  return { rel, dst, conf }
 }

@@ -42,7 +42,7 @@ ${QA_RULE.zh}
   projList: '列出所有在用项目名（evt_add 的 project 只能从这里选，或写 "unfiled"）。',
   forget: '永久删除一条事件：事件行、它的边、项目关联、无人引用的 artifact。'
     + '不可撤销，只在用户明确要求遗忘时使用。',
-  frontUpdate: '读取或改写全局用户偏好（常驻文件，直接进入系统提示）。省略 content 时返回磁盘上的全文原文，'
+  frontUpdate: '读取或改写全局用户偏好、项目简介或项目基本信息。省略 content 时返回磁盘上的全文原文，'
     + '供你修改；给出 content 时整篇替换。写入尽量带 expected=你刚读到的原文（CAS）；省略 expected 会先读一次当前全文再写。'
     + '冲突会返回 current，绝不自动重试覆盖；超长会返回 chars 与 limit_chars，请压缩后重试。',
 
@@ -54,14 +54,15 @@ ${QA_RULE.zh}
   pArtifactKind: '命令 / 配置 / 日志 / 代码 / 其他',
   pPath: 'artifact 的源文件路径（可选，绝对路径）。同一路径的多次改动靠它连成链。',
   pExtraProjects: '同一事件还属于哪些项目（可选）。',
-  pLinks: '与同批前序事件或已有事件的关系。事件写入接口不支持 links；这里只做校验并报告跳过，不写边。',
+  pLinks: '与同批前序事件或已有事件的关系；校验后写入边，失败会返回 edge_errors。',
   pRel: '关系种类：改变 / 否定 / 重复 / 因为 / 细化（写中文原词）。',
   pIndex: '同批事件的序号（1 起），必须早于本条。',
   pEventId: '召回行末尾的 #id，或已有事件的 id。',
   pConf: '可选，默认 1.0。',
   pQuery: '自然语言或关键词。',
   pBudget: '请求的注入预算（100–4000）；仅可降低 daemon 配置上限。',
-  pFrontTarget: '目前只支持 "user-preferences"（全局用户偏好）。',
+  pFrontTarget: 'user-preferences（全局偏好）、project-summary（项目简介）或 project-context（项目基本信息）。',
+  pFrontProject: '项目名称；更新或读取项目简介、基本信息时必填。',
   pFrontContent: '整篇新内容；省略表示只读取当前全文，方便你改写。',
   pFrontExpected: '你读取时的全文原文，用于 CAS；省略则先读取当前全文。',
   pName: '项目名，例如 "小主机"。',
@@ -79,7 +80,6 @@ ${QA_RULE.zh}
   errArchivedExtra: (pos, name) => `第 ${pos} 条：次要项目 ${JSON.stringify(name)} 已归档，不能挂新事件`,
   hintProject: '先用 proj_add 建项目，或省略 project / 写 "unfiled"',
   noteNothing: '本回合没有需要记录的事件',
-  noteLinksSkipped: (n) => `事件写入接口不支持 links：${n} 条 links 已校验但未写入；关系由 daemon 的 worker 判定`,
   errNameEmpty: 'name 不能为空',
   errNameReserved: '"unfiled" 是未归类的保留名，不能作为项目名',
   errNameLong: '项目名过长（上限 60 字）',
@@ -88,13 +88,14 @@ ${QA_RULE.zh}
   errQueryEmpty: 'query 不能为空',
   noteProjectList: 'evt_add 的 project 只能选这里，或写 "unfiled"',
   noteArchived: '该项目已归档，不接收新事件，也不作为本会话默认项目',
-  errFrontTarget: 'target 只支持 "user-preferences"',
+  errFrontTarget: '未知的常驻记忆目标',
+  errFrontProject: 'project 是必填的项目名称',
   errFrontContent: 'content 必须是字符串；省略 content 表示读取当前全文',
   errFrontExpected: 'expected 必须是字符串',
-  errFrontResponse: '偏好读取响应缺少 text 字段',
-  errFrontConflict: '偏好已被其他会话修改：请用返回的 current 重新修改，再以 expected=current 重试；本次未写入',
+  errFrontResponse: '常驻记忆读取响应缺少原文字段',
+  errFrontConflict: '原文已被其他会话修改：请用返回的 current 重新修改，再以 expected=current 重试；本次未写入',
   errFrontTooLong: (chars, limit) => `偏好全文 ${chars} 字符，超过上限 ${limit}；请压缩或删减后重试，原文件未修改`,
-  errFrontPrimary: '只有主会话能修改常驻偏好。',
+  errFrontPrimary: '只有主会话能修改常驻前置记忆。',
   noteFrontRead: '这是当前磁盘上的原文；修改后整篇写回，并把 expected 设为这段原文。',
 
   unavailable: (detail) => `eventmem 不可用（${detail}）。这一回合继续，没有记忆。`,
@@ -134,7 +135,7 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
   projList: 'List the active project names (evt_add\'s project must come from here, or be "unfiled").',
   forget: 'Permanently delete one event: the row, its edges, its project links and any artifact '
     + 'nothing else references. Irreversible — only when the user explicitly asks to forget something.',
-  frontUpdate: 'Read or revise the global user preferences (a resident file injected as the system prompt). '
+  frontUpdate: 'Read or revise global user preferences, a project summary, or project context. '
     + 'Omit content to get the exact on-disk text for revision; with content the whole file is replaced. '
     + 'Prefer expected = the text you just read (CAS); without expected the adapter reads the current text first. '
     + 'A conflict returns current and is never retried over it; an over-budget write returns chars and limit_chars — shorten and retry.',
@@ -148,15 +149,15 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
   pArtifactKind: 'command / config / log / code / other (send the Chinese word)',
   pPath: 'Source file of the artifact (optional, absolute). Events touching the same path get linked.',
   pExtraProjects: 'Other projects this event also belongs to (optional).',
-  pLinks: 'Relations to earlier events in this batch or to existing ones. The event endpoint '
-    + 'does not accept links, so these are validated but not written.',
+  pLinks: 'Relations to earlier events in this batch or existing ones; valid links are written, errors appear in edge_errors.',
   pRel: '改变=changes, 否定=negates, 重复=repeats, 因为=because, 细化=refines (send the Chinese word).',
   pIndex: '1-based position within this batch; must point to an earlier event.',
   pEventId: 'The #id at the end of a recall line, or an existing event id.',
   pConf: 'Optional, default 1.0.',
   pQuery: 'Natural language or keywords.',
   pBudget: 'Requested injection budget (100–4000); can only lower the configured daemon limit.',
-  pFrontTarget: 'Only "user-preferences" (the global preferences) is supported.',
+  pFrontTarget: 'user-preferences, project-summary, or project-context.',
+  pFrontProject: 'Project name; required for project-summary and project-context.',
   pFrontContent: 'Whole new text; omitted means read the current text for revision.',
   pFrontExpected: 'The exact text you read, for CAS; omitted means read the current text first.',
   pName: 'Project name, e.g. "mini-pc".',
@@ -174,8 +175,6 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
   errArchivedExtra: (pos, name) => `entry ${pos}: secondary project ${JSON.stringify(name)} is archived`,
   hintProject: 'create it with proj_add first, or omit project / use "unfiled"',
   noteNothing: 'nothing to record this turn',
-  noteLinksSkipped: (n) => `the event endpoint does not accept links: `
-    + `${n} links were validated but not written; the daemon worker decides relations`,
   errNameEmpty: 'name must not be empty',
   errNameReserved: '"unfiled" is the reserved name for unclassified events',
   errNameLong: 'project name too long (max 60 characters)',
@@ -184,13 +183,14 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
   errQueryEmpty: 'query must not be empty',
   noteProjectList: 'evt_add\'s project must come from this list, or be "unfiled"',
   noteArchived: 'this project is archived: no new events, and it will not become the session default',
-  errFrontTarget: 'target only supports "user-preferences"',
+  errFrontTarget: 'unknown resident memory target',
+  errFrontProject: 'project name is required',
   errFrontContent: 'content must be a string; omit it to read the current text',
   errFrontExpected: 'expected must be a string',
-  errFrontResponse: 'the preferences response has no text field',
-  errFrontConflict: 'preferences changed in another session: revise the returned current text, then retry with expected=current; nothing was written',
+  errFrontResponse: 'the resident memory response has no text field',
+  errFrontConflict: 'the text changed in another session: revise the returned current text, then retry with expected=current; nothing was written',
   errFrontTooLong: (chars, limit) => `preferences are ${chars} characters, over the limit of ${limit}; shorten or edit the text and retry — the file was not modified`,
-  errFrontPrimary: 'Standing preferences can only be changed from a top-level session.',
+  errFrontPrimary: 'Resident memory can only be changed from a top-level session.',
   noteFrontRead: 'This is the exact on-disk text. Send the whole revision back with expected set to this text.',
 
   unavailable: (detail) => `eventmem is unavailable (${detail}). This turn continues without memory.`,

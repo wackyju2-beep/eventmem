@@ -324,9 +324,9 @@ therefore re-injects full text once, which is the safe direction.
 
 ## Known gaps (by design, not bugs)
 
-- **No automatic edge writes.** The event endpoint does not accept `links`; `evt_add`
-  validates and reports them as skipped. The daemon's worker handles relations. Its graph
-  API separately supports manual corrections, but `evt_add` does not call that API.
+- **Link failures do not roll back events.** `evt_add` writes valid supplied `links` via
+  the daemon after event creation and reports failed links in `edge_errors`. Worker judgement
+  and graph manual corrections remain separate paths.
 - **Recall blocks carry no source label.** `agent` is visible through `expand(#id)`; the
   rendered block format is the user's contract and is not decorated here.
 - **No second worker.** This adapter never starts a daemon and never calls

@@ -145,7 +145,7 @@ The UI and model-facing strings can be localized. The stored/API values stay Chi
 
 - eventmem is for changing facts and project history. For a static document collection, ordinary RAG may be simpler. Existing chunks from other systems are not imported automatically, and an agent can choose the wrong project.
 - Automatic judgement is fallible. The policy prefers to omit uncertain edges; fewer edges do not prove better accuracy. Measuring false positives and missed links requires human-labelled data. Search still works without edges but may not recognize the relationship between events.
-- DSH's `evt_add` validates and reports supplied `links` as skipped; it does not write them. The worker and the graph's manual relation editor are separate paths and the worker need not recreate the same links.
+- DSH's `evt_add` writes validated supplied `links` after the events; failures appear in `edge_errors` and do not roll back events. The worker and the graph's manual relation editor are separate paths.
 - This is a personal project, not a hosted service or an immutable audit log. Events and relations can be edited or permanently deleted. Back up important data; interfaces and schema can change.
 
 ## Motivation

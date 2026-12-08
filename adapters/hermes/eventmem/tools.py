@@ -43,6 +43,7 @@ class ToolContext:
     primary: bool = True
     #: Session sticky default project (provider keeps it in sync with the store).
     session_project: str = ""
+    recall_state: Any = None
 
 
 def as_int(value: Any) -> Optional[int]:
@@ -393,6 +394,8 @@ def _tool_add(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         project, project_error = _resolve_project(item, core, known, inherited, pos)
         if project_error:
             return project_error
+        if project:
+            inherited = project
         extras, extra_error = _resolve_extras(item, core, known, pos)
         if extra_error:
             return extra_error
@@ -429,7 +432,7 @@ def _tool_add(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             "project": item["project"] or UNFILED, "artifact": bool(art_id),
         })
 
-    sticky = next((w["project"] for w in written if w["project"] != UNFILED), "")
+    sticky = next((w["project"] for w in reversed(written) if w["project"] != UNFILED), "")
     if sticky:
         ctx.session_project = sticky
 
@@ -592,7 +595,8 @@ def _tool_recall(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         budget_tokens = max(100, min(int(budget), 4000)) if budget is not None else None
     except (TypeError, ValueError):
         budget_tokens = None
-    block = ctx.core.recall(query, budget_tokens=budget_tokens, policy=ctx.settings.recall)
+    block = ctx.core.recall(query, budget_tokens=budget_tokens, policy=ctx.settings.recall,
+                            state=ctx.recall_state)
     return {"query": query, "context": block or "", "found": bool((block or "").strip())}
 
 

@@ -10,6 +10,8 @@ import { OUR_SOURCE_KIND } from '../adapters/dsh/lib/text.js'
 const KIND_RESULT = '\u7ed3\u679c' // the stored kind "result"
 const PROJECT = 'demo'
 const calls = []
+const storedLinks = []
+let nextEventId = 99
 const answers = {
   health: {
     status: 'ok', service: 'eventmem-daemon', api: 1, schema: 12,
@@ -45,7 +47,12 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/api/mem/session/project') {
     return json(res, 200, { session: body.session, project: '' })
   }
-  if (url.pathname === '/api/mem/events') return json(res, 200, { ok: true, id: 99, agent: 'dsh' })
+  if (url.pathname === '/api/mem/events') return json(res, 200, { ok: true, id: nextEventId++, agent: 'dsh' })
+  if (url.pathname === '/api/mem/links') {
+    if (body.dst === 404) return json(res, 400, { error: 'no event #404' })
+    storedLinks.push(body)
+    return json(res, 200, { ok: true })
+  }
   if (url.pathname === '/api/mem/events/7') {
     return json(res, 200, { id: 7, date: '2026-11-15', kind: KIND_RESULT, text: 'old decision', project: PROJECT })
   }
@@ -124,6 +131,23 @@ try {
   const write = calls.find((call) => call.path === '/api/mem/events' && call.method === 'POST')
   check(write && write.body.agent === 'dsh' && write.body.session === 'dsh:s1', 'write carries agent and session')
   check(write && write.body.project === PROJECT, 'write carries the project')
+
+  const linked = JSON.parse(await evtAdd.execute({ events: [
+    { kind: KIND_RESULT, text: 'earlier', links: [{ rel: '因为', event_id: 7 }] },
+    { kind: KIND_RESULT, text: 'later', links: [
+      { rel: '细化', index: 1, conf: 0.6 },
+      { rel: '改变', event_id: 404 },
+      { rel: '因为', index: 2 },
+      { rel: '否定', event_id: 7, conf: 2 },
+    ] },
+  ] }, { agent }))
+  check(linked.ok && linked.events.length === 2, 'linked batch writes events')
+  check(JSON.stringify(storedLinks) === JSON.stringify([
+    { src: 100, dst: 7, rel: '因为', conf: 1 },
+    { src: 101, dst: 100, rel: '细化', conf: 0.6 },
+  ]), 'valid explicit and batch-index links are persisted')
+  check(linked.edge_errors?.length === 3, 'link errors include server failures and invalid links')
+  check(!linked.notes, 'valid links are not reported as skipped')
 
   const expand = tools.get('expand')
   const expanded = JSON.parse(await expand.execute({ id: 7 }, { agent }))

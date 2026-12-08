@@ -839,6 +839,31 @@ def test_qvec_is_reused_and_empty_projects_fall_back_to_their_name():
 
 
 @test
+def test_project_vectors_use_document_encoding_and_support_legacy_encoder():
+    class Encoder:
+        def __init__(self):
+            self.calls = []
+
+        def encode(self, text, is_query=False):
+            self.calls.append((text, is_query))
+            return [1.0, 0.0]
+
+    recall_mod._NAME_VECS.clear()
+    recall_mod._SUMMARY_VECS.clear()
+    encoder = Encoder()
+    assert recall_mod._encode_query(encoder, "query") == [1.0, 0.0]
+    assert recall_mod._name_vector(encoder, "doc", 2) == [1.0, 0.0]
+    assert recall_mod._summary_vector(encoder, "doc", "summary", 2) == [1.0, 0.0]
+    assert encoder.calls == [("query", True), ("[doc]", False), ("summary", False)]
+
+    class LegacyEncoder:
+        def encode(self, text):
+            return [0.0, 1.0]
+
+    assert recall_mod._encode_doc(LegacyEncoder(), "legacy") == [0.0, 1.0]
+
+
+@test
 def test_summary_vector_is_weighted_and_rebuilt_after_edit():
     """summary.md 是 30% 分量；改简介后下一次 project_hint 才重编，不在保存时编码。"""
     class _Stub:
@@ -873,6 +898,156 @@ def test_summary_vector_is_weighted_and_rebuilt_after_edit():
                                 front_root=str(front))
         assert "实验报告" in enc2.calls, "改简介后应重编新内容：" + repr(enc2.calls)
         assert "系统盘扩容" not in enc2.calls, "不能复用旧简介向量：" + repr(enc2.calls)
+
+
+@test
+def test_project_vector_caches_are_bounded_lru():
+    class Encoder:
+        def encode(self, text, is_query=False):
+            return [1.0, 0.0]
+
+    encoder = Encoder()
+    recall_mod._NAME_VECS.clear()
+    recall_mod._SUMMARY_VECS.clear()
+    limit = recall_mod._VECTOR_CACHE_LIMIT
+    for i in range(limit):
+        recall_mod._name_vector(encoder, str(i), 2)
+        recall_mod._summary_vector(encoder, "p", str(i), 2)
+    # Touch the oldest entry: the *next* oldest, not the touched one, is evicted.
+    recall_mod._name_vector(encoder, "0", 2)
+    recall_mod._summary_vector(encoder, "p", "0", 2)
+    recall_mod._name_vector(encoder, "new", 2)
+    recall_mod._summary_vector(encoder, "p", "new", 2)
+    assert len(recall_mod._NAME_VECS) == len(recall_mod._SUMMARY_VECS) == limit
+    assert ("0", 2) in recall_mod._NAME_VECS and ("1", 2) not in recall_mod._NAME_VECS
+    assert ("p", "0", 2) in recall_mod._SUMMARY_VECS
+    assert ("p", "1", 2) not in recall_mod._SUMMARY_VECS
+
+
+@test
+def test_centroid_cache_tracks_own_and_other_connection_writes():
+    from eventmem_core.store import Store
+
+    def blob(a, b):
+        return struct.pack("<2f", a, b)
+
+    recall_mod._CENTROID_VECS.clear()
+    with tempfile.TemporaryDirectory() as tmp, Store(Path(tmp) / "events.db") as store:
+        pid_a = store.add_project("A")
+        pid_b = store.add_project("B")
+        first = store.add_event("结果", "first", project="A", vec=blob(1, 0))
+        second = store.add_event("结果", "second", project="A", extra_projects=["B"], vec=blob(0, 1))
+        original = store.project_events
+        calls = []
+
+        def counted(pid):
+            calls.append(pid)
+            return original(pid)
+
+        store.project_events = counted
+        assert recall_mod._project_centroid(store, pid_a) == ([0.5, 0.5], 2)
+        assert recall_mod._project_centroid(store, pid_a) == ([0.5, 0.5], 2)
+        assert calls == [pid_a], "unchanged project must not reload all events"
+        assert recall_mod._project_centroid(store, pid_b) == ([0.0, 1.0], 1)
+
+        # The count and max event id stay unchanged for both vector-only and GUI edits.
+        store.update_vec(first, blob(0, 2))
+        assert recall_mod._project_centroid(store, pid_a) == ([0.0, 1.5], 2)
+        assert store.update_event(second, text="edited", vec=blob(4, 0))
+        assert recall_mod._project_centroid(store, pid_a) == ([2.0, 1.0], 2)
+        assert recall_mod._project_centroid(store, pid_b) == ([4.0, 0.0], 1)
+
+        # Moving the primary project changes membership on both sides.
+        assert store.update_event(first, project_id=pid_b)
+        assert recall_mod._project_centroid(store, pid_a) == ([4.0, 0.0], 1)
+        assert recall_mod._project_centroid(store, pid_b) == ([2.0, 1.0], 2)
+
+        # Other SQLite connections (including other processes) don't increment our
+        # total_changes; PRAGMA data_version must detect their commits.
+        with Store(Path(tmp) / "events.db") as other:
+            other.update_vec(first, blob(0, 4))
+            assert recall_mod._project_centroid(store, pid_b) == ([2.0, 2.0], 2)
+            other.forget(second)
+            assert recall_mod._project_centroid(store, pid_a) == ([], 0)
+            assert recall_mod._project_centroid(store, pid_b) == ([0.0, 4.0], 1)
+            other.add_event("结果", "new", project="A", vec=blob(2, 0))
+            assert recall_mod._project_centroid(store, pid_a) == ([2.0, 0.0], 1)
+
+
+@test
+def test_centroid_cache_ignores_uncommitted_transactions():
+    from eventmem_core.store import Store
+
+    recall_mod._CENTROID_VECS.clear()
+    with tempfile.TemporaryDirectory() as tmp, Store(Path(tmp) / "events.db") as store:
+        pid = store.add_project("A")
+        eid = store.add_event("结果", "event", project="A", vec=struct.pack("<2f", 1, 0))
+        assert recall_mod._project_centroid(store, pid) == ([1.0, 0.0], 1)
+        with store._lock:
+            store._db.execute("UPDATE events SET vec=? WHERE id=?", (struct.pack("<2f", 0, 1), eid))
+            assert store.cache_version() is None
+            assert recall_mod._project_centroid(store, pid) == ([0.0, 1.0], 1)
+            store._db.rollback()
+        assert recall_mod._project_centroid(store, pid) == ([1.0, 0.0], 1)
+
+
+@test
+def test_centroid_cache_is_bounded_and_does_not_cache_unversioned_or_racing_reads():
+    class Versioned:
+        def __init__(self):
+            self.version = 0
+            self.calls = 0
+            self.race = False
+
+        def cache_version(self):
+            return self.version
+
+        def project_events(self, pid):
+            self.calls += 1
+            old = self.version
+            if self.race:
+                self.version += 1
+                self.race = False
+            return [{"vec": [float(old), 1.0]}]
+
+    recall_mod._CENTROID_VECS.clear()
+    store = Versioned()
+    store.race = True
+    assert recall_mod._project_centroid(store, 0) == ([0.0, 1.0], 1)
+    assert recall_mod._project_centroid(store, 0) == ([1.0, 1.0], 1)
+    assert store.calls == 2, "a read concurrent with a write must not be cached"
+    assert recall_mod._project_centroid(store, 0) == ([1.0, 1.0], 1)
+    assert store.calls == 2
+    for pid in range(1, recall_mod._VECTOR_CACHE_LIMIT):
+        recall_mod._project_centroid(store, pid)
+    recall_mod._project_centroid(store, 0)  # make the first entry MRU
+    recall_mod._project_centroid(store, recall_mod._VECTOR_CACHE_LIMIT)
+    assert len(recall_mod._CENTROID_VECS) == recall_mod._VECTOR_CACHE_LIMIT
+    assert (id(store), 0) in recall_mod._CENTROID_VECS
+    assert (id(store), 1) not in recall_mod._CENTROID_VECS
+
+    # A duck-typed store without a trustworthy version is always read afresh.
+    fake = FakeStore()
+    fake.add(1, 1, "结果", "x", project="A", vec=[1.0, 0.0])
+    assert recall_mod._project_centroid(fake, 1) == ([1.0, 0.0], 1)
+    fake.events[1]["vec"] = [0.0, 1.0]
+    assert recall_mod._project_centroid(fake, 1) == ([0.0, 1.0], 1)
+
+
+@test
+def test_centroid_numpy_and_python_match_with_mixed_dimensions():
+    store = FakeStore()
+    store.add(1, 1, "结果", "x", project="A", vec=[1.0, 0.0])
+    store.add(2, 2, "结果", "y", project="A", vec=[0.0, 1.0])
+    store.add(3, 3, "结果", "old dimension", project="A", vec=[1.0, 0.0, 0.0])
+    np = recall_mod._np
+    try:
+        numpy_result = recall_mod._project_centroid(store, 1)
+        recall_mod._np = None
+        python_result = recall_mod._project_centroid(store, 1)
+    finally:
+        recall_mod._np = np
+    assert numpy_result == python_result == ([0.5, 0.5], 2)
 
 
 def main() -> int:

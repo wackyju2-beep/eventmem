@@ -42,6 +42,7 @@ Routes::
     GET  /api/runs                   the last few pass results
     -- data plane (a thin mirror of EventMem, for a host on another machine) --
     POST /api/mem/events             add one event (kind, text, project, session, agent…)
+    POST /api/mem/links              add one validated model-supplied edge
     GET  /api/mem/events/<id>        one event + its artifact text (``EventMem.expand``)
     POST /api/mem/events/<id>/forget remove one event (``EventMem.forget``)
     POST /api/mem/neighbors          edges around one event (``EventMem.neighbours``)
@@ -1134,6 +1135,8 @@ class Daemon:
         try:
             if tail == ["events"] and method == "POST":
                 return self.mem_add(body)
+            if tail == ["links"] and method == "POST":
+                return self.mem_add_link(body)
             if tail == ["recall"] and method == "POST":
                 return self.mem_recall(body)
             if tail == ["front", "user"] and method == "GET":
@@ -1254,8 +1257,6 @@ class Daemon:
         project = project.strip()
         has_summary = "summary" in body
         has_context = "context" in body
-        if not has_summary and not has_context:
-            return 400, {"error": "summary or context is required"}
         summary = body.get("summary") if has_summary else None
         context = body.get("context") if has_context else None
         expected_summary = body.get("expected_summary") if has_summary else None
@@ -1277,6 +1278,8 @@ class Daemon:
         if row is None:
             return 404, {"error": f"unknown project: {project}"}
         try:
+            if not has_summary and not has_context:
+                return 200, {"ok": True, **front.project_snapshot(project)}
             result = front.replace_project(
                 project, summary=summary, context=context,
                 expected_summary=expected_summary, expected_context=expected_context)
@@ -1355,6 +1358,28 @@ class Daemon:
             reseat=ts is not None,
         )
         return 200, {"ok": True, "id": event_id, "agent": body.get("agent") or None}
+
+    def mem_add_link(self, body: Any) -> tuple[int, dict[str, Any]]:
+        """Write a model-supplied edge after validating the data-plane payload."""
+        if not isinstance(body, dict):
+            return 400, {"error": "body must be a JSON object"}
+        src, dst = body.get("src"), body.get("dst")
+        if any(isinstance(value, bool) or not isinstance(value, int) or value <= 0
+               for value in (src, dst)):
+            return 400, {"error": "src and dst must be positive integer event ids"}
+        from .settings import RELS
+        rel = body.get("rel")
+        if not isinstance(rel, str) or rel not in RELS:
+            return 400, {"error": "invalid rel"}
+        conf = body.get("conf", 1.0)
+        if (isinstance(conf, bool) or not isinstance(conf, (int, float))
+                or not math.isfinite(conf) or not 0 <= conf <= 1):
+            return 400, {"error": "conf must be a finite number between 0 and 1"}
+        mem = self.mem()
+        if not mem.get_event(src):
+            return 404, {"error": f"no event #{src}"}
+        outcome = mem.add_link(src, dst, rel, float(conf), decided_by="llm_batch")
+        return (200 if outcome.get("ok") else 400), outcome
 
     def mem_recall(self, body: Any) -> tuple[int, dict[str, Any]]:
         payload = body if isinstance(body, dict) else {}
@@ -1921,11 +1946,7 @@ def make_server(daemon: Daemon, host: str = "127.0.0.1", port: int = API_PORT):
 # --------------------------------------------------------------------------- process
 
 class _NoGuard:
-    """Returned when the platform cannot offer ``flock``: the daemon may run, unguarded.
-
-    Distinct from ``None`` (someone else holds the lock) on purpose — Windows has no
-    ``fcntl``, and conflating the two made the daemon refuse to start there.
-    """
+    """No supported file lock is available; distinct from ``None`` (lock held)."""
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return "NO_GUARD"
@@ -1935,27 +1956,49 @@ NO_GUARD = _NoGuard()
 
 
 def acquire_lock(path: str):
-    """One daemon per database.  Returns the open fd, ``None`` when already held, or
-    :data:`NO_GUARD` when this platform has no ``flock`` at all.
+    """Return an open locked fd, ``None`` if held, or ``NO_GUARD`` if unsupported.
 
-    ``flock`` is released when the process dies (including SIGKILL), so a crashed daemon
-    never leaves a stale lock behind — the failure mode a pid file has.  On Windows the
-    guard is simply unavailable; the scheduled task is what keeps it single.
+    Both flock and the Windows byte-range lock are released when the fd closes or
+    the process exits; the PID in the file is informational, never the lock itself.
     """
     try:
         import fcntl
-    except ImportError:  # pragma: no cover - Windows
-        _log.warning("eventmem daemon: no fcntl; single-instance guard disabled "
-                     "(let the scheduled task own the port)")
+    except ImportError:  # Windows
+        fcntl = None
+    try:
+        import msvcrt
+    except ImportError:  # POSIX
+        msvcrt = None
+    if fcntl is None and msvcrt is None:
+        _log.warning("eventmem daemon: no supported file locking; single-instance guard disabled")
         return NO_GUARD
+
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            # Lock byte zero, which must exist before attempting the Windows lock.
+            if os.fstat(fd).st_size == 0:
+                os.write(fd, b"\0")
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
     except OSError:
         os.close(fd)
         return None
-    os.write(fd, str(os.getpid()).encode())
+    try:
+        pid = str(os.getpid()).encode()
+        os.lseek(fd, 0, os.SEEK_SET)
+        if fcntl is not None:
+            os.ftruncate(fd, 0)
+        os.write(fd, pid)
+        if fcntl is None:
+            # Keep the locked first byte present throughout the Windows rewrite.
+            os.ftruncate(fd, len(pid))
+    except BaseException:
+        os.close(fd)
+        raise
     return fd
 
 
@@ -2053,10 +2096,12 @@ def main(argv: Optional[list[str]] = None, *, settings: Optional[CoreSettings] =
     # interpreters cannot reliably reconstruct an entry point and must not offer restart.
     original = getattr(sys, "orig_argv", None)
     daemon._restart_enabled = bool(original and len(original) > 1 and sys.executable)
-    serve(daemon, host=args.host, port=args.port, poll=args.poll)
-    if daemon._restart_requested.is_set():
+    try:
+        serve(daemon, host=args.host, port=args.port, poll=args.poll)
+    finally:
         if lock is not NO_GUARD:
             os.close(lock)
+    if daemon._restart_requested.is_set():
         try:
             argv = [sys.executable, *original[1:]]
             # Windows CRT spawnv does not quote argv elements itself.

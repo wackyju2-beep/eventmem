@@ -74,47 +74,10 @@ def _adapter_content(name: str) -> bytes:
                 '            return language()\n\n'
                 '    set_language_provider(provider)\n' + text[end:])
     if name == "provider.py":
-        old = '        question = squash(user_content, 2000)\n        answer = squash(assistant_content, 3000)\n'
-        new = ('        # Skip empty and trivial turns before attempting any redaction or extraction.\n'
-               '        if not (user_content or "").strip() or not (assistant_content or "").strip() or is_trivial(user_content):\n'
-               '            return\n'
-               '        # Redact before collapsing or truncating: both can break secret patterns.\n'
-               '        try:\n'
-               '            from agent.redact import redact_sensitive_text\n'
-               '            question = redact_sensitive_text(user_content or "", force=True, redact_url_credentials=True)\n'
-               '            answer = redact_sensitive_text(assistant_content or "", force=True, redact_url_credentials=True)\n'
-               '            if not isinstance(question, str) or not isinstance(answer, str):\n'
-               '                raise TypeError("redactor returned non-text")\n'
-               '        except Exception:\n'
-               '            logger.warning("eventmem: automatic extraction skipped: redactor unavailable")\n'
-               '            core = self._ensure_core()\n'
-               '            if core is not None:\n'
-               '                core.note_extract_failure("call_failed", "redactor unavailable", session=session_id or self._session_id or None)\n'
-               '            return\n'
-               '        question = squash(question, 2000)\n'
-               '        answer = squash(answer, 3000)\n')
-        if text.count(old) != 1:
-            raise ValueError("provider extraction input no longer matches expected source")
-        text = text.replace(old, new)
         old = '            core.note_extract_failure(exc.reason, exc.detail,\n'
         if text.count(old) != 1:
             raise ValueError("provider extraction failure no longer matches expected source")
         text = text.replace(old, '            core.note_extract_failure(exc.reason, "",\n')
-        old = '        project = self._session_project or core.session_project(self._sid(session_id) or "") or None\n'
-        new = ('        # Redact the whole output batch before any write. Never log model content.\n'
-               '        try:\n'
-               '            for item in events:\n'
-               '                cleaned = redact_sensitive_text(str(item.get("text") or ""), force=True, redact_url_credentials=True)\n'
-               '                if not isinstance(cleaned, str):\n'
-               '                    raise TypeError("redactor returned non-text")\n'
-               '                item["text"] = cleaned\n'
-               '        except Exception:\n'
-               '            logger.warning("eventmem: automatic extraction skipped: redactor unavailable")\n'
-               '            core.note_extract_failure("call_failed", "redactor unavailable", session=session_id or self._session_id or None)\n'
-               '            return\n\n' + old)
-        if text.count(old) != 1:
-            raise ValueError("provider extraction output no longer matches expected source")
-        text = text.replace(old, new)
         old = 'logger.warning("eventmem: auto-record failed (%s)", exc)'
         if text.count(old) != 1:
             raise ValueError("provider write failure no longer matches expected source")

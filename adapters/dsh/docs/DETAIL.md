@@ -125,10 +125,10 @@ verify the actual forwarded listener is loopback-only. See the [API guide](https
   follows the block.
 - **Eight tools.** `evt_add` (0–3 events per call, closed project vocabulary), `expand`,
   `mem_recall`, `mem_neighbors`, `proj_add`, `proj_list`, `evt_forget`, and `front_update`.
-  `front_update` maintains the global user preferences: omit `content` to read the exact
-  on-disk text (plus `chars` and `limit_chars`), or send whole new text with `expected` for
-  a compare-and-swap write. A conflict returns `current` and is never retried over it; an
-  over-budget write returns the daemon's `chars`/`limit_chars` so the model can shorten.
+  `front_update` maintains global user preferences, project summaries and project contexts;
+  supply `project` for project targets. Omit `content` to read exact on-disk text, or send
+  whole new text with `expected` for a compare-and-swap write. A conflict returns `current`
+  and is never retried; preferences also expose the `chars`/`limit_chars` budget.
 - **Turn-end extraction.** A turn that never called `evt_add` gets one small auxiliary
   completion over (user message, reply); 0–3 parsed events are written. A failed call or
   unparsable answer writes nothing at all — only a local warning.
@@ -195,8 +195,8 @@ than a turn:
 - The plugin never imports the core, never opens `events.db`, never starts a worker and
   never calls `POST /api/run-once`; one database keeps one nightly worker.
 - Recall ranking, edge judgement and skeleton budgeting stay in the daemon.
-- The cross-machine data plane has no link endpoint, so batch-internal `links` are
-  validated (backwards-only) and reported as skipped rather than written.
+- Validated `evt_add` links are written through the data plane after their events. Invalid
+  links or failed writes are reported in `edge_errors`; existing events are not rolled back.
 
 ## Configuration
 

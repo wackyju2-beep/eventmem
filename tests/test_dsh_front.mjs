@@ -8,6 +8,8 @@ let frontStatus = 200
 let frontRequests = 0
 let held = null
 let recallBody
+const projectRequests = []
+const projectFiles = { project: 'demo', summary: 'Initial summary\r\n', context: '# Context\r\n', summary_ts: 10, context_ts: 11 }
 const server = createServer(async (req, res) => {
   let raw = ''
   for await (const chunk of req) raw += chunk
@@ -20,6 +22,19 @@ const server = createServer(async (req, res) => {
     if (held) await held.promise
     status = frontStatus
     response = status === 200 ? { system_prompt: prompt } : { error: 'offline' }
+  } else if (req.url === '/api/mem/front/project') {
+    projectRequests.push(body)
+    if (body.project !== 'demo') { status = 404; response = { error: 'unknown project' } }
+    else {
+      const field = 'summary' in body ? 'summary' : 'context' in body ? 'context' : ''
+      if (field && body[`expected_${field}`] !== projectFiles[field]) {
+        status = 409
+        response = { error: 'conflict', current: { ...projectFiles } }
+      } else {
+        if (field) { projectFiles[field] = body[field]; projectFiles[`${field}_ts`]++ }
+        response = { ok: true, ...projectFiles }
+      }
+    }
   } else if (req.url === '/api/mem/projects') response = { projects: [] }
   else if (req.url === '/api/mem/recall') {
     recallBody = body
@@ -93,6 +108,31 @@ try {
   assert.equal(result.messages.at(-1).content[0].text, 'PROJECT DETAILS\n\nRECALL\n\nHINT')
   assert.equal(recallBody.session, 'dsh:s')
   assert.equal(section.text(), old)
+
+  const front = tools.get('front_update')
+  assert.deepEqual(front.parameters.properties.target.enum, ['user-preferences', 'project-summary', 'project-context'])
+  const primary = { session: { id: 'front-editor', header: {} } }
+  const invoke = async (args, selectedAgent = primary) => JSON.parse(await front.execute(args, { agent: selectedAgent }))
+  const summary = await invoke({ target: 'project-summary', project: 'demo' })
+  assert.equal(summary.text, 'Initial summary\r\n')
+  assert.equal(summary.project, 'demo')
+  const savedSummary = await invoke({ target: 'project-summary', project: 'demo', content: 'New summary', expected: summary.text })
+  assert.equal(savedSummary.ok, true)
+  assert.equal(projectRequests.at(-1).expected_summary, 'Initial summary\r\n')
+  const stale = await invoke({ target: 'project-summary', project: 'demo', content: 'stale', expected: summary.text })
+  assert.equal(stale.error, 'conflict')
+  assert.equal(stale.current, 'New summary')
+  assert.equal(projectFiles.summary, 'New summary')
+  const beforeContext = projectRequests.length
+  const savedContext = await invoke({ target: 'project-context', project: 'demo', content: 'password=development-only-test-secret' })
+  assert.equal(savedContext.ok, true)
+  assert.equal(projectRequests.length, beforeContext + 2, 'missing expected reads, then writes once')
+  assert.equal(projectRequests.at(-1).expected_context, '# Context\r\n')
+  assert.doesNotMatch(projectFiles.context, /development-only-test-secret/)
+  assert.ok((await invoke({ target: 'project-context', content: 'x' })).error)
+  const beforeChild = projectRequests.length
+  assert.ok((await invoke({ target: 'project-context', project: 'demo', content: 'x', expected: '' }, { session: { id: 'child', header: { origin: 'subagent' } } })).error)
+  assert.equal(projectRequests.length, beforeChild, 'child cannot write')
   // A failed refresh leaves the previous stable prefix intact; a later turn recovers.
   const turnEnd = () => emit({ type: 'turn/end' })
   frontStatus = 503

@@ -186,9 +186,12 @@ class EventMemProvider(MemoryProvider):
             return None
         if not self._session_project and self._session_id:
             self._session_project = core.session_project(self._sid() or "")
+        if self._recall_state is None:
+            self._recall_state = core.new_recall_state()
         return tools.ToolContext(core=core, settings=self._settings,
                                  session_id=self._sid() or "", primary=self._primary,
-                                 session_project=self._session_project)
+                                 session_project=self._session_project,
+                                 recall_state=self._recall_state)
 
     # -- recall --------------------------------------------------------------
 
@@ -204,9 +207,7 @@ class EventMemProvider(MemoryProvider):
         core = ctx.core
         policy = self._recall_policy()
 
-        if self._recall_state is None:
-            self._recall_state = core.new_recall_state()
-        state = self._recall_state
+        state = ctx.recall_state
         # 一次编码，两处共用：recall 的向量臂与项目候选都要 query 向量，各编一次就是 60 ms。
         try:
             qvec = core.query_vector(text)
@@ -257,11 +258,24 @@ class EventMemProvider(MemoryProvider):
 
         if not self._primary or self._turn_wrote:
             return
-        question = squash(user_content, 2000)
-        answer = squash(assistant_content, 3000)
-        if not question or not answer:
+        if not (user_content or "").strip() or not (assistant_content or "").strip() or is_trivial(user_content):
             return
-        if is_trivial(user_content or ""):
+        # Scrub before squash: truncation or whitespace folding can split secret patterns.
+        try:
+            from agent.redact import redact_sensitive_text
+            question = redact_sensitive_text(user_content or "", force=True, redact_url_credentials=True)
+            answer = redact_sensitive_text(assistant_content or "", force=True, redact_url_credentials=True)
+            if not isinstance(question, str) or not isinstance(answer, str):
+                raise TypeError("redactor returned non-text")
+        except Exception:
+            logger.warning("eventmem: automatic extraction skipped: redactor unavailable")
+            core = self._ensure_core()
+            if core is not None:
+                core.note_extract_failure("call_failed", "redactor unavailable", session=session_id or self._session_id or None)
+            return
+        question = squash(question, 2000)
+        answer = squash(answer, 3000)
+        if not question or not answer:
             return
         core = self._ensure_core()
         if core is None:
@@ -279,6 +293,18 @@ class EventMemProvider(MemoryProvider):
             return
         if not events:
             logger.info("eventmem: extractor found nothing worth recording")
+            return
+
+        # Scrub the entire batch before any write, so a redactor failure cannot leave a partial batch.
+        try:
+            for item in events:
+                cleaned = redact_sensitive_text(str(item.get("text") or ""), force=True, redact_url_credentials=True)
+                if not isinstance(cleaned, str):
+                    raise TypeError("redactor returned non-text")
+                item["text"] = cleaned
+        except Exception:
+            logger.warning("eventmem: automatic extraction skipped: redactor unavailable")
+            core.note_extract_failure("call_failed", "redactor unavailable", session=session_id or self._session_id or None)
             return
 
         project = self._session_project or core.session_project(self._sid(session_id) or "") or None

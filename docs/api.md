@@ -67,8 +67,17 @@ SQLite/WAL 不能放网络盘，文件锁在网络文件系统上不可靠，会
 - `kind` 与 `text` 必填；`kind` 必须是 `决定/尝试/结果/变更/教训`。
 - `project` 是**封闭词表**：未知名字返回 400（`UnknownProject`），不会自动新建。
 - `agent` 是**调用方的身份**，必须自己带上；不传就是 NULL（等同于 v11 之前的老事件，事后无法分辨）。
-- 一次一条。批量、`links`（同批内的 `因为/细化` 边）、脱敏、项目黏性都是 **adapter 的事**：
-  这个接口只镜像 `EventMem.add_event`。
+- 一次一条。批量、脱敏和项目黏性由 **adapter** 处理；事件写完后可通过链接端点写边。
+
+### `POST /api/mem/links` — 写一条模型指定关系
+
+```json
+{"src": 486, "dst": 485, "rel": "因为", "conf": 0.8}
+```
+
+`src`、`dst` 为已存在的正整数事件 ID，`src` 须严格晚于 `dst`；`rel` 为五种关系之一，
+`conf` 为 0–1 的有限数，省略默认为 1。成功返回 `{"ok": true}`，记录 `decided_by=llm_batch`；
+非法或不存在的事件返回 4xx。批内 `index` 由 adapter 先解析成事件 ID。
 
 ### `GET /api/mem/events/<id>` — 一条事件 + 原文
 
@@ -120,6 +129,12 @@ SQLite/WAL 不能放网络盘，文件锁在网络文件系统上不可靠，会
 GET 返回 Markdown 原文 `text`、更新时间 `updated_ts`、正文字符数 `chars` 与当前上限 `limit_chars`。
 POST 提交 `{ "text": "完整新原文", "expected": "此前读取的完整原文" }`；原文变化返回 409，超限返回
 400 及 `{ "error": "…", "chars": 3001, "limit_chars": 3000 }`，两种失败都不覆盖文件。
+
+### `POST /api/mem/front/project` — 读取或 CAS 更新项目原文
+
+`{"project": "小主机"}` 返回该项目的 `summary`、`context` 原文和对应的 `summary_ts`、
+`context_ts`。写入时提交 `summary` 与 `expected_summary`，或 `context` 与 `expected_context`；
+也可同时提交两组。原文不符返回 409 和包含当前文件的 `current`，不覆盖；未知项目返回 404。
 
 ### `GET /api/mem/projects` / `POST /api/mem/projects`
 

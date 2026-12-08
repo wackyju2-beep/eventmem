@@ -63,7 +63,7 @@ curl -s -X POST http://127.0.0.1:9123/api/mem/recall -H 'Content-Type: applicati
 
 | 你的工具 | 数据面调用 |
 |---|---|
-| `evt_add` | `POST /api/mem/events` —— 一次一条；批量、`links`、脱敏在你这边循环 |
+| `evt_add` | `POST /api/mem/events` 一次一条；事件写完后用 `POST /api/mem/links` 写关系；批量与脱敏在 adapter 处理 |
 | `mem_recall` | `POST /api/mem/recall` |
 | `expand` | `GET /api/mem/events/<id>` |
 | `mem_neighbors` | `POST /api/mem/neighbors` |
@@ -91,8 +91,7 @@ POST /api/mem/recall
 - **`hint` 是单独一个字段**：项目候选那一行，宿主自己决定拼在召回块尾部还是别处（Hermes 是拼块尾）。
   不带它，模型不知道有哪些项目名可写，实测 18/109 条会落 `unfiled`。
 
-数据面**不**替你做的事（都在你这边）：批量上限（Hermes 是 3 条/次）、批内 `links` 的方向校验
-（**src 必须比 dst 严格新**）、脱敏、条目长度的软约束、「这个回合已经写过事件」的判断。
+数据面**不**替你做的事：批量上限（Hermes 是 3 条/次）、批内 `links` 的 index 解析、脱敏、条目长度的软约束、「这个回合已经写过事件」的判断。链接端点会校验两端存在及时间顺序（**src 必须比 dst 严格新**）。
 
 **项目粘性**是 adapter 的事，但「哪个会话写过哪个项目」要落到库里：`POST /api/mem/session/project`
 读写的就是 `session_project` 表（Hermes 一直用它）。宿主进程重启、插件重载、会话改名之后，

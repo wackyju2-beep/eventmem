@@ -51,11 +51,11 @@ Linux/Hermes 的安装和 daemon 启动方法见[仓库快速开始](https://git
 ## 使用与限制
 
 - 每回合第一步召回相关记忆，将结果块作为额外的用户角色消息注入；项目提示跟在结果块之后。
-- 提供八个工具：`evt_add` 写事件（默认每次 0–3 条）、`mem_recall` 召回、`expand` 查看事件及原文、`mem_neighbors` 查看图邻居、`proj_add` 新建项目、`proj_list` 列出项目、`evt_forget` 永久删除事件、`front_update` 读取或改写全局用户偏好。项目名须使用已有项目或 `unfiled`，新项目须先显式建立。`front_update` 省略 `content` 时返回磁盘原文及 `chars`/`limit_chars`；写入用 `expected` 做 CAS，冲突返回 `current` 且不自动重试，超长返回 daemon 的字符上限，便于压缩后重试。
+- 提供八个工具：`evt_add` 写事件（默认每次 0–3 条）、`mem_recall` 召回、`expand` 查看事件及原文、`mem_neighbors` 查看图邻居、`proj_add` 新建项目、`proj_list` 列出项目、`evt_forget` 永久删除事件、`front_update` 读取或改写全局用户偏好、项目简介或项目基本信息（项目目标须指定 `project`）。项目名须使用已有项目或 `unfiled`，新项目须先显式建立。`front_update` 省略 `content` 时返回磁盘原文；写入用 `expected` 做 CAS，冲突返回 `current` 且不自动重试；偏好超长返回 daemon 的字符上限。
 - 回合未写入事件时，回合末可通过辅助模型抽取 0–3 条；状态变更工具的结果会附带记忆提醒。会话项目由 daemon 持久保存，后续抽取继承该项目。
 - **记忆后台**提供概览、后端、模型、调度、日志和图谱；图谱支持筛选、检查及编辑记忆。插件通过宿主代理访问 daemon，不直接操作数据库。
 - `mode: remote`（旧配置的 `tunnel: true` 同义）时，插件按上述条件探测并采用现有端点，否则启动并监督 SSH；卸载时只终止由插件启动的 SSH，不终止它采用的外部隧道。默认 `mode: local`，同机部署不会启动 SSH。记忆服务或辅助调用失败时，自动召回和抽取降级，不阻塞回合；显式工具调用可返回错误。
 - **隐私：**回合末抽取会把该回合的一小段（先经 `lib/redact.js` 尽力脱敏）交给 DSH 宿主配置的模型，该模型可能是远端服务，因此片段会离开本机并可能产生费用。脱敏是基于规则的尽力而为，不是秘密检测器，可能漏掉秘密也可能误伤正文；请把抽取模型视为你自己选择的接收方。
-- 数据面没有写入关系的端点：`evt_add` 会校验 `links`，有效项报告为跳过，**不会写入关系**。插件不启动 worker，也不调用 `POST /api/run-once`；召回排序和关系判定由 daemon 负责。
+- `evt_add` 在事件写入后通过数据面写入有效 `links`；失败项在 `edge_errors` 中报告，不回滚已写事件。插件不启动 worker，也不调用 `POST /api/run-once`；自动关系判定由 daemon 负责。
 
 更多配置和运行细节见 [DSH 适配器指南](https://github.com/wackyju2-beep/eventmem/blob/main/adapters/dsh/README.md)。

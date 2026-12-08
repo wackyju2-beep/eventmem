@@ -28,6 +28,9 @@ export class SessionBook {
         extracting: false,
       }
       this.bySession.set(id, state)
+    } else {
+      this.bySession.delete(id)
+      this.bySession.set(id, state)
     }
     return state
   }

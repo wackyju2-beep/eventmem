@@ -12,6 +12,7 @@ import {
   ADAPTER_VERSION, DEFAULTS, normalizeDraft, publicConfig, resolveConfig,
 } from '../adapters/dsh/lib/config.js'
 import { Net } from '../adapters/dsh/lib/net.js'
+import { SessionBook } from '../adapters/dsh/lib/state.js'
 import { apply } from '../adapters/dsh/index.js'
 import { saveSetup, setupSnapshot, testDraft } from '../adapters/dsh/lib/setup.js'
 
@@ -32,6 +33,18 @@ async function test(name, fn) {
     console.error(error && error.stack ? error.stack : error)
   }
 }
+
+await test('SessionBook prunes the least recently accessed session', () => {
+  const book = new SessionBook()
+  const active = book.ensure('active')
+  active.project = 'preserved'
+  book.ensure('idle')
+  assert.equal(book.get('active'), active)
+  book.ensure('new')
+  book.prune(2)
+  assert.deepEqual([...book.bySession.keys()], ['active', 'new'])
+  assert.equal(book.ensure('active').project, 'preserved')
+})
 
 // ------------------------------------------------------------------ defaults
 

@@ -203,6 +203,11 @@ class aux_patch:
 
     def __enter__(self):
         self._saved = extract_mod._aux_llm
+        from unittest.mock import patch
+        redactor = types.ModuleType("agent.redact")
+        redactor.redact_sensitive_text = lambda text, **kwargs: text.replace("PRIVATESECRET", "[REDACTED]")
+        self._redactor_patch = patch.dict(sys.modules, {"agent.redact": redactor})
+        self._redactor_patch.start()
 
         def fake(messages, **kwargs):
             self.calls.append(messages)
@@ -216,6 +221,7 @@ class aux_patch:
 
     def __exit__(self, *exc_info):
         extract_mod._aux_llm = self._saved
+        self._redactor_patch.stop()
         return False
 
 
@@ -540,6 +546,28 @@ def test_evt_add_inherits_session_project_and_accepts_unfiled():
 
 
 @case
+def test_evt_add_batch_inherits_and_last_project_becomes_sticky():
+    store = FakeStore()
+    store.add_project("项目B")
+    provider = make_provider(store)
+    batch = last_tool_json(provider, "evt_add", {"events": [
+        {"kind": "结果", "text": "first", "project": "小主机"},
+        {"kind": "结果", "text": "inherited"},
+        {"kind": "结果", "text": "unfiled", "project": "unfiled"},
+    ]})
+    check_eq([row["project"] for row in batch["events"]], ["小主机", "小主机", "unfiled"], "same-batch inheritance")
+    check_eq(store.events[101]["project"], "小主机", "inherited project persisted")
+    batch = last_tool_json(provider, "evt_add", {"events": [
+        {"kind": "决定", "text": "A", "project": "小主机"},
+        {"kind": "决定", "text": "B", "project": "项目B"},
+    ]})
+    check_eq(batch["session_project"], "项目B", "last non-unfiled project returned")
+    check_eq(provider._session_project, "项目B", "last project is sticky")
+    followup = last_tool_json(provider, "evt_add", {"events": [{"kind": "结果", "text": "followup"}]})
+    check_eq(followup["events"][0]["project"], "项目B", "next call inherits last project")
+
+
+@case
 def test_evt_add_rejects_bad_shape():
     provider = make_provider()
     too_many = last_tool_json(provider, "evt_add", {"events": [
@@ -746,6 +774,37 @@ def test_recall_state_is_reused_and_reset_at_session_boundaries():
 
 
 @case
+def test_active_recall_and_prefetch_share_state_and_reset():
+    provider = make_provider()
+    calls = []
+    provider._core.new_recall_state = lambda: set()
+
+    def fake_recall(text, *, state=None, **kwargs):
+        calls.append(state)
+        seen = state is not None and "event" in state
+        if state is not None:
+            state.add("event")
+        return "repeat" if seen else "fresh"
+
+    provider._core.recall = fake_recall
+    provider._core.project_hint = lambda *a, **k: ""
+    check_eq(provider.prefetch("q"), "fresh", "prefetch records state")
+    tool = last_tool_json(provider, "mem_recall", {"query": "q"})
+    check_eq(tool["context"], "repeat", "tool shares prefetch state")
+    check(calls[0] is calls[1], "same object shared")
+    provider.on_session_switch("sess-2")
+    tool = last_tool_json(provider, "mem_recall", {"query": "q"})
+    check_eq(tool["context"], "fresh", "new session starts fresh")
+    check_eq(provider.prefetch("q"), "repeat", "prefetch also sees tool state")
+    check(calls[2] is calls[3] and calls[2] is not calls[0], "new session has distinct shared state")
+
+    from eventmem import tools
+    ctx = tools.ToolContext(core=provider._core, settings=provider._settings)
+    check_eq(tools._tool_recall({"query": "q"}, ctx)["context"], "fresh", "omitted state remains stateless")
+    check(calls[-1] is None, "stateless context passes None")
+
+
+@case
 def test_prefetch_works_without_recall_state_support():
     """core 不提供 RecallState 时（老形态 / 假对象）退化为无状态，不报错。"""
     provider = make_provider()
@@ -789,6 +848,47 @@ def test_sync_turn_extracts_events_with_the_aux_model():
     check_eq(events[0]["text"], "召回用向量+FTS 的 RRF 融合", "text kept")
     check(calls and "向量 + FTS5" in calls[0][1]["content"], "the reply reached the extractor")
     check(calls[0][0]["content"].startswith("你是事件记忆抽取器"), "system prompt used")
+
+
+@case
+def test_sync_turn_redacts_before_truncation_and_before_write():
+    provider = make_provider()
+    payload = '{"events":[{"kind":"结果","text":"result PRIVATESECRET"}]}'
+    # The secret crosses the 2000-character cutoff: redaction must happen first.
+    question = "Q" * 1996 + "PRIVATESECRET"
+    with aux_patch(payload) as calls:
+        provider.sync_turn(question, "answer PRIVATESECRET", session_id="sess-1")
+    check(calls, "extractor called")
+    prompt = calls[0][1]["content"]
+    check("PRIVATE" not in prompt and "PRIVATESECRET" not in prompt, "input secret must not reach extractor")
+    check("answer [REDACTED]" in prompt, "assistant response scrubbed")
+    events = list(provider._core.store.events.values())
+    check_eq(events[0]["text"], "result [REDACTED]", "extracted event scrubbed before write")
+
+
+@case
+def test_sync_turn_fails_closed_when_redactor_unavailable_or_fails():
+    from unittest.mock import patch
+    provider = make_provider()
+    with patch.dict(sys.modules, {"agent.redact": None}), aux_patch() as calls:
+        # Override the auxiliary test's fake redactor after entering its context.
+        with patch.dict(sys.modules, {"agent.redact": None}):
+            provider.sync_turn("input PRIVATESECRET", "answer", session_id="sess-1")
+    check_eq(calls, [], "unavailable redactor must skip extraction")
+    check_eq(provider._core.store.failures[-1]["detail"], "redactor unavailable", "failure recorded")
+    check_eq(provider._core.store.events, {}, "no raw input persisted")
+
+    payload = '{"events":[{"kind":"结果","text":"first"},{"kind":"结果","text":"failure"}]}'
+    with aux_patch(payload):
+        redactor = sys.modules["agent.redact"]
+        def fail_second_output(text, **kwargs):
+            if text == "failure":
+                raise ValueError("PRIVATESECRET")
+            return text
+        redactor.redact_sensitive_text = fail_second_output
+        provider.sync_turn("input", "answer", session_id="sess-1")
+    check_eq(provider._core.store.events, {}, "failed output redaction must not write a partial batch")
+    check_eq(provider._core.store.failures[-1]["detail"], "redactor unavailable", "output failure recorded")
 
 
 @case

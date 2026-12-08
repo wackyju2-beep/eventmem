@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -160,17 +161,26 @@ class running_server:
 
 @case
 def test_one_daemon_per_database():
-    if os.name == "nt":
-        raise Skip("no fcntl on Windows: the scheduled task owns the port, not a file lock")
     tmp = tempfile.mkdtemp(prefix="eventmem-lock-")
     try:
         path = os.path.join(tmp, "events.db.daemon.lock")
+        Path(path).write_text("9" * 100, encoding="ascii")
         first = daemon_mod.acquire_lock(path)
-        check(first is not None, "first lock")
-        check_eq(daemon_mod.acquire_lock(path), None, "second attempt must fail")
-        os.close(first)
+        check(first is not None and first is not daemon_mod.NO_GUARD, "first lock")
+        try:
+            os.lseek(first, 0, os.SEEK_SET)
+            check_eq(os.read(first, 1000), str(os.getpid()).encode(), "PID overwrites stale bytes")
+            code = (f"import sys; sys.path.insert(0, {str(CORE)!r}); "
+                    "from eventmem_core.daemon import acquire_lock; "
+                    f"print('held' if acquire_lock({path!r}) is None else 'acquired')")
+            child = subprocess.run([sys.executable, "-c", code], text=True,
+                                   capture_output=True, timeout=15, check=True)
+            check_eq(child.stdout.strip(), "held", "another process must not acquire the lock")
+        finally:
+            os.close(first)
         second = daemon_mod.acquire_lock(path)
-        check(second is not None, "the lock is released when the fd closes")
+        check(second is not None and second is not daemon_mod.NO_GUARD,
+              "the lock is released when the fd closes")
         os.close(second)
     finally:
         import shutil
@@ -179,18 +189,15 @@ def test_one_daemon_per_database():
 
 
 @case
-def test_no_flock_is_not_the_same_as_locked():
-    """Windows has no ``fcntl``: that means "run unguarded", not "someone else owns it".
-
-    Conflating the two made the daemon exit 1 on Windows before it ever bound a port.
-    """
+def test_no_lock_backend_is_not_the_same_as_locked():
+    """An unsupported platform must not be mistaken for an already-held lock."""
     import builtins
 
     real_import = builtins.__import__
 
     def fake_import(name, *args, **kwargs):
-        if name == "fcntl":
-            raise ImportError("no fcntl on this platform")
+        if name in ("fcntl", "msvcrt"):
+            raise ImportError("no file locking on this platform")
         return real_import(name, *args, **kwargs)
 
     tmp = tempfile.mkdtemp(prefix="eventmem-nolock-")
@@ -414,6 +421,50 @@ def test_data_plane_shares_the_database_over_http():
             status, body = api.request(f"/api/mem/events/{eid}")
             check_eq(status, 404, "删完就查不到")
     finally:
+        remove(db)
+
+
+@case
+def test_data_plane_links_validate_and_write_real_edges():
+    db = fresh_db()
+    daemon = daemon_mod.Daemon(settings_for(db))
+    try:
+        with running_server(daemon) as api:
+            def post(body):
+                return api.request("/api/mem/links", method="POST", body=body)
+
+            old = api.request("/api/mem/events", method="POST",
+                              body={"kind": "结果", "text": "old"})[1]["id"]
+            new = api.request("/api/mem/events", method="POST",
+                              body={"kind": "结果", "text": "new"})[1]["id"]
+            status, out = post({"src": new, "dst": old, "rel": "因为", "conf": 0.8})
+            check_eq((status, out), (200, {"ok": True}), "link write succeeds")
+            edges = daemon.mem().store.edges_from(new)
+            check_eq([(e["src"], e["dst"], e["rel"], e["conf"], e["decided_by"])
+                      for e in edges], [(new, old, "因为", 0.8, "llm_batch")], "edge persisted")
+            status, out = post({"src": new, "dst": old, "rel": "细化"})
+            check_eq(status, 200, "default confidence")
+            edges = daemon.mem().store.edges_from(new)
+            check_eq(next(e["conf"] for e in edges if e["rel"] == "细化"), 1.0, "default is 1")
+            bad = [
+                {"src": True, "dst": old, "rel": "因为"},
+                {"src": new, "dst": 0, "rel": "因为"},
+                {"src": new, "dst": old, "rel": "bad"},
+                {"src": new, "dst": old, "rel": "因为", "conf": -0.1},
+                {"src": new, "dst": old, "rel": "因为", "conf": 1.1},
+                {"src": new, "dst": old, "rel": "因为", "conf": True},
+                {"src": new, "dst": old, "rel": "因为", "conf": "0.8"},
+                {"src": old, "dst": new, "rel": "因为"},
+                {"src": new, "dst": new, "rel": "因为"},
+                {"src": new, "dst": 999999, "rel": "因为"},
+                {"src": 999999, "dst": old, "rel": "因为"},
+            ]
+            for item in bad:
+                status, error = post(item)
+                check(status in (400, 404) and error.get("error"), f"invalid link {item}: {error}")
+            check_eq(len(daemon.mem().store.edges_from(new)), 2, "invalid edges never written")
+    finally:
+        daemon.close_mem()
         remove(db)
 
 

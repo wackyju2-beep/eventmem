@@ -63,9 +63,11 @@ class FakeEncoder:
         self.fail = fail
         self.empty = empty
         self.calls = []
+        self.query_flags = []
 
     def encode(self, text, is_query=False):
         self.calls.append(text)
+        self.query_flags.append(is_query)
         if self.fail:
             raise RuntimeError("encoder exploded")
         if self.empty:
@@ -304,6 +306,33 @@ class FrontWriteTests(unittest.TestCase):
 
         with Store(str(self.db)) as store:
             self.assertEqual(store._db.execute("SELECT count(*) FROM events").fetchone()[0], 1)
+
+    def test_project_snapshot_returns_exact_text_and_fails_closed(self):
+        with Store(str(self.db)) as store:
+            store.add_project("Alpha")
+        summary = self.front / "projects" / "Alpha" / "summary.md"
+        context = self.front / "projects" / "Alpha" / "context.md"
+        self.write_front(summary, b"Summary\r\n")
+        self.write_front(context, b"# Body\r\n\r\n- line\r\n")
+        with self.running_api() as request:
+            status, current = request(PROJECT, "POST", {"project": "Alpha"})
+            self.assertEqual(status, 200)
+            self.assertEqual(current["summary"], "Summary\r\n")
+            self.assertEqual(current["context"], "# Body\r\n\r\n- line\r\n")
+            status, saved = request(PROJECT, "POST", {
+                "project": "Alpha", "context": "new", "expected_context": current["context"],
+            })
+            self.assertEqual(status, 200)
+            self.assertEqual(saved["context"], "new")
+            status, conflict = request(PROJECT, "POST", {
+                "project": "Alpha", "context": "stale", "expected_context": current["context"],
+            })
+            self.assertEqual(status, 409)
+            self.assertEqual(conflict["current"]["context"], "new")
+            self.assertEqual(request(PROJECT, "POST", {"project": "Missing"})[0], 404)
+            self.write_front(context, b"\xff")
+            self.assertEqual(request(PROJECT, "POST", {"project": "Alpha"})[0], 503)
+            self.assertEqual(context.read_bytes(), b"\xff")
 
     def test_invalid_project_name_in_database_is_rejected(self):
         with Store(str(self.db)) as store:
@@ -583,6 +612,7 @@ class FrontWriteTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(out["vector"], {"state": "warm", "project": "Alpha", "dim": 4})
         self.assertEqual(encoder.calls, ["Alpha summary"])
+        self.assertEqual(encoder.query_flags, [False])
         self.assertEqual(recall._SUMMARY_VECS[("Alpha", "Alpha summary", 4)],
                          [1.0, 0.0, 0.0, 0.0])
         self.assertEqual(

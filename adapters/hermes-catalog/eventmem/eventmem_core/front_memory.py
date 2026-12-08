@@ -359,6 +359,26 @@ class FrontMemory:
             "context_ts": self.context_ts(name),
         }
 
+    def project_snapshot(self, name: str) -> dict[str, Any]:
+        """Exact project files for CAS; unreadable or linked files fail closed."""
+        try:
+            self._require_root().lstat()
+        except FileNotFoundError:
+            if not self._valid_project_name(name):
+                raise ValueError("invalid project name for front memory")
+            return {"project": name, "summary": "", "context": "",
+                    "summary_ts": None, "context_ts": None}
+        root = self._root()
+        with _root_lock(root):
+            directory = self._project_dir(name)
+            summary = self._file(directory, self.SUMMARY_FILENAME)
+            context = self._file(directory, self.CONTEXT_FILENAME)
+            if summary is None or context is None:
+                raise FrontStorageError("project front memory is a symlink")
+            return {"project": name, "summary": self._read_raw_strict(summary),
+                    "context": self._read_raw_strict(context),
+                    "summary_ts": self._mtime(summary), "context_ts": self._mtime(context)}
+
     # ------------------------------------------------------------------ write
 
     @staticmethod

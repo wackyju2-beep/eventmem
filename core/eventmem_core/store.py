@@ -213,6 +213,19 @@ class Store:
             raise RuntimeError("Store is closed")
         return self._conn
 
+    def cache_version(self) -> Optional[tuple[int, int]]:
+        """Cheap connection-local token for cached database-derived results.
+
+        SQLite data_version observes commits from other connections; total_changes
+        observes writes through this connection (including vector-only edits). An open
+        transaction is not cacheable: a rollback does not undo total_changes.
+        """
+        with self._lock:
+            db = self._db
+            if db.in_transaction:
+                return None
+            return int(db.execute("PRAGMA data_version").fetchone()[0]), db.total_changes
+
     def close(self) -> None:
         with self._lock:
             if self._conn is not None:
