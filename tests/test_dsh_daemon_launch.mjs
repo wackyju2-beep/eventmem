@@ -637,7 +637,7 @@ test('POST shutdown is allowlisted under existing auth path and keeps daemon sto
     }
     if (url.pathname === '/api/shutdown' && req.method === 'POST') {
       json(res, 200, { ok: true, stopping: true })
-      setImmediate(() => daemonServer.close())
+      setImmediate(() => { daemonServer.close(); daemonServer.closeAllConnections?.() })
       return
     }
     if (url.pathname === '/api/status') return json(res, 200, { ok: true })
