@@ -122,6 +122,7 @@ export function registerTools(ctx, deps) {
     // is where a resumed session gets its project back (one read per session per process).
     if (rawSession) await sticky.ensure(rawSession)
     const st = rawSession ? book.get(rawSession) : { project: '' }
+    const priorSticky = st.project
     let rows
     try {
       rows = await projects.get(true)
@@ -152,6 +153,7 @@ export function registerTools(ctx, deps) {
         kind,
         text: redact(text),
         project: resolved.project,
+        explicitUnfiled: resolved.explicitUnfiled,
         extras: extras.names,
         artifact: artifact ? redact(artifact) : '',
         artifactKind: String(item.artifact_kind ?? '其他').trim() || '其他',
@@ -192,6 +194,10 @@ export function registerTools(ctx, deps) {
       // if a later item fails, including the turn flag and its sticky project.
       st.wrote = true
       if (item.project && st.project !== item.project) await sticky.save(rawSession, item.project)
+    }
+
+    if (priorSticky && prepared.length > 0 && prepared.every((item) => item.explicitUnfiled)) {
+      await sticky.save(rawSession, '')
     }
 
     const sessionProject = written.filter((row) => row.project !== UNFILED).map((row) => row.project).pop()
@@ -508,16 +514,20 @@ export function registerTools(ctx, deps) {
   }
 }
 
+function isExplicitUnfiled(raw) {
+  return raw === '' || raw.toLowerCase() === UNFILED || raw === '未归类'
+}
+
 /** Resolve one entry's project: sticky default, explicit existing name, or unfiled. */
 function resolveProject(item, known, inherited, pos, t) {
   if (!('project' in item) || item.project === null || item.project === undefined) {
     const sticky = String(inherited || '')
     const row = sticky ? known.get(sticky) : undefined
-    if (row && row.status !== 'archived') return { project: String(row.name) }
-    return { project: '' }
+    if (row && row.status !== 'archived') return { project: String(row.name), explicitUnfiled: false }
+    return { project: '', explicitUnfiled: false }
   }
   const raw = String(item.project).trim()
-  if (!raw || raw === UNFILED) return { project: '' }
+  if (isExplicitUnfiled(raw)) return { project: '', explicitUnfiled: true }
   const row = known.get(raw)
   if (!row) {
     return {
@@ -529,7 +539,7 @@ function resolveProject(item, known, inherited, pos, t) {
     }
   }
   if (row.status === 'archived') return { error: { error: t.errArchivedProject(pos, raw), known_projects: [...known.keys()] } }
-  return { project: String(row.name) }
+  return { project: String(row.name), explicitUnfiled: false }
 }
 
 /** Resolve `extra_projects` against the same closed vocabulary. */
@@ -539,7 +549,7 @@ function resolveExtras(item, known, pos, t) {
   const names = []
   for (const value of raw) {
     const name = String(value ?? '').trim()
-    if (!name || name === UNFILED || names.includes(name)) continue
+    if (isExplicitUnfiled(name) || names.includes(name)) continue
     const row = known.get(name)
     if (!row) return { error: { error: t.errUnknownExtra(pos, name), known_projects: [...known.keys()] } }
     if (row.status === 'archived') return { error: { error: t.errArchivedExtra(pos, name), known_projects: [...known.keys()] } }

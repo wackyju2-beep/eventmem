@@ -47,9 +47,9 @@ class ExtractError(RuntimeError):
         self.detail = str(detail or "")
 
 
-def extract_system() -> str:
+def extract_system(*, with_projects: bool = False) -> str:
     """The extraction prompt, in the language active right now (not at import time)."""
-    return tr(
+    base = tr(
         "你是事件记忆抽取器。读一轮对话，抽出 0–3 条值得长期记住的事件。\n"
         "每条一句话（第一人称，≤120 字），kind 只能是 决定 / 尝试 / 结果 / 变更 / 教训。\n"
         "记：结论、决定及理由、持久改变、踩过的坑；不记寒暄、过程性步骤、复述。\n"
@@ -65,6 +65,20 @@ def extract_system() -> str:
         "Q&A counts too: record what the user asked plus the conclusion or its basis; an empty\n"
         "array is only for greetings, bare confirmations and restating what is already known.\n"
         'Output strict JSON only, no code fence, no prose: {"events":[{"kind":"结果","text":"…"}]}',
+    )
+    if not with_projects:
+        return base
+    return base + "\n" + tr(
+        "项目归属：用户消息末尾会给出候选项目。请在 JSON 顶层写 \"project\"（或单条事件里写 "
+        "\"project\" 覆盖顶层），值必须是候选项目名之一或 \"unfiled\"；严禁自造未列出的项目名。\n"
+        "只有明确属于某个候选项目时才填写其项目名；一次性日常问答、零碎杂事或归属不明确时一律用 \"unfiled\"。\n"
+        '带项目示例：{"project":"候选名或unfiled","events":[{"kind":"结果","text":"…"}]}',
+        "Project assignment: candidate projects are listed at the end of the user message.\n"
+        "Set top-level \"project\" (or per-event \"project\" to override the top-level one) to\n"
+        "one of the candidate names or \"unfiled\"; never invent project names.\n"
+        "Only use a project name when the event clearly belongs to that candidate. Use\n"
+        "\"unfiled\" for one-off daily questions, miscellaneous items, or uncertain assignment.\n"
+        'Example: {"project":"candidate_or_unfiled","events":[{"kind":"结果","text":"…"}]}',
     )
 
 
@@ -100,6 +114,31 @@ def first_sentence(text: Any, limit: int) -> str:
     return out
 
 
+def _clean_project(value: Any) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text or None
+
+
+def _format_candidates(candidates: Optional[list[dict[str, Any]]]) -> list[str]:
+    if not candidates:
+        return []
+    lines: list[str] = []
+    for item in candidates:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name or name.lower() == "unfiled" or name == "未归类":
+            continue
+        summary = " ".join(str(item.get("summary") or "").split())
+        if summary:
+            lines.append(tr("- %s：%s", "- %s: %s") % (name, summary))
+        else:
+            lines.append(f"- {name}")
+    return lines
+
+
 def parse_events(raw: str, kinds: tuple[str, ...], limit: int = 3) -> Optional[list[dict[str, Any]]]:
     """Parse the extractor's JSON; ``[]`` for "nothing to record", ``None`` when unusable."""
     text = (raw or "").strip()
@@ -116,6 +155,7 @@ def parse_events(raw: str, kinds: tuple[str, ...], limit: int = 3) -> Optional[l
     items = payload.get("events") if isinstance(payload, dict) else None
     if not isinstance(items, list):
         return None
+    top_project = _clean_project(payload.get("project"))
     out: list[dict[str, Any]] = []
     for item in items:
         if not isinstance(item, dict):
@@ -123,25 +163,33 @@ def parse_events(raw: str, kinds: tuple[str, ...], limit: int = 3) -> Optional[l
         kind = str(item.get("kind") or "").strip()
         body = str(item.get("text") or "").strip()
         if kind in kinds and body:
-            out.append({"kind": kind, "text": body})
+            row: dict[str, Any] = {"kind": kind, "text": body}
+            project = _clean_project(item.get("project")) if "project" in item else top_project
+            if project is not None:
+                row["project"] = project
+            out.append(row)
         if len(out) >= limit:
             break
     return out
 
 
 def extract_events(question: str, answer: str, *, kinds: tuple[str, ...],
-                   limit: int = 3) -> list[dict[str, Any]]:
+                   limit: int = 3,
+                   candidates: Optional[list[dict[str, Any]]] = None) -> list[dict[str, Any]]:
     """Ask the auxiliary model to distill the turn.
 
     Returns ``[]`` when the model says nothing is worth recording, a list otherwise.
     Raises :class:`ExtractError` when the call or the parse failed — the caller records
     that as a console notice; it must **not** invent a mechanical event for the turn.
     """
+    candidate_lines = _format_candidates(candidates)
+    user_content = tr("用户：%s\n\n助手：%s", "User: %s\n\nAssistant: %s") % (question, answer)
+    if candidate_lines:
+        user_content += "\n\n" + tr("候选项目：", "Candidate projects:") + "\n" + "\n".join(candidate_lines)
     try:
         response = _aux_llm([
-            {"role": "system", "content": extract_system()},
-            {"role": "user", "content": tr("用户：%s\n\n助手：%s", "User: %s\n\nAssistant: %s")
-             % (question, answer)},
+            {"role": "system", "content": extract_system(with_projects=bool(candidate_lines))},
+            {"role": "user", "content": user_content},
         ])
         raw = response.choices[0].message.content or ""
     except Exception as exc:  # noqa: BLE001 - surface the reason, never a fallback event

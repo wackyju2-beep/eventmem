@@ -382,6 +382,20 @@ class EventMem:
         except Exception:  # noqa: BLE001 - recall must never fail a turn
             return ""
 
+    def rank_projects(self, query: str, *, limit: Optional[int] = None,
+                      qvec: Any = None,
+                      policy: Optional[RecallPolicy] = None,
+                      front_root: Optional[str] = None) -> list[dict]:
+        try:
+            return R.rank_projects(
+                self.store, self.encoder(), query,
+                limit=limit, qvec=qvec,
+                policy=policy or self.settings.recall,
+                front_root=self.settings.front_memory_root if front_root is None else front_root,
+            )
+        except Exception:  # noqa: BLE001
+            return []
+
     def project_hint(self, query: str, *, qvec: Any = None,
                      selected: Optional[list[str]] = None,
                      policy: Optional[RecallPolicy] = None) -> str:

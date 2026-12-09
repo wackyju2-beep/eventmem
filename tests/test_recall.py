@@ -1023,8 +1023,9 @@ def test_centroid_cache_is_bounded_and_does_not_cache_unversioned_or_racing_read
     recall_mod._project_centroid(store, 0)  # make the first entry MRU
     recall_mod._project_centroid(store, recall_mod._VECTOR_CACHE_LIMIT)
     assert len(recall_mod._CENTROID_VECS) == recall_mod._VECTOR_CACHE_LIMIT
-    assert (id(store), 0) in recall_mod._CENTROID_VECS
-    assert (id(store), 1) not in recall_mod._CENTROID_VECS
+    recent_default = recall_mod._POLICY.project_centroid_recent
+    assert (id(store), 0, recent_default) in recall_mod._CENTROID_VECS
+    assert (id(store), 1, recent_default) not in recall_mod._CENTROID_VECS
 
     # A duck-typed store without a trustworthy version is always read afresh.
     fake = FakeStore()
@@ -1048,6 +1049,250 @@ def test_centroid_numpy_and_python_match_with_mixed_dimensions():
     finally:
         recall_mod._np = np
     assert numpy_result == python_result == ([0.5, 0.5], 2)
+
+
+@test
+def test_name_vector_does_not_cache_empty_on_dimension_mismatch():
+    class BadThenGood:
+        def __init__(self):
+            self.calls = 0
+
+        def encode(self, text, is_query=False):
+            self.calls += 1
+            if self.calls == 1:
+                return [1.0, 0.0, 0.0]  # mismatch for dim=2
+            return [0.0, 1.0]
+
+    recall_mod._NAME_VECS.clear()
+    enc = BadThenGood()
+    assert recall_mod._name_vector(enc, "Alpha", 2) == []
+    assert ("Alpha", 2) not in recall_mod._NAME_VECS, "dimension mismatch must not cache []"
+    assert recall_mod._name_vector(enc, "Alpha", 2) == [0.0, 1.0]
+    assert ("Alpha", 2) in recall_mod._NAME_VECS
+    assert recall_mod._name_vector(enc, "Alpha", 2) == [0.0, 1.0]
+    assert enc.calls == 2
+
+
+@test
+def test_project_centroid_uses_newest_n_vector_events_and_caches_per_recent():
+    from eventmem_core.store import Store
+
+    def blob(a, b):
+        return struct.pack("<2f", a, b)
+
+    recall_mod._CENTROID_VECS.clear()
+    with tempfile.TemporaryDirectory() as tmp, Store(Path(tmp) / "events.db") as store:
+        pid = store.add_project("RecentProj")
+        # Old event + unvectorized newest event + 2 recent vector events
+        store.add_event("决定", "old", project="RecentProj", ts=10.0, vec=blob(1, 0))
+        store.add_event("结果", "mid", project="RecentProj", ts=20.0, vec=blob(0, 1))
+        store.add_event("结果", "new", project="RecentProj", ts=30.0, vec=blob(0, 1))
+        store.add_event("教训", "no-vec", project="RecentProj", ts=40.0, vec=None)
+
+        calls = []
+        original = store.project_events
+
+        def counted(project_id):
+            calls.append(project_id)
+            return original(project_id)
+
+        store.project_events = counted
+
+        assert recall_mod._project_centroid(store, pid, recent=2) == ([0.0, 1.0], 2)
+        assert recall_mod._project_centroid(store, pid, recent=2) == ([0.0, 1.0], 2)
+        assert calls == [pid], "same recent value should hit centroid LRU cache"
+
+        # Different recent value uses a distinct cache key and computes over 3 vectors.
+        vec3, count3 = recall_mod._project_centroid(store, pid, recent=3)
+        assert count3 == 3
+        assert abs(vec3[0] - (1.0 / 3.0)) < 1e-6 and abs(vec3[1] - (2.0 / 3.0)) < 1e-6
+        assert calls == [pid, pid]
+        assert (id(store), pid, 2) in recall_mod._CENTROID_VECS
+        assert (id(store), pid, 3) in recall_mod._CENTROID_VECS
+
+
+@test
+def test_rank_projects_scoring_lexical_rules_and_limit():
+    from eventmem_core.settings import RecallPolicy
+
+    recall_mod._NAME_VECS.clear()
+    recall_mod._SUMMARY_VECS.clear()
+    recall_mod._CENTROID_VECS.clear()
+
+    class _Enc:
+        def encode(self, text, is_query=False):
+            if text == "[go]":
+                return [1.0, 0.0]
+            if text == "[other]":
+                return [0.8, 0.6]  # cos with [1, 0] is 0.8
+            if text == "[小主机]":
+                return [0.0, 1.0]
+            return [0.0, 1.0]
+
+    store = FakeStore()
+    store.projects = {"go": 1, "other": 2, "小主机": 3, "a": 4, "c++": 5}
+    store.add(1, ts(2026, 11, 1), "决定", "archived?", project="go", vec=[1.0, 0.0])
+    store.add(2, ts(2026, 11, 2), "结果", "other", project="other", vec=[0.8, 0.6])
+    store.add(3, ts(2026, 11, 3), "结果", "box", project="小主机", vec=[0.0, 1.0])
+    store.add(4, ts(2026, 11, 4), "结果", "short", project="a", vec=[0.0, 1.0])
+    store.add(5, ts(2026, 11, 5), "结果", "cpp", project="c++", vec=[0.0, 1.0])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        front = Path(tmp)
+        sfile = front / "projects" / "go" / "summary.md"
+        sfile.parent.mkdir(parents=True)
+        sfile.write_text("Go service", encoding="utf-8")
+
+        # qvec=[1, 0]: "go" has semantic ~0.714 + lexical 0.35 -> capped at 1.0;
+        # "other" has semantic 0.8, lexical 0.0 -> 0.8;
+        # "a" is length 1 (<2) so no lexical match;
+        # "good" must NOT trigger ASCII word-boundary match for "go";
+        # "GO" triggers case-insensitive match; "在c++里" matches "c++";
+        # "我的小主机" matches non-ASCII substring "小主机".
+        ranked = recall_mod.rank_projects(
+            store, _Enc(), "GO in 在c++里 good 我的小主机 a",
+            qvec=[1.0, 0.0],
+            policy=RecallPolicy(),
+            front_root=str(front),
+        )
+        by_name = {item["name"]: item for item in ranked}
+        assert set(by_name) == {"go", "other", "小主机", "a", "c++"}
+        assert list(by_name["go"]) == ["name", "summary", "score", "semantic", "lexical", "count"]
+        assert by_name["go"]["summary"] == "Go service"
+        assert by_name["go"]["lexical"] == 0.35
+        assert by_name["go"]["score"] == 1.0, "vector score must cap at 1.0"
+        assert by_name["other"]["lexical"] == 0.0
+        assert abs(by_name["other"]["score"] - 0.8) < 1e-6
+        assert by_name["小主机"]["lexical"] == 0.35
+        assert abs(by_name["小主机"]["score"] - 0.35) < 1e-6
+        assert by_name["c++"]["lexical"] == 0.35
+        assert by_name["a"]["lexical"] == 0.0, "length < 2 must not lexically match"
+
+        # Word boundary checks: "good" and "go_2" must not match "go"
+        no_boundary = recall_mod.rank_projects(store, None, "good go_2 a")
+        nb = {item["name"]: item for item in no_boundary}
+        assert nb["go"]["lexical"] == 0.0 and nb["go"]["score"] == -2.0
+        assert nb["go"]["semantic"] == -2.0
+
+        # Absent qvec: lexical only gets 0.35, others -2.0, sorted
+        lex_only = recall_mod.rank_projects(store, None, "我的小主机", limit=2)
+        assert len(lex_only) == 2
+        assert lex_only[0]["name"] == "小主机" and lex_only[0]["score"] == 0.35
+        assert lex_only[0]["lexical"] == 0.35 and lex_only[0]["semantic"] == -2.0
+        assert lex_only[1]["score"] == -2.0
+
+
+@test
+def test_project_hint_selection_rules_and_endings():
+    from eventmem_core.settings import RecallPolicy
+
+    recall_mod._NAME_VECS.clear()
+    recall_mod._SUMMARY_VECS.clear()
+    recall_mod._CENTROID_VECS.clear()
+
+    class _FixedVec:
+        def __init__(self, mapping):
+            self.mapping = mapping
+
+        def encode(self, text, is_query=False):
+            return self.mapping.get(text)
+
+    # 1. Threshold 0.45 + margin 0.06 vs valid runner-up (including float precision 0.46 - 0.40)
+    store = FakeStore()
+    store.add(1, 1.0, "结果", "p1", project="Alpha", vec=[0.46, (1 - 0.46 ** 2) ** 0.5])
+    store.add(2, 2.0, "结果", "p2", project="Beta", vec=[0.40, (1 - 0.40 ** 2) ** 0.5])
+    enc = _FixedVec({
+        "[Alpha]": [0.46, (1 - 0.46 ** 2) ** 0.5],
+        "[Beta]": [0.40, (1 - 0.40 ** 2) ** 0.5],
+    })
+    selected: list[str] = []
+    line = recall_mod.project_hint(store, enc, "unrelated", qvec=[1.0, 0.0],
+                                   policy=RecallPolicy(), selected=selected)
+    assert selected == ["Alpha"], f"0.46 vs 0.40 should pass margin 0.06: {selected}"
+    assert '；属于以上项目请填对应名，一次性日常/杂项填 "unfiled"，仅长期持续推进的新主题才先 proj_add' in line
+
+    # 2. Margin too small (0.50 vs 0.46, gap 0.04 < 0.06) -> no selection
+    store2 = FakeStore()
+    store2.add(1, 1.0, "结果", "p1", project="Alpha", vec=[0.50, (1 - 0.50 ** 2) ** 0.5])
+    store2.add(2, 2.0, "结果", "p2", project="Beta", vec=[0.46, (1 - 0.46 ** 2) ** 0.5])
+    enc2 = _FixedVec({
+        "[Alpha]": [0.50, (1 - 0.50 ** 2) ** 0.5],
+        "[Beta]": [0.46, (1 - 0.46 ** 2) ** 0.5],
+    })
+    selected2: list[str] = []
+    recall_mod.project_hint(store2, enc2, "unrelated", qvec=[1.0, 0.0],
+                            policy=RecallPolicy(), selected=selected2)
+    assert selected2 == [], f"gap 0.04 < 0.06 must not select: {selected2}"
+
+    # 3. Below threshold 0.45 without unique lexical -> no selection
+    store3 = FakeStore()
+    store3.add(1, 1.0, "结果", "p1", project="Alpha", vec=[0.44, (1 - 0.44 ** 2) ** 0.5])
+    enc3 = _FixedVec({"[Alpha]": [0.44, (1 - 0.44 ** 2) ** 0.5]})
+    selected3: list[str] = []
+    recall_mod.project_hint(store3, enc3, "unrelated", qvec=[1.0, 0.0],
+                            policy=RecallPolicy(), selected=selected3)
+    assert selected3 == [], f"0.44 < 0.45 must not select: {selected3}"
+
+    # 4. Unique lexical match selects even without vector (score 0.35 < 0.45)
+    selected4: list[str] = []
+    recall_mod.project_hint(store2, None, "check Alpha status", selected=selected4)
+    assert selected4 == ["Alpha"], f"unique lexical match without vector must select: {selected4}"
+
+    # 5. Non-unique lexical match (both Alpha and Beta match) without vector -> no selection
+    selected5: list[str] = []
+    recall_mod.project_hint(store2, None, "compare Alpha and Beta", selected=selected5)
+    assert selected5 == [], f"non-unique lexical match must not select: {selected5}"
+
+
+@test
+def test_eventmem_rank_projects_delegates_settings_and_front_root():
+    from eventmem_core.core import EventMem
+    from eventmem_core.settings import CoreSettings, apply
+    from eventmem_core.store import Store
+
+    recall_mod._NAME_VECS.clear()
+    recall_mod._SUMMARY_VECS.clear()
+    recall_mod._CENTROID_VECS.clear()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        db = root / "events.db"
+        front = root / "front"
+        sfile = front / "projects" / "Alpha" / "summary.md"
+        sfile.parent.mkdir(parents=True)
+        sfile.write_text("Alpha notes", encoding="utf-8")
+
+        with Store(db) as store:
+            store.add_project("Alpha")
+            store.add_project("Beta")
+
+        settings = apply(CoreSettings(db_path=str(db), front_memory_root=str(front)), {})
+        mem = EventMem(settings, encoder=None)
+        try:
+            ranked = mem.rank_projects("Alpha question", limit=1)
+            assert len(ranked) == 1
+            assert ranked[0]["name"] == "Alpha"
+            assert ranked[0]["summary"] == "Alpha notes"
+            assert ranked[0]["lexical"] == 0.35
+            assert ranked[0]["score"] == 0.35
+        finally:
+            mem.close()
+
+
+@test
+def test_rank_projects_activity_count_is_not_capped_by_centroid_window():
+    from eventmem_core.store import Store
+    from eventmem_core.settings import RecallPolicy
+
+    with tempfile.TemporaryDirectory() as tmp, Store(Path(tmp) / "events.db") as store:
+        store.add_project("A")
+        store.add_project("B")
+        for idx in range(3):
+            store.add_event("结果", f"a{idx}", project="A", ts=float(idx), vec=struct.pack("<2f", 1, 0))
+        for idx in range(4):
+            store.add_event("结果", f"b{idx}", project="B", ts=float(idx), vec=struct.pack("<2f", 1, 0))
+        ranked = recall_mod.rank_projects(store, None, "no match", policy=RecallPolicy(project_centroid_recent=2))
+        assert [(p["name"], p["count"], p["score"]) for p in ranked] == [("B", 4, -2.0), ("A", 3, -2.0)]
 
 
 def main() -> int:

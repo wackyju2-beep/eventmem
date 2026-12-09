@@ -21,6 +21,18 @@ const QA_RULE = {
       + 'restating what is already known.',
 }
 
+/** Format nonempty `{name, summary}` candidates as bullet lines. */
+function formatCandidates(candidates, sep) {
+  if (!Array.isArray(candidates)) return []
+  return candidates
+    .filter((c) => c && typeof c === 'object' && typeof c.name === 'string' && c.name.trim())
+    .map((c) => {
+      const name = c.name.trim()
+      const summary = typeof c.summary === 'string' ? c.summary.trim() : ''
+      return summary ? `- ${name}${sep}${summary}` : `- ${name}`
+    })
+}
+
 const zh = {
   qaRule: QA_RULE.zh,
 
@@ -30,7 +42,7 @@ const zh = {
 ② 假设闭环（多次失败试错折算成一条）→ 尝试+结果，或证伪死路 → 教训；
 ③ 契约拍板（定方向、定约束、排除方案，带理由）→ 决定。
 ${QA_RULE.zh}
-项目名只能从 proj_list 里选，或省略（继承本会话默认项目），或写 "unfiled"；未知名字会被拒绝。
+项目名只能从 proj_list 里选，或省略（继承本会话默认项目），或写 "unfiled"（日常杂事、一次性任务请用 "unfiled"）；未知名字会被拒绝。
 如果本回合没写，回合结束后插件会再读一遍这一轮并补记；抽取失败则不写记忆。`,
 
   expand: '取回一条事件的 artifact 全文（命令/配置/日志/代码原样返回）。事件没有 artifact 时只返回事件本身。',
@@ -38,7 +50,7 @@ ${QA_RULE.zh}
     + '召回行看着不完整、或想知道「这条是怎么来的/后来怎么样了」时用它。',
   recall: '按全局相似度检索事件记忆（向量 + FTS5 → RRF），返回带日期、项目名和 #id 的渲染块。'
     + '自动注入不够时用它换措辞再查；要原文时对命中的 #id 调 expand。',
-  projAdd: '新建一个人工命名的项目。项目名只能显式建立，evt_add 不会自动建项目；同名已存在时返回已有 id。',
+  projAdd: '新建一个人工命名的项目。只有跨多天或多轮会话持续推进的主题才值得用 proj_add 建项目；日常杂事或一次性任务请直接用 "unfiled"。项目名只能显式建立，evt_add 不会自动建项目；同名已存在时返回已有 id。',
   projList: '列出所有在用项目名（evt_add 的 project 只能从这里选，或写 "unfiled"）。',
   forget: '永久删除一条事件：事件行、它的边、项目关联、无人引用的 artifact。'
     + '不可撤销，只在用户明确要求遗忘时使用。',
@@ -49,7 +61,7 @@ ${QA_RULE.zh}
   pEvents: '按发生顺序排列；0 条表示本回合无需记录。',
   pKind: '决定 / 尝试 / 结果 / 变更 / 教训（写中文原词）。',
   pText: '一句话，≤120 字，第一人称；有「为什么」就带上。',
-  pProject: '现有项目名，或 "unfiled"。不填则继承本会话默认项目。',
+  pProject: '现有项目名，或 "unfiled"（日常杂事、一次性任务用 "unfiled"）。不填则继承本会话默认项目。',
   pArtifact: '大块不可压缩的原文：命令、配置、日志、代码。全文单独存，不进事件正文，用 expand 取回。',
   pArtifactKind: '命令 / 配置 / 日志 / 代码 / 其他',
   pPath: 'artifact 的源文件路径（可选，绝对路径）。同一路径的多次改动靠它连成链。',
@@ -107,7 +119,20 @@ ${QA_RULE.zh}
 记：结论、决定及理由、持久改变、踩过的坑；不记寒暄、过程性步骤、复述。
 ${QA_RULE.zh}
 只输出严格 JSON，不要代码块、不要解释：{"events":[{"kind":"结果","text":"…"}]}`,
-  extractUser: (q, a) => `用户：${q}\n\n助手：${a}`,
+  extractSystemWithCandidates: `你是事件记忆抽取器。读一轮对话，抽出 0–3 条值得长期记住的事件。
+每条一句话（第一人称，≤120 字），kind 只能是 决定 / 尝试 / 结果 / 变更 / 教训。
+记：结论、决定及理由、持久改变、踩过的坑；不记寒暄、过程性步骤、复述。
+${QA_RULE.zh}
+项目归属：可在 JSON 顶层设 "project"（整轮默认），也可在单条事件里设 "project"（单条优先于顶层）。
+project 只能选用户消息中列出的候选项目名，或写 "unfiled"；禁止自造项目名。
+只有明确属于某个候选项目时才填写项目名；一次性日常问答、零散杂事或归属不明确时必须用 "unfiled"。
+只输出严格 JSON，不要代码块、不要解释：{"project":"unfiled","events":[{"kind":"结果","text":"…"}]}`,
+  extractUser: (q, a, candidates) => {
+    const base = `用户：${q}\n\n助手：${a}`
+    const lines = formatCandidates(candidates, '：')
+    if (!lines.length) return base
+    return `${base}\n\n候选项目（仅当本轮属于其中某个持续项目时选用，否则用 "unfiled"）：\n${lines.join('\n')}`
+  },
 }
 
 const en = {
@@ -119,7 +144,7 @@ Three tests:
 (2) hypothesis closed (several failed attempts collapse into one) → 尝试 + 结果, or a dead end → 教训;
 (3) contract settled (direction, constraints, rejected options, with reasons) → 决定.
 ${QA_RULE.en}
-The project name must come from proj_list, be omitted (inherit the session default), or be "unfiled"; unknown names are rejected.
+The project name must come from proj_list, be omitted (inherit the session default), or be "unfiled" (use "unfiled" for one-off daily/misc tasks); unknown names are rejected.
 If this turn writes nothing, the plugin reads the turn once more after it ends; a failed extraction records no memory at all.`,
 
   expand: 'Fetch the full artifact text behind one event (commands, configs, logs, code, verbatim). '
@@ -130,7 +155,8 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
   recall: 'Search event memory by global similarity (vector + FTS5 → RRF); returns a rendered block '
     + 'with dates, project names and #ids. Use it when the automatic injection was not enough — try '
     + 'different wording — and call expand on a hit when you need the full text.',
-  projAdd: 'Create a human-named project. Project names exist only because someone created them '
+  projAdd: 'Create a human-named project. Only topics ongoing across multiple days or sessions merit proj_add; '
+    + 'use "unfiled" for one-off daily/misc tasks. Project names exist only because someone created them '
     + 'explicitly — evt_add never creates one; an existing name returns its id.',
   projList: 'List the active project names (evt_add\'s project must come from here, or be "unfiled").',
   forget: 'Permanently delete one event: the row, its edges, its project links and any artifact '
@@ -143,7 +169,7 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
   pEvents: 'In the order they happened; 0 means nothing to record.',
   pKind: '决定 / 尝试 / 结果 / 变更 / 教训 (send the Chinese word).',
   pText: 'One sentence, ≤120 characters, first person; include the why when there is one.',
-  pProject: 'An existing project name, or "unfiled". Omitted = inherit the session default project.',
+  pProject: 'An existing project name, or "unfiled" (use "unfiled" for one-off daily/misc tasks). Omitted = inherit the session default project.',
   pArtifact: 'Bulk text that cannot be compressed: commands, configs, logs, code. Stored on its own, '
     + 'never in the event body; fetch it back with expand.',
   pArtifactKind: 'command / config / log / code / other (send the Chinese word)',
@@ -202,7 +228,20 @@ One sentence per event (first person, ≤120 characters); kind is one of 决定 
 Record conclusions, decisions and their reasons, lasting changes, dead ends and the traps hit; skip greetings, step-by-step narration and restatements.
 ${QA_RULE.en}
 Output strict JSON only, no code fence, no prose: {"events":[{"kind":"结果","text":"…"}]}`,
-  extractUser: (q, a) => `User: ${q}\n\nAssistant: ${a}`,
+  extractSystemWithCandidates: `You extract event memory. Read one conversation turn and pull out 0–3 events worth remembering long-term.
+One sentence per event (first person, ≤120 characters); kind is one of 决定 / 尝试 / 结果 / 变更 / 教训.
+Record conclusions, decisions and their reasons, lasting changes, dead ends and the traps hit; skip greetings, step-by-step narration and restatements.
+${QA_RULE.en}
+Project routing: you may set a top-level "project" in the JSON (turn default) or a per-event "project" (per-event takes priority over top-level).
+"project" must be one of the candidate names listed in the user message, or "unfiled" only; never invent a project name.
+Only use a project name when the event clearly belongs to that candidate; use "unfiled" for one-off daily questions, miscellaneous tasks, or uncertain assignment.
+Output strict JSON only, no code fence, no prose: {"project":"unfiled","events":[{"kind":"结果","text":"…"}]}`,
+  extractUser: (q, a, candidates) => {
+    const base = `User: ${q}\n\nAssistant: ${a}`
+    const lines = formatCandidates(candidates, ': ')
+    if (!lines.length) return base
+    return `${base}\n\nCandidate projects (choose one only if this turn belongs to that ongoing project, otherwise use "unfiled"):\n${lines.join('\n')}`
+  },
 }
 
 const TABLE = { zh, en }

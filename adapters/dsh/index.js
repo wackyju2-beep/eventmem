@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto'
 
 import { Net } from './lib/net.js'
 import { resolveConfig } from './lib/config.js'
-import { strings, OUR_SOURCE_KIND } from './lib/text.js'
+import { strings, OUR_SOURCE_KIND, UNFILED } from './lib/text.js'
 import { SessionBook } from './lib/state.js'
 import { makeSticky } from './lib/sticky.js'
 import { registerTools, makeProjectCache } from './lib/tools.js'
@@ -396,24 +396,83 @@ export function apply(ctx, rawConfig) {
       await sticky.ensure(raw)
       // Do not inherit an archived or deleted project. The daemon owns the vocabulary.
       const rows = await projects.get(true)
-      const activeProject = rows.some((row) => row.name === state.project && row.status !== 'archived')
-        ? state.project : ''
-      const events = await extractEvents({ ctx, agent: live, cfg, t, question: redact(question), answer: redact(answer) })
+      const activeNames = new Set(
+        rows.filter((row) => row && row.name && row.status !== 'archived').map((row) => String(row.name)),
+      )
+      const activeProject = activeNames.has(state.project) ? state.project : ''
+      const redactedQuestion = redact(question)
+      const redactedAnswer = redact(answer)
+
+      let candidates = []
+      if (!activeProject) {
+        try {
+          const ranked = await net.post(
+            '/api/mem/projects/rank',
+            { query: redactedQuestion, limit: 5 },
+            { timeoutMs: cfg.timeoutMs },
+          )
+          const rawList = Array.isArray(ranked && ranked.projects)
+            ? ranked.projects
+            : Array.isArray(ranked && ranked.candidates)
+              ? ranked.candidates
+              : Array.isArray(ranked)
+                ? ranked
+                : []
+          candidates = rawList
+            .map((c) => {
+              if (!c || typeof c !== 'object') return null
+              const projName = typeof c.name === 'string'
+                ? c.name.trim()
+                : typeof c.project === 'string'
+                  ? c.project.trim()
+                  : ''
+              if (!projName) return null
+              return { name: projName, summary: typeof c.summary === 'string' ? c.summary.trim() : '' }
+            })
+            .filter(Boolean)
+        } catch (error) {
+          debug(`project ranking skipped (${error && error.message ? error.message : error})`)
+          candidates = []
+        }
+      }
+
+      const events = await extractEvents({
+        ctx,
+        agent: live,
+        cfg,
+        t,
+        question: redactedQuestion,
+        answer: redactedAnswer,
+        candidates,
+      })
       if (!events.length) {
         info(`extractor found nothing worth recording (session ${raw} turn ${turn})`)
         return
       }
       const sessionTag = tagSession(raw)
+      const writtenProjects = []
       for (const item of events.slice(0, cfg.maxEventsPerCall)) {
+        let project = activeProject
+        if (!project) {
+          const candidate = typeof item.project === 'string' ? item.project.trim() : ''
+          if (candidate && candidate.toLowerCase() !== UNFILED && candidate !== '未归类' && activeNames.has(candidate)) {
+            project = candidate
+          }
+        }
         const body = { kind: item.kind, text: redact(item.text), session: sessionTag, agent: cfg.agent }
-        if (activeProject) body.project = activeProject
+        if (project) body.project = project
         try {
           const written = await net.post('/api/mem/events', body, { timeoutMs: cfg.timeoutMs })
+          writtenProjects.push(project)
           info(`turn-end recorded #${written && written.id} ${item.kind} (session ${raw})`)
         } catch (error) {
           warn(`turn-end write failed (${error && error.message ? error.message : error})`)
-          return
+          break
         }
+      }
+      if (!activeProject && writtenProjects.length > 0 && writtenProjects[0]
+        && writtenProjects.every((name) => name === writtenProjects[0])) {
+        await sticky.save(raw, writtenProjects[0])
       }
     } catch (error) {
       // One local notice, no fallback event: a turn without a conclusion stays unrecorded.

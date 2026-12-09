@@ -22,7 +22,7 @@ from typing import Any, Callable, Optional
 
 from agent.memory_provider import MemoryProvider, RecallStatus
 
-from eventmem_core import EventMem
+from eventmem_core import EventMem, UNFILED
 from eventmem_core.front_memory import FrontMemory
 from eventmem_core.i18n import tr
 from eventmem_core.settings import CoreSettings, RecallPolicy
@@ -281,10 +281,28 @@ class EventMemProvider(MemoryProvider):
         if core is None:
             return
 
+        sid = self._sid(session_id)
+        bound = (self._session_project or core.session_project(sid or "") or "").strip()
+        if bound in (UNFILED, "未归类"):
+            bound = ""
+
         limit = int(self._settings.max_events_per_call)
+        kinds = ("决定", "尝试", "结果", "变更", "教训")
         try:
-            events = extract_events(question, answer,
-                                    kinds=("决定", "尝试", "结果", "变更", "教训"), limit=limit)
+            if bound:
+                events = extract_events(question, answer, kinds=kinds, limit=limit)
+            else:
+                candidates: Optional[list[dict[str, Any]]] = None
+                ranker = getattr(core, "rank_projects", None)
+                if callable(ranker):
+                    try:
+                        ranked = ranker(question, limit=5, policy=self._recall_policy())
+                        if isinstance(ranked, list):
+                            candidates = ranked
+                    except Exception as exc:  # noqa: BLE001 - candidate ranking is best-effort
+                        logger.debug("eventmem: rank_projects failed (%s)", type(exc).__name__)
+                events = extract_events(question, answer, kinds=kinds, limit=limit,
+                                        candidates=candidates)
         except ExtractError as exc:
             # 抽取失败就**不写记忆**：这一轮没有值得长期保存的结论，机械复述一遍问题只是
             # 往库里灌噪声。失败本身留一行警告给控制台（概览页），由人去修模型配置。
@@ -307,16 +325,32 @@ class EventMemProvider(MemoryProvider):
             core.note_extract_failure("call_failed", "redactor unavailable", session=session_id or self._session_id or None)
             return
 
-        project = self._session_project or core.session_project(self._sid(session_id) or "") or None
+        known = set(core.project_names() or ()) if not bound else set()
+        written_projects: list[Optional[str]] = []
         for item in events[:limit]:
             text = str(item.get("text") or "").strip()
             kind = str(item.get("kind") or "").strip()
-            if not text or kind not in ("决定", "尝试", "结果", "变更", "教训"):
+            if not text or kind not in kinds:
                 continue
+            if bound:
+                project: Optional[str] = bound
+            else:
+                raw_proj = item.get("project")
+                cand = raw_proj.strip() if isinstance(raw_proj, str) else ""
+                project = cand if (cand and cand in known and cand.lower() != UNFILED and cand != "未归类") else None
             try:
-                core.add_event(kind, text, project=project, session=self._sid(session_id))
+                core.add_event(kind, text, project=project, session=sid)
+                written_projects.append(project)
             except Exception as exc:  # noqa: BLE001 - never fail a turn over housekeeping
                 logger.warning("eventmem: auto-record failed (%s)", exc)
+
+        if not bound and written_projects:
+            unique = set(written_projects)
+            if len(unique) == 1:
+                chosen = next(iter(unique))
+                if chosen and chosen in known:
+                    self._session_project = chosen
+                    core.set_session_project(sid or "", chosen)
 
     # -- tools ---------------------------------------------------------------
 

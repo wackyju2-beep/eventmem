@@ -53,6 +53,7 @@ Routes::
     POST /api/mem/front/preferences   replace user preferences (expected-text guarded)
     POST /api/mem/front/project       replace one project's summary/context (guarded)
     POST /api/mem/projects           create a project (the only way one is born)
+    POST /api/mem/projects/rank      rank active projects for one query
     POST /api/mem/session/project    read the session's sticky project; send one to set it
     -- graph (the 3D view: whole tables in, human edits out) --
     GET  /api/mem/graph              events + edges + pairs + positions + facets
@@ -1174,6 +1175,8 @@ class Daemon:
                 if not name:
                     return 400, {"error": "name is required"}
                 return 200, {"project": self.mem().add_project(name)}
+            if tail == ["projects", "rank"] and method == "POST":
+                return self.mem_projects_rank(body)
             if tail == ["session", "project"] and method == "POST":
                 return self.mem_session_project(body)
             if len(tail) == 2 and tail[0] == "events" and method == "GET":
@@ -1416,6 +1419,34 @@ class Daemon:
         return 200, {"block": block, "hint": hint, "count": _rendered_count(block),
                      "stateless": not bool(session), "project_context": front,
                      "context_project": project or "", "context_bound": bool(bound)}
+
+    def mem_projects_rank(self, body: Any) -> tuple[int, dict[str, Any]]:
+        """Rank active projects for *query*, capping ``limit`` to 1..10 (default 5)."""
+        payload = body if isinstance(body, dict) else {}
+        query = str(payload.get("query") or "").strip()
+        if not query:
+            return 400, {"error": "query is required"}
+        raw_limit = payload.get("limit")
+        if isinstance(raw_limit, bool) or raw_limit is None:
+            limit = 5
+        else:
+            try:
+                limit = int(raw_limit)
+            except (TypeError, ValueError):
+                limit = 5
+        limit = max(1, min(limit, 10))
+        rows = self.mem().rank_projects(query, limit=limit, policy=self.settings.recall)
+        projects = [
+            {
+                "name": item["name"],
+                "summary": item["summary"],
+                "score": item["score"],
+                "lexical": item["lexical"],
+                "count": item["count"],
+            }
+            for item in rows
+        ]
+        return 200, {"projects": projects}
 
     def mem_session_project(self, body: Any) -> tuple[int, dict[str, Any]]:
         """会话的项目粘性：``{session}`` 读，``{session, project}`` 写。

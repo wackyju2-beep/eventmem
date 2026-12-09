@@ -60,6 +60,8 @@ def test_defaults_are_the_pre_split_values() -> None:
     check_eq((r.top_k, r.max_items, r.min_score), (20, 12, 0.35), "recall fusion")
     check_eq((r.rrf_k, r.chain_max_depth, r.repeat_max), (60, 1, 8), "recall knobs")
     check_eq((r.neighbour_cap, r.neighbour_depth_max, r.project_hint_limit), (30, 3, 5), "nav")
+    check_eq((r.project_suggest_min_score, r.project_suggest_margin, r.project_centroid_recent),
+             (0.45, 0.06, 30), "project suggest")
     check_eq(r.neighbour_rels, ("改变", "否定", "因为"), "default neighbour rels")
     check_eq((d.url, d.path, d.timeout), ("http://127.0.0.1:18090", "/v1/systemone", 900.0),
              "decision service")
@@ -143,6 +145,40 @@ def test_unknown_keys_are_ignored_with_a_warning() -> None:
               warn=warnings.append)
     check_eq(s, CoreSettings(), "nothing applied")
     check_eq(len(warnings), 2, "one warning per unknown key: %r" % warnings)
+
+
+@case
+def test_project_suggest_policy_apply_and_validation() -> None:
+    good = apply(CoreSettings(), {
+        "recall": {
+            "project_suggest_min_score": "0.55",
+            "project_suggest_margin": 0.1,
+            "project_centroid_recent": "12",
+        }
+    })
+    check_eq(good.recall.project_suggest_min_score, 0.55, "coerced min score")
+    check_eq(good.recall.project_suggest_margin, 0.1, "margin")
+    check_eq(good.recall.project_centroid_recent, 12, "centroid recent")
+
+    for bad_recall in (
+        {"project_suggest_min_score": -0.01},
+        {"project_suggest_min_score": 1.01},
+        {"project_suggest_min_score": float("nan")},
+        {"project_suggest_margin": -0.1},
+        {"project_suggest_margin": 1.2},
+        {"project_centroid_recent": 0},
+        {"project_centroid_recent": -5},
+    ):
+        warnings: list[str] = []
+        fallback = apply(CoreSettings(), {"recall": bad_recall}, warn=warnings.append)
+        check_eq(fallback.recall, RecallPolicy(), f"invalid {bad_recall!r} falls back")
+        check(len(warnings) == 1, f"expected warning for {bad_recall!r}: {warnings!r}")
+        try:
+            apply(CoreSettings(), {"recall": bad_recall}, strict=True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"strict=True must reject {bad_recall!r}")
 
 
 @case

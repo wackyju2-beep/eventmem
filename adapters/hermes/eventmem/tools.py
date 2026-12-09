@@ -117,9 +117,12 @@ def schemas(settings: CoreSettings) -> list[dict[str, Any]]:
                                     "type": "string",
                                     "description": tr(
                                         "现有项目名，或 \"unfiled\"。不填则继承本会话默认项目。"
+                                        "日常一次性问答或零碎杂事用 \"unfiled\"；只有跨多天、多会话持续推进的工作才归入项目。"
                                         "未知名字会被拒绝（不会自动建项目）。",
                                         "An existing project name, or \"unfiled\". Omitted = "
-                                        "inherit the session's default project. Unknown names "
+                                        "inherit the session's default project. Use \"unfiled\" "
+                                        "for daily one-off/misc items; only ongoing work spanning "
+                                        "multiple days/sessions belongs in a project. Unknown names "
                                         "are rejected (no project is ever created implicitly)."),
                                 },
                                 "artifact": {
@@ -288,11 +291,14 @@ def schemas(settings: CoreSettings) -> list[dict[str, Any]]:
         {
             "name": "proj_add",
             "description": tr(
-                "新建一个人工命名的项目。项目名只能由人/模型显式建立，"
-                "evt_add 不会自动建项目；同名已存在时返回已有 id。",
-                "Create a human-named project. Project names exist only because a person or the "
-                "model created them explicitly — evt_add never creates one; an existing name "
-                "returns its id."),
+                "新建一个人工命名的项目。只有跨多天、多会话持续推进的工作才需要建项目；"
+                "日常一次性问答或零碎杂事直接用 \"unfiled\"，不要新建项目。"
+                "项目名只能由人/模型显式建立，evt_add 不会自动建项目；同名已存在时返回已有 id。",
+                "Create a human-named project. Only create a project for ongoing work "
+                "spanning multiple days/sessions; use \"unfiled\" for daily one-off or "
+                "misc items instead of creating a project. Project names exist only because "
+                "a person or the model created them explicitly — evt_add never creates one; "
+                "an existing name returns its id."),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -391,6 +397,7 @@ def _tool_add(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         if not text:
             return {"error": tr(f"第 {pos} 条 text 为空", f"entry {pos}: empty text")}
         # 不校验长度：120 字是工具描述里的软约束，超长也整条收——截断就等于丢内容。
+        explicit_unfiled = _is_explicit_unfiled(item)
         project, project_error = _resolve_project(item, core, known, inherited, pos)
         if project_error:
             return project_error
@@ -403,6 +410,7 @@ def _tool_add(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             "kind": kind,
             "text": redact(text),
             "project": project,
+            "explicit_unfiled": explicit_unfiled,
             "extras": extras,
             "artifact": str(item.get("artifact") or "") or "",
             "artifact_kind": str(item.get("artifact_kind") or "其他").strip() or "其他",
@@ -435,6 +443,8 @@ def _tool_add(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     sticky = next((w["project"] for w in reversed(written) if w["project"] != UNFILED), "")
     if sticky:
         ctx.session_project = sticky
+    elif prepared and all(item["explicit_unfiled"] for item in prepared):
+        ctx.session_project = ""
 
     edge_errors = _write_links(core, prepared, written)
     result: dict[str, Any] = {"ok": True, "count": len(written), "events": written}
@@ -445,6 +455,13 @@ def _tool_add(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     return result
 
 
+def _is_explicit_unfiled(item: dict[str, Any]) -> bool:
+    if "project" not in item or item.get("project") is None:
+        return False
+    raw = str(item.get("project") or "").strip()
+    return not raw or raw.lower() == UNFILED or raw == "未归类"
+
+
 def _resolve_project(item: dict[str, Any], core: EventMem, known: list[str],
                      inherited: str, pos: int) -> tuple[Optional[str], Optional[dict[str, Any]]]:
     """``None`` means unfiled; an unknown *name* is an error, never a new project."""
@@ -452,7 +469,7 @@ def _resolve_project(item: dict[str, Any], core: EventMem, known: list[str],
         # 会话粘性也要过归档检查：项目在会话中途被归档后，不能靠「不写 project」绕过去。
         return (inherited or None) if inherited in known else None, None
     raw = str(item.get("project") or "").strip()
-    if not raw or raw == UNFILED:
+    if not raw or raw.lower() == UNFILED or raw == "未归类":
         return None, None
     try:
         row = core.get_project(raw)

@@ -864,6 +864,131 @@ def test_pass_result_names_the_backend():
     check_eq(result.get("skipped"), None, "one lone event is a valid (empty) pass")
 
 
+@case
+def test_projects_rank_endpoint():
+    from eventmem_core.settings import apply
+
+    db = fresh_db()
+    tmp_front = tempfile.mkdtemp(prefix="eventmem-rank-front-")
+    try:
+        front_root = Path(tmp_front)
+        sfile = front_root / "projects" / "小主机" / "summary.md"
+        sfile.parent.mkdir(parents=True)
+        sfile.write_text("家庭服务器", encoding="utf-8")
+
+        settings = apply(settings_for(db), {
+            "front_memory_root": tmp_front,
+            "recall": {"project_centroid_recent": 2},
+        })
+        daemon = daemon_mod.Daemon(settings)
+        with running_server(daemon) as api:
+            for i in range(12):
+                name = "小主机" if i == 0 else f"Proj{i:02d}"
+                status, _ = api.request("/api/mem/projects", method="POST", body={"name": name})
+                check_eq(status, 200, f"create {name}")
+
+            # Blank or missing query -> 400
+            status, bad = api.request("/api/mem/projects/rank", method="POST", body={"query": "   "})
+            check_eq(status, 400, "blank query is 400")
+            check("query" in bad["error"], bad)
+
+            # Default limit is 5
+            status, default_res = api.request("/api/mem/projects/rank", method="POST",
+                                              body={"query": "小主机 磁盘"})
+            check_eq(status, 200, "rank default limit")
+            projects = default_res["projects"]
+            check_eq(len(projects), 5, "default limit is 5")
+            check_eq(projects[0]["name"], "小主机", "lexical match ranks first")
+            check_eq(projects[0]["summary"], "家庭服务器", "summary included")
+            check_eq(projects[0]["lexical"], 0.35, "lexical score")
+            check_eq(projects[0]["score"], 0.35, "lexical-only score without vector")
+            check_eq(sorted(projects[0].keys()), ["count", "lexical", "name", "score", "summary"],
+                     "exact response fields")
+
+            # Requested limit > 10 is capped at 10; limit <= 0 clamps to 1
+            status, capped = api.request("/api/mem/projects/rank", method="POST",
+                                         body={"query": "小主机", "limit": 99})
+            check_eq(status, 200, "capped rank")
+            check_eq(len(capped["projects"]), 10, "limit capped at 10")
+
+            status, min_lim = api.request("/api/mem/projects/rank", method="POST",
+                                          body={"query": "小主机", "limit": 0})
+            check_eq(status, 200, "min clamped rank")
+            check_eq(len(min_lim["projects"]), 1, "limit clamped to >= 1")
+
+            # Verify daemon invokes mem.rank_projects(query, limit=limit, policy=self.settings.recall)
+            seen_calls = []
+            mem = daemon.mem()
+            orig_rank = mem.rank_projects
+
+            def spy_rank(query, *, limit=None, policy=None, **kw):
+                seen_calls.append((query, limit, policy))
+                return orig_rank(query, limit=limit, policy=policy, **kw)
+
+            mem.rank_projects = spy_rank
+            status, _ = api.request("/api/mem/projects/rank", method="POST",
+                                    body={"query": "小主机", "limit": 3})
+            check_eq(status, 200, "spy rank")
+            check_eq(len(seen_calls), 1, "called once")
+            check_eq(seen_calls[0][0], "小主机", "query passed")
+            check_eq(seen_calls[0][1], 3, "limit passed")
+            check(seen_calls[0][2] is daemon.settings.recall, "settings.recall passed")
+    finally:
+        import shutil
+        shutil.rmtree(tmp_front, ignore_errors=True)
+        remove(db)
+
+
+@case
+def test_recall_http_project_context_requires_unambiguous_nomination():
+    from eventmem_core.settings import apply
+
+    class Encoder:
+        def encode(self, text, is_query=False):
+            if is_query:
+                return [1.0, 0.0]
+            scores = {"[Alpha]": 0.50, "[Beta]": 0.46}
+            score = scores.get(text)
+            return [score, (1.0 - score * score) ** 0.5] if score is not None else None
+
+    db = fresh_db()
+    with tempfile.TemporaryDirectory(prefix="eventmem-context-test-") as root:
+        daemon = daemon_mod.Daemon(apply(settings_for(db), {"front_memory_root": root}))
+        mem = daemon.mem()
+        mem._encoder = Encoder()
+        try:
+            mem.add_project("Alpha")
+            mem.add_project("Beta")
+            mem.front.write_context("Alpha", "Alpha private project context")
+            mem.front.write_context("Beta", "Beta private project context")
+            with running_server(daemon) as api:
+                status, ambiguous = api.request("/api/mem/recall", method="POST",
+                                                body={"query": "unrelated question", "session": "ambiguous"})
+                check_eq(status, 200, "recall returns normally")
+                check_eq(ambiguous["context_project"], "", "small score gap rejects nomination")
+                check_eq(ambiguous["project_context"], "", "no project context is injected")
+                check("Alpha" in ambiguous["hint"], "candidate list remains available")
+
+                status, explicit = api.request("/api/mem/recall", method="POST",
+                                               body={"query": "check Alpha", "session": "explicit"})
+                check_eq(status, 200, "explicit recall returns normally")
+                check_eq(explicit["context_project"], "Alpha", "unique exact name nominates")
+                check("Alpha private project context" in explicit["project_context"], "selected context is injected")
+                check_eq(explicit["context_bound"], False, "nomination is not session binding")
+                check_eq(mem.session_project("explicit"), "", "suggestion does not bind")
+
+                mem.set_session_project("bound", "Beta")
+                status, bound = api.request("/api/mem/recall", method="POST",
+                                            body={"query": "unrelated question", "session": "bound"})
+                check_eq(status, 200, "bound recall returns normally")
+                check_eq(bound["context_project"], "Beta", "bound session retains its context")
+                check_eq(bound["context_bound"], True, "bound context marked correctly")
+                check("Beta private project context" in bound["project_context"], "bound context is injected")
+        finally:
+            mem.close()
+    remove(db)
+
+
 def main() -> int:
     passed = failed = skipped = 0
     for fn in CASES:

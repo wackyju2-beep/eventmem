@@ -70,6 +70,9 @@ export function parseEvents(raw, limit = 3, diagnostics) {
     }
     return null
   }
+  const topProject = payload && typeof payload === 'object' && typeof payload.project === 'string'
+    ? payload.project.trim()
+    : ''
   const items = payload && typeof payload === 'object' ? payload.events : undefined
   if (!Array.isArray(items)) {
     if (diagnostics) diagnostics.error = 'the JSON has no events array'
@@ -80,7 +83,15 @@ export function parseEvents(raw, limit = 3, diagnostics) {
     if (!item || typeof item !== 'object') continue
     const kind = String(item.kind ?? '').trim()
     const body = String(item.text ?? '').trim()
-    if (KINDS.includes(kind) && body) out.push({ kind, text: body })
+    if (KINDS.includes(kind) && body) {
+      const hasProject = 'project' in item
+      const project = hasProject
+        ? (typeof item.project === 'string' ? item.project.trim() : '')
+        : topProject
+      const entry = { kind, text: body }
+      if (project) entry.project = project
+      out.push(entry)
+    }
     if (out.length >= limit) break
   }
   return out
@@ -104,16 +115,28 @@ function resolveRoute(agent, cfg) {
 
 /**
  * One auxiliary completion over (user, assistant) and the parsed event list.
- * @param {{ctx: any, agent: any, cfg: any, t: any, question: string, answer: string}} input
- * @returns {Promise<Array<{kind: string, text: string}>>}
+ * @param {{ctx: any, agent: any, cfg: any, t: any, question: string, answer: string, candidates?: Array<{name: string, summary?: string}>}} input
+ * @returns {Promise<Array<{kind: string, text: string, project?: string}>>}
  * @throws {ExtractError} when the route, the call, or the JSON fails
  */
-export async function extractEvents({ ctx, agent, cfg, t, question, answer }) {
+export async function extractEvents({ ctx, agent, cfg, t, question, answer, candidates }) {
   const route = resolveRoute(agent, cfg)
   if (!route) throw new ExtractError(CALL_FAILED, 'no provider/model route for the auxiliary call')
   if (!ctx.llm || typeof ctx.llm.stream !== 'function') {
     throw new ExtractError(CALL_FAILED, 'the llm service is not mounted')
   }
+
+  const validCandidates = Array.isArray(candidates)
+    ? candidates
+        .filter((c) => c && typeof c === 'object' && typeof c.name === 'string' && c.name.trim())
+        .map((c) => ({ name: c.name.trim(), summary: typeof c.summary === 'string' ? c.summary.trim() : '' }))
+    : []
+  const systemPrompt = validCandidates.length > 0 && t.extractSystemWithCandidates
+    ? t.extractSystemWithCandidates
+    : t.extractSystem
+  const userMessage = validCandidates.length > 0
+    ? t.extractUser(question, answer, validCandidates)
+    : t.extractUser(question, answer)
 
   /**
    * One auxiliary attempt. `text-delta` streams the answer while `block-end` repeats the
@@ -130,8 +153,8 @@ export async function extractEvents({ ctx, agent, cfg, t, question, answer }) {
       const stream = ctx.llm.stream({
         provider: route.provider,
         model: route.model,
-        system: t.extractSystem,
-        messages: [{ role: 'user', content: [{ type: 'text', text: t.extractUser(question, answer) }] }],
+        system: systemPrompt,
+        messages: [{ role: 'user', content: [{ type: 'text', text: userMessage }] }],
         temperature: 0,
         maxTokens,
         signal: controller.signal,

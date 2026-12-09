@@ -205,7 +205,9 @@ def test_project_hint_follows_the_language():
     with lang_of("en"):
         en = recall.project_hint(_S(), None, "q")
     check("可用项目" in zh, zh)
+    check('；属于以上项目请填对应名，一次性日常/杂项填 "unfiled"，仅长期持续推进的新主题才先 proj_add' in zh, zh)
     check("projects" in en and "proj_add" in en, en)
+    check('; pick a matching name, use "unfiled" for one-off daily questions, and call proj_add only for a new ongoing project' in en, en)
     check("小主机" in en, "项目名本身不翻译：" + en)
 
 

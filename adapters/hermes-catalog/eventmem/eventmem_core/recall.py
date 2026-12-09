@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import struct
 import threading
 import time
@@ -1147,9 +1148,10 @@ _VECTOR_CACHE_LOCK = threading.RLock()
 _CACHE_MISS = object()
 _NAME_VECS: OrderedDict[tuple[str, int], list[float]] = OrderedDict()
 _SUMMARY_VECS: OrderedDict[tuple[str, str, int], list[float]] = OrderedDict()
-# Keys use id(store), but the weak reference in each entry guards against id reuse
-# without keeping closed stores alive. Entries also carry their database version.
-_CENTROID_VECS: OrderedDict[tuple[int, int], tuple[Any, Any, list[float], int]] = OrderedDict()
+# Keys use (id(store), project_id, recent), and the weak reference in each entry
+# guards against id reuse without keeping closed stores alive. Entries also carry
+# their database version.
+_CENTROID_VECS: OrderedDict[tuple[int, int, int], tuple[Any, Any, list[float], int]] = OrderedDict()
 
 
 def _lru_get(cache, key):
@@ -1168,8 +1170,8 @@ def _lru_put(cache, key, value) -> None:
             cache.popitem(last=False)
 
 
-def _project_centroid(store, project_id: Any) -> tuple[list[float], int]:
-    """该项目所有事件向量的均值；无可靠版本的 store 不缓存。"""
+def _project_centroid(store, project_id: Any, recent: "int | None" = None) -> tuple[list[float], int]:
+    """该项目最近 N 条向量事件的均值；无可靠版本的 store 不缓存。"""
     fn = getattr(store, "project_events", None)
     if not callable(fn):
         return [], 0
@@ -1177,6 +1179,10 @@ def _project_centroid(store, project_id: Any) -> tuple[list[float], int]:
         pid = int(project_id)
     except (TypeError, ValueError):
         return [], 0
+    try:
+        recent_n = max(1, int(_POLICY.project_centroid_recent if recent is None else recent))
+    except (TypeError, ValueError):
+        recent_n = _POLICY.project_centroid_recent
     version_fn = getattr(store, "cache_version", None)
     version = None
     store_ref = None
@@ -1186,7 +1192,7 @@ def _project_centroid(store, project_id: Any) -> tuple[list[float], int]:
             version = version_fn()
         except Exception:  # noqa: BLE001 - unknown stores must not return stale data
             pass
-    key = (id(store), pid)
+    key = (id(store), pid, recent_n)
     if store_ref is not None and version is not None:
         cached = _lru_get(_CENTROID_VECS, key)
         if cached is not _CACHE_MISS and cached[0]() is store and cached[1] == version:
@@ -1195,14 +1201,28 @@ def _project_centroid(store, project_id: Any) -> tuple[list[float], int]:
         rows = fn(pid) or []
     except Exception:  # noqa: BLE001 - 候选是锦上添花，绝不拖垮 prefetch
         return [], 0
-    acc = None
-    n = 0
-    for ev in rows:
+    candidates: list[tuple[float, int, int, list[float]]] = []
+    for idx, ev in enumerate(rows):
         if not isinstance(ev, dict):
             continue
         vec = _to_floats(ev.get("vec"))
         if not vec:
             continue
+        try:
+            ev_ts = float(ev.get("ts") if ev.get("ts") is not None else 0.0)
+            if not math.isfinite(ev_ts):
+                ev_ts = 0.0
+        except (TypeError, ValueError):
+            ev_ts = 0.0
+        try:
+            ev_id = int(ev.get("id") if ev.get("id") is not None else 0)
+        except (TypeError, ValueError):
+            ev_id = 0
+        candidates.append((ev_ts, ev_id, idx, vec))
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+    acc = None
+    n = 0
+    for _ev_ts, _ev_id, _idx, vec in candidates[-recent_n:]:
         if acc is None:
             acc = _np.zeros(len(vec), dtype=_np.float64) if _np is not None else [0.0] * len(vec)
         if len(vec) != len(acc):
@@ -1236,7 +1256,7 @@ def _name_vector(encoder, name: str, dim: int) -> list[float]:
         return cached
     vec = _encode_doc(encoder, "[%s]" % name) or []
     if len(vec) != dim:
-        vec = []
+        return []
     _lru_put(_NAME_VECS, key, vec)
     return vec
 
@@ -1264,26 +1284,39 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b)) / den
 
 
-def project_hint(store, encoder, query: str, *, limit: "int | None" = None,
-                 qvec: "list[float] | None" = None,
-                 policy: "RecallPolicy | None" = None,
-                 front_root: "str | None" = None,
-                 selected: "list[str] | None" = None) -> str:
-    """一行项目候选，按名称/简介/历史内容的加权相似度排序。
+_LEXICAL_BONUS = 0.35
 
-    三个分量的初始权重是：项目名称 10%、一句话简介 30%、历史事件质心 60%。
-    缺少某一分量时，只对实际存在的分量重新归一化，不让新项目因为没有历史事件
-    直接丢掉候选资格。编码器不可用时退化成按活跃度列名字，不假装排过序。
-    ``qvec`` 允许调用方传入已经算好的 query 向量（prefetch 与 recall 共用一次编码）。
-    写新项目必须自己调 ``proj_add``。
-    """
+
+def _lexical_project_score(query: str, name: str) -> float:
+    """Explicit lexical match bonus (0.35) for project names of length >= 2."""
+    if not query or len(name) < 2:
+        return 0.0
+    if name.isascii():
+        pattern = r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])"
+        matched = bool(re.search(pattern, query, re.IGNORECASE))
+    else:
+        matched = name.casefold() in query.casefold()
+    return _LEXICAL_BONUS if matched else 0.0
+
+
+def rank_projects(
+    store,
+    encoder,
+    query: str,
+    *,
+    limit: "int | None" = None,
+    qvec: "list[float] | None" = None,
+    policy: "RecallPolicy | None" = None,
+    front_root: "str | None" = None,
+) -> list[dict]:
+    """按语义相似度（名称 10%、简介 30%、最近 N 条事件质心 60%）与显式字面匹配对活跃项目排序。"""
     lister = getattr(store, "list_projects", None)
     if not callable(lister):
-        return ""
+        return []
     try:
         rows = lister() or []
     except Exception:  # noqa: BLE001
-        return ""
+        return []
     projects: list[dict] = []
     for p in rows:
         if not isinstance(p, dict) or not p.get("name") or p.get("id") is None:
@@ -1292,20 +1325,26 @@ def project_hint(store, encoder, query: str, *, limit: "int | None" = None,
             continue
         projects.append(p)
     if not projects:
-        return ""
+        return []
+
+    pol = policy or _POLICY
+    try:
+        recent_n = max(1, int(pol.project_centroid_recent))
+    except (TypeError, ValueError):
+        recent_n = _POLICY.project_centroid_recent
 
     if qvec is None:
         qvec = _encode_query(encoder, query) if query else None
     front = FrontMemory(front_root) if front_root else None
-    scored: list[tuple[float, int, str, str]] = []
+    ranked: list[dict] = []
     for p in projects:
         name = str(p["name"])
-        centroid, n = _project_centroid(store, p["id"])
+        centroid, n = _project_centroid(store, p["id"], recent=recent_n)
         try:
             summary = front.read_summary(name) if front is not None else ""
         except (OSError, ValueError):
             summary = ""
-        score = -2.0
+        semantic = -2.0
         if qvec is not None and qvec:
             dim = len(qvec)
             components: list[tuple[float, list[float]]] = []
@@ -1320,31 +1359,95 @@ def project_hint(store, encoder, query: str, *, limit: "int | None" = None,
                 components.append((0.60, centroid))
             if components:
                 total = sum(weight for weight, _vec in components)
-                score = sum(weight * _cosine(qvec, vec)
-                            for weight, vec in components) / total
-        scored.append((score, n, name, summary))
-    scored.sort(key=lambda item: (-item[0], -item[1], item[2]))
-    # Only semantic ranking can nominate a context; the activity fallback is not
-    # evidence that a project is relevant to the current message.
-    if selected is not None and scored and scored[0][0] > 0.0:
-        selected.append(scored[0][2])
+                semantic = sum(weight * _cosine(qvec, vec)
+                               for weight, vec in components) / total
+        lexical = _lexical_project_score(query, name)
+        if semantic > -2.0:
+            score = min(1.0, semantic + lexical)
+        elif lexical > 0.0:
+            score = lexical
+        else:
+            score = -2.0
+        ranked.append({
+            "name": name,
+            "summary": summary,
+            "score": score,
+            "semantic": semantic,
+            "lexical": lexical,
+            "count": int(p.get("event_count", n)),
+        })
+    ranked.sort(key=lambda item: (-item["score"], -item["count"], item["name"]))
+    if limit is not None:
+        take = max(0, int(limit))
+        return ranked[:take]
+    return ranked
 
+
+def project_hint(store, encoder, query: str, *, limit: "int | None" = None,
+                 qvec: "list[float] | None" = None,
+                 policy: "RecallPolicy | None" = None,
+                 front_root: "str | None" = None,
+                 selected: "list[str] | None" = None) -> str:
+    """一行项目候选，按名称/简介/历史内容的加权相似度与显式字面匹配排序。
+
+    三个分量的初始权重是：项目名称 10%、一句话简介 30%、最近 N 条历史事件质心 60%。
+    缺少某一分量时，只对实际存在的分量重新归一化，不让新项目因为没有历史事件
+    直接丢掉候选资格。编码器不可用时可退化成按显式字面匹配或活跃度列名字。
+    ``qvec`` 允许调用方传入已经算好的 query 向量（prefetch 与 recall 共用一次编码）。
+    写新项目必须自己调 ``proj_add``。
+    """
     pol = policy or _POLICY
+    ranked = rank_projects(
+        store,
+        encoder,
+        query,
+        limit=None,
+        qvec=qvec,
+        policy=pol,
+        front_root=front_root,
+    )
+    if not ranked:
+        return ""
+
+    if selected is not None:
+        top1 = ranked[0]
+        min_score = pol.project_suggest_min_score
+        margin = pol.project_suggest_margin
+        has_runner_up = len(ranked) > 1 and ranked[1]["score"] > -2.0
+        gap = top1["score"] - ranked[1]["score"] if has_runner_up else 0.0
+        threshold_ok = (
+            (top1["score"] >= min_score
+             or math.isclose(top1["score"], min_score, rel_tol=0.0, abs_tol=1e-12))
+            and (
+                not has_runner_up
+                or gap >= margin
+                or math.isclose(gap, margin, rel_tol=0.0, abs_tol=1e-12)
+            )
+        )
+        unique_lexical_ok = top1["lexical"] > 0.0 and all(
+            item["lexical"] == 0.0 for item in ranked[1:]
+        )
+        if threshold_ok or unique_lexical_ok:
+            selected.append(top1["name"])
+
     try:
         take = max(1, int(pol.project_hint_limit if limit is None else limit))
     except (TypeError, ValueError):
         take = pol.project_hint_limit
-    names = []
-    for _score, _n, name, summary in scored[:take]:
-        names.append(name + (tr("（%s）", " (%s)") % summary if summary else ""))
+    names = [
+        item["name"] + (tr("（%s）", " (%s)") % item["summary"] if item["summary"] else "")
+        for item in ranked[:take]
+    ]
 
-    if qvec is not None and any(score > -2.0 for score, _n, _name, _summary in scored):
+    if any(item["score"] > -2.0 for item in ranked):
         line = tr("[eventmem] 可用项目（按本回合相关度）：%s",
                   "[eventmem] projects (by relevance to this turn): %s") % " / ".join(names)
     else:
         line = tr("[eventmem] 可用项目：%s", "[eventmem] projects: %s") % " / ".join(names)
-    if len(scored) > len(names):
-        line += tr("（共 %d 个）", " (%d total)") % len(scored)
-    line += tr("；都不合适就先 proj_add 再 evt_add",
-               "; if none fits, call proj_add first")
+    if len(ranked) > len(names):
+        line += tr("（共 %d 个）", " (%d total)") % len(ranked)
+    line += tr(
+        '；属于以上项目请填对应名，一次性日常/杂项填 "unfiled"，仅长期持续推进的新主题才先 proj_add',
+        '; pick a matching name, use "unfiled" for one-off daily questions, and call proj_add only for a new ongoing project',
+    )
     return line
