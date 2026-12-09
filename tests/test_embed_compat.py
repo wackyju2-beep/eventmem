@@ -18,11 +18,15 @@ import threading
 import time
 import traceback
 import types
+import struct
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:  # CI installs PyYAML only; the pure-Python cases stay runnable
+    np = None
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -40,6 +44,12 @@ from eventmem_core import recall as recall_mod  # noqa: E402
 from eventmem_core.core import check_vector_compat  # noqa: E402
 
 CASES: list = []
+SKIPPED: set = set()
+
+
+def _skip(name: str, why: str) -> None:
+    SKIPPED.add(name)
+    print(f"SKIP {name} ({why})")
 
 
 def case(fn):
@@ -147,6 +157,9 @@ def _make_model_dir(root: Path, name: str = "m1", *, embed_json=None, config_jso
 
 @case
 def test_onnx_3d_pooling_modes_and_dynamic_inputs():
+    if np is None:
+        _skip("test_onnx_3d_pooling_modes_and_dynamic_inputs", "numpy unavailable")
+        return
     tmp = Path(tempfile.mkdtemp(prefix="eventmem-onnx-"))
     try:
         mdir = _make_model_dir(tmp, "qwen3")
@@ -214,6 +227,9 @@ def test_onnx_3d_pooling_modes_and_dynamic_inputs():
 
 @case
 def test_onnx_2d_sentence_embedding_and_manifest_precedence():
+    if np is None:
+        _skip("test_onnx_2d_sentence_embedding_and_manifest_precedence", "numpy unavailable")
+        return
     tmp = Path(tempfile.mkdtemp(prefix="eventmem-onnx2d-"))
     try:
         mdir = _make_model_dir(
@@ -433,7 +449,7 @@ class _SigEncoder:
         val = 1.0 if "A" in self._sig else -1.0
         vec = [0.0] * self._dim
         vec[0] = val
-        return np.asarray(vec, dtype=np.float32)
+        return vec if np is None else np.asarray(vec, dtype=np.float32)
 
 
 @case
@@ -550,7 +566,7 @@ def test_daemon_health_models_and_reembed_job():
         packs_dir.mkdir()
         # Seed a DB with 8-d vectors while daemon uses 4-d openai encoder -> mismatch
         with Store(db) as store:
-            store.add_event("结果", "legacy vector", vec=np.ones(8, dtype=np.float32).tobytes())
+            store.add_event("结果", "legacy vector", vec=struct.pack("<8f", *([1.0] * 8)))
 
         settings = apply(CoreSettings(db_path=db, models_root=str(tmp / "models")), {
             "embedding": {
@@ -629,9 +645,14 @@ def main() -> int:
             print(f"FAIL {fn.__name__}")
             traceback.print_exc()
         else:
+            if fn.__name__ in SKIPPED:
+                continue
             passed += 1
             print(f"PASS {fn.__name__}")
-    print(f"PASS {passed} / FAIL {failed}")
+    summary = f"PASS {passed} / FAIL {failed}"
+    if SKIPPED:
+        summary += f" / SKIP {len(SKIPPED)}"
+    print(summary)
     return 1 if failed else 0
 
 

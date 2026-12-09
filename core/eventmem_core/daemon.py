@@ -616,6 +616,17 @@ class Daemon:
 
     def _embedding_compat(self) -> dict[str, Any]:
         """Check whether stored vectors match the configured embedding space."""
+        with self._config_lock:
+            now = time.time()
+            cached = getattr(self, "_compat_cache", None)
+            if cached and now - cached[0] < 30:
+                return cached[1]
+        value = self._compute_embedding_compat()
+        with self._config_lock:
+            self._compat_cache = (now, value)
+        return value
+
+    def _compute_embedding_compat(self) -> dict[str, Any]:
         try:
             enc = build_encoder(self.settings)
         except Exception as exc:  # noqa: BLE001
@@ -975,6 +986,7 @@ class Daemon:
             with self._config_lock:
                 self.settings = self.settings_store.write(body)
                 self._caps_cache = None
+                self._compat_cache = None
                 self._embed_warn_key = None
             with self._mem_lock:
                 if self._mem_obj is not None:
@@ -1223,6 +1235,7 @@ class Daemon:
                 self._mem_obj.reset_encoder()
         with self._config_lock:
             self._caps_cache = None
+            self._compat_cache = None
 
     def _install_worker(self, body: dict[str, Any], paths: install_mod.Paths, mode: str,
                         activate: bool) -> None:
@@ -1312,6 +1325,7 @@ class Daemon:
         finally:
             with self._config_lock:
                 self._caps_cache = None
+                self._compat_cache = None
                 self._embed_warn_key = None
             with self._job_lock:
                 self._job.update(state="error" if error else "done", error=error,

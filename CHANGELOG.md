@@ -11,6 +11,11 @@
 
 - 判别协议与 pack 字段全部向后兼容，旧 pack 与旧库无需迁移即可继续使用；SQLite schema 仍为 v12。
 - 新增 `examples/backends/knowline-llama-logprobs` 与 `ollama-chat-json` 示例，补充向量与判别兼容层测试。
+- `/api/health` 的向量兼容性探测加 30 秒缓存（与 `capabilities` 一致），配置保存、重算向量与模型安装后立即失效。
+
+### 修复
+
+- CI（仅安装 PyYAML）下 `tests/test_embed_compat.py` 顶层 `import numpy` 直接失败；改为可选导入，两个 ONNX 用例在无 numpy 时跳过，其余用例改走纯 Python 路径。
 
 ## [0.6.2] - 2026-12-09
 
