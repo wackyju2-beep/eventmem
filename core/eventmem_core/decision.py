@@ -30,22 +30,35 @@ from typing import Any, Callable, Iterable, Mapping, Optional
 
 from . import packs as _packs
 from . import runtime as _runtime
-from .providers import PROTOCOLS, build_payload, parse_answers
+from .providers import (
+    DEFAULT_PATHS,
+    NONE_LABEL,
+    NONE_OF_ABOVE,
+    PROTOCOLS,
+    _none_description,
+    build_chat_messages,
+    build_payload,
+    chat_json_payload,
+    logprobs_to_distribution,
+    parse_answers,
+    parse_chat_json,
+    render_question,
+)
 
 _log = logging.getLogger(__name__)
 
 __all__ = ["PATH_BY_PROTOCOL", "Endpoint", "UrlProvider", "Chain", "from_pack", "from_settings"]
 
-#: Endpoint path per protocol.  Same shape twice, two paths.
-PATH_BY_PROTOCOL = {
-    "systemone": "/v1/systemone",
-    "openai-decisions": "/v1/decisions",
-}
+#: Endpoint path per protocol.  Mirrors ``providers.DEFAULT_PATHS``.
+PATH_BY_PROTOCOL = dict(DEFAULT_PATHS)
 
 #: Paths that answer "are you alive" without spending a token.
 _PROBE_PATHS = {
     "systemone": ("/health", "/v1/models"),
     "openai-decisions": ("/v1/models",),
+    "llama-logprobs": ("/health", "/v1/models"),
+    "openai-logprobs": ("/v1/models", "/health"),
+    "chat-json": ("/v1/models", "/health"),
 }
 
 
@@ -90,6 +103,16 @@ class Endpoint:
     probe_timeout: float = 2.0
     #: Probe must also see ``model`` in ``/v1/models`` — see ``packs.Pack.check_model``.
     check_model: bool = False
+    #: Optional prompt / scoring knobs for logprobs and chat-json protocols.
+    prompt_style: str = "generic"
+    prompt_template: str = ""
+    chat_wrapper: str = "auto"
+    read_twice: Optional[bool] = None
+    read_twice_max_chars: int = 4500
+    temperature: float = 1.0
+    top_logprobs: int = 20
+    system_prompt: str = ""
+    discrete_confidence: float = 0.85
 
     def endpoint_path(self) -> str:
         if self.path:
@@ -185,26 +208,135 @@ class UrlProvider:
     def decide_choice(
         self, state: str, questions: Iterable[tuple[str, str, Mapping[str, str]]]
     ) -> list[dict[str, Any] | None] | None:
-        """Ask both questions in one request; ``None`` means "this call cannot be trusted"."""
+        """Ask the questions using the endpoint protocol; ``None`` means "this call cannot be trusted"."""
         items = list(questions)
         if not self.available():
             self.last_error = "no-url"
             return None
-        try:
-            payload = build_payload(self.endpoint.protocol, self.endpoint.model, state, items)
-        except ValueError:
+        proto = self.endpoint.protocol
+        if proto not in PROTOCOLS:
             self.last_error = "bad-question"
             return None
-        try:
-            data = self._post(payload)
-        except Exception as exc:  # noqa: BLE001 - fail silent by contract
-            _log.debug("decision request failed: %s", type(exc).__name__)
-            self.last_error = "transport"
-            return None
-        answer = parse_answers(self.endpoint.protocol, data, items)
-        if answer is None:
-            self.last_error = "bad-response"
-        return answer
+
+        if proto in ("systemone", "openai-decisions"):
+            try:
+                payload = build_payload(proto, self.endpoint.model, state, items)
+            except ValueError:
+                self.last_error = "bad-question"
+                return None
+            try:
+                data = self._post(payload)
+            except Exception as exc:  # noqa: BLE001 - fail silent by contract
+                _log.debug("decision request failed: %s", type(exc).__name__)
+                self.last_error = "transport"
+                return None
+            answer = parse_answers(proto, data, items)
+            if answer is None:
+                self.last_error = "bad-response"
+            return answer
+
+        if proto == "chat-json":
+            try:
+                payload = chat_json_payload(
+                    self.endpoint.model, state, items,
+                    system_prompt=self.endpoint.system_prompt,
+                )
+            except ValueError:
+                self.last_error = "bad-question"
+                return None
+            try:
+                data = self._post(payload)
+            except Exception as exc:  # noqa: BLE001 - fail silent by contract
+                _log.debug("decision request failed: %s", type(exc).__name__)
+                self.last_error = "transport"
+                return None
+            answer = parse_chat_json(data, items, self.endpoint.discrete_confidence)
+            if answer is None:
+                self.last_error = "bad-response"
+            return answer
+
+        # Per-question logprobs protocols: llama-logprobs / openai-logprobs
+        ep = self.endpoint.endpoint_path()
+        is_chat = proto == "openai-logprobs" and "chat/completions" in ep
+        out: list[dict[str, Any] | None] = []
+        for key, text, criteria in items:
+            try:
+                if not criteria:
+                    raise ValueError("empty criteria")
+                eff_criteria = {str(k): str(v) for k, v in criteria.items()}
+                if NONE_OF_ABOVE not in eff_criteria and NONE_LABEL not in eff_criteria:
+                    eff_criteria[NONE_LABEL] = _none_description()
+                if is_chat:
+                    msgs, letter_labels = build_chat_messages(
+                        state, str(key), str(text), eff_criteria,
+                        prompt_style=self.endpoint.prompt_style,
+                        read_twice=self.endpoint.read_twice,
+                        read_twice_max_chars=self.endpoint.read_twice_max_chars,
+                        system_prompt=self.endpoint.system_prompt,
+                        prompt_template=self.endpoint.prompt_template,
+                    )
+                    top_lp = min(20, max(1, int(self.endpoint.top_logprobs)))
+                    payload = {
+                        "model": self.endpoint.model,
+                        "messages": msgs,
+                        "max_tokens": 1,
+                        "temperature": 0,
+                        "logprobs": True,
+                        "top_logprobs": top_lp,
+                        "stream": False,
+                    }
+                else:
+                    prompt, letter_labels = render_question(
+                        state, str(key), str(text), eff_criteria,
+                        prompt_style=self.endpoint.prompt_style,
+                        chat_wrapper=self.endpoint.chat_wrapper,
+                        read_twice=self.endpoint.read_twice,
+                        read_twice_max_chars=self.endpoint.read_twice_max_chars,
+                        system_prompt=self.endpoint.system_prompt,
+                        prompt_template=self.endpoint.prompt_template,
+                        protocol=proto,
+                    )
+                    if proto == "llama-logprobs":
+                        payload = {
+                            "prompt": prompt,
+                            "n_predict": 1,
+                            "n_probs": max(64, int(self.endpoint.top_logprobs)),
+                            "cache_prompt": True,
+                            "temperature": 1.0,
+                            "stream": False,
+                        }
+                    else:
+                        top_lp = min(20, max(1, int(self.endpoint.top_logprobs)))
+                        payload = {
+                            "model": self.endpoint.model,
+                            "prompt": prompt,
+                            "max_tokens": 1,
+                            "temperature": 0,
+                            "logprobs": top_lp,
+                            "stream": False,
+                        }
+            except (ValueError, OSError):
+                self.last_error = "bad-question"
+                return None
+
+            try:
+                data = self._post(payload)
+            except Exception as exc:  # noqa: BLE001 - fail silent by contract
+                _log.debug("decision request failed: %s", type(exc).__name__)
+                self.last_error = "transport"
+                return None
+
+            try:
+                slot = logprobs_to_distribution(
+                    data, letter_labels,
+                    temperature=self.endpoint.temperature,
+                    protocol=proto,
+                    explicit_labels=tuple(str(k) for k in criteria.keys()),
+                )
+            except ValueError:
+                slot = None
+            out.append(slot)
+        return out
 
     # ------------------------------------------------------------------ wire
 
@@ -345,11 +477,21 @@ def from_pack(pack: _packs.Pack, *, timeout: float = 900.0,
         protocol=pack.protocol,
         base_url=base_url,
         model=pack.model,
+        path=pack.endpoint_path,
         api_key=pack.api_key,
         api_key_env=pack.api_key_env,
         timeout=timeout,
         probe_timeout=probe_timeout,
         check_model=pack.check_model,
+        prompt_style=pack.prompt_style,
+        prompt_template=pack.prompt_template,
+        chat_wrapper=pack.chat_wrapper,
+        read_twice=pack.read_twice,
+        read_twice_max_chars=pack.read_twice_max_chars,
+        temperature=pack.temperature,
+        top_logprobs=pack.top_logprobs,
+        system_prompt=pack.system_prompt,
+        discrete_confidence=pack.discrete_confidence,
     ))
 
 

@@ -25,7 +25,7 @@ if str(CORE) not in sys.path:
 
 from eventmem_core import EventMem, CoreSettings, KINDS, RELS, apply, describe  # noqa: E402
 from eventmem_core import nightly as N  # noqa: E402
-from eventmem_core.settings import DecisionPolicy, EdgePolicy, RecallPolicy  # noqa: E402
+from eventmem_core.settings import DecisionPolicy, EdgePolicy, EmbeddingPolicy, RecallPolicy  # noqa: E402
 
 CASES: list = []
 
@@ -235,6 +235,47 @@ class _NullStore:
 
 
 # --------------------------------------------------------------------------- the border
+
+@case
+def test_embedding_policy_defaults_and_validation() -> None:
+    em = EmbeddingPolicy()
+    check_eq((em.backend, em.dim, em.pooling, em.query_prefix, em.normalize, em.threads),
+             ("onnx", 512, "auto", "auto", True, 4), "embedding onnx defaults")
+    check_eq((em.endpoint_path, em.timeout, em.send_dimensions),
+             ("/v1/embeddings", 30.0, False), "embedding http defaults")
+
+    ok = apply(CoreSettings(), {
+        "embedding": {
+            "backend": "openai",
+            "base_url": "http://127.0.0.1:8080",
+            "model": "text-embedding-3-small",
+            "dim": 0,
+            "pooling": "mean",
+            "query_prefix": "",
+            "normalize": False,
+            "send_dimensions": True,
+        }
+    })
+    check_eq(ok.embedding.backend, "openai", "openai backend")
+    check_eq(ok.embedding.dim, 0, "native dim 0 allowed")
+    check_eq(ok.embedding.pooling, "mean", "pooling mean")
+    check_eq(ok.embedding.query_prefix, "", "empty query_prefix")
+    check_eq(ok.embedding.normalize, False, "normalize False")
+    check_eq(ok.embedding.send_dimensions, True, "send_dimensions True")
+
+    for bad in (
+        {"backend": "unknown"},
+        {"pooling": "max"},
+        {"dim": -1},
+        {"threads": 0},
+        {"timeout": 0},
+        {"backend": "openai", "base_url": ""},
+    ):
+        warnings: list[str] = []
+        res = apply(CoreSettings(), {"embedding": bad}, warn=warnings.append)
+        check_eq(res.embedding, EmbeddingPolicy(), f"invalid {bad!r} falls back")
+        check(len(warnings) == 1, f"warning expected for {bad!r}: {warnings}")
+
 
 @case
 def test_core_never_imports_a_host() -> None:

@@ -453,6 +453,52 @@ class Store:
             self._db.execute("UPDATE events SET vec = ? WHERE id = ?", (_as_bytes(vec), eid))
             self._db.commit()
 
+    def update_vecs(self, pairs: Sequence[tuple[int, Optional[bytes]]]) -> int:
+        """Batch-update embeddings in one transaction."""
+        rows = [(_as_bytes(vec), int(eid)) for eid, vec in pairs]
+        if not rows:
+            return 0
+        with self._lock:
+            self._db.executemany("UPDATE events SET vec = ? WHERE id = ?", rows)
+            self._db.commit()
+        return len(rows)
+
+    def iter_events(self) -> list[dict]:
+        """All events in ascending id order (used by reembed)."""
+        with self._lock:
+            return self._select_events(order="e.id ASC")
+
+    def vector_stats(self) -> dict[str, Any]:
+        """Return stored vector counts/dims and recorded embedding metadata."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT length(vec) AS nbytes, count(*) AS cnt "
+                "FROM events WHERE vec IS NOT NULL GROUP BY length(vec)"
+            ).fetchall()
+            dims: dict[int, int] = {}
+            total = 0
+            for r in rows:
+                nbytes = int(r["nbytes"] or 0)
+                cnt = int(r["cnt"] or 0)
+                total += cnt
+                if nbytes > 0 and nbytes % 4 == 0:
+                    dim = nbytes // 4
+                    dims[dim] = dims.get(dim, 0) + cnt
+                else:
+                    dims[0] = dims.get(0, 0) + cnt
+            sig = self.get_meta("embed_signature", "") or ""
+            raw_dim = self.get_meta("embed_dim", "") or ""
+            try:
+                embed_dim = int(raw_dim) if raw_dim else 0
+            except (TypeError, ValueError):
+                embed_dim = 0
+        return {
+            "events_with_vec": total,
+            "dims": dims,
+            "embed_signature": sig,
+            "embed_dim": embed_dim,
+        }
+
     def session_window(
         self, session: str, center_id: int, before: int = 2, after: int = 2
     ) -> list[dict]:

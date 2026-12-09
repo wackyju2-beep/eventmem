@@ -21,6 +21,7 @@ the daemon reads packs — so the import stays local and the failure says what t
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +42,9 @@ _KNOWN_KEYS = frozenset({
     "protocol", "model", "weights", "base_url", "external", "launch", "args", "port",
     "api_key_env", "api_key", "margin", "license", "note", "check_model",
     "release_after_pass",
+    "endpoint_path", "path", "prompt_style", "prompt_template", "chat_wrapper",
+    "read_twice", "read_twice_max_chars", "temperature", "top_logprobs",
+    "system_prompt", "discrete_confidence",
 })
 
 
@@ -74,6 +78,17 @@ class Pack:
     #: A ``self`` pack may hold the GPU hostage between passes.  With this on, the daemon
     #: stops it again as soon as the pass that started it ends (weights back out of VRAM).
     release_after_pass: bool = False
+    #: Optional protocol path override (config may spell it ``endpoint_path`` or ``path``).
+    endpoint_path: str = ""
+    prompt_style: str = "generic"
+    prompt_template: str = ""
+    chat_wrapper: str = "auto"
+    read_twice: Optional[bool] = None
+    read_twice_max_chars: int = 4500
+    temperature: float = 1.0
+    top_logprobs: int = 20
+    system_prompt: str = ""
+    discrete_confidence: float = 0.85
 
     @property
     def needs_key(self) -> bool:
@@ -107,6 +122,16 @@ class Pack:
             "license": self.license,
             "check_model": self.check_model,
             "release_after_pass": self.release_after_pass,
+            "endpoint_path": self.endpoint_path,
+            "prompt_style": self.prompt_style,
+            "prompt_template": self.prompt_template,
+            "chat_wrapper": self.chat_wrapper,
+            "read_twice": self.read_twice,
+            "read_twice_max_chars": self.read_twice_max_chars,
+            "temperature": self.temperature,
+            "top_logprobs": self.top_logprobs,
+            "system_prompt": self.system_prompt,
+            "discrete_confidence": self.discrete_confidence,
         }
 
 
@@ -218,6 +243,106 @@ def from_mapping(
         _warn(warn, f"{name}: check_model 只对远端 / 外部服务有意义；已忽略")
         check_model = False
 
+    raw_ep = mapping.get("endpoint_path") if mapping.get("endpoint_path") is not None else mapping.get("path")
+    endpoint_path = str(raw_ep or "").strip()
+    if endpoint_path and not endpoint_path.startswith("/"):
+        endpoint_path = "/" + endpoint_path
+
+    prompt_style = "generic"
+    if "prompt_style" in mapping and mapping.get("prompt_style") is not None:
+        ps = str(mapping.get("prompt_style") or "").strip()
+        if ps in ("generic", "knowline"):
+            prompt_style = ps
+        else:
+            _warn(warn, f"{name}: prompt_style={ps!r} 必须是 generic/knowline；改为 generic")
+
+    prompt_template = ""
+    if "prompt_template" in mapping and mapping.get("prompt_template") is not None:
+        raw_tmpl = str(mapping.get("prompt_template") or "").strip()
+        if raw_tmpl:
+            tmpl_path = Path(raw_tmpl)
+            resolved_dir = directory.resolve()
+            candidate = (tmpl_path if tmpl_path.is_absolute() else (directory / tmpl_path)).resolve()
+            try:
+                candidate.relative_to(resolved_dir)
+            except ValueError:
+                _warn(warn, f"{name}: prompt_template={raw_tmpl!r} 不能超出 pack 目录；已忽略")
+            else:
+                prompt_template = str(candidate)
+
+    chat_wrapper = "auto"
+    if "chat_wrapper" in mapping and mapping.get("chat_wrapper") is not None:
+        cw = str(mapping.get("chat_wrapper") or "").strip()
+        if cw in ("auto", "qwen35-nothink", "chatml", "none"):
+            chat_wrapper = cw
+        else:
+            _warn(warn, f"{name}: chat_wrapper={cw!r} 不合法；改为 auto")
+
+    read_twice: Optional[bool] = None
+    if "read_twice" in mapping and mapping.get("read_twice") is not None:
+        raw_rt = mapping.get("read_twice")
+        if isinstance(raw_rt, bool):
+            read_twice = raw_rt
+        elif isinstance(raw_rt, str) and raw_rt.strip().lower() in ("true", "false", "1", "0", "yes", "no"):
+            read_twice = raw_rt.strip().lower() in ("true", "1", "yes")
+        else:
+            _warn(warn, f"{name}: read_twice={raw_rt!r} 必须是布尔值；已忽略")
+
+    read_twice_max_chars = 4500
+    if "read_twice_max_chars" in mapping and mapping.get("read_twice_max_chars") is not None:
+        raw_max = mapping.get("read_twice_max_chars")
+        parsed_max = -1 if isinstance(raw_max, bool) else _int(raw_max, -1)
+        if parsed_max >= 1:
+            read_twice_max_chars = parsed_max
+        else:
+            _warn(warn, f"{name}: read_twice_max_chars={raw_max!r} 必须 ≥1；改为 4500")
+
+    temperature = 1.0
+    if "temperature" in mapping and mapping.get("temperature") is not None:
+        raw_temp = mapping.get("temperature")
+        try:
+            if isinstance(raw_temp, bool):
+                raise ValueError("bool")
+            t_val = float(raw_temp)
+            if not math.isfinite(t_val) or t_val <= 0.0:
+                raise ValueError("<=0")
+            temperature = t_val
+        except (TypeError, ValueError):
+            _warn(warn, f"{name}: temperature={raw_temp!r} 必须 > 0；改为 1.0")
+
+    top_logprobs = 20
+    if "top_logprobs" in mapping and mapping.get("top_logprobs") is not None:
+        raw_tl = mapping.get("top_logprobs")
+        parsed_tl = -1 if isinstance(raw_tl, bool) else _int(raw_tl, -1)
+        if parsed_tl < 0:
+            _warn(warn, f"{name}: top_logprobs={raw_tl!r} 不合法；改为 20")
+        elif not 1 <= parsed_tl <= 128:
+            clamped_tl = max(1, min(128, parsed_tl))
+            _warn(warn, f"{name}: top_logprobs={parsed_tl} 超出 1–128；已钳位为 {clamped_tl}")
+            top_logprobs = clamped_tl
+        else:
+            top_logprobs = parsed_tl
+
+    system_prompt = str(mapping.get("system_prompt") or "")
+
+    discrete_confidence = 0.85
+    if "discrete_confidence" in mapping and mapping.get("discrete_confidence") is not None:
+        raw_dc = mapping.get("discrete_confidence")
+        try:
+            if isinstance(raw_dc, bool):
+                raise ValueError("bool")
+            dc_val = float(raw_dc)
+            if not math.isfinite(dc_val):
+                raise ValueError("nan")
+            if not 0.5 <= dc_val <= 1.0:
+                clamped_dc = max(0.5, min(1.0, dc_val))
+                _warn(warn, f"{name}: discrete_confidence={dc_val} 超出 0.5–1.0；已钳位为 {clamped_dc}")
+                discrete_confidence = clamped_dc
+            else:
+                discrete_confidence = dc_val
+        except (TypeError, ValueError):
+            _warn(warn, f"{name}: discrete_confidence={raw_dc!r} 不合法；改为 0.85")
+
     return Pack(
         name=str(name),
         path=str(directory),
@@ -236,6 +361,16 @@ def from_mapping(
         note=str(mapping.get("note") or ""),
         check_model=check_model,
         release_after_pass=bool(mapping.get("release_after_pass")),
+        endpoint_path=endpoint_path,
+        prompt_style=prompt_style,
+        prompt_template=prompt_template,
+        chat_wrapper=chat_wrapper,
+        read_twice=read_twice,
+        read_twice_max_chars=read_twice_max_chars,
+        temperature=temperature,
+        top_logprobs=top_logprobs,
+        system_prompt=system_prompt,
+        discrete_confidence=discrete_confidence,
     )
 
 
@@ -284,6 +419,8 @@ def load_pack(
     pack = from_mapping(directory.name, directory, mapping, warn=warn)
     if pack.weights and not Path(pack.weights).exists():
         _warn(warn, f"{pack.name}: 权重文件不存在 {pack.weights}")
+    if pack.prompt_template and not Path(pack.prompt_template).is_file():
+        _warn(warn, f"{pack.name}: prompt_template 文件不存在 {pack.prompt_template}")
     return pack
 
 

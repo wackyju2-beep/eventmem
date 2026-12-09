@@ -45,8 +45,20 @@ SQLite/WAL 不能放网络盘，文件锁在网络文件系统上不可靠，会
   不是 `eventmem-daemon`、API 版本不是 `1`、或 `db_id` 不匹配预期值的端点——"HTTP 200 + 任意
   JSON" 不再算可用。
 - `auth: "token"` 表示该 daemon 要求 token。未授权的 health 仍返回身份字段，但不含路径/PID。
-- `capabilities` 只做廉价探测：`embedding` 表示模型文件与运行时齐备，`decision` 表示配置了判定
+- `capabilities` 只做廉价探测：`embedding` 表示模型文件与运行时齐备（或配置的 HTTP 编码后端可用），`decision` 表示配置了判定
   后端或 `decision.url`。两者都是可选能力，不影响基础存储与 FTS 召回。
+- `embedding` 字段报告向量空间兼容性诊断：`{"status": "ok" | "mismatch", "detail": "..."}`。当库内已有向量的维度或签名与当前编码器不一致时，状态为 `"mismatch"`，且写入新事件时会跳过不兼容向量直到完成重嵌。
+
+### `GET /api/models` — 已装模型、后端与向量诊断
+
+返回已安装的 `llama.cpp`、GGUF、`backends`、`presets` 以及 `embedding` 状态。`embedding` 在原有 `ready`/`dir`/`files`/`reason` 基础上附带 `status`（`"ok"` 或 `"mismatch"`）与 `detail` 诊断信息。
+
+### `POST /api/embed/reembed` — 后台全库向量重嵌
+
+在后台任务中按当前 `embedding` 配置重新编码库内所有事件（使用与 `add_event` 一致的 `[project] kind text` 载荷、`is_query=False`），批量写回 `events.vec` 并更新 `meta.embed_signature` / `meta.embed_dim`，最后清空召回缓存并预热项目简介向量。
+
+- 成功受理返回 `202` 与 `{"job": {...}}`，进度通过 `GET /api/job` 轮询；已有任务运行时返回 `409`。
+- 若编码器不可用或首条编码失败，任务立即中止且不会破坏库中原有向量。
 
 ## 端点
 

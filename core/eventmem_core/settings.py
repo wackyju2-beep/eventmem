@@ -16,6 +16,7 @@ stay module constants: changing them is a schema change, not a tuning knob.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields, is_dataclass
+import math
 from typing import Any, Mapping, Optional
 
 __all__ = [
@@ -24,6 +25,7 @@ __all__ = [
     "EdgePolicy",
     "DecisionPolicy",
     "RecallPolicy",
+    "EmbeddingPolicy",
     "CoreSettings",
     "DEFAULT_SETTINGS",
     "apply",
@@ -132,6 +134,30 @@ class RecallPolicy:
 
 
 @dataclass(frozen=True)
+class EmbeddingPolicy:
+    """How text embeddings are produced (local ONNX or OpenAI-compatible HTTP)."""
+
+    backend: str = "onnx"
+    model: str = ""
+    #: Target vector dimension; 0 means keep the model's native dimension without truncation.
+    dim: int = 512
+    pooling: str = "auto"
+    output_name: str = ""
+    #: ``"auto"`` uses directory manifest / legacy Qwen3 instruction; ``""`` sends no prefix.
+    query_prefix: str = "auto"
+    doc_prefix: str = ""
+    normalize: bool = True
+    threads: int = 4
+    # HTTP-only fields (used when backend == "openai")
+    base_url: str = ""
+    endpoint_path: str = "/v1/embeddings"
+    api_key: str = ""
+    api_key_env: str = ""
+    timeout: float = 30.0
+    send_dimensions: bool = False
+
+
+@dataclass(frozen=True)
 class CoreSettings:
     """Everything one core instance needs.  Frozen: replace it, never mutate it."""
 
@@ -147,6 +173,7 @@ class CoreSettings:
     recall: RecallPolicy = field(default_factory=RecallPolicy)
     edges: EdgePolicy = field(default_factory=EdgePolicy)
     decision: DecisionPolicy = field(default_factory=DecisionPolicy)
+    embedding: EmbeddingPolicy = field(default_factory=EmbeddingPolicy)
     #: Optional local project front-memory root for graph metadata.
     front_memory_root: str = ""
 
@@ -294,6 +321,32 @@ def _validate(policy: Any, name: str, warn) -> None:
         if any(not str(name).strip() for name in policy.backends):
             warn(f"{name}.backends 里有空名字；用默认值")
             return False
+    if isinstance(policy, EmbeddingPolicy):
+        if policy.backend not in ("onnx", "openai"):
+            warn(f"{name}.backend={policy.backend!r} 必须是 onnx/openai；用默认值")
+            return False
+        if policy.pooling not in ("auto", "last", "mean", "cls", "none"):
+            warn(f"{name}.pooling={policy.pooling!r} 必须是 auto/last/mean/cls/none；用默认值")
+            return False
+        if policy.dim < 0:
+            warn(f"{name}.dim={policy.dim} 必须 ≥0；用默认值")
+            return False
+        if policy.threads < 1:
+            warn(f"{name}.threads={policy.threads} 必须 ≥1；用默认值")
+            return False
+        if not math.isfinite(policy.timeout) or policy.timeout <= 0:
+            warn(f"{name}.timeout={policy.timeout} 必须 > 0；用默认值")
+            return False
+        if not isinstance(policy.normalize, bool):
+            warn(f"{name}.normalize 必须是布尔值；用默认值")
+            return False
+        if policy.backend == "openai":
+            if not str(policy.base_url).strip():
+                warn(f"{name}.base_url 在 backend=openai 时不能为空；用默认值")
+                return False
+            if not str(policy.endpoint_path).strip():
+                warn(f"{name}.endpoint_path 在 backend=openai 时不能为空；用默认值")
+                return False
     return True
 
 
@@ -332,6 +385,7 @@ _POLICY_FIELDS = {
     "recall": RecallPolicy,
     "edges": EdgePolicy,
     "decision": DecisionPolicy,
+    "embedding": EmbeddingPolicy,
 }
 
 

@@ -23,7 +23,7 @@ _EPILOG = """any other flag is passed through to the core:
   nightly: --db --since-hours --since-ts --no-cursor --url --timeout --print-settings
   worker:  --db --url --poll --once --no-service --print-settings
   daemon:  --db --host --port --poll --once --print-settings
-  models:  install <名字> [--repo --quant --no-llama --llama-url --force] | list | probe
+  models:  install <名字> [--repo --quant --no-llama --llama-url --force] | list | probe | reembed
 """
 
 

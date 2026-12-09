@@ -74,6 +74,33 @@ plugins:
 不半路换模型——两个模型的概率分布不同，同一晚的边混起来以后没法重算阈值。
 401/403 记 `needs_key`（还没拿到 key，不算故障）；每条边把来源写进 `edges.backend`。
 
+## `embedding` — 文本向量编码器
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `backend` | `"onnx"` | `onnx`（本地 ONNX）或 `openai`（OpenAI 兼容 `/v1/embeddings` / llama.cpp `/embedding`） |
+| `model` | `""` | ONNX 子目录名（留空自动发现）或 HTTP 请求体里的 `model` 名 |
+| `dim` | `512` | 输出向量维度（`≥0`）；**`0` 表示保留模型原生维度不截断** |
+| `pooling` | `"auto"` | `auto` / `last` / `mean` / `cls` / `none`；`auto` 优先读取目录 manifest（`embed.json` / `1_Pooling/config.json`），默认回退 `last` |
+| `output_name` | `""` | 指定 ONNX 输出张量名；留空时自动选 `sentence_embedding` / `embeddings` / 输出 0 |
+| `query_prefix` | `"auto"` | 查询前缀；`auto` 使用目录 manifest 或默认 Qwen3 检索指令，`""` 为无前缀，其它字符串按字面拼接 |
+| `doc_prefix` | `""` | 文档侧前缀（写入、项目简介等 `is_query=False` 编码） |
+| `normalize` | `true` | 是否做 L2 归一化 |
+| `threads` | `4` | ONNX Runtime 线程数（`≥1`） |
+| `base_url` | `""` | `backend: openai` 时的服务根地址（必填） |
+| `endpoint_path` | `"/v1/embeddings"` | `backend: openai` 时的路径（llama.cpp 也可填 `/embedding`） |
+| `api_key` | `""` | HTTP 编码服务的 API key（建议优先用 `api_key_env`） |
+| `api_key_env` | `""` | 读取 API key 的环境变量名 |
+| `timeout` | `30.0` | HTTP 请求超时（秒，`> 0`） |
+| `send_dimensions` | `false` | 是否在请求体里附带 `"dimensions"`（仅当 `dim > 0` 且为 `true` 时发送） |
+
+更换向量模型或切换 `dim`（例如从 `512` 改为原生 `dim: 0`）后，请执行 `reembed` 重算全库向量：
+
+```bash
+python3 adapters/hermes/run.py models reembed
+# 或向运行中的 daemon 发送：POST /api/embed/reembed
+```
+
 ## `recall` — 召回与渲染
 
 | 键 | 默认 | 说明 |

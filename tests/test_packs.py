@@ -539,7 +539,7 @@ def test_the_examples_are_real_packs():
     check_eq([p for p in problems if p not in missing_weights], [], "the example configs parse cleanly")
     check_eq(len(missing_weights), 1, "and only lev refers to weights that are not in the repo")
     check_eq(sorted(p.name for p in found),
-             ["lev", "lmstudio", "local-judge", "startlux", "typesafe"],
+             ["knowline-llama-logprobs", "lev", "lmstudio", "local-judge", "ollama-chat-json", "startlux", "typesafe"],
              "one example per shape")
     by_name = {p.name: p for p in found}
     check_eq(by_name["lev"].kind, "self", "lev: we launch it")
@@ -550,6 +550,9 @@ def test_the_examples_are_real_packs():
     check_eq(by_name["startlux"].base_url, "http://127.0.0.1:18090", "start.lux listens on 18090")
     check_eq(by_name["typesafe"].kind, "remote", "typesafe: hosted")
     check_eq(by_name["typesafe"].base_url, "https://api.typesafe.ai", "the documented endpoint")
+    check_eq(by_name["knowline-llama-logprobs"].protocol, "llama-logprobs", "knowline example protocol")
+    check_eq(by_name["knowline-llama-logprobs"].prompt_style, "knowline", "knowline prompt style")
+    check_eq(by_name["ollama-chat-json"].protocol, "chat-json", "ollama example protocol")
 
     had = os.environ.pop("TYPESAFE_API_KEY", None)
     try:
@@ -557,6 +560,45 @@ def test_the_examples_are_real_packs():
     finally:
         if had is not None:
             os.environ["TYPESAFE_API_KEY"] = had
+
+
+@case
+def test_pack_optional_compat_fields_and_clamping():
+    seen: list[str] = []
+    pack = packs.from_mapping(
+        "kl",
+        "/tmp/b/kl",
+        {
+            "protocol": "llama-logprobs",
+            "model": "knowline",
+            "base_url": "http://127.0.0.1:18092",
+            "external": True,
+            "path": "/custom/completion",
+            "prompt_style": "knowline",
+            "chat_wrapper": "qwen35-nothink",
+            "read_twice": True,
+            "read_twice_max_chars": 3200,
+            "temperature": 0.8,
+            "top_logprobs": 200,
+            "discrete_confidence": 0.4,
+            "system_prompt": "sys",
+        },
+        warn=seen.append,
+    )
+    check_eq(pack.endpoint_path, "/custom/completion", "path stored as endpoint_path")
+    check_eq(pack.path, str(Path("/tmp/b/kl")), "Pack.path stays directory path")
+    check_eq(pack.prompt_style, "knowline", "prompt_style")
+    check_eq(pack.chat_wrapper, "qwen35-nothink", "chat_wrapper")
+    check_eq(pack.read_twice, True, "read_twice")
+    check_eq(pack.read_twice_max_chars, 3200, "read_twice_max_chars")
+    check_eq(pack.temperature, 0.8, "temperature")
+    check_eq(pack.top_logprobs, 128, "top_logprobs clamped to 128")
+    check_eq(pack.discrete_confidence, 0.5, "discrete_confidence clamped to 0.5")
+    check_eq(pack.system_prompt, "sys", "system_prompt")
+    check_eq(len(seen), 2, f"two clamp warnings: {seen}")
+    snap = pack.describe()
+    check_eq(snap["endpoint_path"], "/custom/completion", "describe includes endpoint_path")
+    check_eq(snap["prompt_style"], "knowline", "describe includes prompt_style")
 
 
 def main() -> int:

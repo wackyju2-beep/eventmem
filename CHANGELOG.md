@@ -1,5 +1,17 @@
 # 更新日志
 
+## [0.6.3] - 2026-12-10
+
+### 新增
+
+- 文本向量兼容层：`embedding` 策略支持本地 ONNX（任意句向量模型、目录 manifest、动态输入输出、原生维度 `dim: 0`、pooling/前缀/normalize 可配）与 OpenAI 兼容 `/v1/embeddings`（含 llama.cpp `/embedding`），编码器签名与 `meta.embed_signature`/`embed_dim` 守卫、`models reembed` 与 `POST /api/embed/reembed` 重算全库向量。
+- 关系判别兼容层：新增 `llama-logprobs`、`openai-logprobs`、`chat-json` 三种协议，pack 支持 `endpoint_path`/`prompt_style`/`chat_wrapper`/`read_twice`/`temperature`/`top_logprobs` 等可选字段；`knowline` 提示词与官方 `PelaAI/KnowLine-4B-Gen5.5` 渲染器逐字节一致。
+
+### 改进
+
+- 判别协议与 pack 字段全部向后兼容，旧 pack 与旧库无需迁移即可继续使用；SQLite schema 仍为 v12。
+- 新增 `examples/backends/knowline-llama-logprobs` 与 `ollama-chat-json` 示例，补充向量与判别兼容层测试。
+
 ## [0.6.2] - 2026-12-09
 
 - 新安装默认按需运行，空闲 10 分钟后关停。已有开机自启保持常驻；可显式启用或移除自启。

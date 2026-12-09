@@ -35,7 +35,8 @@ Routes::
     POST /api/packs/<id>/delete      remove the folder
     GET  /api/models                 installed runtimes / GGUFs / packs
     POST /api/install                download runtime + model into a new pack (a job)
-    GET  /api/job                    the install job's state
+    POST /api/embed/reembed          re-encode all event vectors in background (a job)
+    GET  /api/job                    the install / reembed job's state
     GET  /api/logs                   this process's recent log lines
     POST /api/restart                gracefully restart this standalone daemon (202 accepted)
     POST /api/shutdown               gracefully stop this daemon (200 accepted)
@@ -100,13 +101,14 @@ from . import runtime
 from . import ui_strings
 from . import worker as W
 from .archive import read_archive
-from .core import EventMem
+from .core import EventMem, check_vector_compat
 from .decision import from_pack
+from .embed import build_encoder
 from .front_memory import (FrontConflict, FrontMemory, FrontPartialWrite,
                            FrontStorageError, PreferencesOverBudget)
 from .graph_metadata import enrich_graph_projects
 from .packs import Pack, PackError
-from .recall import _summary_vector
+from .recall import _encode_doc, _summary_vector
 from .schema import SCHEMA_VERSION
 from .service_settings import SettingsFile, append_backend, default_root
 from .settings import CoreSettings, describe
@@ -203,7 +205,11 @@ def _warm_project_summary(front: FrontMemory, mem: EventMem,
         if not summary:
             return {"state": "skipped", "project": project,
                     "reason": "summary is empty"}
-        dim = int(getattr(encoder, "dim", 0) or 0)
+        dim = int(getattr(encoder, "dim", 0) or getattr(encoder, "actual_dim", 0) or 0)
+        if dim <= 0:
+            raw = _encode_doc(encoder, summary)
+            if raw:
+                dim = len(raw)
         if dim <= 0:
             return {"state": "failed", "project": project,
                     "reason": "encoder dimension is unavailable"}
@@ -288,6 +294,7 @@ class Daemon:
                                      "step": 0, "steps_total": 0, "label": "",
                                      "error": "", "result": None, "started": 0, "finished": 0}
         self._job_thread: Optional[threading.Thread] = None
+        self._embed_warn_key: Optional[str] = None
         #: When the last pass finished (0 = never).  The interval/daily/weekly schedule below
         #: compares this against the current time instead of sleeping a fixed amount, so a
         #: long pass never stacks a second one on top of itself.
@@ -598,9 +605,7 @@ class Daemon:
             if cached and now - cached[0] < 30:
                 return cached[1]
             try:
-                from .embed import Encoder
-
-                embedding = bool(Encoder(self.settings.models_root or None).available())
+                embedding = bool(build_encoder(self.settings).available())
             except Exception:  # noqa: BLE001 - a broken optional runtime is just "off"
                 embedding = False
             decision = bool(getattr(self.settings.decision, "backends", ())
@@ -608,6 +613,35 @@ class Daemon:
             value = {"embedding": embedding, "decision": decision}
             self._caps_cache = (now, value)
             return value
+
+    def _embedding_compat(self) -> dict[str, Any]:
+        """Check whether stored vectors match the configured embedding space."""
+        try:
+            enc = build_encoder(self.settings)
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "ok", "detail": f"encoder unavailable: {exc}"}
+        path = self.settings.db_path
+        if not path or not os.path.exists(path):
+            return {"status": "ok", "detail": "no database yet"}
+        try:
+            with self._mem_lock:
+                mem_obj = self._mem_obj
+            if mem_obj is not None:
+                compat = check_vector_compat(mem_obj.store, enc, write_meta=True)
+            else:
+                with Store(path) as store:
+                    compat = check_vector_compat(store, enc, write_meta=True)
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "ok", "detail": f"compat check skipped: {exc}"}
+        status = compat.get("status", "ok")
+        detail = str(compat.get("detail") or "ok")
+        if status == "mismatch":
+            if self._embed_warn_key != detail:
+                self._embed_warn_key = detail
+                _log.warning("eventmem daemon: %s", detail)
+        else:
+            self._embed_warn_key = None
+        return {"status": status, "detail": detail}
 
     def health(self, *, authorized: bool = True) -> dict[str, Any]:
         body: dict[str, Any] = {
@@ -620,6 +654,7 @@ class Daemon:
             "uptime": round(time.time() - self.started, 1),
             "auth": "token" if self.api_token else "none",
             "capabilities": self._capabilities(),
+            "embedding": self._embedding_compat(),
             "lifecycle": self._lifecycle_view(),
         }
         if authorized:
@@ -940,6 +975,11 @@ class Daemon:
             with self._config_lock:
                 self.settings = self.settings_store.write(body)
                 self._caps_cache = None
+                self._embed_warn_key = None
+            with self._mem_lock:
+                if self._mem_obj is not None:
+                    self._mem_obj.settings = self.settings
+                    self._mem_obj.reset_encoder()
         except (PackError, ValueError) as exc:
             return 400, {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001
@@ -1108,11 +1148,28 @@ class Daemon:
 
     def models_view(self) -> dict[str, Any]:
         root = self._root()
+        compat = self._embedding_compat()
         if root is None:
+            emb = {"ready": False, "dir": "", "files": [], "reason": "packs_dir 未设置", **compat}
+            if self.settings.embedding.backend == "openai":
+                enc = build_encoder(self.settings)
+                emb.update({"ready": bool(enc.available()), "reason": enc.reason(),
+                            "backend": "openai", "model": self.settings.embedding.model})
             return {"root": "", "llama": {}, "models": [], "backends": [],
-                    "embedding": {"ready": False, "dir": "", "files": [], "reason": "packs_dir 未设置"},
+                    "embedding": emb,
                     "presets": install_mod.presets(), "error": "packs_dir 未设置"}
-        return install_mod.state(self._install_paths(root))
+        data = install_mod.state(self._install_paths(root))
+        emb = dict(data.get("embedding") or {})
+        if self.settings.embedding.backend == "openai" or self.settings.embedding.model:
+            enc = build_encoder(self.settings)
+            emb["ready"] = bool(enc.available())
+            emb["reason"] = enc.reason()
+            emb["backend"] = self.settings.embedding.backend
+            if self.settings.embedding.model:
+                emb["model"] = self.settings.embedding.model
+        emb.update(compat)
+        data["embedding"] = emb
+        return data
 
     def job_view(self) -> dict[str, Any]:
         with self._job_lock:
@@ -1207,6 +1264,55 @@ class Daemon:
             _log.warning("eventmem daemon: install failed (%s)", exc)
         finally:
             install_mod.set_progress(None)
+            with self._job_lock:
+                self._job.update(state="error" if error else "done", error=error,
+                                 result=result, finished=time.time())
+                if not error:
+                    self._job["phase"] = "完成"
+
+    def start_reembed(self) -> tuple[int, dict[str, Any]]:
+        if not self.settings.db_path or not os.path.exists(self.settings.db_path):
+            return 400, {"error": "database not found"}
+        with self._job_lock:
+            if self._job["state"] == "running":
+                return 409, {"error": "已经有一个后台任务在跑", **self.job_view()}
+            self._job = {"state": "running", "phase": "reembed", "label": "reembed",
+                         "done": 0, "total": 0, "step": 1, "steps_total": 1,
+                         "error": "", "result": None, "started": time.time(), "finished": 0}
+            accepted = self.job_view()
+            self._job_thread = threading.Thread(
+                target=self._reembed_worker, name="eventmem-reembed", daemon=True)
+            self._job_thread.start()
+        return 202, accepted
+
+    def _reembed_worker(self) -> None:
+        result: Optional[dict[str, Any]] = None
+        error = ""
+
+        def progress(info: dict[str, Any]) -> None:
+            with self._job_lock:
+                self._job.update(
+                    done=int(info.get("done") or 0),
+                    total=int(info.get("total") or 0),
+                    phase="reembed",
+                    label=f"{int(info.get('done') or 0)}/{int(info.get('total') or 0)}",
+                )
+
+        try:
+            mem = self.mem()
+            with self._mem_lock:
+                mem.settings = self.settings
+                mem.reset_encoder()
+            result = mem.reembed_all(on_progress=progress, should_stop=self._stop.is_set)
+            if not result.get("ok"):
+                error = str(result.get("error") or "reembed failed")
+        except Exception as exc:  # noqa: BLE001
+            error = f"{type(exc).__name__}: {exc}"
+            _log.warning("eventmem daemon: reembed failed (%s)", exc)
+        finally:
+            with self._config_lock:
+                self._caps_cache = None
+                self._embed_warn_key = None
             with self._job_lock:
                 self._job.update(state="error" if error else "done", error=error,
                                  result=result, finished=time.time())
@@ -1927,6 +2033,8 @@ class Daemon:
             return 200, self.job_view()
         if method == "POST" and tail == ["install"]:
             return self.start_install(body)
+        if method == "POST" and tail == ["embed", "reembed"]:
+            return self.start_reembed()
         if method == "POST" and tail == ["run-once"]:
             result = self.run_pass()
             return (409 if result.get("skipped") == "busy" else 200), result

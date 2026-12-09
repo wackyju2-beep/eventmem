@@ -1,0 +1,7 @@
+# Generic chat model via Ollama or OpenAI-compatible /v1/chat/completions (JSON output)
+protocol: chat-json
+model: qwen3:8b
+base_url: http://127.0.0.1:11434
+external: true
+discrete_confidence: 0.85
+note: Ollama / OpenAI-compatible strict-JSON relation classifier

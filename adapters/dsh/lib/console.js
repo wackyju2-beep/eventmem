@@ -27,6 +27,7 @@ const POST_ROUTES = [
   /^packs\/[A-Za-z0-9._-]+\/(config|delete)$/,
   /^backends\/[A-Za-z0-9._-]+\/(probe|start|stop)$/,
   /^install$/,
+  /^embed\/reembed$/,
   /^recalibrate\/(preview|apply)$/,
   /^backfill\/(preview|start)$/,
   /^mem\/graph\/(semantic|event|events|edge|edge\/delete|positions|positions\/clear)$/,

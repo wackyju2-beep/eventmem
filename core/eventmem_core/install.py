@@ -83,6 +83,17 @@ EXTERNAL_TEMPLATES = {
                  "license": "proprietary"},
     "openai-compatible": {"label": "OpenAI-compatible", "base_url": "", "model": "",
                           "protocol": "openai-decisions", "external": True, "api_key_env": ""},
+    "llama-logprobs": {"label": "llama.cpp server (logprobs)", "base_url": "http://127.0.0.1:18092",
+                       "model": "KnowLine-4B-Gen5.5", "protocol": "llama-logprobs",
+                       "external": True, "prompt_style": "knowline", "chat_wrapper": "auto",
+                       "read_twice": True, "temperature": 1.0, "top_logprobs": 64},
+    "openai-logprobs": {"label": "OpenAI Logprobs", "base_url": "https://api.openai.com",
+                        "model": "gpt-4o-mini", "protocol": "openai-logprobs",
+                        "api_key_env": "OPENAI_API_KEY", "prompt_style": "generic",
+                        "top_logprobs": 20},
+    "ollama-chat-json": {"label": "Ollama (Chat JSON)", "base_url": "http://127.0.0.1:11434",
+                         "model": "qwen3:8b", "protocol": "chat-json",
+                         "external": True, "discrete_confidence": 0.85},
 }
 MIRROR_PRESETS = {
     "huggingface": {"label": "Hugging Face", "endpoint": "https://huggingface.co"},
@@ -697,9 +708,10 @@ def main(argv: Optional[list[str]] = None, *, root: str = "", settings_store=Non
     parser = argparse.ArgumentParser(prog="eventmem models",
                                      description="安装/查看向量模型、llama.cpp 与判别后端")
     parser.add_argument("command", nargs="?", default="list",
-                        choices=("list", "install", "probe", "llama", "embedding", "recommended"))
+                        choices=("list", "install", "probe", "llama", "embedding", "recommended", "reembed"))
     parser.add_argument("name", nargs="?", default="", help="后端名（也是 pack 目录名）")
     parser.add_argument("--root", default=root or default_root())
+    parser.add_argument("--db", default="", help="覆盖数据库路径（用于 reembed）")
     parser.add_argument("--repo", default="")
     parser.add_argument("--quant", default="")
     parser.add_argument("--model-file", default="", help="覆盖 ONNX 仓库内文件路径")
@@ -719,7 +731,7 @@ def main(argv: Optional[list[str]] = None, *, root: str = "", settings_store=Non
 
     store = settings_store if settings_store and Path(settings_store.path).resolve().parent == paths.base.resolve() \
         else SettingsFile(paths.base)
-    if args.command in ("list", "embedding", "install", "recommended") and Path(store.path).is_file():
+    if args.command in ("list", "embedding", "install", "recommended", "reembed") and Path(store.path).is_file():
         settings = store.load()
         paths = Paths(args.root, settings.models_root, settings.decision.packs_dir)
     else:
@@ -727,6 +739,25 @@ def main(argv: Optional[list[str]] = None, *, root: str = "", settings_store=Non
     if args.command == "list":
         _print_list(paths)
         return 0
+    if args.command == "reembed":
+        from dataclasses import replace as _dc_replace
+        from .core import EventMem
+
+        eff = settings or store.defaults
+        if args.db:
+            eff = _dc_replace(eff, db_path=os.path.expanduser(args.db))
+
+        def _on_reembed(info: dict[str, Any]) -> None:
+            done = int(info.get("done") or 0)
+            total = int(info.get("total") or 0)
+            print(f"\rreembed: {done}/{total}", end="", file=sys.stderr, flush=True)
+
+        with EventMem(eff) as mem:
+            result = mem.reembed_all(on_progress=_on_reembed)
+        if result.get("total"):
+            print("", file=sys.stderr)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result.get("ok") else 1
     if args.command == "llama":
         result = install_llama(paths, asset_url=args.llama_url, llama_mirror=args.llama_mirror)
     elif args.command == "embedding":

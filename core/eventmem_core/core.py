@@ -12,19 +12,20 @@ new capabilities get a method here rather than a public module.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import time
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from . import recall as R
-from .embed import Encoder
+from .embed import Encoder, build_encoder
 from .front_memory import FrontMemory
 from .jev import JevClient
 from .settings import CoreSettings, RecallPolicy
 from .store import UNFILED, Store
 
-__all__ = ["EventMem", "UNFILED"]
+__all__ = ["EventMem", "UNFILED", "check_vector_compat"]
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,83 @@ def _fmt_ts(ts: Any) -> str:
         return ""
 
 
+def check_vector_compat(store: Any, encoder: Any, *, write_meta: bool = False) -> dict[str, Any]:
+    """Check whether stored event vectors match *encoder*."""
+    stats_fn = getattr(store, "vector_stats", None)
+    if not callable(stats_fn):
+        return {"status": "ok", "detail": "ok", "stats": {}}
+    stats = stats_fn()
+    dims = stats.get("dims") or {}
+    total = int(stats.get("events_with_vec") or 0)
+    rec_sig = str(stats.get("embed_signature") or "")
+    rec_dim = int(stats.get("embed_dim") or 0)
+
+    if total == 0:
+        return {"status": "ok", "detail": "no stored vectors", "stats": stats}
+    if len(dims) > 1 or 0 in dims:
+        return {
+            "status": "mismatch",
+            "detail": f"mixed stored vector dimensions {sorted(dims)}; run reembed",
+            "stats": stats,
+        }
+
+    single_dim = next(iter(dims))
+    enc_avail = False
+    if encoder is not None:
+        avail_fn = getattr(encoder, "available", None)
+        enc_avail = bool(avail_fn()) if callable(avail_fn) else True
+
+    if not enc_avail:
+        if rec_dim > 0 and rec_dim != single_dim:
+            return {
+                "status": "mismatch",
+                "detail": f"stored {single_dim}-d vectors differ from recorded {rec_dim}-d; run reembed",
+                "stats": stats,
+            }
+        return {"status": "ok", "detail": "encoder unavailable", "stats": stats}
+
+    enc_sig = str(getattr(encoder, "signature", "") or "")
+    enc_dim = int(getattr(encoder, "dim", 0) or getattr(encoder, "actual_dim", 0) or 0)
+
+    if rec_sig:
+        if enc_sig and rec_sig != enc_sig:
+            return {
+                "status": "mismatch",
+                "detail": f"embedding signature changed ({rec_sig} != {enc_sig}); run reembed",
+                "stats": stats,
+            }
+        if enc_dim > 0 and single_dim != enc_dim:
+            return {
+                "status": "mismatch",
+                "detail": f"stored {single_dim}-d vectors do not match encoder {enc_dim}-d; run reembed",
+                "stats": stats,
+            }
+        return {"status": "ok", "detail": "ok", "stats": stats}
+
+    # No embed_signature recorded yet: compatible iff stored dim matches encoder dim.
+    if enc_dim > 0:
+        if single_dim == enc_dim:
+            if write_meta and rec_dim != single_dim:
+                setter = getattr(store, "set_meta", None)
+                if callable(setter):
+                    setter("embed_dim", str(single_dim))
+                    stats = {**stats, "embed_dim": single_dim}
+            return {"status": "ok", "detail": f"matched stored {single_dim}-d vectors", "stats": stats}
+        return {
+            "status": "mismatch",
+            "detail": f"stored {single_dim}-d vectors do not match encoder {enc_dim}-d; run reembed",
+            "stats": stats,
+        }
+
+    if rec_dim > 0 and rec_dim != single_dim:
+        return {
+            "status": "mismatch",
+            "detail": f"stored {single_dim}-d vectors differ from recorded {rec_dim}-d; run reembed",
+            "stats": stats,
+        }
+    return {"status": "ok", "detail": "native encoder dim pending first encode", "stats": stats}
+
+
 class EventMem:
     """A memory database plus the policies that govern it."""
 
@@ -64,7 +142,9 @@ class EventMem:
         self.settings = settings
         self.store = store if store is not None else Store(str(Path(settings.db_path)))
         self._encoder = encoder
+        self._explicit_encoder = encoder is not None
         self._encoder_dead = False
+        self._vec_dim_warned = False
         self.front = FrontMemory(settings.front_memory_root, settings.recall)
         self._ensure_front_projects()
         # 这个实例代表哪个宿主（adapter 声明一次，所有写入自动带标签）。共用一个库时，
@@ -111,11 +191,11 @@ class EventMem:
     # -- encoder -------------------------------------------------------------
 
     def encoder(self) -> Any:
-        """The ONNX encoder, or ``None`` when the vector arm is unavailable."""
+        """The configured embedding encoder, or ``None`` when the vector arm is unavailable."""
         if self._encoder is not None or self._encoder_dead:
             return self._encoder
         try:
-            enc = Encoder(self.settings.models_root or None)
+            enc = build_encoder(self.settings)
             check = getattr(enc, "available", None)
             if callable(check) and not check():
                 self._encoder_dead = True
@@ -127,11 +207,19 @@ class EventMem:
         return self._encoder
 
     def reset_encoder(self) -> None:
-        """Forget cached availability after a managed model installation."""
+        """Forget cached availability and recall vector caches."""
         reset = getattr(self._encoder, "reset", None)
         if callable(reset):
             reset()
+        if not self._explicit_encoder:
+            self._encoder = None
         self._encoder_dead = False
+        self._vec_dim_warned = False
+        R.clear_vector_caches()
+
+    def vector_compat(self, *, write_meta: bool = False) -> dict[str, Any]:
+        """Check vector-space compatibility between the database and current encoder."""
+        return check_vector_compat(self.store, self.encoder(), write_meta=write_meta)
 
     def load_encoder(self) -> Any:
         """Force the (slow) model load; safe to call from a background thread."""
@@ -251,6 +339,11 @@ class EventMem:
         except Exception:  # noqa: BLE001 - the event still matters without the blob
             return None
 
+    @staticmethod
+    def _event_embed_text(kind: str, text: str, project: Optional[str]) -> str:
+        label = project or UNFILED
+        return "[%s] %s %s" % (label, kind, text)
+
     def add_event(self, kind: str, text: str, *, ts: Optional[float] = None,
                   project: Optional[str] = None, session: Optional[str] = None,
                   art_id: Optional[int] = None, art_path: Optional[str] = None,
@@ -262,13 +355,148 @@ class EventMem:
         ``None`` means "use the label this EventMem was constructed with".
         """
         if vec is None:
-            label = project or UNFILED
-            vec = self.encode("[%s] %s %s" % (label, kind, text))
+            vec = self.encode(self._event_embed_text(kind, text, project))
+        if vec is not None:
+            raw_bytes = vec if isinstance(vec, (bytes, bytearray, memoryview)) else _vector_bytes(vec)
+            new_dim = (len(raw_bytes) // 4) if (raw_bytes and len(raw_bytes) % 4 == 0) else 0
+            stats_fn = getattr(self.store, "vector_stats", None)
+            if callable(stats_fn):
+                stats = stats_fn()
+                dims = stats.get("dims") or {}
+                if dims and (new_dim <= 0 or len(dims) > 1 or new_dim not in dims):
+                    vec = None
+                    if not self._vec_dim_warned:
+                        self._vec_dim_warned = True
+                        logger.warning(
+                            "eventmem: skipping vector (%d-d) that differs from existing library %s; run reembed",
+                            new_dim, sorted(dims),
+                        )
         return self.store.add_event(kind, text, ts=ts, project=project, session=session,
                                     art_id=art_id, art_path=art_path,
                                     extra_projects=extra_projects,
                                     agent=self.agent if agent is None else agent, vec=vec,
                                     **({"reseat": True} if reseat else {}))
+
+    def _warm_project_summaries(self, encoder: Any, dim: int) -> None:
+        if not self.front.enabled or encoder is None or dim <= 0:
+            return
+        try:
+            projects = self.list_projects()
+        except Exception:  # noqa: BLE001
+            return
+        for proj in projects:
+            name = str(proj.get("name") or "") if isinstance(proj, dict) else ""
+            if not name:
+                continue
+            try:
+                summary = self.front.read_summary(name)
+                if summary:
+                    R._summary_vector(encoder, name, summary, dim)
+            except Exception:  # noqa: BLE001
+                continue
+
+    def reembed_all(self, on_progress: Any = None, should_stop: Any = None) -> dict[str, Any]:
+        """Re-encode every event in the database with the current encoder.
+
+        Aborts without touching existing vectors if the encoder is unavailable, the first
+        encode fails, or ``should_stop()`` interrupts the pass.
+        """
+        enc = self.encoder()
+        if enc is None:
+            return {"ok": False, "error": "encoder unavailable", "total": 0,
+                    "updated": 0, "skipped": 0, "stopped": False}
+        avail = getattr(enc, "available", None)
+        if callable(avail) and not avail():
+            return {"ok": False, "error": getattr(enc, "error", "") or "encoder unavailable",
+                    "total": 0, "updated": 0, "skipped": 0, "stopped": False}
+
+        iter_fn = getattr(self.store, "iter_events", None)
+        if callable(iter_fn):
+            events = list(iter_fn() or [])
+        else:
+            events = list(self.store._select_events(order="e.id ASC") or [])
+        total = len(events)
+
+        def emit(done: int, updated: int, skipped: int) -> None:
+            if on_progress is None:
+                return
+            try:
+                sig = inspect.signature(on_progress)
+                pos = [p for p in sig.parameters.values()
+                       if p.kind in (inspect.Parameter.POSITIONAL_ONLY,
+                                     inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+                has_var = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+                if len(pos) >= 2 and not has_var:
+                    on_progress(done, total)
+                    return
+            except (TypeError, ValueError):
+                pass
+            on_progress({"done": done, "total": total, "updated": updated, "skipped": skipped})
+
+        if total == 0:
+            sig = str(getattr(enc, "signature", "") or "")
+            dim = int(getattr(enc, "dim", 0) or getattr(enc, "actual_dim", 0) or 0)
+            setter = getattr(self.store, "set_meta", None)
+            if callable(setter):
+                if sig:
+                    setter("embed_signature", sig)
+                if dim > 0:
+                    setter("embed_dim", str(dim))
+            R.clear_vector_caches()
+            self._warm_project_summaries(enc, dim)
+            return {"ok": True, "total": 0, "updated": 0, "skipped": 0,
+                    "stopped": False, "dim": dim, "signature": sig}
+
+        first_ev = events[0]
+        first_payload = self._event_embed_text(first_ev["kind"], first_ev["text"], first_ev.get("project"))
+        first_vec = self.encode(first_payload, is_query=False)
+        if not first_vec:
+            err = str(getattr(enc, "error", "") or "first encode failed")
+            return {"ok": False, "error": err, "total": total,
+                    "updated": 0, "skipped": total, "stopped": False}
+
+        updates: list[tuple[int, bytes]] = [(int(first_ev["id"]), first_vec)]
+        skipped = 0
+        stopped = False
+        emit(1, 1, 0)
+
+        for idx, ev in enumerate(events[1:], 2):
+            if should_stop is not None and should_stop():
+                stopped = True
+                break
+            payload = self._event_embed_text(ev["kind"], ev["text"], ev.get("project"))
+            vec = self.encode(payload, is_query=False)
+            if vec:
+                updates.append((int(ev["id"]), vec))
+            else:
+                skipped += 1
+            emit(idx, len(updates), skipped)
+
+        if stopped:
+            return {"ok": False, "error": "stopped", "total": total,
+                    "updated": 0, "skipped": skipped, "stopped": True}
+
+        batch_fn = getattr(self.store, "update_vecs", None)
+        if callable(batch_fn):
+            batch_fn(updates)
+        else:
+            for eid, vec in updates:
+                self.store.update_vec(eid, vec)
+
+        actual_dim = len(first_vec) // 4
+        sig = str(getattr(enc, "signature", "") or "")
+        setter = getattr(self.store, "set_meta", None)
+        if callable(setter):
+            if sig:
+                setter("embed_signature", sig)
+            if actual_dim > 0:
+                setter("embed_dim", str(actual_dim))
+
+        R.clear_vector_caches()
+        self._warm_project_summaries(enc, actual_dim)
+        self._vec_dim_warned = False
+        return {"ok": True, "total": total, "updated": len(updates),
+                "skipped": skipped, "stopped": False, "dim": actual_dim, "signature": sig}
 
     def get_event(self, event_id: int) -> Optional[dict]:
         return self.store.get_event(int(event_id))

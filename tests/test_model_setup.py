@@ -238,7 +238,9 @@ class DaemonSetupTests(unittest.TestCase):
         self.assertTrue({"ready", "dir", "files", "reason"} <= models["embedding"].keys())
         self.assertFalse(models["embedding"]["ready"])
         self.assertEqual(set(models["presets"]), {"embedding", "decision", "external_templates", "mirrors"})
-        self.assertEqual(len(models["presets"]["external_templates"]), 5)
+        self.assertGreaterEqual(len(models["presets"]["external_templates"]), 8)
+        self.assertTrue({"lmstudio", "openai-compatible", "llama-logprobs", "openai-logprobs", "ollama-chat-json"}
+                        <= set(models["presets"]["external_templates"]))
         status, result = self.request("/api/packs", {"name": "custom", "template": "openai-compatible",
             "base_url": "https://decision.invalid", "model": "provider/model:beta", "api_key_env": "JUDGE_KEY"})
         self.assertEqual(status, 200)

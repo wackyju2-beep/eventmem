@@ -24,13 +24,14 @@ from .settings import (
     CoreSettings,
     DecisionPolicy,
     EdgePolicy,
+    EmbeddingPolicy,
     RecallPolicy,
     apply,
     describe,
 )
 from .store import Store
 
-__version__ = "0.6.2"
+__version__ = "0.6.3"
 
 __all__ = [
     "EventMem",
@@ -38,6 +39,7 @@ __all__ = [
     "CoreSettings",
     "DecisionPolicy",
     "EdgePolicy",
+    "EmbeddingPolicy",
     "RecallPolicy",
     "KINDS",
     "RELS",

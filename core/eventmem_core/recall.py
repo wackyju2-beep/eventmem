@@ -1146,12 +1146,24 @@ PROJECT_HINT_LIMIT = _POLICY.project_hint_limit
 _VECTOR_CACHE_LIMIT = 512
 _VECTOR_CACHE_LOCK = threading.RLock()
 _CACHE_MISS = object()
-_NAME_VECS: OrderedDict[tuple[str, int], list[float]] = OrderedDict()
-_SUMMARY_VECS: OrderedDict[tuple[str, str, int], list[float]] = OrderedDict()
-# Keys use (id(store), project_id, recent), and the weak reference in each entry
+_NAME_VECS: OrderedDict[tuple, list[float]] = OrderedDict()
+_SUMMARY_VECS: OrderedDict[tuple, list[float]] = OrderedDict()
+# Keys use (id(store), project_id, recent[, signature]), and the weak reference in each entry
 # guards against id reuse without keeping closed stores alive. Entries also carry
 # their database version.
-_CENTROID_VECS: OrderedDict[tuple[int, int, int], tuple[Any, Any, list[float], int]] = OrderedDict()
+_CENTROID_VECS: OrderedDict[tuple, tuple[Any, Any, list[float], int]] = OrderedDict()
+
+
+def _encoder_sig(encoder) -> str:
+    return str(getattr(encoder, "signature", "") or "")
+
+
+def clear_vector_caches() -> None:
+    """Drop all cached project name, summary, and centroid vectors."""
+    with _VECTOR_CACHE_LOCK:
+        _NAME_VECS.clear()
+        _SUMMARY_VECS.clear()
+        _CENTROID_VECS.clear()
 
 
 def _lru_get(cache, key):
@@ -1170,7 +1182,8 @@ def _lru_put(cache, key, value) -> None:
             cache.popitem(last=False)
 
 
-def _project_centroid(store, project_id: Any, recent: "int | None" = None) -> tuple[list[float], int]:
+def _project_centroid(store, project_id: Any, recent: "int | None" = None,
+                      encoder: Any = None) -> tuple[list[float], int]:
     """该项目最近 N 条向量事件的均值；无可靠版本的 store 不缓存。"""
     fn = getattr(store, "project_events", None)
     if not callable(fn):
@@ -1192,7 +1205,8 @@ def _project_centroid(store, project_id: Any, recent: "int | None" = None) -> tu
             version = version_fn()
         except Exception:  # noqa: BLE001 - unknown stores must not return stale data
             pass
-    key = (id(store), pid, recent_n)
+    sig = _encoder_sig(encoder)
+    key = (id(store), pid, recent_n, sig) if sig else (id(store), pid, recent_n)
     if store_ref is not None and version is not None:
         cached = _lru_get(_CENTROID_VECS, key)
         if cached is not _CACHE_MISS and cached[0]() is store and cached[1] == version:
@@ -1250,7 +1264,8 @@ def _project_centroid(store, project_id: Any, recent: "int | None" = None) -> tu
 
 
 def _name_vector(encoder, name: str, dim: int) -> list[float]:
-    key = (name, dim)
+    sig = _encoder_sig(encoder)
+    key = (sig, name, dim) if sig else (name, dim)
     cached = _lru_get(_NAME_VECS, key)
     if cached is not _CACHE_MISS:
         return cached
@@ -1262,7 +1277,8 @@ def _name_vector(encoder, name: str, dim: int) -> list[float]:
 
 
 def _summary_vector(encoder, name: str, summary: str, dim: int) -> list[float]:
-    key = (name, summary, dim)
+    sig = _encoder_sig(encoder)
+    key = (sig, name, summary, dim) if sig else (name, summary, dim)
     cached = _lru_get(_SUMMARY_VECS, key)
     if cached is not _CACHE_MISS:
         return cached
@@ -1339,7 +1355,7 @@ def rank_projects(
     ranked: list[dict] = []
     for p in projects:
         name = str(p["name"])
-        centroid, n = _project_centroid(store, p["id"], recent=recent_n)
+        centroid, n = _project_centroid(store, p["id"], recent=recent_n, encoder=encoder)
         try:
             summary = front.read_summary(name) if front is not None else ""
         except (OSError, ValueError):

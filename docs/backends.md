@@ -32,7 +32,17 @@ Which keys are present decides what the folder is:
 
 | key | default | meaning |
 |---|---|---|
-| `protocol` | — (required) | `systemone` (`POST /v1/systemone`, distributions) or `openai-decisions` (`POST /v1/decisions`) |
+| `protocol` | — (required) | `systemone`, `openai-decisions`, `llama-logprobs`, `openai-logprobs`, or `chat-json` |
+| `endpoint_path` | — (protocol default) | custom endpoint path override (config may also spell it `path`, stored as `endpoint_path`) |
+| `prompt_style` | `generic` | `generic` or `knowline` (used by `llama-logprobs` / `openai-logprobs`) |
+| `prompt_template` | — | relative path inside the pack folder to a custom template (`{state}`, `{instructions}`, `{options}`, `{letters}`) |
+| `chat_wrapper` | `auto` | `auto`, `qwen35-nothink`, `chatml`, or `none` |
+| `read_twice` | `null` | `null` → `true` for `knowline`, `false` for `generic` |
+| `read_twice_max_chars` | `4500` | character threshold above which `read_twice` falls back to single read |
+| `temperature` | `1.0` | softmax temperature for logprobs normalization (`> 0`) |
+| `top_logprobs` | `20` | requested logprob candidates (`1..128`; OpenAI `/v1/chat/completions` caps at `20`) |
+| `system_prompt` | — | optional system prompt prepended to prompt / chat messages |
+| `discrete_confidence` | `0.85` | confidence assigned to the chosen label in `chat-json` (`0.5..1.0`) |
 | `model` | stem of `weights` for `self`, else required | the model id the server expects |
 | `weights` | — | `self` only: a GGUF path, absolute or relative to the pack folder |
 | `base_url` | — | `external` / `remote`: the server root, e.g. `http://127.0.0.1:1234` |
@@ -127,11 +137,58 @@ base_url: http://192.168.1.50:1234
 check_model: true
 ```
 
+## Supported protocols
+
+| protocol | default path | request granularity | distribution source |
+|---|---|---|---|
+| `systemone` | `/v1/systemone` | 1 POST per event pair | server-returned choice probabilities + `none_probability` |
+| `openai-decisions` | `/v1/decisions` | 1 POST per event pair | OpenAI Decisions `probabilities` + explicit `none` option |
+| `llama-logprobs` | `/completion` | 1 POST per question | `completion_probabilities[0]` next-token logprobs, temperature softmax |
+| `openai-logprobs` | `/v1/chat/completions` | 1 POST per question | `choices[0].logprobs` (`content[0]` or legacy `top_logprobs[0]`), softmax |
+| `chat-json` | `/v1/chat/completions` | 1 POST per event pair | strict `{"answers": {...}}` JSON mapped to `discrete_confidence` |
+
+### Examples: KnowLine / Ollama / OpenAI
+
+See `examples/backends/knowline-llama-logprobs/config.yaml` and `examples/backends/ollama-chat-json/config.yaml`:
+
+```yaml
+# KnowLine-4B-Gen5.5 over llama-server /completion
+protocol: llama-logprobs
+model: KnowLine-4B-Gen5.5-Q5_K_M
+base_url: http://127.0.0.1:18092
+external: true
+prompt_style: knowline
+chat_wrapper: auto
+read_twice: true
+read_twice_max_chars: 4500
+temperature: 1.0
+top_logprobs: 64
+```
+
+```yaml
+# Ollama strict JSON classifier
+protocol: chat-json
+model: qwen3:8b
+base_url: http://127.0.0.1:11434
+external: true
+discrete_confidence: 0.85
+```
+
+```yaml
+# OpenAI chat logprobs
+protocol: openai-logprobs
+model: gpt-4o-mini
+base_url: https://api.openai.com
+api_key_env: OPENAI_API_KEY
+prompt_style: generic
+top_logprobs: 20
+```
+
 ## When it does not work
 
 | symptom | what it means |
 |---|---|
-| `protocol=... 不认识` | only `systemone` and `openai-decisions` exist; check the spelling |
+| `protocol=... 不认识` | valid protocols are `systemone`, `openai-decisions`, `llama-logprobs`, `openai-logprobs`, `chat-json` |
 | `至少写 weights（本地）或 base_url` | the folder has neither; it is not a backend |
 | `weights 与 base_url 只能写一个` | pick a shape, not both |
 | probe says `needs_key` | `api_key_env` points at an unset variable, or the endpoint wants a key you have not set |
