@@ -1,4 +1,5 @@
-// Offline jsdom contract & interaction tests for standalone Web onboarding.
+// Offline jsdom contract & interaction tests for standalone Web Spotlight tour,
+// Archive, Star Chart, and Engine/Model localization.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -23,10 +24,92 @@ const { JSDOM } = require(path.join(NODE_MODULES, 'jsdom'));
 
 const KEY = 'eventmem.onboarding.v1';
 
-function mountApp({ url = 'http://localhost/', blockStorage = false, seen = false, hangOptionalApis = false } = {}) {
-  const dom = new JSDOM(HTML, { url, runScripts: 'outside-only' });
+const DEFAULT_MODELS = {
+  llama: { build: 'b4200', asset: 'llama-linux.tar.gz', binary: '/opt/llama-server' },
+  embedding: { ready: false, reason: 'not installed', dir: '/tmp/models/qwen' },
+  models: [],
+  presets: {
+    embedding: {
+      'qwen3-embedding-0.6b': { label: 'Qwen3-Embedding-0.6B ONNX', size: '~0.63 GB' },
+    },
+    decision: {
+      lev: { label: 'Lev', repo: 'ggml-org/lev-GGUF', quant: 'Q4_K_M', size: '~3.03 GB' },
+    },
+    mirrors: {
+      huggingface: { label: 'Hugging Face', endpoint: 'https://huggingface.co' },
+      'hf-mirror': { label: 'HF Mirror (hf-mirror.com)', endpoint: 'https://hf-mirror.com' },
+    },
+    external_templates: {
+      lmstudio: { label: 'LM Studio', base_url: 'http://127.0.0.1:1234', model: 'lev', protocol: 'systemone', external: true },
+      typesafe: { label: 'TypeSafe', base_url: 'https://api.typesafe.ai', model: 'jev-latest', protocol: 'systemone', api_key_env: 'TYPESAFE_API_KEY' },
+    },
+  },
+};
+
+function defaultArchive() {
+  return {
+    preferences: {
+      configured: true,
+      text: '# 工作习惯\n- 回复精简直接\n\n# 代码风格\n- 优先复现再修改\n',
+      updated_ts: 1700000100,
+    },
+    projects: [
+      {
+        id: 1,
+        name: 'alpha-proj',
+        status: 'active',
+        created_ts: 1700000000,
+        events: 3,
+        last: 1700000500,
+        description: 'Alpha summary line',
+        intro: 'Alpha context body',
+        summary: 'Alpha summary line',
+        context: 'Alpha context body',
+      },
+    ],
+    sessions: [
+      { id: 'sess-alpha-1', count: 3, first: 1700000000, last: 1700000500 },
+    ],
+  };
+}
+
+function defaultGraph() {
+  return {
+    events: [
+      { id: 1, ts: 1700000100, kind: '决定', text: 'Use FTS5 plus vector recall', project: 'alpha-proj', project_id: 1, session: 'sess-alpha-1' },
+      { id: 2, ts: 1700000200, kind: '结果', text: 'Recall accuracy improved', project: 'alpha-proj', project_id: 1, session: 'sess-alpha-1' },
+    ],
+    edges: [
+      { src: 2, dst: 1, rel: '因为', conf: 0.91, decided_by: 'jev', cross: 0 },
+    ],
+    pairs: [],
+    positions: [],
+    projects: [{ id: 1, name: 'alpha-proj', status: 'active' }],
+    kinds: ['决定', '尝试', '结果', '变更', '教训'],
+    rels: ['改变', '否定', '重复', '因为', '细化'],
+  };
+}
+
+function mountApp({
+  url = 'http://localhost/',
+  blockStorage = false,
+  seen = false,
+  hangOptionalApis = false,
+  lang = 'zh',
+  token = '',
+  archiveData = defaultArchive(),
+  graphData = defaultGraph(),
+} = {}) {
+  const dom = new JSDOM(HTML, { url, runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
   const fetchCalls = [];
+  let currentArchive = structuredClone(archiveData);
+  let currentGraph = structuredClone(graphData);
+
+  if (token) {
+    window.sessionStorage.setItem('eventmem.token', token);
+  }
+  window.HTMLCanvasElement.prototype.getContext = () => null;
 
   if (blockStorage) {
     Object.defineProperty(window, 'localStorage', {
@@ -39,18 +122,77 @@ function mountApp({ url = 'http://localhost/', blockStorage = false, seen = fals
     window.localStorage.setItem(KEY, 'done');
   }
 
-  window.fetch = async (reqUrl) => {
-    fetchCalls.push(String(reqUrl));
-    if (hangOptionalApis && (String(reqUrl).includes('api/models') || String(reqUrl).includes('api/i18n'))) {
+  window.fetch = async (reqUrl, opts = {}) => {
+    const u = String(reqUrl);
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    fetchCalls.push({ url: u, method: opts.method || 'GET', headers: opts.headers || {}, body });
+
+    if (hangOptionalApis && (u.includes('api/models') || u.includes('api/i18n'))) {
       return new Promise(() => {});
     }
-    if (String(reqUrl).includes('api/health')) {
+    if (u.includes('api/i18n')) {
+      return {
+        ok: true,
+        json: async () => (lang === 'en' ? { lang: 'en', map: { '跑一轮': 'Run a pass' } } : { lang: 'zh', map: {} }),
+      };
+    }
+    if (u.includes('api/health')) {
       return { ok: true, json: async () => ({ schema: 12, pid: 101, db: 'test.db', instance_id: 'inst-1' }) };
     }
-    if (String(reqUrl).includes('api/config')) {
+    if (u.includes('api/config')) {
       return { ok: true, json: async () => ({ effective: { decision: { backends: [] }, edges: {} } }) };
     }
-    return { ok: true, json: async () => ({}) };
+    if (u.includes('api/stats')) {
+      return { ok: true, json: async () => ({ events: 2, edges: 1, pairs: 1, kinds: { '决定': 1, '结果': 1 }, projects: [] }) };
+    }
+    if (u.includes('api/status')) {
+      return { ok: true, json: async () => ({ backends: [], runs: [], paused: false }) };
+    }
+    if (u.includes('api/models')) {
+      return { ok: true, json: async () => structuredClone(DEFAULT_MODELS) };
+    }
+    if (u.includes('api/job')) {
+      return { ok: true, json: async () => ({ job: { state: 'idle', done: 0, total: 0 } }) };
+    }
+    if (u.includes('api/packs')) {
+      return { ok: true, json: async () => ({ packs: [], dir: '/tmp/packs' }) };
+    }
+    if (u.includes('api/mem/archive')) {
+      return { ok: true, json: async () => structuredClone(currentArchive) };
+    }
+    if (u.includes('api/mem/front/preferences') && opts.method === 'POST') {
+      if (body.expected !== currentArchive.preferences.text) {
+        return { ok: false, status: 409, json: async () => ({ error: 'conflict' }) };
+      }
+      currentArchive.preferences.text = body.text;
+      return { ok: true, json: async () => ({ ok: true, text: body.text }) };
+    }
+    if (u.includes('api/mem/front/project') && opts.method === 'POST') {
+      const p = currentArchive.projects.find((x) => x.name === body.project);
+      if (p) {
+        if ('summary' in body) { p.summary = body.summary; p.description = body.summary; }
+        if ('context' in body) { p.context = body.context; p.intro = body.context; }
+      }
+      return { ok: true, json: async () => ({ ok: true, vector: { state: 'warm' } }) };
+    }
+    if (u.includes('api/mem/graph/edge/delete') && opts.method === 'POST') {
+      currentGraph.edges = currentGraph.edges.filter(
+        (e) => !(e.src === body.src && e.dst === body.dst && e.rel === body.rel)
+      );
+      return { ok: true, json: async () => ({ ok: true, deleted: 1 }) };
+    }
+    if (u.includes('api/mem/graph/semantic')) {
+      return { ok: true, json: async () => ({ ok: true, hits: [{ id: 1, score: 0.9 }] }) };
+    }
+    if (u.includes('api/mem/graph')) {
+      return { ok: true, json: async () => structuredClone(currentGraph) };
+    }
+    if (u.includes('api/mem/events/')) {
+      const id = Number(u.split('/').pop());
+      const ev = currentGraph.events.find((x) => x.id === id);
+      return { ok: Boolean(ev), json: async () => (ev ? { ...ev, artifact: 'Artifact note for #' + id } : { error: 'not found' }) };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
   };
 
   window.eval(APP_JS);
@@ -66,186 +208,434 @@ function mountApp({ url = 'http://localhost/', blockStorage = false, seen = fals
     const backdrop = el('[data-ems-onboarding-backdrop]');
     return Boolean(backdrop && backdrop.classList.contains('on') && !backdrop.hidden);
   };
+  const tick = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 
   const close = async () => {
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    await tick(15);
     dom.window.close();
   };
 
-  return { dom, window, el, all, key, isOpen, fetchCalls, close };
+  return { dom, window, el, all, key, isOpen, fetchCalls, tick, close };
 }
 
-test('CSS uses existing vars/modal styling and responsive ~42rem overlay rules', () => {
+test('CSS uses responsive spotlight and overlay layout rules', () => {
+  assert.match(STYLE_CSS, /\.onboarding-layer\s*\{[^}]*position:\s*fixed/);
+  assert.match(STYLE_CSS, /\.onboarding-spotlight\s*\{[^}]*position:\s*fixed/);
   assert.match(STYLE_CSS, /\.modal\.modal-onboarding\s*\{[^}]*width:\s*min\(42rem,\s*100%\)/);
   assert.match(STYLE_CSS, /max-height:\s*calc\(100vh\s*-\s*32px\)/);
-  assert.match(STYLE_CSS, /\.onboarding-body\s*\{[^}]*overflow-y:\s*auto/);
+  assert.match(STYLE_CSS, /\.modal\.modal-onboarding\s*\{[^}]*overflow-y:\s*auto/);
 });
 
-test('auto-opens once on ready without blocking on optional APIs and exposes stable hooks/copy', async (t) => {
+test('6-step Spotlight tour auto-opens without blocking on optional APIs, switches real tabs, and targets distinct data-tour elements', async (t) => {
   const app = mountApp({ hangOptionalApis: true });
   t.after(() => app.close());
 
   assert.equal(app.isOpen(), true);
   const backdrop = app.el('[data-ems-onboarding-backdrop]');
   const dialog = backdrop.querySelector('[role="dialog"]');
-  assert.ok(dialog, 'dialog with role=dialog exists');
+  assert.ok(dialog);
   assert.equal(dialog.getAttribute('aria-modal'), 'true');
-  assert.ok(dialog.getAttribute('aria-label') || dialog.getAttribute('aria-labelledby'), 'accessible label present');
-  assert.ok(dialog.contains(app.window.document.activeElement), 'focus moved into dialog on open');
+  assert.ok(dialog.contains(app.window.document.activeElement));
 
-  // Verify stable hooks
-  assert.ok(app.el('[data-ems-onboarding-open]'));
   assert.deepEqual(
     app.all('[data-ems-onboarding-step]').map((b) => b.dataset.emsOnboardingStep),
-    ['1', '2', '3', '4'],
+    ['1', '2', '3', '4', '5', '6'],
   );
   for (const action of ['close', 'skip', 'prev', 'next', 'finish', 'engine']) {
-    assert.ok(app.el(`[data-ems-onboarding-action="${action}"]`), `missing action hook ${action}`);
+    assert.ok(app.el(`[data-ems-onboarding-action="${action}"]`), `missing action ${action}`);
   }
 
-  // Step 1: 记忆架构
-  assert.equal(app.el('#onboarding-count').textContent, '01 / 04');
-  assert.equal(app.el('#onboarding-title').textContent, '记忆架构');
-  assert.match(app.el('#onboarding-lead').textContent, /原子事件.*项目与偏好.*关系图谱/);
+  // Step 1: centered welcome cards
+  assert.equal(app.el('#onboarding-count').textContent, '01 / 06');
+  assert.equal(backdrop.classList.contains('is-centered'), true);
+  assert.equal(app.el('#onboarding-spotlight').hidden, true);
   assert.equal(app.all('#onboarding-body .onboarding-step-card').length, 3);
-  assert.match(app.el('#onboarding-body').textContent, /FTS5/);
+  assert.match(app.el('#onboarding-body').textContent, /单独保存重要讨论记录/);
+  assert.match(app.el('#onboarding-body').textContent, /全局习惯与项目档案分开管理/);
+  assert.match(app.el('#onboarding-body').textContent, /关联记忆辅助后续检索/);
   assert.equal(app.el('[data-ems-onboarding-action="prev"]').disabled, true);
-  assert.equal(app.el('[data-ems-onboarding-action="finish"]').hidden, true);
-  assert.equal(app.el('[data-ems-onboarding-action="engine"]').hidden, true);
 
-  // Bounded ArrowLeft on step 1
+  // Bounded ArrowLeft
   app.key('ArrowLeft');
-  assert.equal(app.el('#onboarding-count').textContent, '01 / 04');
+  assert.equal(app.el('#onboarding-count').textContent, '01 / 06');
 
-  // Step 2: 档案 (honest about DSH/Hermes host UI)
+  // Step 2: switches to Archive tab, targets [data-tour="preferences"]
   app.key('ArrowRight');
-  assert.equal(app.el('#onboarding-count').textContent, '02 / 04');
-  assert.equal(app.el('#onboarding-title').textContent, '档案');
-  assert.match(app.el('#onboarding-lead').textContent, /DSH\s*\/\s*Hermes/);
-  assert.match(app.el('#onboarding-lead').textContent, /概览/);
-  assert.equal(app.all('#onboarding-body .onboarding-step-card').length, 3);
+  assert.equal(app.el('#onboarding-count').textContent, '02 / 06');
+  assert.equal(app.el('#tab-archive').classList.contains('on'), true);
+  assert.equal(app.el('nav button[data-tab="archive"]').classList.contains('on'), true);
+  assert.ok(app.el('[data-tour="preferences"]'));
+  assert.match(app.el('#onboarding-body').textContent, /常驻偏好/);
+  assert.match(app.el('#onboarding-body').textContent, /会话活动/);
+
+  // Step 3: Archive tab, targets [data-tour="projects"]
+  app.key('ArrowRight');
+  assert.equal(app.el('#onboarding-count').textContent, '03 / 06');
+  assert.equal(app.el('#tab-archive').classList.contains('on'), true);
+  assert.ok(app.el('[data-tour="projects"]'));
   assert.match(app.el('#onboarding-body').textContent, /在星图中探索 →/);
 
-  // Step 3: 星图 (kbd chips + honest about standalone Web)
+  // Step 4: switches to Star Chart tab, targets [data-tour="graph-canvas"]
   app.key('ArrowRight');
-  assert.equal(app.el('#onboarding-count').textContent, '03 / 04');
-  assert.equal(app.el('#onboarding-title').textContent, '星图');
-  assert.match(app.el('#onboarding-lead').textContent, /DSH\s*\/\s*Hermes/);
+  assert.equal(app.el('#onboarding-count').textContent, '04 / 06');
+  assert.equal(app.el('#tab-graph').classList.contains('on'), true);
+  assert.equal(app.el('nav button[data-tab="graph"]').classList.contains('on'), true);
+  assert.ok(app.el('[data-tour="graph-canvas"]'));
   assert.ok(app.all('#onboarding-body kbd').length >= 4);
-  assert.match(app.el('#onboarding-body').textContent, /左键拖动/);
+  assert.match(app.el('#onboarding-body').textContent, /拖动空白处/);
   assert.match(app.el('#onboarding-body').textContent, /滚轮/);
-  assert.match(app.el('#onboarding-body').textContent, /Shift/);
+  assert.match(app.el('#onboarding-body').textContent, /删除误判边/);
 
-  // Step 4: 引擎 (two cards, actual Web tabs, final CTAs)
+  // Step 5: switches to Engine tab, targets [data-tour="models-runtime"]
   app.key('ArrowRight');
-  assert.equal(app.el('#onboarding-count').textContent, '04 / 04');
-  assert.equal(app.el('#onboarding-title').textContent, '引擎');
-  assert.equal(app.all('#onboarding-body .onboarding-two-cards .card').length, 2);
-  assert.match(app.el('#onboarding-body').textContent, /hf-mirror\.com/);
-  assert.match(app.el('#onboarding-body').textContent, /Qwen3-0\.6B/);
+  assert.equal(app.el('#onboarding-count').textContent, '05 / 06');
+  assert.equal(app.el('#tab-engine').classList.contains('on'), true);
+  assert.equal(app.el('nav button[data-tab="engine"]').classList.contains('on'), true);
+  assert.ok(app.el('[data-tour="models-runtime"]'));
+  assert.match(app.el('#onboarding-body').textContent, /关键词检索/);
+  assert.match(app.el('#onboarding-body').textContent, /一键安装推荐组合/);
+  assert.match(app.el('#onboarding-body').textContent, /国内镜像源/);
   assert.match(app.el('#onboarding-body').textContent, /LM Studio/);
-  assert.equal(app.el('[data-ems-onboarding-action="next"]').hidden, true);
-  assert.equal(app.el('[data-ems-onboarding-action="skip"]').hidden, false);
-  assert.equal(app.el('[data-ems-onboarding-action="finish"]').hidden, false);
-  assert.equal(app.el('[data-ems-onboarding-action="engine"]').hidden, false);
 
-  // Bounded ArrowRight on step 4 (does not wrap or dismiss)
+  // Step 6: Engine finishing CTAs
   app.key('ArrowRight');
-  assert.equal(app.el('#onboarding-count').textContent, '04 / 04');
+  assert.equal(app.el('#onboarding-count').textContent, '06 / 06');
+  assert.equal(app.el('[data-ems-onboarding-action="next"]').hidden, true);
+  assert.equal(app.el('[data-ems-onboarding-action="engine"]').hidden, false);
+  assert.equal(app.el('[data-ems-onboarding-action="finish"]').hidden, false);
+
+  // Bounded ArrowRight
+  app.key('ArrowRight');
+  assert.equal(app.el('#onboarding-count').textContent, '06 / 06');
   assert.equal(app.isOpen(), true);
 
-  // Dot click jumps directly to step 2
+  // Dot click jumps back to Step 2
   app.el('[data-ems-onboarding-step="2"]').click();
-  assert.equal(app.el('#onboarding-count').textContent, '02 / 04');
+  assert.equal(app.el('#onboarding-count').textContent, '02 / 06');
+  assert.equal(app.el('#tab-archive').classList.contains('on'), true);
 });
 
-test('Tab/Shift+Tab trap focus inside dialog and Escape restores prior focus', async (t) => {
+test('Spotlight positioning avoids overlap, trims full-viewport highlight, scrolls target, and handles resize', async (t) => {
+  const app = mountApp({ seen: true });
+  t.after(() => app.close());
+
+  const { window } = app;
+  window.innerWidth = 1200;
+  window.innerHeight = 800;
+
+  let scrolled = false;
+  const prefCard = app.el('[data-tour="preferences"]');
+  prefCard.scrollIntoView = () => { scrolled = true; };
+  prefCard.getBoundingClientRect = () => ({ left: 40, top: 900, right: 560, bottom: 1320, width: 520, height: 420 });
+
+  const graphWrap = app.el('[data-tour="graph-canvas"]');
+  graphWrap.getBoundingClientRect = () => ({ left: 20, top: 64, right: 1180, bottom: 780, width: 1160, height: 716 });
+
+  const dialog = app.el('#onboarding-dialog');
+  dialog.getBoundingClientRect = () => ({ left: 0, top: 0, right: 380, bottom: 280, width: 380, height: 280 });
+
+  // Open on step 2 (offscreen target triggers scrollIntoView)
+  app.el('[data-ems-onboarding-open]').click();
+  app.el('[data-ems-onboarding-step="2"]').click();
+  assert.equal(scrolled, true);
+
+  // Now simulate target in view after scroll
+  prefCard.getBoundingClientRect = () => ({ left: 40, top: 80, right: 560, bottom: 500, width: 520, height: 420 });
+  window.dispatchEvent(new window.Event('resize'));
+  await app.tick(30);
+
+  const spot = app.el('#onboarding-spotlight');
+  assert.equal(spot.hidden, false);
+  const sLeft = parseInt(spot.style.left, 10);
+  const sWidth = parseInt(spot.style.width, 10);
+  const dLeft = parseInt(dialog.style.left, 10);
+  assert.ok(dLeft >= sLeft + sWidth, `dialog left (${dLeft}) should not overlap spotlight right (${sLeft + sWidth})`);
+
+  // Step 4: full-viewport graph-canvas gets trimmed so spotlight + dialog never overlap
+  app.el('[data-ems-onboarding-step="4"]').click();
+  const gsWidth = parseInt(spot.style.width, 10);
+  const gsLeft = parseInt(spot.style.left, 10);
+  const gdLeft = parseInt(dialog.style.left, 10);
+  assert.ok(gsWidth < 1160, `full-viewport highlight width (${gsWidth}) should be trimmed`);
+  assert.ok(gdLeft >= gsLeft + gsWidth, 'dialog must not overlap trimmed full-viewport spotlight');
+
+  // Verify pure placement math directly
+  const placed = window.computeSpotlightPlacement(
+    { left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700 },
+    { width: 360, height: 260 },
+    { vw: 1000, vh: 700 },
+    52,
+  );
+  assert.ok(placed);
+  assert.ok(placed.highlight.top >= 52);
+  const noOverlapX = placed.dialog.left >= placed.highlight.left + placed.highlight.width
+    || placed.dialog.left + 360 <= placed.highlight.left;
+  const noOverlapY = placed.dialog.top >= placed.highlight.top + placed.highlight.height
+    || placed.dialog.top + 260 <= placed.highlight.top;
+  assert.ok(noOverlapX || noOverlapY, 'dialog and highlight rects must not overlap');
+  const phone = window.computeSpotlightPlacement(
+    { left: 16, top: 220, right: 344, bottom: 310 },
+    { width: 336, height: 290 },
+    { vw: 360, vh: 520 },
+    72,
+  );
+  assert.ok(phone);
+  assert.equal(phone.highlight.top, 220);
+  assert.equal(phone.highlight.height, 90, 'short anchor stays fully highlighted');
+  assert.ok(phone.dialog.maxHeight < 290, 'scrollable card fits in free strip');
+  assert.ok(phone.dialog.top >= phone.highlight.top + phone.highlight.height || phone.dialog.top + phone.dialog.maxHeight <= phone.highlight.top);
+  assert.ok(phone.dialog.top + phone.dialog.maxHeight <= 520);
+
+});
+
+test('Tab trap, Escape focus restore, all dismissal paths, and Step 6 opens model panel', async (t) => {
   const app = mountApp({ seen: true });
   t.after(() => app.close());
 
   assert.equal(app.isOpen(), false);
-
   const guideBtn = app.el('[data-ems-onboarding-open]');
   guideBtn.focus();
-  assert.equal(app.window.document.activeElement, guideBtn);
-
   guideBtn.click();
   assert.equal(app.isOpen(), true);
-  assert.equal(app.el('#onboarding-count').textContent, '01 / 04');
 
   const firstFocusable = app.el('[data-ems-onboarding-step="1"]');
   const nextBtn = app.el('[data-ems-onboarding-action="next"]');
-
-  // Forward Tab from last focusable wraps to first focusable (step 1 dot)
   nextBtn.focus();
   app.key('Tab');
   assert.equal(app.window.document.activeElement, firstFocusable);
-
-  // Shift+Tab from first focusable wraps to last focusable (next button)
   app.key('Tab', { shiftKey: true });
   assert.equal(app.window.document.activeElement, nextBtn);
 
-  // Escape closes and restores focus to Guide button
   app.key('Escape');
   assert.equal(app.isOpen(), false);
   assert.equal(app.window.document.activeElement, guideBtn);
 
-  // Key events are unbound/ignored while closed
+  // Key events ignored while closed
   app.key('ArrowRight');
   assert.equal(app.isOpen(), false);
-});
 
-test('all dismissal paths mark localStorage done; inner clicks do not dismiss; engine switches to models tab', async (t) => {
   for (const mode of ['close', 'skip', 'backdrop', 'finish']) {
-    const app = mountApp();
-    assert.equal(app.isOpen(), true);
+    const inst = mountApp();
+    assert.equal(inst.isOpen(), true);
+    inst.el('#onboarding-title').click();
+    assert.equal(inst.isOpen(), true);
+    assert.equal(inst.window.localStorage.getItem(KEY), null);
 
-    // Clicking inside dialog card must not dismiss
-    app.el('#onboarding-title').click();
-    assert.equal(app.isOpen(), true);
-    assert.equal(app.window.localStorage.getItem(KEY), null);
-
-    if (mode === 'close') app.el('[data-ems-onboarding-action="close"]').click();
-    if (mode === 'skip') app.el('[data-ems-onboarding-action="skip"]').click();
+    if (mode === 'close') inst.el('[data-ems-onboarding-action="close"]').click();
+    if (mode === 'skip') inst.el('[data-ems-onboarding-action="skip"]').click();
     if (mode === 'backdrop') {
-      const backdrop = app.el('[data-ems-onboarding-backdrop]');
-      backdrop.dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }));
+      const bd = inst.el('[data-ems-onboarding-backdrop]');
+      bd.dispatchEvent(new inst.window.MouseEvent('click', { bubbles: true }));
     }
     if (mode === 'finish') {
-      app.el('[data-ems-onboarding-step="4"]').click();
-      app.el('[data-ems-onboarding-action="finish"]').click();
+      inst.el('[data-ems-onboarding-step="6"]').click();
+      inst.el('[data-ems-onboarding-action="finish"]').click();
     }
-
-    assert.equal(app.isOpen(), false, `${mode} should close modal`);
-    assert.equal(app.window.localStorage.getItem(KEY), 'done', `${mode} should mark done`);
-    await app.close();
+    assert.equal(inst.isOpen(), false, `${mode} closes`);
+    assert.equal(inst.window.localStorage.getItem(KEY), 'done', `${mode} persists done`);
+    await inst.close();
   }
 
-  // Final CTA: 去引擎页配模型 switches actual standalone Web Model panel (#tab-models)
-  const app = mountApp();
-  t.after(() => app.close());
-  app.el('[data-ems-onboarding-step="4"]').click();
-  app.el('[data-ems-onboarding-action="engine"]').click();
-  assert.equal(app.isOpen(), false);
-  assert.equal(app.window.localStorage.getItem(KEY), 'done');
-  assert.equal(app.el('#tab-models').classList.contains('on'), true);
-  assert.equal(app.el('nav button[data-tab="models"]').classList.contains('on'), true);
-  assert.equal(app.el('nav button[data-tab="engine"]'), null, 'must not create a synthetic Engine tab');
-  assert.equal(app.window.location.hash, '#models');
-  assert.equal(app.window.document.activeElement, app.el('nav button[data-tab="models"]'));
+  // Step 6 primary CTA ("Open model setup now") closes tour and actually opens Model panel
+  const step6 = mountApp();
+  t.after(() => step6.close());
+  await step6.tick(20);
+  step6.el('[data-ems-onboarding-step="6"]').click();
+  assert.equal(step6.el('#models-panel-details').open, false);
+  step6.el('[data-ems-onboarding-action="engine"]').click();
+  assert.equal(step6.isOpen(), false);
+  assert.equal(step6.window.localStorage.getItem(KEY), 'done');
+  assert.equal(step6.el('#tab-engine').classList.contains('on'), true);
+  assert.equal(step6.el('nav button[data-tab="engine"]').classList.contains('on'), true);
+  assert.equal(step6.el('#models-panel-details').open, true, 'Step 6 CTA opens model panel');
+  assert.equal(step6.el('#tab-models').classList.contains('on'), true);
+  assert.equal(step6.el('#engine-open-models-btn').getAttribute('aria-expanded'), 'true');
 });
 
-test('already-seen does not auto-open; manual 使用指南 still opens from step 1', async (t) => {
+test('English localization: 6 bilingual steps, mirror choices, button labels, and no disallowed parameter names or China mirror hints', async (t) => {
+  const app = mountApp({ lang: 'en' });
+  t.after(() => app.close());
+  await app.tick(25);
+
+  assert.equal(app.isOpen(), true);
+  assert.equal(app.window.document.documentElement.lang, 'en');
+
+  // Verify English 6 steps and check zero disallowed terms across all steps
+  const disallowed = [
+    /\brecommended\b/,
+    /\bembedding_only\b/,
+    /\bdecision\.backends\b/,
+    /\bdecision\.url\b/,
+    /\bauto_activate\b/,
+    /\bllama_url\b/,
+    /\bapi_key_env\b/,
+    /\bbase_url\b/,
+    /hf-mirror/i,
+    /\bchina\b/i,
+    /\bdomestic\b/i,
+    /国内/,
+  ];
+
+  const stepTexts = [];
+  for (let s = 1; s <= 6; s++) {
+    app.el(`[data-ems-onboarding-step="${s}"]`).click();
+    const txt = `${app.el('#onboarding-title').textContent}\n${app.el('#onboarding-lead').textContent}\n${app.el('#onboarding-body').textContent}`;
+    stepTexts.push(txt);
+    for (const pat of disallowed) {
+      assert.doesNotMatch(txt, pat, `Step ${s} EN must not contain ${pat}`);
+    }
+  }
+  assert.match(stepTexts[0], /Save important discussion notes separately/);
+  assert.match(stepTexts[0], /Separate global habits from project archives/);
+  assert.match(stepTexts[0], /Related memories aid retrieval/);
+  assert.match(stepTexts[1], /Long-Term Preferences/);
+  assert.match(stepTexts[2], /Explore in star chart/);
+  assert.match(stepTexts[3], /Star Chart Canvas/);
+  assert.match(stepTexts[4], /Keyword search is active by default|Keyword search works/);
+  assert.match(stepTexts[4], /Install Recommended Bundle/);
+  assert.match(stepTexts[4], /LM Studio/);
+  assert.match(app.el('[data-ems-onboarding-action="engine"]').textContent, /Open model setup now/);
+  assert.match(app.el('[data-ems-onboarding-action="finish"]').textContent, /Explore on my own/);
+
+  // Open model panel and verify mirror options, labels, and disallowed strings in EN
+  app.el('[data-ems-onboarding-action="engine"]').click();
+  await app.tick(25);
+
+  const mirrorOpts = app.all('#qs-mirror option').map((o) => o.textContent.trim());
+  assert.deepEqual(mirrorOpts, ['Hugging Face (Default)', 'Custom mirror URL']);
+  assert.doesNotMatch(app.el('#qs-mirror-custom').placeholder, /hf-mirror/i);
+
+  assert.equal(app.el('#qs-btn-recommended').textContent.trim(), 'Install Recommended Bundle');
+  assert.equal(app.el('#qs-btn-embedding').textContent.trim(), 'Install Search Model Only');
+  assert.match(app.el('#qs-explain').textContent, /~3\.6 GB/);
+  assert.match(app.el('#qs-explain').textContent, /~0\.6 GB/);
+  assert.match(app.el('#tab-engine').textContent, /Enable automatically/);
+  assert.ok(app.el('#geek-advanced'), 'advanced options preserved');
+  assert.ok(app.el('#tpl-kind option[value="lmstudio"]'), 'external templates preserved');
+
+  const visibleEngineText = app.el('#tab-engine').textContent;
+  for (const pat of disallowed) {
+    assert.doesNotMatch(visibleEngineText, pat, `Engine UI EN must not contain ${pat}`);
+  }
+
+  // Verify Chinese mode restores 3 mirror choices and Chinese bundle labels
+  const zhApp = mountApp({ lang: 'zh', seen: true });
+  t.after(() => zhApp.close());
+  zhApp.window.showTab('models');
+  await zhApp.tick(25);
+  const zhMirrors = zhApp.all('#qs-mirror option').map((o) => o.textContent.trim());
+  assert.equal(zhMirrors.length, 3, 'Chinese mode should have 3 mirror choices');
+  assert.ok(zhMirrors.some((m) => m.includes('hf-mirror.com')));
+  assert.equal(zhApp.el('#qs-btn-recommended').textContent.trim(), '一键安装推荐组合');
+  assert.equal(zhApp.el('#qs-btn-embedding').textContent.trim(), '只装语义搜索模型');
+});
+
+test('Archive tab performs authenticated add/delete preferences, session activity, project edit, and explore-in-chart', async (t) => {
+  const app = mountApp({ seen: true, token: 'secret-tok' });
+  t.after(() => app.close());
+
+  app.window.showTab('archive');
+  await app.tick(25);
+
+  // Auth header sent on /api/mem/archive
+  const archCall = app.fetchCalls.find((c) => c.url.includes('api/mem/archive'));
+  assert.ok(archCall);
+  assert.equal(archCall.headers.Authorization, 'Bearer secret-tok');
+
+  // Preferences rendered & section chips present
+  assert.equal(app.all('#archive-pref-list .pref-item').length, 2);
+  assert.ok(app.all('#archive-pref-cats .chip').length >= 3);
+
+  // Add preference
+  app.el('#archive-pref-add').click();
+  app.el('#pref-add-input').value = '回答先给结论';
+  app.el('#pref-add-save').click();
+  await app.tick(25);
+  const addPost = app.fetchCalls.find((c) => c.url.includes('api/mem/front/preferences') && c.method === 'POST');
+  assert.ok(addPost);
+  assert.match(addPost.body.text, /回答先给结论/);
+  assert.equal(app.all('#archive-pref-list .pref-item').length, 3);
+
+  // Delete preference
+  app.el('#archive-pref-delete').click();
+  const checks = app.all('#archive-pref-list input[type="checkbox"]');
+  assert.equal(checks.length, 3);
+  checks[2].checked = true;
+  checks[2].dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  app.window.confirm = () => true;
+  app.el('#archive-pref-confirm-del').click();
+  await app.tick(25);
+  assert.equal(app.all('#archive-pref-list .pref-item').length, 2);
+
+  // Switch to Session activity
+  app.el('#archive-layer-sessions').click();
+  assert.match(app.el('#archive-session-list').textContent, /sess-alpha-1/);
+
+  // Open project card, edit description, then explore in chart
+  app.el('.project-card[data-project-name="alpha-proj"]').click();
+  app.el('#proj-modal-edit').click();
+  app.el('#proj-edit-summary').value = 'Updated alpha summary';
+  app.el('#proj-modal-save').click();
+  await app.tick(25);
+  const projPost = app.fetchCalls.find((c) => c.url.includes('api/mem/front/project') && c.method === 'POST');
+  assert.ok(projPost);
+  assert.equal(projPost.body.summary, 'Updated alpha summary');
+
+  // Reopen project and click Explore in star chart
+  app.el('.project-card[data-project-name="alpha-proj"]').click();
+  app.el('#proj-modal-graph').click();
+  await app.tick(25);
+  assert.equal(app.el('#tab-graph').classList.contains('on'), true);
+  assert.equal(app.el('#graph-filter-project').value, 'alpha-proj');
+});
+
+test('Star Chart tab loads real graph, pans on blank drag, zooms on wheel, inspects node, and deletes edge', async (t) => {
   const app = mountApp({ seen: true });
   t.after(() => app.close());
 
-  assert.equal(app.isOpen(), false);
-  app.el('[data-ems-onboarding-open]').click();
-  assert.equal(app.isOpen(), true);
-  assert.equal(app.el('#onboarding-count').textContent, '01 / 04');
+  app.window.showTab('graph');
+  await app.tick(25);
+
+  const canvas = app.el('#graph-canvas');
+  assert.match(app.el('#graph-stats').textContent, /2 节点 · 1 边/);
+
+  // Blank drag pans camera
+  const camXBefore = Number(canvas.dataset.camX);
+  canvas.dispatchEvent(new app.window.MouseEvent('mousedown', { button: 0, clientX: 50, clientY: 50, bubbles: true }));
+  app.window.dispatchEvent(new app.window.MouseEvent('mousemove', { clientX: 150, clientY: 80, bubbles: true }));
+  app.window.dispatchEvent(new app.window.MouseEvent('mouseup', { clientX: 150, clientY: 80, bubbles: true }));
+  assert.notEqual(Number(canvas.dataset.camX), camXBefore, 'blank drag must pan camera');
+
+  // Wheel zooms camera
+  const zoomBefore = Number(canvas.dataset.zoom);
+  canvas.dispatchEvent(new app.window.WheelEvent('wheel', { deltaY: -120, clientX: 400, clientY: 250, bubbles: true, cancelable: true }));
+  assert.ok(Number(canvas.dataset.zoom) > zoomBefore, 'wheel up must zoom in');
+
+  // Search #1 opens node inspector and fetches event detail
+  app.el('#graph-search-input').value = '#1';
+  app.el('#graph-search-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await app.tick(25);
+  assert.equal(app.el('#graph-inspector').hidden, false);
+  assert.match(app.el('#graph-inspector-title').textContent, /#1/);
+  assert.match(app.el('#graph-inspector-body').textContent, /Artifact note for #1/);
+
+  // Click connected edge in inspector -> inspect edge -> delete edge
+  app.el('#graph-inspector-body .graph-edge-item').click();
+  assert.match(app.el('#graph-inspector-title').textContent, /#2 → #1/);
+  app.el('#graph-edge-delete-btn').click();
+  await app.tick(25);
+
+  const delCall = app.fetchCalls.find((c) => c.url.includes('api/mem/graph/edge/delete'));
+  assert.ok(delCall);
+  assert.deepEqual(delCall.body, { src: 2, dst: 1, rel: '因为' });
+  assert.match(app.el('#graph-stats').textContent, /1 节点 · 0 边/);
+
+  // Clear search restores all nodes with 0 edges remaining
+  app.el('#graph-search-clear').click();
+  assert.match(app.el('#graph-stats').textContent, /2 节点 · 0 边/);
 });
 
-test('blocked localStorage auto-opens once without crashing and never duplicate auto-shows', async (t) => {
+test('blocked localStorage auto-opens once without crashing and Guide always reopens from step 1', async (t) => {
   const app = mountApp({ blockStorage: true });
   t.after(() => app.close());
 
@@ -253,15 +643,13 @@ test('blocked localStorage auto-opens once without crashing and never duplicate 
   app.el('[data-ems-onboarding-action="skip"]').click();
   assert.equal(app.isOpen(), false);
 
-  // Repeated health refreshes / tab switches / background ticks must not re-open onboarding
   await app.window.refreshHealth();
   app.window.showTab('backends');
   app.window.showTab('overview');
   app.window.maybeAutoOpenOnboarding();
   assert.equal(app.isOpen(), false);
 
-  // Manual trigger still opens from step 1
   app.el('[data-ems-onboarding-open]').click();
   assert.equal(app.isOpen(), true);
-  assert.equal(app.el('#onboarding-count').textContent, '01 / 04');
+  assert.equal(app.el('#onboarding-count').textContent, '01 / 06');
 });

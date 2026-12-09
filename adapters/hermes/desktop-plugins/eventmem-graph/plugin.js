@@ -3657,7 +3657,7 @@ const { createGraphPage } = (() => {
       const project = intent.project
       const byId = project?.id != null && projectGroups.find((group) => group.project?.id != null && String(group.project.id) === String(project.id))
       const projectKey = byId?.key || (typeof project?.name === 'string' && project.name.trim())
-      if (!projectKey && !kind) return null
+      if (!projectKey && !kind && (!intent.tour || focus != null)) return null
 
       const nextDimension = projectKey ? 'project' : dimension
       const nextFilters = { ...filters }
@@ -3948,10 +3948,10 @@ const { createGraphPage } = (() => {
 
         const clearSelection = useCallback(() => { setSelection(null); setHoverAnchor(null) }, [])
         const patch = (change) => { setFilters((f) => ({ ...f, ...change })); clearSelection() }
-        const enter = useCallback((nextDimension, key) => {
+        const enter = useCallback((nextDimension, key, moveFocus = true) => {
           setDimension(nextDimension); setFocus(key); clearSelection(); setCameraTarget(null)
           if (nextDimension === 'date' && key) setMonth(key.slice(0, 7))
-          if (!showStage) entryFocusRef.current = true
+          if (!showStage && moveFocus) entryFocusRef.current = true
         }, [clearSelection, showStage])
         useEffect(() => {
           const seq = intent?.seq
@@ -3961,7 +3961,7 @@ const { createGraphPage } = (() => {
           if (!next) return
           ++searchRequest.current; setSearchBusy(false)
           setFilters(next.filters); setOnlyHits(next.onlyHits)
-          enter(next.dimension, next.key)
+          enter(next.dimension, next.key, !intent.tour)
         }, [data, loading, intent, graph, projectGroups, dimension, focus, filters, onlyHits, hits, enter])
         const back = (nextDimension = dimension) => {
           setDimension(nextDimension); setFocus(null); clearSelection(); setCameraTarget(null)
@@ -4125,7 +4125,7 @@ const { createGraphPage } = (() => {
           onKeyDown: (event) => { if (event.key === 'Escape' && selection) { event.stopPropagation(); clearSelection() } } },
           h('style', null, contents),
           h('div', { className: 'em-atlas-stage', 'aria-hidden': !showStage, ref: (el) => el?.toggleAttribute('inert', !showStage) },
-            h('canvas', { ref: canvasRef, tabIndex: 0, 'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
+            h('canvas', { ref: canvasRef, tabIndex: 0, 'data-tour': showStage ? 'graph-canvas' : undefined, 'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
             showStage && !focusStats?.atoms && h('p', { className: 'em-atlas-status em-atlas-empty' }, t('这个星系没有符合当前筛选的原子。'))),
           h(Entrance, { t, ready: Boolean(data), active: Boolean(data) && !showStage, dimension, setDimension, month, setMonth, dateGroups, projectGroups, facets: filtered.facets, enter }),
           icon('back', '返回入口', () => back(), { hidden: !showStage, ref: exitRef, className: 'em-atlas-icon em-atlas-back' }),

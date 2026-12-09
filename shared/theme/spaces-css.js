@@ -171,17 +171,24 @@ module.exports = `
 .ems-drawer.wide {width:min(100%,760px)}
 .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px}
 .ems-veil.center > .ems-drawer {flex:none; height:auto; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
-.ems-veil.center.ems-onboarding-backdrop {z-index:13}
-.ems-onboarding-dialog {width:min(100%,42rem); max-height:calc(100dvh - 24px); display:flex; flex-direction:column; gap:12px}
-.ems-onboarding-top {display:flex; align-items:center; flex-wrap:wrap; gap:8px; justify-content:space-between}
-.ems-onboarding-dots {display:flex; gap:5px; margin-inline-end:auto}
-.ems-onboarding-dots .ems-button {min-width:27px; padding:4px 6px}
+/* The highlight paints the scrim outside its ring; the overlay still keeps focus on the guide. */
+.ems-onboarding-backdrop {position:fixed; inset:0; z-index:13; display:grid; place-items:center; box-sizing:border-box; padding:10px; background:var(--em-overlay); overflow:hidden}
+.ems-onboarding-backdrop[data-spotlight] {background:transparent}
+.ems-spotlight-ring {position:absolute; pointer-events:none; border-radius:14px; border:2px solid var(--em-accent); box-shadow:0 0 0 200vmax var(--em-overlay), inset 0 0 16px color-mix(in srgb,var(--em-accent) 30%,transparent)}
+.ems-onboarding-dialog {width:min(100%,36rem); max-height:calc(100dvh - 20px); display:flex; flex-direction:column; gap:10px; padding:clamp(10px,2vw,18px); overflow:auto; overscroll-behavior:contain; animation:none}
+.ems-onboarding-backdrop[data-tour-mode='spotlight'] .ems-onboarding-dialog {width:min(calc(100vw - 20px),23rem)}
+.ems-onboarding-backdrop[data-spotlight] .ems-onboarding-dialog {position:absolute; left:var(--ems-tour-x); top:var(--ems-tour-y); max-height:var(--ems-tour-h,calc(100dvh - 20px))}
+.ems-onboarding-dialog h2 {margin:5px 0 0; font-size:clamp(15px,2vw,19px); line-height:1.25}
+.ems-onboarding-top {display:flex; align-items:center; flex-wrap:wrap; gap:6px; justify-content:space-between}
+.ems-onboarding-dots {display:flex; gap:3px; margin-inline-end:auto}
+.ems-onboarding-dots .ems-button {min-width:24px; padding:2px 4px}
 .ems-onboarding-dots .ems-button[aria-current='step'] {background:var(--em-primary-bg); color:var(--em-primary-fg)}
-.ems-onboarding-body {min-height:0; overflow:auto; overscroll-behavior:contain; display:grid; gap:8px; padding:1px}
-.ems-onboarding-item {display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px; align-items:start; padding:9px 11px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-surface)}
-.ems-onboarding-item kbd {font:inherit; padding:2px 6px; border:1px solid var(--em-border-hover); border-radius:6px; background:var(--em-panel)}
-.ems-onboarding-actions,.ems-onboarding-actions > div {display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px}
-@media (min-width:640px) {.ems-onboarding-body[data-onboarding-step='4'] {grid-template-columns:repeat(2,minmax(0,1fr))}}
+.ems-onboarding-body {display:grid; gap:7px; padding:1px; flex:none}
+.ems-onboarding-body p {margin:0}
+.ems-onboarding-item {display:grid; gap:3px; padding:7px 9px; border:1px solid var(--em-border); border-radius:10px; background:var(--em-surface)}
+.ems-onboarding-actions,.ems-onboarding-actions > div {display:flex; flex-wrap:wrap; justify-content:space-between; gap:5px}
+.ems-onboarding-actions .ems-button {white-space:normal; text-align:center}
+.ems-onboarding-backdrop[data-spotlight] .ems-spotlight-wait {display:none}
 .ems-dialog-actions {display:flex; justify-content:flex-end; gap:7px}
 /* Exit mirrors the entrance; the dialog defers its close callback until this
    animation's animationend, so the panel is never torn down mid-flight. */

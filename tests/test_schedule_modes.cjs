@@ -29,6 +29,8 @@ const dom = new JSDOM(
   '<!doctype html><html><body><div id="dsh"></div><div id="hermes"></div></body></html>',
   { url: 'http://127.0.0.1:12467/', pretendToBeVisual: true })
 const { window } = dom
+// Exercise schedule controls after first-run onboarding; the tour has its own interaction tests.
+window.localStorage.setItem('eventmem.onboarding.v1', 'done')
 globalThis.window = window
 globalThis.document = window.document
 Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true })

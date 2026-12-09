@@ -16,6 +16,7 @@ const { act } = React
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const DSH = read('adapters/dsh/client.js')
 const HERMES = read('adapters/hermes/desktop-plugins/eventmem-gui/plugin.js')
+const HERMES_GRAPH = read('adapters/hermes/desktop-plugins/eventmem-graph/plugin.js')
 const KEY = 'eventmem.onboarding.v1'
 const GUIDE = '[data-ems-onboarding-open]'
 const BACKDROP = '[data-ems-onboarding-backdrop]'
@@ -35,6 +36,19 @@ function runConsole(t, { host = 'dsh', lang = 'zh', connected = true, seen = fal
     bindGlobal(key, { value })
   }
   bindGlobal('localStorage', { get:() => window.localStorage })
+  // jsdom does not lay out boxes. Give the real shipped elements measurable
+  // geometry, including a full-size canvas and a compact card with room below.
+  const rect = (left, top, right, bottom) => ({ left, top, right, bottom, width:right-left, height:bottom-top })
+  Object.defineProperty(window.HTMLElement.prototype, 'getBoundingClientRect', { value:function () {
+    if (this.matches('canvas[data-tour]')) return rect(20, 70, window.innerWidth-20, window.innerHeight-20)
+    if (this.matches('[data-tour="models-runtime"]')) return rect(30, 220, 350, 310)
+    if (this.matches('[data-tour]')) return rect(30, 62, 350, 300)
+    if (this.matches('[role="dialog"]')) return rect(0, 0, Math.min(window.innerWidth-20, 350), this.querySelector('[data-onboarding-step="5"]') ? 290 : 200)
+    return rect(0, 0, window.innerWidth, window.innerHeight)
+  } })
+  window.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, { get(target, key) {
+    return target[key] ?? (key === 'measureText' ? text => ({ width:String(text).length * 7 }) : () => {})
+  } })
   window.matchMedia = query => ({ matches:query.includes('reduced-motion'), addEventListener() {}, removeEventListener() {} })
   if (seen) window.localStorage.setItem(KEY, 'done')
   if (denyStorage) Object.defineProperty(window, 'localStorage', {
@@ -75,7 +89,12 @@ function runConsole(t, { host = 'dsh', lang = 'zh', connected = true, seen = fal
       case 'status': return { ok:true, backends:[], runs:[] }
       case 'stats': return { events:0, edges:0, kinds:{}, projects:[] }
       case 'mem/archive': return { preferences:{ text:'' }, projects:[], sessions:[] }
-      case 'models': return { llama:{}, models:[] }
+      case 'graph': case 'mem/graph': return { events:[], edges:[], positions:[], projects:[] }
+      case 'models': return { llama:{}, models:[], backends:[], embedding:{ ready:false }, presets:{
+        embedding:{ 'qwen3-embedding-0.6b':{ label:'Qwen3-Embedding-0.6B ONNX' } },
+        decision:{ lev:{ label:'Lev', repo:'ggml-org/lev-GGUF', quant:'Q4_K_M' } },
+        mirrors:{ huggingface:{ endpoint:'https://huggingface.co' }, 'hf-mirror':{ endpoint:'https://hf-mirror.com' } },
+      } }
       case 'job': return { job:{ state:'idle' } }
       default: return {}
     }
@@ -112,6 +131,8 @@ function runConsole(t, { host = 'dsh', lang = 'zh', connected = true, seen = fal
   } else {
     const factory = new Function('React', 'jsx', 'jsxs', 'ROUTES_AREA', 'STATUSBAR_AREAS', 'Tip', 'haptic', 'host',
       HERMES.replace(/^import .+$/gm, '').replace('export default {', 'return {'))
+    const graph = new Function('React', HERMES_GRAPH.replace(/^import .+$/gm, '').replace('export default {', 'return {'))(React)
+    graph.register({ rest:async route => payload(route.slice(1)), onDispose:fn => hostCleanup.push(fn) })
     let page
     factory(React, jsx, jsxs, 'routes', { right:'right' }, 'span', () => {}, {}).register({
       rest:async route => payload(route.slice(5)),
@@ -153,29 +174,64 @@ function runConsole(t, { host = 'dsh', lang = 'zh', connected = true, seen = fal
 function assertStep(ui, n) {
   assert.ok(ui.dialog(), 'onboarding dialog renders')
   assert.equal(ui.dialog().getAttribute('aria-modal'), 'true')
-  assert.match(ui.dialog().textContent, new RegExp(`0${n}\\s*/\\s*04`))
+  assert.equal(ui.find('[aria-current="step"]').dataset.emsOnboardingStep, String(n))
+  assert.match(ui.dialog().textContent, /06/)
+}
+
+const activeTab = (ui, tab) => ui.find(`.ems-command [data-segment="${tab}"]`).getAttribute('aria-pressed') === 'true'
+async function assertSpotlight(ui, tab, target) {
+  assert.ok(activeTab(ui, tab), `actual ${tab} tab selected`)
+  const selector = `[data-space="${tab}"][aria-hidden="false"] [data-tour="${target}"][data-tour-active]`
+  await ui.waitFor(() => ui.find(selector), `highlights actual ${target}`)
+  const ring = ui.find(`[data-spotlight-for="${target}"]`)
+  assert.ok(ring && !ring.hidden, 'ring actually positioned')
+  const [x,y,h] = ['x','y','h'].map(key => parseFloat(ui.dialog().style.getPropertyValue(`--ems-tour-${key}`)))
+  const edges = ['left','top','width','height'].map(key => parseFloat(ring.style[key]))
+  assert.ok([x,y,...edges].every(Number.isFinite))
+  const [left,top,width,height] = edges
+  const fullHeight = ui.dialog().getBoundingClientRect().height
+  const bubbleHeight = Math.min(fullHeight, h || fullHeight)
+  const bubbleWidth = Math.min(ui.window.innerWidth-20, 350)
+  assert.ok(x >= 0 && y >= 0 && x+bubbleWidth <= ui.window.innerWidth && y+bubbleHeight <= ui.window.innerHeight)
+  assert.ok(x >= left+width || x+bubbleWidth <= left || y >= top+height || y+bubbleHeight <= top, 'bubble does not overlap highlight')
 }
 
 for (const host of ['dsh', 'hermes']) {
-  test(`${host} tour: auto-open, navigation, Escape, and persistence`, async t => {
+  test(`${host} tour: six steps switch real pages and illuminate real controls`, async t => {
     const ui = runConsole(t, { host })
     await ui.mount()
     await ui.waitFor(ui.dialog, 'connected tour appears')
     assertStep(ui, 1)
-    assert.match(ui.dialog().textContent, /原子事件.*项目与偏好.*关系图谱/s)
-    assert.ok(ui.dialog().contains(ui.document.activeElement), 'focus enters the modal')
+    assert.match(ui.dialog().textContent, /自动记下对话重点.*习惯通用，项目分开.*越用越懂你/s)
+    assert.equal(ui.find('[data-tour-active]'), null)
+    assert.ok(ui.dialog().contains(ui.document.activeElement), 'focus enters the guide')
     await ui.key('ArrowLeft')
     assertStep(ui, 1)
     await ui.key('ArrowRight')
     assertStep(ui, 2)
-    assert.match(ui.dialog().textContent, /会话活动.*记忆脉搏/s)
-    await ui.action('prev')
-    assertStep(ui, 1)
+    await assertSpotlight(ui, 'archive', 'preferences')
+    assert.match(ui.dialog().textContent, /新增.*删除.*会话活动/s)
     await ui.action('next')
-    assertStep(ui, 2)
-    await ui.step(3)
     assertStep(ui, 3)
-    assert.ok(ui.dialog().querySelector('kbd'), 'graph shortcuts use keyboard chips')
+    await assertSpotlight(ui, 'archive', 'projects')
+    assert.equal(ui.find('[data-tour="preferences"][data-tour-active]'), null)
+    await ui.step(4)
+    assertStep(ui, 4)
+    await assertSpotlight(ui, 'graph', 'graph-canvas')
+    assert.ok(ui.find('canvas[data-tour-active]'), 'guide opens the real graph beyond its entrance')
+    Object.assign(ui.window, { innerWidth:360, innerHeight:520 })
+    ui.window.dispatchEvent(new ui.window.Event('resize'))
+    await ui.waitFor(() => parseFloat(ui.find('[data-spotlight-for]').style.width) < 400, 'spotlight remeasures at phone size')
+    await assertSpotlight(ui, 'graph', 'graph-canvas')
+    await ui.key('ArrowRight')
+    assertStep(ui, 5)
+    await assertSpotlight(ui, 'engine', 'models-runtime')
+    assert.ok(parseFloat(ui.dialog().style.getPropertyValue('--ems-tour-h')) < 290, 'scrollable bubble fits beside a short phone-sized target')
+    assert.match(ui.dialog().textContent, /一键安装推荐组合.*国内镜像/s)
+    await ui.action('next')
+    assertStep(ui, 6)
+    assert.ok(activeTab(ui, 'engine'))
+    assert.equal(ui.find('[data-tour-active]'), null)
     await ui.key('Escape')
     await ui.waitFor(() => !ui.dialog(), 'Escape dismisses the guide')
     assert.equal(ui.window.localStorage.getItem(KEY), 'done')
@@ -190,14 +246,13 @@ for (const host of ['dsh', 'hermes']) {
     assert.equal(ui.document.activeElement, ui.find('[data-ems-onboarding-step="1"]'))
     await ui.key('Tab', { shiftKey:true })
     assert.equal(ui.document.activeElement, next)
-    await ui.step(4)
+    await ui.step(6)
     await ui.key('ArrowRight')
-    assertStep(ui, 4)
+    assertStep(ui, 6)
     await ui.action('finish')
-    await ui.waitFor(() => !ui.dialog(), 'Start using dismisses the guide')
-    assert.equal(ui.window.localStorage.getItem(KEY), 'done')
-    assert.equal(ui.find('.ems-command [data-segment="archive"]').getAttribute('aria-pressed'), 'true')
+    assert.equal(ui.dialog(), null)
     assert.equal(ui.document.activeElement, ui.find(GUIDE), 'manual close restores focus to Guide')
+    assert.ok(activeTab(ui, 'engine'))
   })
 
   test(`${host} tour: English labels and model-panel deep link`, async t => {
@@ -207,19 +262,28 @@ for (const host of ['dsh', 'hermes']) {
     assert.match(ui.find(GUIDE).textContent, /Guide/)
     await ui.click(GUIDE)
     assertStep(ui, 1)
-    assert.match(ui.dialog().textContent, /Events.*Projects.*Recall/is)
-    await ui.step(4)
-    assertStep(ui, 4)
-    assert.match(ui.dialog().textContent, /Hugging\s*Face.*LM Studio/is)
-    if (host === 'dsh') assert.match(ui.dialog().textContent, /standalone Web console/)
-    else assert.match(ui.dialog().textContent, /Engine → Models & runtime/)
+    assert.match(ui.dialog().textContent, /Welcome to Memory Console/)
+    for (let step = 1; step <= 6; step++) {
+      await ui.step(step)
+      assertStep(ui, step)
+      assert.doesNotMatch(ui.dialog().textContent, /hf-mirror|China|embedding_only|\(recommended\)|decision\.backends/i)
+      if (step === 5) assert.match(ui.dialog().textContent, /Models & runtime.*Install Recommended Bundle.*Backend chain/s)
+    }
     ui.window.localStorage.removeItem(KEY)
     await ui.action('engine')
     await ui.waitFor(() => !ui.dialog(), 'CTA closes the tour')
     assert.equal(ui.window.localStorage.getItem(KEY), 'done')
-    assert.equal(ui.find('.ems-command [data-segment="engine"]').getAttribute('aria-pressed'), 'true')
+    assert.ok(activeTab(ui, 'engine'))
     assert.match(ui.find('.ems-drawer-head h2')?.textContent || '', /Models & runtime/)
     assert.ok(ui.fixtureState.calls.includes('models'), 'opens the actual model panel')
+    const drawer = () => ui.find('.ems-drawer')
+    await ui.waitFor(() => drawer()?.textContent.includes('Install Recommended Bundle'), 'quick setup is available in the actual model panel')
+    assert.match(drawer().textContent, /Install Search Model Only/)
+    assert.match(drawer().textContent, /Hugging Face \(Default\)/)
+    const sourceToggle = drawer().querySelector('button[aria-label^="Download source:"]')
+    if (sourceToggle) await act(async () => sourceToggle.click())
+    assert.match(drawer().textContent, /Custom mirror URL/)
+    assert.doesNotMatch(drawer().textContent, /hf-mirror|China|embedding_only|\(recommended\)|decision\.backends/i)
   })
 }
 
@@ -254,7 +318,7 @@ test('DSH Guide can open manually in Setup and all dismissal controls mark it re
   }
   assert.ok(ui.find('[data-retest="setup"]'))
   await ui.click(GUIDE)
-  await ui.step(4)
+  await ui.step(6)
   ui.window.localStorage.removeItem(KEY)
   await ui.action('engine')
   await ui.waitFor(() => !ui.dialog(), 'offline CTA closes the guide')

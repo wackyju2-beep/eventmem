@@ -8,12 +8,150 @@ const mb = (n) => (n / 1e6).toFixed(n > 1e8 ? 0 : 1) + " MB";
 const gb = (n) => (n / 1e9).toFixed(2) + " GB";
 const dur = (s) => (s == null ? "—" : s < 90 ? Math.round(s) + "s"
   : s < 5400 ? (s / 60).toFixed(0) + "min" : (s / 3600).toFixed(1) + "h");
-const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString("zh-CN", { hour12: false })
-  : "—");
+
+let uiLang = "zh";
+let manualLangOverride = false;
+try {
+  const qsLang = new URLSearchParams(window.location.search || "").get("lang");
+  if (qsLang && /^en/i.test(qsLang)) {
+    uiLang = "en";
+    manualLangOverride = true;
+  } else if (qsLang && /^zh/i.test(qsLang)) {
+    uiLang = "zh";
+    manualLangOverride = true;
+  }
+} catch { /* ignore invalid search */ }
+
+const isEn = () => uiLang === "en";
+const t = (zh, en) => (isEn() && en !== undefined ? en : zh);
+const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString(isEn() ? "en-US" : "zh-CN", { hour12: false }) : "—");
+
+const UI_EN = {
+  "概览": "Overview",
+  "档案": "Archive",
+  "星图": "Star chart",
+  "引擎": "Engine",
+  "后端": "Backends",
+  "调度": "Schedule",
+  "日志": "Logs",
+  "指南": "Guide",
+  "重启服务": "Restart service",
+  "快速配置提示": "Quick setup notice",
+  "前往模型快速配置": "Open model setup",
+  "事件": "Events",
+  "边 / 已判对": "Edges / pairs",
+  "待判": "Pending",
+  "回合记忆抽取失败": "Turn memory extraction failures",
+  "清除": "Clear",
+  "这些回合没有写进任何记忆：抽取模型没给出可用的 0–3 条事件，系统不会再用机械摘要兜底。修好模型后点「清除」。":
+    "No memory was written for these turns because the extractor returned no usable events. Fix the extractor model and click Clear.",
+  "kind 分布": "Kind distribution",
+  "项目（按事件数）": "Projects (by event count)",
+  "最近几轮 pass": "Recent passes",
+  "一轮 pass 只处理游标之后的积压事件；一对判定约 6–12 秒（CPU 小主机）。":
+    "Each pass evaluates backlogged events after the cursor; each pair typically takes 6–12s on a small CPU host.",
+  "连边数据": "Edge ledger",
+  "清空会删掉全部边和「判过的对」并把游标归零：下一轮 pass 从最早的事件重新判。只删边没用——判过的对留在已判记录里，重跑会全部跳过。":
+    "Clearing deletes all edges and evaluated-pair records and resets the cursor so the next pass re-judges from the earliest event.",
+  "清空连边并重跑": "Clear edges & re-run",
+  "后端链路": "Backend chain",
+  "顺序即回退顺序：一轮开始时逐项探活，第一个活着的负责整轮。":
+    "Order is fallback priority: each pass probes backends in order and uses the first live one.",
+  "常驻偏好与画像": "Long-term preferences & profile",
+  "常驻偏好": "Preferences",
+  "会话活动": "Session activity",
+  "删除": "Delete",
+  "新增": "Add",
+  "取消": "Cancel",
+  "确认删除": "Confirm delete",
+  "按事件聚合的近期会话时间范围与条数。": "Recent session time ranges and event counts derived from events.",
+  "项目档案": "Project archive",
+  "刷新": "Refresh",
+  "项目筛选": "Project filter",
+  "关系筛选": "Relation filter",
+  "检索或 #编号": "Search or #id",
+  "检索": "Search",
+  "重置视角": "Reset view",
+  "模型与运行时": "Models & Runtime",
+  "打开模型配置": "Open model setup",
+  "收起模型配置": "Hide model setup",
+  "配置后端链路": "Configure backend chain",
+  "语义搜索模型": "Semantic search model",
+  "自动整理与后端链路": "Auto-organization & backend chain",
+  "本地运行时": "Local runtime",
+  "模型安装与高级配置": "Model setup & advanced options",
+  "模型快速配置": "Model quick setup",
+  "Qwen3-0.6B ONNX 语义搜索模型": "Qwen3-0.6B ONNX semantic search model",
+  "自动整理与关系判断": "Auto-organization & relation judge",
+  "下载来源": "Download source",
+  "自定义镜像地址": "Custom mirror URL",
+  "安装方案说明：": "Installation options:",
+  "请升级后台服务以启用一键安装。": "Upgrade the background service to enable one-click installation.",
+  "一键安装推荐组合": "Install Recommended Bundle",
+  "只装语义搜索模型": "Install Search Model Only",
+  "运行时": "Runtime",
+  "已装模型": "Installed models",
+  "极客 / 高级选项（自定义仓库与量化、运行时地址、独立安装）":
+    "Advanced options (custom repo/quant, runtime URL, standalone install)",
+  "后端名": "Backend name",
+  "量化": "Quantization",
+  "自定义 llama.cpp 下载地址（留空则按硬件自动匹配）":
+    "Custom llama.cpp download URL (leave blank for automatic hardware match)",
+  "装完自动启用": "Enable automatically",
+  "跳过 llama.cpp（我已经有）": "Skip llama.cpp (already installed)",
+  "覆盖已有配置": "Overwrite existing configuration",
+  "仅下载/更新 llama.cpp": "Download / update llama.cpp only",
+  "安装模型并生成配置": "Install model & create config",
+  "链路顺序": "Chain order",
+  "加到末尾": "Append to end",
+  "保存链路": "Save chain",
+  "顺序即回退顺序：空链路将仅使用默认单端点配置。":
+    "Order is fallback order; an empty chain uses only the default single endpoint.",
+  "新建后端": "New backend",
+  "外部服务模板": "External service template",
+  "手写配置文件": "Manual YAML config",
+  "服务模板": "Service template",
+  "后端名称": "Backend name",
+  "服务地址": "Service URL",
+  "模型名称": "Model name",
+  "API Key 环境变量（本地服务可留空）": "API key env var (optional for local services)",
+  "创建后端": "Create backend",
+  "按模板生成服务配置；勾选自动启用后会将其加入后端链路。":
+    "Generates a backend configuration from the template and enables it in the chain if checked.",
+  "配置文本（可先修改再保存）": "Configuration text (edit before saving)",
+  "创建": "Create",
+  "创建后还要把它加进链路，再重启服务才会自动拉起本地进程。":
+    "After creating it, add it to the chain and restart the service if it manages a local process.",
+  "自动运行": "Automatic run",
+  "时间（HH:MM，每天/每周）": "Time (HH:MM, daily/weekly)",
+  "星期（仅每周）": "Weekday (weekly only)",
+  "本进程日志（最近 400 条）": "Process logs (last 400 lines)",
+  "自动刷新": "Auto-refresh",
+  "重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。":
+    "Restart the eventmem service? It will be briefly unavailable while in-flight work finishes.",
+};
+
+const KIND_EN = {
+  "决定": "Decision",
+  "尝试": "Attempt",
+  "结果": "Result",
+  "变更": "Change",
+  "教训": "Lesson",
+};
+const REL_EN = {
+  "改变": "Changes",
+  "否定": "Negates",
+  "重复": "Repeats",
+  "因为": "Because",
+  "细化": "Refines",
+};
+const kindLabel = (k) => (isEn() ? (KIND_EN[k] || k) : k);
+const relLabel = (r) => (isEn() ? (REL_EN[r] || r) : r);
 
 let toastTimer = null;
 function toast(msg, kind = "") {
   const el = $("toast");
+  if (!el) return;
   el.textContent = msg;
   el.className = "toast on " + kind;
   clearTimeout(toastTimer);
@@ -38,9 +176,7 @@ async function api(path, body, retried = false) {
   let data = {};
   try { data = await res.json(); } catch { data = { error: res.statusText }; }
   if (res.status === 401 && !retried) {
-    // The daemon is optionally token-protected. Ask once, keep the token for this tab,
-    // and retry. It is never written to the page or to configuration.
-    const entered = window.prompt("eventmem daemon token（保存在本标签页）");
+    const entered = window.prompt(t("eventmem 后台令牌（保存在当前标签页）", "eventmem daemon token (kept for this tab)"));
     if (entered && entered.trim()) {
       try { sessionStorage.setItem("eventmem.token", entered.trim()); } catch { /* private mode */ }
       return api(path, body, true);
@@ -52,21 +188,79 @@ async function api(path, body, retried = false) {
 
 /* ------------------------------------------------------------------ tabs */
 
-const TABS = ["overview", "backends", "models", "schedule", "logs"];
+const TABS = ["overview", "archive", "graph", "engine", "backends", "schedule", "logs"];
+let activeTab = "overview";
+
+function isModelsPanelOpen() {
+  return Boolean($("models-panel-details")?.open || $("tab-models")?.classList.contains("on"));
+}
+
+function syncModelsPanelChrome() {
+  const details = $("models-panel-details");
+  const inner = $("tab-models");
+  const open = Boolean(details?.open);
+  if (inner) inner.classList.toggle("on", open);
+  const btn = $("engine-open-models-btn");
+  if (btn) {
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    btn.textContent = open ? t("收起模型配置", "Hide model setup") : t("打开模型配置", "Open model setup");
+  }
+}
+
+function setModelsPanelOpen(open, { scroll = false, focus = false } = {}) {
+  const details = $("models-panel-details");
+  const inner = $("tab-models");
+  if (details) details.open = Boolean(open);
+  if (inner) inner.classList.toggle("on", Boolean(open));
+  syncModelsPanelChrome();
+  if (open) {
+    refreshModels().catch((e) => toast(e.message, "err"));
+    if (scroll && details && typeof details.scrollIntoView === "function") {
+      try { details.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch { details.scrollIntoView(); }
+    }
+    if (focus) {
+      const target = ($("qs-btn-recommended") && !$("qs-btn-recommended").disabled)
+        ? $("qs-btn-recommended")
+        : ($("qs-mirror") || $("models-panel-summary") || details);
+      if (target && typeof target.focus === "function") target.focus();
+    }
+  }
+}
 
 function showTab(name) {
-  for (const t of TABS) {
-    $("tab-" + t).classList.toggle("on", t === name);
-    document.querySelector(`nav button[data-tab="${t}"]`).classList.toggle("on", t === name);
+  const isModelsAlias = name === "models";
+  const target = isModelsAlias ? "engine" : (TABS.includes(name) ? name : "overview");
+  activeTab = target;
+  for (const tab of TABS) {
+    const sec = $("tab-" + tab);
+    if (sec) sec.classList.toggle("on", tab === target);
+    const navBtn = document.querySelector(`nav button[data-tab="${tab}"]`);
+    if (navBtn) navBtn.classList.toggle("on", tab === target);
   }
-  if (name !== "schedule") { backfillGeneration++; clearTimeout(backfillTimer); backfillTimer = null; }
-  location.hash = name;
-  refresh(name);
+  if (target !== "schedule") {
+    backfillGeneration++;
+    clearTimeout(backfillTimer);
+    backfillTimer = null;
+  }
+  if (isModelsAlias) {
+    setModelsPanelOpen(true);
+    location.hash = "models";
+  } else {
+    location.hash = target;
+  }
+  refresh(target);
 }
 
 function refresh(name) {
-  const fn = { overview: refreshOverview, backends: refreshBackends,
-               models: refreshModels, schedule: refreshSchedule, logs: refreshLogs }[name];
+  const fn = {
+    overview: refreshOverview,
+    archive: refreshArchive,
+    graph: refreshGraph,
+    engine: refreshModels,
+    backends: refreshBackends,
+    schedule: refreshSchedule,
+    logs: refreshLogs,
+  }[name];
   if (fn) fn().catch((e) => toast(e.message, "err"));
 }
 
@@ -74,15 +268,30 @@ document.querySelectorAll("nav button").forEach((b) => {
   b.onclick = () => showTab(b.dataset.tab);
 });
 
+if ($("models-panel-details")) {
+  $("models-panel-details").addEventListener("toggle", () => {
+    syncModelsPanelChrome();
+    if ($("models-panel-details").open) refreshModels().catch((e) => toast(e.message, "err"));
+  });
+}
+if ($("engine-open-models-btn")) {
+  $("engine-open-models-btn").onclick = () => {
+    const next = !isModelsPanelOpen();
+    setModelsPanelOpen(next, { scroll: next, focus: next });
+  };
+}
+if ($("engine-open-backends-btn")) {
+  $("engine-open-backends-btn").onclick = () => showTab("backends");
+}
+
 /* ------------------------------------------------------------------ health */
 
-/* 「服务真的重启了」的唯一判据是 instance_id 变了：pid 可能被 systemd 复用，ok 也不代表
-   新进程。重启请求发出后继续轮询，id 一变就收工；超过 120 s 没变就报未确认。 */
 let restartPending = null;
 let restartTimer = null;
 
 function setRestartStatus(text) {
   const el = $("restart-status");
+  if (!el) return;
   el.textContent = text || "";
   el.style.display = text ? "" : "none";
 }
@@ -91,7 +300,7 @@ function finishRestart(text) {
   restartPending = null;
   clearTimeout(restartTimer);
   restartTimer = null;
-  $("restart").disabled = false;
+  if ($("restart")) $("restart").disabled = false;
   setRestartStatus(text);
 }
 
@@ -103,11 +312,11 @@ async function refreshHealth() {
     $("db").textContent = h.db;
     $("restart").disabled = Boolean(restartPending);
     if (restartPending && h.instance_id && h.instance_id !== restartPending) {
-      finishRestart("服务已重启");
+      finishRestart(t("服务已重启", "Service restarted"));
       refresh("overview");
     }
-  } catch (e) {
-    $("health").textContent = "daemon 不可达";
+  } catch {
+    $("health").textContent = t("daemon 不可达", "Service unreachable");
     $("health").className = "pill bad";
     $("restart").disabled = true;
   }
@@ -127,36 +336,34 @@ $("restart-ok").onclick = async () => {
   if (restartPending) return;
   const btn = $("restart");
   btn.disabled = true;
-  setRestartStatus("正在请求重启…");
+  setRestartStatus(t("正在请求重启…", "Requesting restart…"));
   try {
     const h = await api("/api/health");
-    if (!h.instance_id) throw new Error("这个 daemon 不提供重启（没有 instance_id）");
+    if (!h.instance_id) throw new Error(t("当前服务未提供重启能力", "Restart is unavailable for this service"));
     restartPending = h.instance_id;
     await api("/api/restart", {});
-    setRestartStatus("正在等待服务重启…");
+    setRestartStatus(t("正在等待服务重启…", "Waiting for service restart…"));
   } catch (e) {
     const text = String(e.message || e);
     if (/unavailable|unsupported|503/i.test(text)) {
       finishRestart(text);
       return;
     }
-    // 连接被掐断也可能是重启已经开始了，继续等 health。
-    setRestartStatus("重启请求未完成，请检查服务状态。" + (text ? " " + text : ""));
+    setRestartStatus(t("重启请求未完成，请检查服务状态。", "Restart request did not complete. Check service status.") + (text ? " " + text : ""));
   }
   if (!restartPending) return;
   restartTimer = setTimeout(() => {
     if (!restartPending) return;
-    finishRestart("暂未确认服务重启，请检查服务状态。");
+    finishRestart(t("暂未确认服务重启，请检查服务状态。", "Restart not confirmed yet. Check service status."));
   }, 120000);
 };
 
-/* The pause switch: stops the running pass and every future one (persisted in the db) until
-   pressed again. The schedule itself is configured on the 调度 tab. */
 function paintPause(paused) {
   const btn = $("pause-toggle");
   if (!btn) return;
   btn.dataset.paused = paused ? "1" : "0";
-  btn.textContent = paused ? "继续判断" : "暂停全部判断";
+  btn.textContent = paused ? t("继续判断", "Resume judging") : t("暂停全部判断", "Pause all judging");
+  btn.title = t("暂停后不再自动开新一轮，直到点继续", "Pausing prevents new rounds until resumed");
   btn.classList.toggle("danger", !paused);
   btn.classList.toggle("primary", paused);
 }
@@ -167,7 +374,9 @@ $("pause-toggle").onclick = async () => {
   btn.disabled = true;
   try {
     const r = await api("/api/pause", { paused: want });
-    toast(want ? "已暂停：这一轮停下后不再自动开新的一轮" : "已继续：按调度恢复", "ok");
+    toast(want
+      ? t("已暂停：这一轮停下后不再自动开新的一轮", "Paused: no new round starts after this one")
+      : t("已继续：按调度恢复", "Resumed: schedule is active"), "ok");
     paintPause(Boolean(r.paused));
     refresh("overview");
   } catch (e) {
@@ -179,11 +388,8 @@ $("pause-toggle").onclick = async () => {
 
 /* ------------------------------------------------------------------ overview */
 
-/* The overview tick: 5 s while idle, 1.5 s while a pass is live, so the numbers move with
-   the +1 strip instead of lagging up to five seconds behind every answered pair. */
 let overviewDelay = 5000;
 
-/* 数字翻页：只重画变了的位。逗号与没变的位原样留着，视觉上只有那一位翻了一下。 */
 function setFlip(el, value) {
   if (!el) return;
   const text = value === null || value === undefined || value === "" ? "—" : String(value);
@@ -221,12 +427,10 @@ async function refreshOverview() {
   paintPause(Boolean(status.paused));
 
   setFlip($("n-events"), stats.events == null ? null : stats.events.toLocaleString("en-US"));
-  $("n-newest").textContent = stats.newest ? "最新 " + when(stats.newest) : "空库";
+  $("n-newest").textContent = stats.newest ? t("最新 ", "Newest ") + when(stats.newest) : t("空库", "Empty DB");
   setFlip($("n-edges"), stats.edges == null ? null : stats.edges.toLocaleString("en-US"));
-  $("n-pairs").textContent = (stats.pairs ?? 0) + " 对已判";
+  $("n-pairs").textContent = isEn() ? `${stats.pairs ?? 0} pairs judged` : `${stats.pairs ?? 0} 对已判`;
 
-  /* 待判 = 本轮开始时算出来的预计对数 − 已问；写边会退休链头，真实数量只会更少。
-     没有 pass 在跑时这块退回游标口径，别让它显示一个假的 0。 */
   const cursor = status.cursor || {};
   const live = status.live || null;
   const planned = live && typeof live.pairs_planned === "number" ? live.pairs_planned : null;
@@ -235,39 +439,43 @@ async function refreshOverview() {
   $("n-pending-sub").textContent = live
     ? planned === null
       ? (live.events_total
-          ? `第 ${live.event_index || 0}/${live.events_total} 个事件 · 正在数这一轮还要问多少对…`
-          : "正在准备这一轮…")
-      : `第 ${live.event_index || 0}/${live.events_total} 个事件 · 已判 ${live.pairs} 对（预计）`
+          ? (isEn()
+              ? `Event ${live.event_index || 0}/${live.events_total} · counting pairs…`
+              : `第 ${live.event_index || 0}/${live.events_total} 个事件 · 正在数这一轮还要问多少对…`)
+          : t("正在准备这一轮…", "Preparing pass…"))
+      : (isEn()
+          ? `Event ${live.event_index || 0}/${live.events_total} · ${live.pairs} pairs asked`
+          : `第 ${live.event_index || 0}/${live.events_total} 个事件 · 已判 ${live.pairs} 对（预计）`)
     : cursor.behind == null
-      ? "无游标"
-      : `空闲 · 游标落后 ${cursor.events} 个事件`;
+      ? t("无游标", "No cursor")
+      : (isEn() ? `Idle · cursor behind ${cursor.events} events` : `空闲 · 游标落后 ${cursor.events} 个事件`);
 
   const kinds = stats.kinds || {};
   const total = Object.values(kinds).reduce((a, b) => a + b, 0) || 1;
   const max = Math.max(1, ...Object.values(kinds));
   $("kinds").querySelector("tbody").innerHTML = Object.keys(kinds).length
-    ? Object.entries(kinds).map(([k, n]) => `<tr><td>${esc(k)}</td>
+    ? Object.entries(kinds).map(([k, n]) => `<tr><td>${esc(kindLabel(k))}</td>
         <td style="width:55%"><div class="bar"><i style="width:${(n / max) * 100}%"></i></div></td>
         <td class="num">${n}</td><td class="num sub">${((n / total) * 100).toFixed(0)}%</td></tr>`).join("")
-    : `<tr><td class="sub">还没有事件</td></tr>`;
+    : `<tr><td class="sub">${esc(t("还没有事件", "No events yet"))}</td></tr>`;
 
   $("projects").querySelector("tbody").innerHTML = (stats.projects || []).length
     ? stats.projects.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">${p.events}</td>
         <td class="num sub">${when(p.last)}</td></tr>`).join("")
-    : `<tr><td class="sub">还没有项目</td></tr>`;
+    : `<tr><td class="sub">${esc(t("还没有项目", "No projects yet"))}</td></tr>`;
 
   const runs = (status.runs || []).slice().reverse();
   $("runs").querySelector("tbody").innerHTML = runs.length
     ? runs.map((r) => `<tr><td class="sub">${when(r.ts)}</td>
-        <td>${r.skipped ? esc(r.skipped) : "完成"}</td>
+        <td>${r.skipped ? esc(r.skipped) : esc(t("完成", "done"))}</td>
         <td class="num">${r.pairs ?? "—"}</td><td class="num">${r.edges ?? "—"}</td>
         <td class="sub">${esc(r.backend || "")}</td></tr>`).join("")
-    : `<tr><td class="sub">这一进程还没跑过 pass</td></tr>`;
+    : `<tr><td class="sub">${esc(t("这一进程还没跑过 pass", "No pass run in this process yet"))}</td></tr>`;
 
   const chain = (config.effective?.decision?.backends) || [];
   $("chain-overview").innerHTML = chain.length
     ? chain.map((n, i) => `<span class="item">${i + 1}. ${esc(n)}</span>`).join("")
-    : `<span class="sub">空（用 decision.url 单端点）</span>`;
+    : `<span class="sub">${esc(t("空（使用默认单端点配置）", "Empty (single default endpoint)"))}</span>`;
 
   const banner = $("overview-setup-banner");
   if (banner) {
@@ -275,24 +483,23 @@ async function refreshOverview() {
     const chainEmpty = chain.length === 0;
     banner.style.display = (embMissing || chainEmpty) ? "" : "none";
     const parts = [];
-    if (embMissing) parts.push("Qwen3-0.6B ONNX 向量模型未就绪");
-    if (chainEmpty) parts.push("decision.backends 链路为空");
+    if (embMissing) parts.push(t("语义搜索模型尚未就绪", "Semantic search model is not ready"));
+    if (chainEmpty) parts.push(t("尚未启用自动整理 / 判断后端", "No auto-organization / judge backend is enabled"));
     if ($("overview-setup-msg")) {
       $("overview-setup-msg").textContent = parts.length
-        ? parts.join("；") + "。建议前往「模型」页使用快速配置。"
+        ? parts.join(isEn() ? "; " : "；") + t("。建议前往「引擎」打开模型快速配置。", ". Open Engine → Model setup to configure.")
         : "";
     }
   }
 
-  /* 抽取失败：那一轮什么都没写。放在概览最上面，不让它只活在日志里。 */
   const failures = stats.failures || { count: 0, last: [] };
   const card = $("notice-card");
   card.style.display = failures.count ? "" : "none";
   if (failures.count) {
-    $("notice-count").textContent = `（${failures.count} 次）`;
+    $("notice-count").textContent = isEn() ? `(${failures.count})` : `（${failures.count} 次）`;
     $("notices").querySelector("tbody").innerHTML = (failures.last || []).map((r) => `<tr>
         <td class="sub">${when(r.ts)}</td>
-        <td>${r.reason === "unparsable" ? "输出无法解析" : "调用失败"}</td>
+        <td>${r.reason === "unparsable" ? esc(t("输出无法解析", "Unparsable output")) : esc(t("调用失败", "Call failed"))}</td>
         <td>${esc(r.detail || "—")}</td>
         <td class="sub">${esc((r.session || "—").slice(0, 10))}</td></tr>`).join("");
   }
@@ -301,23 +508,23 @@ async function refreshOverview() {
 $("notice-clear").onclick = async () => {
   try {
     const r = await api("/api/notices/clear", {});
-    toast(`已清除 ${r.cleared ?? 0} 条警告`, "ok");
+    toast(isEn() ? `Cleared ${r.cleared ?? 0} notice(s)` : `已清除 ${r.cleared ?? 0} 条警告`, "ok");
     refresh("overview");
   } catch (e) {
     toast(e.message, "err");
   }
 };
 
-/* 清空连边：边 + 已判过的对一起删、游标归零；只删边的话重跑会把每一对都跳过。 */
 $("edges-clear").onclick = async () => {
-  if (!window.confirm("删掉全部边和已判过的对，并让下一轮从头重判？这一步不可撤销。")) return;
+  if (!window.confirm(t("删掉全部边和已判过的对，并让下一轮从头重判？这一步不可撤销。", "Delete all edges and judged-pair records and re-judge from scratch? This cannot be undone."))) return;
   const btn = $("edges-clear");
   btn.disabled = true;
-  $("edges-msg").textContent = "清空中…";
+  $("edges-msg").textContent = t("清空中…", "Clearing…");
   try {
     const r = await api("/api/edges/clear", {});
-    $("edges-msg").textContent =
-      `已清空 ${r.edges} 条边、${r.pairs} 对判定记录；游标归零，下一轮从头重判`;
+    $("edges-msg").textContent = isEn()
+      ? `Cleared ${r.edges} edges and ${r.pairs} pair records; cursor reset.`
+      : `已清空 ${r.edges} 条边、${r.pairs} 对判定记录；游标归零，下一轮从头重判`;
     refresh("overview");
   } catch (e) {
     $("edges-msg").textContent = "";
@@ -329,6 +536,1206 @@ $("edges-clear").onclick = async () => {
 
 if ($("overview-setup-btn")) {
   $("overview-setup-btn").onclick = () => showTab("models");
+}
+
+/* ------------------------------------------------------------------ archive */
+
+function preferenceNotes(text) {
+  const source = String(text || "");
+  const notes = [];
+  const hierarchy = [];
+  let note = null;
+  let fence = "";
+  let offset = 0;
+  for (const chunk of source.match(/[^\r\n]*(?:\r\n|\r|\n|$)/g) || []) {
+    if (!chunk) continue;
+    const line = chunk.replace(/(?:\r\n|\r|\n)$/, "");
+    const lineEnd = offset + line.length;
+    const code = line.match(/^[ \t]*(`{3,}|~{3,})/);
+    const heading = !fence && line.match(/^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/);
+    if (heading) {
+      hierarchy.length = heading[1].length - 1;
+      hierarchy.push(heading[2]);
+      note = null;
+    } else if (!fence && !line.trim()) {
+      note = null;
+    } else {
+      const item = !fence && line.match(/^[ \t]{0,3}(?:[-+*]|\d+[.)])[ \t]+/);
+      if (!note || item) {
+        const prefix = item ? item[0].length : (line.match(/^[ \t]*/) || [""])[0].length;
+        note = {
+          id: notes.length,
+          category: hierarchy.filter(Boolean).join(" / "),
+          start: offset + prefix,
+          end: lineEnd,
+          marker: item ? item[0] : "",
+        };
+        notes.push(note);
+      } else {
+        note.end = lineEnd;
+      }
+      if (code && (!fence || (fence[0] === code[1][0] && code[1].length >= fence.length))) {
+        fence = fence ? "" : code[1];
+      }
+    }
+    offset += chunk.length;
+  }
+  return notes.map((item) => ({ ...item, text: source.slice(item.start, item.end) }));
+}
+
+function newlineOf(source) {
+  return String(source).match(/\r\n|\r|\n/)?.[0] || "\n";
+}
+
+function markerOf(note) {
+  const marker = String(note?.marker || "");
+  const indent = (marker.match(/^[ \t]*/) || [""])[0];
+  return /^\d/.test(marker.slice(indent.length)) ? `${indent}- ` : (marker || "- ");
+}
+
+function insertPreference(source, note, text) {
+  const original = String(source ?? "");
+  const line = String(text ?? "").replace(/[\r\n]+/g, " ").trim();
+  if (!line) throw new Error(t("每条偏好需为一行非空文本。", "Each preference must be one non-empty line."));
+  const newline = newlineOf(original);
+  if (note) {
+    if (original.slice(note.start, note.end) !== note.text) throw new Error("stale preference range");
+    return original.slice(0, note.end) + newline + markerOf(note) + line + original.slice(note.end);
+  }
+  if (!original) return `- ${line}${newline}`;
+  const body = original.endsWith(newline) ? original : original + newline;
+  return body + (body.endsWith(newline + newline) ? "" : newline) + `- ${line}${newline}`;
+}
+
+function replacePreference(source, note, text) {
+  if (source.slice(note.start, note.end) !== note.text) throw new Error("stale preference range");
+  const newline = note.text.match(/\r\n|\r|\n/)?.[0] || newlineOf(source);
+  const value = String(text).replace(/\r\n|\r|\n/g, newline);
+  return source.slice(0, note.start) + value + source.slice(note.end);
+}
+
+function removePreference(source, note) {
+  const original = String(source ?? "");
+  if (original.slice(note.start, note.end) !== note.text) throw new Error("stale preference range");
+  let from = note.start;
+  while (from > 0 && original[from - 1] !== "\n" && original[from - 1] !== "\r") from--;
+  let to = note.end;
+  if (original.startsWith("\r\n", to)) to += 2;
+  else if (original[to] === "\n" || original[to] === "\r") to += 1;
+  return original.slice(0, from) + original.slice(to);
+}
+
+let archiveData = null;
+let archiveError = "";
+let archiveLayer = "preferences";
+let archiveCategory = null;
+let archiveSelecting = false;
+let archiveSelectedIds = new Set();
+let archivePrefNotes = [];
+
+function closeArchiveModal() {
+  const modal = $("archive-detail-modal");
+  if (!modal) return;
+  modal.classList.remove("on");
+  modal.hidden = true;
+  modal.setAttribute("aria-hidden", "true");
+}
+
+function openArchiveModal(title, htmlOrRender) {
+  const modal = $("archive-detail-modal");
+  const dialog = $("archive-detail-dialog");
+  const body = $("archive-detail-body");
+  if (!modal || !dialog || !body) return;
+  $("archive-detail-title").textContent = title;
+  if (typeof htmlOrRender === "function") {
+    body.innerHTML = "";
+    htmlOrRender(body);
+  } else {
+    body.innerHTML = htmlOrRender;
+  }
+  modal.hidden = false;
+  modal.removeAttribute("aria-hidden");
+  modal.classList.add("on");
+  dialog.focus();
+}
+
+if ($("archive-detail-close")) $("archive-detail-close").onclick = closeArchiveModal;
+if ($("archive-detail-modal")) {
+  $("archive-detail-modal").addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) closeArchiveModal();
+  });
+}
+
+function setArchiveLayer(layer) {
+  archiveLayer = layer === "sessions" ? "sessions" : "preferences";
+  archiveSelecting = false;
+  archiveSelectedIds.clear();
+  $("archive-layer-prefs")?.classList.toggle("on", archiveLayer === "preferences");
+  $("archive-layer-sessions")?.classList.toggle("on", archiveLayer === "sessions");
+  if ($("archive-prefs-pane")) $("archive-prefs-pane").style.display = archiveLayer === "preferences" ? "" : "none";
+  if ($("archive-sessions-pane")) $("archive-sessions-pane").style.display = archiveLayer === "sessions" ? "" : "none";
+  if ($("archive-pref-title")) {
+    $("archive-pref-title").textContent = archiveLayer === "preferences"
+      ? t("常驻偏好与画像", "Long-term preferences & profile")
+      : t("会话活动", "Session activity");
+  }
+  renderArchive();
+}
+
+function renderArchive() {
+  const statusEl = $("archive-status");
+  if (statusEl) {
+    statusEl.textContent = archiveError || "";
+    statusEl.style.display = archiveError ? "" : "none";
+  }
+  const prefs = archiveData?.preferences;
+  const original = prefs?.text ?? "";
+  archivePrefNotes = preferenceNotes(original);
+  const cats = [...new Set(archivePrefNotes.map((n) => n.category))];
+  if (archiveCategory !== null && !cats.includes(archiveCategory)) archiveCategory = null;
+  const visibleNotes = archivePrefNotes.filter((n) => archiveCategory === null || n.category === archiveCategory);
+
+  const metaEl = $("archive-pref-meta");
+  if (metaEl) {
+    const parts = [];
+    if (prefs?.updated_ts != null) parts.push(`${t("更新时间", "Updated")} ${when(prefs.updated_ts)}`);
+    if (typeof prefs?.text === "string") {
+      const chars = Array.from(prefs.text.replace(/\r\n|\r/g, "\n").trim()).length;
+      parts.push(`${chars} ${t("字符", "chars")}`);
+    }
+    metaEl.textContent = parts.join(" · ") || "—";
+  }
+
+  const configured = Boolean(prefs?.configured);
+  if ($("archive-pref-add")) $("archive-pref-add").disabled = !configured;
+  if ($("archive-pref-delete")) $("archive-pref-delete").disabled = !configured || !visibleNotes.length;
+  if ($("archive-pref-actions")) $("archive-pref-actions").style.display = archiveSelecting ? "none" : "";
+  if ($("archive-pref-del-actions")) $("archive-pref-del-actions").style.display = archiveSelecting ? "" : "none";
+  if ($("archive-pref-confirm-del")) {
+    const count = [...archiveSelectedIds].filter((id) => visibleNotes.some((n) => n.id === id)).length;
+    $("archive-pref-confirm-del").disabled = count === 0;
+    $("archive-pref-confirm-del").textContent = count > 0
+      ? `${t("确认删除", "Confirm delete")} (${count})`
+      : t("确认删除", "Confirm delete");
+  }
+
+  const catsEl = $("archive-pref-cats");
+  if (catsEl) {
+    if (cats.length > 1) {
+      catsEl.innerHTML = [null, ...cats].map((cat) => {
+        const label = cat === null ? t("全部", "All") : (cat || t("未分类", "Uncategorized"));
+        const on = cat === archiveCategory;
+        return `<button type="button" class="chip${on ? " on" : ""}" data-cat="${cat === null ? "__all" : esc(cat)}">${esc(label)}</button>`;
+      }).join("");
+      catsEl.querySelectorAll("button[data-cat]").forEach((btn) => {
+        btn.onclick = () => {
+          archiveCategory = btn.dataset.cat === "__all" ? null : btn.dataset.cat;
+          archiveSelectedIds.clear();
+          renderArchive();
+        };
+      });
+    } else {
+      catsEl.innerHTML = "";
+    }
+  }
+
+  const listEl = $("archive-pref-list");
+  if (listEl) {
+    if (!archiveData) {
+      listEl.innerHTML = `<div class="sub">${esc(archiveError ? "—" : t("载入中…", "Loading…"))}</div>`;
+    } else if (!visibleNotes.length) {
+      listEl.innerHTML = `<div class="sub">${esc(configured
+        ? t("暂无常驻偏好，点「新增」添加一条。", "No standing preferences yet. Click Add to create one.")
+        : t("未配置前置记忆目录。", "No front-memory directory configured."))}</div>`;
+    } else {
+      listEl.innerHTML = visibleNotes.map((note) => {
+        const checked = archiveSelectedIds.has(note.id) ? " checked" : "";
+        return `<div class="pref-row">
+          <button type="button" class="pref-item" data-note-id="${note.id}">
+            <small>${esc(note.category || t("未分类", "Uncategorized"))}</small>
+            <span>${esc(note.text)}</span>
+          </button>
+          ${archiveSelecting ? `<input type="checkbox" class="pref-check" data-note-check="${note.id}" aria-label="${esc(t("勾选删除", "Select for deletion"))}"${checked}>` : ""}
+        </div>`;
+      }).join("");
+
+      listEl.querySelectorAll("button[data-note-id]").forEach((btn) => {
+        btn.onclick = () => {
+          const id = Number(btn.dataset.noteId);
+          const note = archivePrefNotes.find((n) => n.id === id);
+          if (!note) return;
+          if (archiveSelecting) {
+            if (archiveSelectedIds.has(id)) archiveSelectedIds.delete(id);
+            else archiveSelectedIds.add(id);
+            renderArchive();
+            return;
+          }
+          openPreferenceModal(note, original);
+        };
+      });
+      listEl.querySelectorAll("input[data-note-check]").forEach((cb) => {
+        cb.onchange = () => {
+          const id = Number(cb.dataset.noteCheck);
+          if (cb.checked) archiveSelectedIds.add(id);
+          else archiveSelectedIds.delete(id);
+          renderArchive();
+        };
+      });
+    }
+  }
+
+  const sessionsEl = $("archive-session-list");
+  if (sessionsEl) {
+    const sessions = archiveData?.sessions || [];
+    sessionsEl.innerHTML = sessions.length
+      ? sessions.map((s) => `<div class="session-row">
+          <div class="row"><strong>${esc(s.id)}</strong><span class="spacer"></span><span class="pill">${esc(String(s.count))} ${esc(t("条", "events"))}</span></div>
+          <div class="sub">${esc(when(s.first))} → ${esc(when(s.last))}</div>
+        </div>`).join("")
+      : `<div class="sub">${esc(t("暂无会话活动", "No session activity yet"))}</div>`;
+  }
+
+  const projGrid = $("archive-project-grid");
+  if (projGrid) {
+    const projects = archiveData?.projects || [];
+    if (!archiveData) {
+      projGrid.innerHTML = `<div class="sub">${esc(archiveError ? "—" : t("载入中…", "Loading…"))}</div>`;
+    } else if (!projects.length) {
+      projGrid.innerHTML = `<div class="sub">${esc(t("暂无项目", "No projects yet"))}</div>`;
+    } else {
+      projGrid.innerHTML = projects.map((p) => {
+        const desc = p.description || p.summary || t("暂无项目简介", "No project description");
+        const countText = `${p.events ?? 0} ${t("条", "events")}`;
+        return `<button type="button" class="project-card" data-project-name="${esc(p.name)}">
+          <div class="project-card-head">
+            <strong>${esc(p.name)}</strong>
+            <span class="pill">${esc(countText)}</span>
+          </div>
+          <div class="project-card-desc">${esc(desc)}</div>
+          <div class="sub">${esc(t("最近活跃", "Last active"))}: ${esc(when(p.last))}</div>
+        </button>`;
+      }).join("");
+      projGrid.querySelectorAll("button[data-project-name]").forEach((btn) => {
+        btn.onclick = () => {
+          const p = (archiveData?.projects || []).find((row) => row.name === btn.dataset.projectName);
+          if (p) openProjectModal(p);
+        };
+      });
+    }
+  }
+  if (onboardingOpen && activeTab === "archive") scheduleSpotlightReposition();
+}
+
+function openPreferenceModal(note, original) {
+  openArchiveModal(note.category || t("常驻偏好", "Standing preference"), (body) => {
+    body.innerHTML = `
+      <div class="archive-doc" id="pref-view-text">${esc(note.text)}</div>
+      <div id="pref-edit-wrap" style="display:none">
+        <label for="pref-edit-input">${esc(t("偏好内容", "Preference text"))}</label>
+        <textarea id="pref-edit-input" rows="4" style="min-height:90px">${esc(note.text.replace(/\r\n|\r/g, "\n"))}</textarea>
+      </div>
+      <div class="archive-error" id="pref-modal-err" style="display:none"></div>
+      <div class="acts" style="margin-top:10px">
+        <button type="button" class="btn danger" id="pref-modal-del">${esc(t("删除", "Delete"))}</button>
+        <button type="button" class="btn" id="pref-modal-edit">${esc(t("编辑", "Edit"))}</button>
+        <button type="button" class="btn primary" id="pref-modal-save" style="display:none">${esc(t("保存", "Save"))}</button>
+      </div>`;
+    const errEl = body.querySelector("#pref-modal-err");
+    const showErr = (msg) => { errEl.textContent = msg; errEl.style.display = msg ? "" : "none"; };
+    body.querySelector("#pref-modal-edit").onclick = () => {
+      body.querySelector("#pref-view-text").style.display = "none";
+      body.querySelector("#pref-edit-wrap").style.display = "";
+      body.querySelector("#pref-modal-edit").style.display = "none";
+      body.querySelector("#pref-modal-save").style.display = "";
+    };
+    body.querySelector("#pref-modal-save").onclick = async () => {
+      const saveBtn = body.querySelector("#pref-modal-save");
+      saveBtn.disabled = true;
+      showErr("");
+      try {
+        const draft = body.querySelector("#pref-edit-input").value;
+        const text = replacePreference(original, note, draft);
+        if (text !== original) {
+          await api("/api/mem/front/preferences", { text, expected: original });
+        }
+        closeArchiveModal();
+        toast(t("已保存偏好", "Preferences saved"), "ok");
+        await refreshArchive();
+      } catch (e) {
+        showErr(String(e.message || e));
+      } finally {
+        saveBtn.disabled = false;
+      }
+    };
+    body.querySelector("#pref-modal-del").onclick = async () => {
+      const delBtn = body.querySelector("#pref-modal-del");
+      delBtn.disabled = true;
+      showErr("");
+      try {
+        const text = removePreference(original, note);
+        await api("/api/mem/front/preferences", { text, expected: original });
+        closeArchiveModal();
+        toast(t("已删除偏好", "Preference deleted"), "ok");
+        await refreshArchive();
+      } catch (e) {
+        showErr(String(e.message || e));
+      } finally {
+        delBtn.disabled = false;
+      }
+    };
+  });
+}
+
+function openAddPreferenceModal() {
+  const original = archiveData?.preferences?.text ?? "";
+  const anchor = archiveCategory === null
+    ? null
+    : [...archivePrefNotes].reverse().find((n) => n.category === archiveCategory) || null;
+  openArchiveModal(t("新增常驻偏好", "Add standing preference"), (body) => {
+    const targetSec = archiveCategory === null
+      ? ""
+      : `<div class="sub" style="margin-bottom:6px">${esc(t("新增到分区", "Adding to section"))}: ${esc(archiveCategory || t("未分类", "Uncategorized"))}</div>`;
+    body.innerHTML = `
+      ${targetSec}
+      <label for="pref-add-input">${esc(t("偏好内容（单行非空文本）", "Preference (single non-empty line)"))}</label>
+      <input id="pref-add-input" placeholder="${esc(t("例如：回复优先给出可执行命令", "e.g. Prefer concise bullet summaries"))}">
+      <div class="hint">${esc(t("偏好修改仅写入前置档案，不重算向量。", "Updating preferences writes the archive file without re-embedding."))}</div>
+      <div class="archive-error" id="pref-add-err" style="display:none"></div>
+      <div class="acts" style="margin-top:12px">
+        <button type="button" class="btn" id="pref-add-cancel">${esc(t("取消", "Cancel"))}</button>
+        <button type="button" class="btn primary" id="pref-add-save">${esc(t("保存", "Save"))}</button>
+      </div>`;
+    const input = body.querySelector("#pref-add-input");
+    const errEl = body.querySelector("#pref-add-err");
+    body.querySelector("#pref-add-cancel").onclick = closeArchiveModal;
+    body.querySelector("#pref-add-save").onclick = async () => {
+      const line = input.value.trim();
+      if (!line || /[\r\n]/.test(line)) {
+        errEl.textContent = t("每条偏好需为一行非空文本。", "Each preference must be one non-empty line.");
+        errEl.style.display = "";
+        return;
+      }
+      const btn = body.querySelector("#pref-add-save");
+      btn.disabled = true;
+      errEl.style.display = "none";
+      try {
+        const text = insertPreference(original, anchor, line);
+        await api("/api/mem/front/preferences", { text, expected: original });
+        closeArchiveModal();
+        toast(t("已新增偏好", "Preference added"), "ok");
+        await refreshArchive();
+      } catch (e) {
+        errEl.textContent = String(e.message || e);
+        errEl.style.display = "";
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    setTimeout(() => input.focus(), 0);
+  });
+}
+
+function openProjectModal(project) {
+  const origSummary = typeof project.summary === "string" ? project.summary : "";
+  const origContext = typeof project.context === "string" ? project.context : "";
+  const canEdit = typeof project.summary === "string" && typeof project.context === "string";
+  const restoreNL = (val, prev) => val.replace(/\r\n|\r|\n/g, prev.match(/\r\n|\r|\n/)?.[0] || "\n");
+  const statusLbl = project.status === "archived" ? t("归档", "Archived") : t("活跃", "Active");
+
+  openArchiveModal(project.name, (body) => {
+    body.innerHTML = `
+      <div class="row" style="margin-bottom:10px">
+        <span class="pill">${esc(String(project.events ?? 0))} ${esc(t("条事件", "events"))}</span>
+        <span class="pill">${esc(statusLbl)}</span>
+        <span class="sub">${esc(t("创建", "Created"))}: ${esc(when(project.created_ts))}</span>
+        <span class="sub">${esc(t("最近活跃", "Active"))}: ${esc(when(project.last))}</span>
+      </div>
+      <div id="proj-view-pane">
+        <label>${esc(t("项目简介", "Project description"))}</label>
+        <div class="archive-doc">${esc(project.summary || project.description || t("暂无项目简介", "No project description"))}</div>
+        <label>${esc(t("项目基本信息", "Project context"))}</label>
+        <div class="archive-doc">${esc(project.context || project.intro || t("暂无项目基本信息", "No project context"))}</div>
+      </div>
+      <div id="proj-edit-pane" style="display:none">
+        <label for="proj-edit-summary">${esc(t("项目简介（单行非空，最多 240 字）", "Description (single non-empty line, max 240 chars)"))}</label>
+        <input id="proj-edit-summary" value="${esc(origSummary.replace(/\r\n|\r/g, "\n"))}">
+        <label for="proj-edit-context">${esc(t("项目基本信息", "Project context"))}</label>
+        <textarea id="proj-edit-context" rows="8" style="min-height:140px">${esc(origContext.replace(/\r\n|\r/g, "\n"))}</textarea>
+      </div>
+      <div class="archive-error" id="proj-modal-err" style="display:none"></div>
+      <div class="acts" style="margin-top:12px;justify-content:space-between">
+        <button type="button" class="btn" id="proj-modal-graph">${esc(t("在星图中探索 →", "Explore in star chart →"))}</button>
+        <div class="row">
+          ${canEdit ? `<button type="button" class="btn" id="proj-modal-edit">${esc(t("编辑", "Edit"))}</button>` : ""}
+          <button type="button" class="btn primary" id="proj-modal-save" style="display:none">${esc(t("保存", "Save"))}</button>
+        </div>
+      </div>`;
+
+    const errEl = body.querySelector("#proj-modal-err");
+    body.querySelector("#proj-modal-graph").onclick = () => {
+      closeArchiveModal();
+      exploreProjectInGraph(project.name);
+    };
+    const editBtn = body.querySelector("#proj-modal-edit");
+    const saveBtn = body.querySelector("#proj-modal-save");
+    if (editBtn) {
+      editBtn.onclick = () => {
+        body.querySelector("#proj-view-pane").style.display = "none";
+        body.querySelector("#proj-edit-pane").style.display = "";
+        editBtn.style.display = "none";
+        saveBtn.style.display = "";
+      };
+    }
+    saveBtn.onclick = async () => {
+      errEl.style.display = "none";
+      const nextSummary = body.querySelector("#proj-edit-summary").value;
+      const nextContext = body.querySelector("#proj-edit-context").value;
+      const payload = { project: project.name };
+      if (nextSummary !== origSummary.replace(/\r\n|\r/g, "\n")) {
+        const nonempty = nextSummary.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean);
+        if (nonempty.length !== 1 || [...nonempty[0]].length > 240) {
+          errEl.textContent = t("简介必须是一行非空文本，最多 240 个字符。", "Description must be a single non-empty line up to 240 characters.");
+          errEl.style.display = "";
+          return;
+        }
+        payload.summary = restoreNL(nextSummary, origSummary);
+        payload.expected_summary = origSummary;
+      }
+      if (nextContext !== origContext.replace(/\r\n|\r/g, "\n")) {
+        payload.context = restoreNL(nextContext, origContext);
+        payload.expected_context = origContext;
+      }
+      if (!("summary" in payload) && !("context" in payload)) {
+        closeArchiveModal();
+        return;
+      }
+      saveBtn.disabled = true;
+      try {
+        await api("/api/mem/front/project", payload);
+        closeArchiveModal();
+        toast(t("项目档案已保存", "Project archive saved"), "ok");
+        await refreshArchive();
+      } catch (e) {
+        errEl.textContent = String(e.message || e);
+        errEl.style.display = "";
+      } finally {
+        saveBtn.disabled = false;
+      }
+    };
+  });
+}
+
+async function refreshArchive() {
+  try {
+    archiveData = await api("/api/mem/archive");
+    archiveError = "";
+  } catch (e) {
+    archiveError = String(e.message || e);
+  }
+  renderArchive();
+}
+
+if ($("archive-layer-prefs")) $("archive-layer-prefs").onclick = () => setArchiveLayer("preferences");
+if ($("archive-layer-sessions")) $("archive-layer-sessions").onclick = () => setArchiveLayer("sessions");
+if ($("archive-refresh")) $("archive-refresh").onclick = () => refreshArchive();
+if ($("archive-pref-add")) $("archive-pref-add").onclick = openAddPreferenceModal;
+if ($("archive-pref-delete")) {
+  $("archive-pref-delete").onclick = () => {
+    archiveSelecting = true;
+    archiveSelectedIds.clear();
+    renderArchive();
+  };
+}
+if ($("archive-pref-cancel-del")) {
+  $("archive-pref-cancel-del").onclick = () => {
+    archiveSelecting = false;
+    archiveSelectedIds.clear();
+    renderArchive();
+  };
+}
+if ($("archive-pref-confirm-del")) {
+  $("archive-pref-confirm-del").onclick = async () => {
+    const original = archiveData?.preferences?.text ?? "";
+    const toRemove = archivePrefNotes.filter((n) => archiveSelectedIds.has(n.id));
+    if (!toRemove.length) return;
+    if (!window.confirm(t(`确认删除选中的 ${toRemove.length} 条常驻偏好？`, `Delete ${toRemove.length} selected standing preference(s)?`))) return;
+    const btn = $("archive-pref-confirm-del");
+    btn.disabled = true;
+    try {
+      const nextText = [...toRemove].sort((a, b) => b.start - a.start)
+        .reduce((src, note) => removePreference(src, note), original);
+      await api("/api/mem/front/preferences", { text: nextText, expected: original });
+      archiveSelecting = false;
+      archiveSelectedIds.clear();
+      toast(t("已删除选中偏好", "Selected preferences deleted"), "ok");
+      await refreshArchive();
+    } catch (e) {
+      toast(e.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+
+/* ------------------------------------------------------------------ star chart */
+
+const GRAPH_KINDS = ["决定", "尝试", "结果", "变更", "教训"];
+const GRAPH_RELS = ["改变", "否定", "重复", "因为", "细化"];
+const KIND_COLOR = {
+  "决定": "#6aa9ff",
+  "尝试": "#f0b46c",
+  "结果": "#63d19a",
+  "变更": "#c9a6ff",
+  "教训": "#ef7b7b",
+};
+const REL_COLOR = {
+  "改变": "#d9a05b",
+  "否定": "#ef7b7b",
+  "重复": "#63d19a",
+  "因为": "#a08ad8",
+  "细化": "#6aa9ff",
+};
+
+const graphState = {
+  data: null,
+  nodes: [],
+  byId: new Map(),
+  edges: [],
+  adjacency: new Map(),
+  pairByKey: new Map(),
+  filters: { project: "", rel: "", kinds: null, query: "" },
+  semanticHits: null,
+  cam: { x: 0, y: 0, zoom: 1 },
+  selectedNodeId: null,
+  selectedEdgeKey: null,
+  hoverNodeId: null,
+  hoverEdgeKey: null,
+  dragging: false,
+  didDrag: false,
+  dragStart: { x: 0, y: 0, camX: 0, camY: 0 },
+};
+
+function exploreProjectInGraph(projectName) {
+  graphState.filters.project = projectName || "";
+  graphState.selectedNodeId = null;
+  graphState.selectedEdgeKey = null;
+  showTab("graph");
+}
+
+function decodeGraphPos(row) {
+  if (!row || !Number.isFinite(row.x) || !Number.isFinite(row.y) || !Number.isFinite(row.z)) return null;
+  if (row.z === 2 ** -40) {
+    const x = row.x * 32;
+    const y = -row.y * 32;
+    if (Math.abs(x) <= 8192 && Math.abs(y) <= 8192) return { x, y };
+    return null;
+  }
+  return { x: (row.x + row.z * 0.29) * 32, y: (-row.y + row.z * 0.44) * 32 };
+}
+
+function buildGraphModel(raw) {
+  const events = raw?.events || [];
+  const positions = new Map((raw?.positions || []).map((p) => [p.id, decodeGraphPos(p)]));
+  const byProject = new Map();
+  for (const ev of events) {
+    const key = ev.project || "__unfiled";
+    if (!byProject.has(key)) byProject.set(key, []);
+    byProject.get(key).push(ev);
+  }
+  const projectKeys = [...byProject.keys()].sort((a, b) => a.localeCompare(b));
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  const nodes = [];
+  const byId = new Map();
+
+  projectKeys.forEach((pkey, gi) => {
+    const list = byProject.get(pkey);
+    const centerR = projectKeys.length > 1 ? 210 * Math.sqrt(gi + 0.5) : 0;
+    const centerA = gi * golden;
+    const cx = centerR * Math.cos(centerA);
+    const cy = centerR * Math.sin(centerA);
+    list.forEach((ev, i) => {
+      const saved = positions.get(ev.id);
+      const r = 26 + Math.sqrt(i + 1) * 30;
+      const a = i * golden + gi * 0.7;
+      const node = {
+        ...ev,
+        projectKey: ev.project || "__unfiled",
+        wx: saved ? saved.x : cx + r * Math.cos(a),
+        wy: saved ? saved.y : cy + r * Math.sin(a),
+        degree: 0,
+      };
+      nodes.push(node);
+      byId.set(node.id, node);
+    });
+  });
+
+  const pairByKey = new Map((raw?.pairs || []).map((p) => [`${p.src}|${p.dst}`, p]));
+  const edges = [];
+  const adjacency = new Map();
+  for (const e of raw?.edges || []) {
+    if (!byId.has(e.src) || !byId.has(e.dst) || e.src === e.dst) continue;
+    const key = `${e.src}|${e.dst}|${e.rel}`;
+    const edge = { ...e, key, pair: pairByKey.get(`${e.src}|${e.dst}`) || null };
+    edges.push(edge);
+    byId.get(e.src).degree++;
+    byId.get(e.dst).degree++;
+    if (!adjacency.has(e.src)) adjacency.set(e.src, []);
+    if (!adjacency.has(e.dst)) adjacency.set(e.dst, []);
+    adjacency.get(e.src).push(edge);
+    adjacency.get(e.dst).push(edge);
+  }
+
+  graphState.data = raw;
+  graphState.nodes = nodes;
+  graphState.byId = byId;
+  graphState.edges = edges;
+  graphState.adjacency = adjacency;
+  graphState.pairByKey = pairByKey;
+}
+
+function visibleGraphSubset() {
+  const f = graphState.filters;
+  const hitSet = graphState.semanticHits;
+  const visNodes = graphState.nodes.filter((n) => {
+    if (f.project) {
+      if (f.project === "__unfiled" && n.project) return false;
+      if (f.project !== "__unfiled" && n.project !== f.project) return false;
+    }
+    if (f.kinds && !f.kinds.includes(n.kind)) return false;
+    if (hitSet && !hitSet.has(n.id)) return false;
+    return true;
+  });
+  const visIds = new Set(visNodes.map((n) => n.id));
+  const visEdges = graphState.edges.filter((e) => {
+    if (!visIds.has(e.src) || !visIds.has(e.dst)) return false;
+    if (f.rel && e.rel !== f.rel) return false;
+    return true;
+  });
+  return { visNodes, visIds, visEdges };
+}
+
+function canvasMetrics() {
+  const canvas = $("graph-canvas");
+  if (!canvas) return { width: 840, height: 520 };
+  const rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { width: 0, height: 0 };
+  const width = rect.width > 0 ? rect.width : (canvas.width || 840);
+  const height = rect.height > 0 ? rect.height : (canvas.height || 520);
+  return { width, height, rect };
+}
+
+function worldToScreen(wx, wy, width, height) {
+  const { x, y, zoom } = graphState.cam;
+  return { sx: width / 2 + (wx - x) * zoom, sy: height / 2 + (wy - y) * zoom };
+}
+
+function resetGraphView() {
+  const { visNodes } = visibleGraphSubset();
+  if (!visNodes.length) {
+    graphState.cam = { x: 0, y: 0, zoom: 1 };
+    drawGraph();
+    return;
+  }
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const n of visNodes) {
+    minX = Math.min(minX, n.wx);
+    maxX = Math.max(maxX, n.wx);
+    minY = Math.min(minY, n.wy);
+    maxY = Math.max(maxY, n.wy);
+  }
+  const { width, height } = canvasMetrics();
+  const spanX = Math.max(120, maxX - minX + 90);
+  const spanY = Math.max(120, maxY - minY + 90);
+  const zoom = Math.max(0.2, Math.min(2.2, Math.min(width / spanX, height / spanY) * 0.85));
+  graphState.cam = { x: (minX + maxX) / 2, y: (minY + maxY) / 2, zoom };
+  drawGraph();
+}
+
+function renderGraphControls() {
+  const projSel = $("graph-filter-project");
+  if (projSel) {
+    const names = new Set((graphState.data?.projects || []).map((p) => p.name));
+    for (const n of graphState.nodes) if (n.project) names.add(n.project);
+    const hasUnfiled = graphState.nodes.some((n) => !n.project);
+    const opts = [`<option value="">${esc(t("全部项目", "All projects"))}</option>`];
+    for (const name of [...names].sort()) {
+      opts.push(`<option value="${esc(name)}">${esc(name)}</option>`);
+    }
+    if (hasUnfiled) opts.push(`<option value="__unfiled">${esc(t("未归类", "Uncategorized"))}</option>`);
+    projSel.innerHTML = opts.join("");
+    projSel.value = graphState.filters.project || "";
+  }
+
+  const relSel = $("graph-filter-rel");
+  if (relSel) {
+    const rels = graphState.data?.rels?.length ? graphState.data.rels : GRAPH_RELS;
+    relSel.innerHTML = `<option value="">${esc(t("全部关系", "All relations"))}</option>`
+      + rels.map((r) => `<option value="${esc(r)}">${esc(relLabel(r))}</option>`).join("");
+    relSel.value = graphState.filters.rel || "";
+  }
+
+  const kindsEl = $("graph-filter-kinds");
+  if (kindsEl) {
+    const kinds = graphState.data?.kinds?.length ? graphState.data.kinds : GRAPH_KINDS;
+    const active = graphState.filters.kinds;
+    kindsEl.innerHTML = kinds.map((k) => {
+      const on = !active || active.includes(k);
+      return `<button type="button" class="chip${on ? " on" : ""}" data-graph-kind="${esc(k)}">${esc(kindLabel(k))}</button>`;
+    }).join("");
+    kindsEl.querySelectorAll("button[data-graph-kind]").forEach((btn) => {
+      btn.onclick = () => {
+        const k = btn.dataset.graphKind;
+        const curr = graphState.filters.kinds ? [...graphState.filters.kinds] : [...kinds];
+        const next = curr.includes(k) ? curr.filter((x) => x !== k) : [...curr, k];
+        graphState.filters.kinds = next.length === kinds.length ? null : next;
+        renderGraphControls();
+        drawGraph();
+      };
+    });
+  }
+
+  if ($("graph-search-input")) {
+    $("graph-search-input").placeholder = t("搜索记忆或输入 #编号", "Search memories or enter #id");
+  }
+  if ($("graph-hint")) {
+    $("graph-hint").textContent = t(
+      "空白处拖动平移 · 滚轮缩放 · 点击节点或连边查看详情",
+      "Drag empty space to pan · Scroll to zoom · Click a node or edge for details"
+    );
+  }
+}
+
+function drawGraph() {
+  const canvas = $("graph-canvas");
+  if (!canvas) return;
+  canvas.dataset.zoom = graphState.cam.zoom.toFixed(3);
+  canvas.dataset.camX = graphState.cam.x.toFixed(1);
+  canvas.dataset.camY = graphState.cam.y.toFixed(1);
+  const { visNodes, visEdges } = visibleGraphSubset();
+  if ($("graph-stats")) {
+    $("graph-stats").textContent = isEn()
+      ? `${visNodes.length} nodes · ${visEdges.length} edges`
+      : `${visNodes.length} 节点 · ${visEdges.length} 边`;
+  }
+  const statusEl = $("graph-status");
+  if (statusEl) {
+    if (!graphState.data) {
+      statusEl.textContent = t("载入星图中…", "Loading star chart…");
+      statusEl.style.display = "";
+    } else if (!visNodes.length) {
+      statusEl.textContent = t("当前筛选条件下暂无记忆节点", "No memory nodes match the current filter");
+      statusEl.style.display = "";
+    } else {
+      statusEl.style.display = "none";
+    }
+  }
+
+  const ctx = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+  if (!ctx) return;
+  const { width, height } = canvasMetrics();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+  }
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, width, height);
+
+  // Subtle background star grid
+  ctx.strokeStyle = "rgba(106, 169, 255, 0.05)";
+  ctx.lineWidth = 1;
+  const step = 64 * Math.max(0.5, Math.min(2, graphState.cam.zoom));
+  const offX = ((width / 2 - graphState.cam.x * graphState.cam.zoom) % step + step) % step;
+  const offY = ((height / 2 - graphState.cam.y * graphState.cam.zoom) % step + step) % step;
+  for (let x = offX; x < width; x += step) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
+  }
+  for (let y = offY; y < height; y += step) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+  }
+
+  // Edges
+  for (const e of visEdges) {
+    const a = graphState.byId.get(e.src);
+    const b = graphState.byId.get(e.dst);
+    if (!a || !b) continue;
+    const p1 = worldToScreen(a.wx, a.wy, width, height);
+    const p2 = worldToScreen(b.wx, b.wy, width, height);
+    const active = graphState.selectedEdgeKey === e.key || graphState.hoverEdgeKey === e.key
+      || graphState.selectedNodeId === e.src || graphState.selectedNodeId === e.dst;
+    ctx.beginPath();
+    ctx.moveTo(p1.sx, p1.sy);
+    ctx.lineTo(p2.sx, p2.sy);
+    ctx.strokeStyle = REL_COLOR[e.rel] || "#6aa9ff";
+    ctx.globalAlpha = active ? 0.95 : 0.42;
+    ctx.lineWidth = active ? 2.4 : 1.3;
+    ctx.stroke();
+
+    // Direction tick near dst
+    const dx = p2.sx - p1.sx;
+    const dy = p2.sy - p1.sy;
+    const len = Math.hypot(dx, dy) || 1;
+    if (len > 18) {
+      const ux = dx / len;
+      const uy = dy / len;
+      const ax = p2.sx - ux * 11;
+      const ay = p2.sy - uy * 11;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(ax - ux * 6 + uy * 3.5, ay - uy * 6 - ux * 3.5);
+      ctx.lineTo(ax - ux * 6 - uy * 3.5, ay - uy * 6 + ux * 3.5);
+      ctx.closePath();
+      ctx.fillStyle = REL_COLOR[e.rel] || "#6aa9ff";
+      ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  // Nodes
+  for (const n of visNodes) {
+    const { sx, sy } = worldToScreen(n.wx, n.wy, width, height);
+    if (sx < -40 || sy < -40 || sx > width + 40 || sy > height + 40) continue;
+    const selected = graphState.selectedNodeId === n.id;
+    const hovered = graphState.hoverNodeId === n.id;
+    const r = Math.min(11, 5 + Math.sqrt(n.degree)) * Math.max(0.75, Math.min(1.35, graphState.cam.zoom * 0.9));
+    const color = KIND_COLOR[n.kind] || "#6aa9ff";
+
+    if (selected || hovered) {
+      ctx.beginPath();
+      ctx.arc(sx, sy, r + 5, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(106, 169, 255, 0.25)";
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    if (selected) {
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    if (selected || hovered || graphState.cam.zoom >= 1.1) {
+      ctx.font = "11px ui-monospace, monospace";
+      ctx.fillStyle = "#e7eaf1";
+      ctx.fillText(`#${n.id}`, sx + r + 4, sy + 4);
+    }
+  }
+  ctx.restore();
+  if (onboardingOpen && activeTab === "graph") scheduleSpotlightReposition();
+}
+
+function hitTestGraph(clientX, clientY) {
+  const canvas = $("graph-canvas");
+  if (!canvas) return null;
+  const { width, height, rect } = canvasMetrics();
+  const lx = clientX - (rect?.left || 0);
+  const ly = clientY - (rect?.top || 0);
+  const { visNodes, visEdges } = visibleGraphSubset();
+
+  let bestNode = null;
+  let bestDist = 16;
+  for (const n of visNodes) {
+    const { sx, sy } = worldToScreen(n.wx, n.wy, width, height);
+    const d = Math.hypot(lx - sx, ly - sy);
+    if (d <= bestDist) {
+      bestDist = d;
+      bestNode = n;
+    }
+  }
+  if (bestNode) return { type: "node", node: bestNode };
+
+  let bestEdge = null;
+  let bestEdgeDist = 10;
+  for (const e of visEdges) {
+    const a = graphState.byId.get(e.src);
+    const b = graphState.byId.get(e.dst);
+    if (!a || !b) continue;
+    const p1 = worldToScreen(a.wx, a.wy, width, height);
+    const p2 = worldToScreen(b.wx, b.wy, width, height);
+    const dx = p2.sx - p1.sx;
+    const dy = p2.sy - p1.sy;
+    const l2 = dx * dx + dy * dy;
+    const tProj = l2 ? Math.max(0, Math.min(1, ((lx - p1.sx) * dx + (ly - p1.sy) * dy) / l2)) : 0;
+    const px = p1.sx + tProj * dx;
+    const py = p1.sy + tProj * dy;
+    const d = Math.hypot(lx - px, ly - py);
+    if (d <= bestEdgeDist) {
+      bestEdgeDist = d;
+      bestEdge = e;
+    }
+  }
+  if (bestEdge) return { type: "edge", edge: bestEdge };
+  return null;
+}
+
+function closeGraphInspector() {
+  graphState.selectedNodeId = null;
+  graphState.selectedEdgeKey = null;
+  const ws = document.querySelector(".graph-workspace");
+  const ins = $("graph-inspector");
+  if (ws) ws.classList.remove("has-inspector");
+  if (ins) ins.hidden = true;
+  drawGraph();
+}
+
+async function selectGraphNode(id) {
+  const node = graphState.byId.get(id);
+  if (!node) return;
+  graphState.selectedNodeId = id;
+  graphState.selectedEdgeKey = null;
+  const ws = document.querySelector(".graph-workspace");
+  const ins = $("graph-inspector");
+  const body = $("graph-inspector-body");
+  if (ws) ws.classList.add("has-inspector");
+  if (ins) ins.hidden = false;
+  $("graph-inspector-title").textContent = `#${node.id} · ${kindLabel(node.kind)}`;
+
+  const connected = graphState.adjacency.get(id) || [];
+  const renderNodeBody = (detail = null) => {
+    const edgesHtml = connected.length
+      ? connected.map((e) => {
+          const otherId = e.src === id ? e.dst : e.src;
+          const other = graphState.byId.get(otherId);
+          const dir = e.src === id ? "→" : "←";
+          return `<button type="button" class="graph-edge-item" data-edge-key="${esc(e.key)}">
+            <span>${dir} #${otherId} ${esc((other?.text || "").slice(0, 34))}</span>
+            <span class="pill">${esc(relLabel(e.rel))}</span>
+          </button>`;
+        }).join("")
+      : `<div class="sub">${esc(t("暂无关联边", "No connected edges"))}</div>`;
+
+    const artBlock = detail?.artifact
+      ? `<div><label>${esc(t("关联材料", "Artifact"))}</label><div class="archive-doc">${esc(detail.artifact)}</div></div>`
+      : "";
+
+    body.innerHTML = `
+      <div class="row">
+        <span class="pill">${esc(kindLabel(node.kind))}</span>
+        <span class="pill">${esc(node.project || t("未归类", "Uncategorized"))}</span>
+      </div>
+      <div class="sub">${esc(when(node.ts))}${node.session ? " · " + esc(node.session) : ""}</div>
+      <div class="archive-doc">${esc(node.text)}</div>
+      ${artBlock}
+      <div>
+        <label style="margin-top:4px">${esc(t("关联关系边", "Connected edges"))} (${connected.length})</label>
+        <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px">${edgesHtml}</div>
+      </div>`;
+    body.querySelectorAll("button[data-edge-key]").forEach((btn) => {
+      btn.onclick = () => {
+        const edge = graphState.edges.find((e) => e.key === btn.dataset.edgeKey);
+        if (edge) selectGraphEdge(edge);
+      };
+    });
+  };
+
+  renderNodeBody();
+  drawGraph();
+
+  try {
+    const detail = await api(`/api/mem/events/${encodeURIComponent(id)}`);
+    if (graphState.selectedNodeId === id && detail) renderNodeBody(detail);
+  } catch { /* fallback to graph node payload */ }
+}
+
+function selectGraphEdge(edge) {
+  if (!edge) return;
+  graphState.selectedEdgeKey = edge.key;
+  graphState.selectedNodeId = null;
+  const ws = document.querySelector(".graph-workspace");
+  const ins = $("graph-inspector");
+  const body = $("graph-inspector-body");
+  if (ws) ws.classList.add("has-inspector");
+  if (ins) ins.hidden = false;
+  $("graph-inspector-title").textContent = `${relLabel(edge.rel)} · #${edge.src} → #${edge.dst}`;
+
+  const srcNode = graphState.byId.get(edge.src);
+  const dstNode = graphState.byId.get(edge.dst);
+  const confText = edge.conf != null && Number.isFinite(Number(edge.conf)) ? Number(edge.conf).toFixed(3) : "—";
+  const byText = edge.decided_by === "human"
+    ? t("人工", "Human")
+    : (edge.decided_by ? t("模型判定", "Model") : "—");
+
+  body.innerHTML = `
+    <div class="row">
+      <span class="pill">${esc(relLabel(edge.rel))}</span>
+      <span class="pill">${esc(t("置信度", "Confidence"))} ${esc(confText)}</span>
+      <span class="pill">${esc(byText)}</span>
+    </div>
+    <div>
+      <label>#${edge.src} (${esc(t("后一条", "Source"))})</label>
+      <button type="button" class="graph-edge-item" data-jump-node="${edge.src}">
+        <span>${esc(srcNode?.text || "")}</span>
+      </button>
+    </div>
+    <div>
+      <label>#${edge.dst} (${esc(t("前一条", "Target"))})</label>
+      <button type="button" class="graph-edge-item" data-jump-node="${edge.dst}">
+        <span>${esc(dstNode?.text || "")}</span>
+      </button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button type="button" class="btn danger" id="graph-edge-delete-btn">${esc(t("删除这条关系边", "Remove edge"))}</button>
+    </div>`;
+
+  body.querySelectorAll("button[data-jump-node]").forEach((btn) => {
+    btn.onclick = () => selectGraphNode(Number(btn.dataset.jumpNode));
+  });
+
+  body.querySelector("#graph-edge-delete-btn").onclick = async () => {
+    const btn = body.querySelector("#graph-edge-delete-btn");
+    btn.disabled = true;
+    try {
+      await api("/api/mem/graph/edge/delete", { src: edge.src, dst: edge.dst, rel: edge.rel });
+      toast(t("已删除关系边", "Edge removed"), "ok");
+      closeGraphInspector();
+      await refreshGraph();
+    } catch (e) {
+      toast(e.message, "err");
+      btn.disabled = false;
+    }
+  };
+  drawGraph();
+}
+
+async function refreshGraph() {
+  try {
+    const raw = await api("/api/mem/graph");
+    buildGraphModel(raw);
+    renderGraphControls();
+    resetGraphView();
+  } catch (e) {
+    if ($("graph-status")) {
+      $("graph-status").textContent = String(e.message || e);
+      $("graph-status").style.display = "";
+    }
+    throw e;
+  }
+}
+
+if ($("graph-inspector-close")) $("graph-inspector-close").onclick = closeGraphInspector;
+if ($("graph-filter-project")) {
+  $("graph-filter-project").onchange = () => {
+    graphState.filters.project = $("graph-filter-project").value;
+    closeGraphInspector();
+    resetGraphView();
+  };
+}
+if ($("graph-filter-rel")) {
+  $("graph-filter-rel").onchange = () => {
+    graphState.filters.rel = $("graph-filter-rel").value;
+    closeGraphInspector();
+    drawGraph();
+  };
+}
+if ($("graph-reset-view")) $("graph-reset-view").onclick = resetGraphView;
+if ($("graph-refresh")) $("graph-refresh").onclick = () => refreshGraph().catch((e) => toast(e.message, "err"));
+
+if ($("graph-search-clear")) {
+  $("graph-search-clear").onclick = () => {
+    $("graph-search-input").value = "";
+    $("graph-search-clear").style.display = "none";
+    graphState.semanticHits = null;
+    resetGraphView();
+  };
+}
+
+if ($("graph-search-form")) {
+  $("graph-search-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const q = ($("graph-search-input")?.value || "").trim();
+    if (!q) {
+      graphState.semanticHits = null;
+      if ($("graph-search-clear")) $("graph-search-clear").style.display = "none";
+      resetGraphView();
+      return;
+    }
+    if ($("graph-search-clear")) $("graph-search-clear").style.display = "";
+    const idMatch = q.match(/^#?(\d+)$/);
+    if (idMatch) {
+      const id = Number(idMatch[1]);
+      graphState.semanticHits = graphState.byId.has(id) ? new Set([id]) : new Set();
+      resetGraphView();
+      if (graphState.byId.has(id)) selectGraphNode(id);
+      return;
+    }
+    try {
+      const res = await api("/api/mem/graph/semantic", { q, top: 20 });
+      graphState.semanticHits = new Set((res.hits || []).map((h) => Number(h.id)));
+      resetGraphView();
+    } catch {
+      const needle = q.toLowerCase();
+      graphState.semanticHits = new Set(
+        graphState.nodes.filter((n) => String(n.text || "").toLowerCase().includes(needle)).map((n) => n.id)
+      );
+      resetGraphView();
+    }
+  };
+}
+
+if ($("graph-canvas")) {
+  const canvas = $("graph-canvas");
+  canvas.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    graphState.dragging = true;
+    graphState.didDrag = false;
+    graphState.dragStart = {
+      x: e.clientX,
+      y: e.clientY,
+      camX: graphState.cam.x,
+      camY: graphState.cam.y,
+    };
+    canvas.classList.add("dragging");
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!graphState.dragging) return;
+    const dx = e.clientX - graphState.dragStart.x;
+    const dy = e.clientY - graphState.dragStart.y;
+    if (Math.hypot(dx, dy) > 4) graphState.didDrag = true;
+    if (graphState.didDrag) {
+      graphState.cam.x = graphState.dragStart.camX - dx / graphState.cam.zoom;
+      graphState.cam.y = graphState.dragStart.camY - dy / graphState.cam.zoom;
+      drawGraph();
+    }
+  });
+  window.addEventListener("mouseup", (e) => {
+    if (!graphState.dragging) return;
+    const wasDrag = graphState.didDrag;
+    graphState.dragging = false;
+    canvas.classList.remove("dragging");
+    if (!wasDrag && e.target === canvas) {
+      const hit = hitTestGraph(e.clientX, e.clientY);
+      if (hit?.type === "node") selectGraphNode(hit.node.id);
+      else if (hit?.type === "edge") selectGraphEdge(hit.edge);
+      else closeGraphInspector();
+    }
+  });
+  canvas.addEventListener("mousemove", (e) => {
+    if (graphState.dragging) return;
+    const hit = hitTestGraph(e.clientX, e.clientY);
+    const nextNode = hit?.type === "node" ? hit.node.id : null;
+    const nextEdge = hit?.type === "edge" ? hit.edge.key : null;
+    if (nextNode !== graphState.hoverNodeId || nextEdge !== graphState.hoverEdgeKey) {
+      graphState.hoverNodeId = nextNode;
+      graphState.hoverEdgeKey = nextEdge;
+      canvas.style.cursor = hit ? "pointer" : "grab";
+      drawGraph();
+    }
+  });
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    const nextZoom = Math.max(0.15, Math.min(5, graphState.cam.zoom * factor));
+    const { width, height, rect } = canvasMetrics();
+    const mx = (e.clientX || 0) - (rect?.left || 0);
+    const my = (e.clientY || 0) - (rect?.top || 0);
+    const wx = graphState.cam.x + (mx - width / 2) / graphState.cam.zoom;
+    const wy = graphState.cam.y + (my - height / 2) / graphState.cam.zoom;
+    graphState.cam.zoom = nextZoom;
+    graphState.cam.x = wx - (mx - width / 2) / nextZoom;
+    graphState.cam.y = wy - (my - height / 2) / nextZoom;
+    drawGraph();
+  }, { passive: false });
 }
 
 /* ------------------------------------------------------------------ backends */
@@ -362,6 +1769,7 @@ license: apache-2.0
 const FALLBACK_EXTERNAL_TEMPLATES = {
   lmstudio: {
     label: "lmstudio · LM Studio 本地服务",
+    enLabel: "lmstudio · LM Studio local server",
     base_url: "http://127.0.0.1:1234",
     model: "lev",
     api_key_env: "",
@@ -370,6 +1778,7 @@ const FALLBACK_EXTERNAL_TEMPLATES = {
   },
   "local-judge": {
     label: "local-judge · 本机独立 Judge 服务",
+    enLabel: "local-judge · Local standalone judge",
     base_url: "http://127.0.0.1:18090",
     model: "local-judge",
     api_key_env: "",
@@ -378,6 +1787,7 @@ const FALLBACK_EXTERNAL_TEMPLATES = {
   },
   startlux: {
     label: "startlux · StartLux 4B Instant",
+    enLabel: "startlux · StartLux 4B Instant",
     base_url: "http://127.0.0.1:18090",
     model: "StartLux-Decision-v1.1-4B-Instant",
     api_key_env: "",
@@ -386,6 +1796,7 @@ const FALLBACK_EXTERNAL_TEMPLATES = {
   },
   typesafe: {
     label: "typesafe · TypeSafe Cloud",
+    enLabel: "typesafe · TypeSafe Cloud",
     base_url: "https://api.typesafe.ai",
     model: "jev-latest",
     api_key_env: "TYPESAFE_API_KEY",
@@ -394,6 +1805,7 @@ const FALLBACK_EXTERNAL_TEMPLATES = {
   },
   "openai-compatible": {
     label: "openai-compatible · OpenAI Decisions 兼容",
+    enLabel: "openai-compatible · OpenAI Decisions compatible",
     base_url: "http://127.0.0.1:1234",
     model: "gpt-6-luna",
     api_key_env: "OPENAI_API_KEY",
@@ -420,7 +1832,10 @@ function syncExternalTemplates(apiTemplates) {
   if (!sel) return;
   const current = sel.value || "lmstudio";
   sel.innerHTML = Object.entries(externalTemplates)
-    .map(([id, spec]) => `<option value="${esc(id)}">${esc(spec.label || id)}</option>`)
+    .map(([id, spec]) => {
+      const lbl = isEn() ? (spec.enLabel || spec.label || id) : (spec.label || id);
+      return `<option value="${esc(id)}">${esc(lbl)}</option>`;
+    })
     .join("");
   if (externalTemplates[current]) sel.value = current;
 }
@@ -457,22 +1872,22 @@ async function refreshBackends() {
     api("/api/packs"), api("/api/config"), api("/api/models").catch(() => null)]);
   packData = packs.packs || [];
   packNames = packData.map((p) => p.name);
-  // The server is authoritative on every (re)load; local edits live in `renderChain` only.
   chainDraft = [...((config.effective?.decision?.backends) || [])];
   syncExternalTemplates(models?.presets?.external_templates);
-  if (packs.problems?.length) toast("有 pack 加载失败：\n" + packs.problems.join("\n"), "err");
+  if (packs.problems?.length) toast(t("有配置加载失败：\n", "Failed to load some backends:\n") + packs.problems.join("\n"), "err");
   renderChain();
   renderPacks(packs.dir);
 }
 
 function renderChain() {
   const chain = $("chain-editor");
+  if (!chain) return;
   chain.innerHTML = chainDraft.length
     ? chainDraft.map((n, i) => `<span class="item">${i + 1}. ${esc(n)}
-        <button title="上移" data-up="${i}">↑</button>
-        <button title="下移" data-down="${i}">↓</button>
-        <button title="移除" data-del="${i}">✕</button></span>`).join("")
-    : `<span class="sub">空（用 decision.url 单端点）</span>`;
+        <button title="${esc(t("上移", "Move up"))}" data-up="${i}">↑</button>
+        <button title="${esc(t("下移", "Move down"))}" data-down="${i}">↓</button>
+        <button title="${esc(t("移除", "Remove"))}" data-del="${i}">✕</button></span>`).join("")
+    : `<span class="sub">${esc(t("空（使用默认单端点配置）", "Empty (single default endpoint)"))}</span>`;
   chain.querySelectorAll("button[data-up]").forEach((b) => b.onclick = () => {
     const i = +b.dataset.up; if (i === 0) return;
     [chainDraft[i - 1], chainDraft[i]] = [chainDraft[i], chainDraft[i - 1]]; renderChain();
@@ -488,29 +1903,31 @@ function renderChain() {
   const free = packNames.filter((n) => !chainDraft.includes(n));
   $("chain-add").innerHTML = free.length
     ? free.map((n) => `<option>${esc(n)}</option>`).join("")
-    : `<option value="">（没有可加的）</option>`;
+    : `<option value="">${esc(t("（没有可加的）", "(none available)"))}</option>`;
 }
 
 function renderPacks(dir) {
-  $("pack-list").innerHTML = packData.length
-    ? "" : `<div class="card sub">${esc(dir || "")} 里还没有后端</div>`;
+  const list = $("pack-list");
+  if (!list) return;
+  list.innerHTML = packData.length
+    ? "" : `<div class="card sub">${esc(dir || "")} ${esc(t("里还没有后端", "has no backends yet"))}</div>`;
   for (const p of packData) {
     const el = document.createElement("div");
     el.className = "pack";
-    const up = p.running === true ? `<span class="tag up">运行中 :${p.port ?? "?"}</span>`
-      : p.kind === "self" ? `<span class="tag down">未运行</span>`
-      : p.needs_key ? `<span class="tag down">缺 key</span>` : "";
+    const up = p.running === true ? `<span class="tag up">${esc(t("运行中", "running"))} :${p.port ?? "?"}</span>`
+      : p.kind === "self" ? `<span class="tag down">${esc(t("未运行", "not running"))}</span>`
+      : p.needs_key ? `<span class="tag down">${esc(t("缺 key", "needs key"))}</span>` : "";
     el.innerHTML = `
       <div class="head">
         <span class="name">${esc(p.name)}</span>
         <span class="tag ${p.kind === "self" ? "self" : ""}">${esc(p.kind)}</span>
-        ${p.in_chain ? `<span class="tag chain">在链路</span>` : ""}
+        ${p.in_chain ? `<span class="tag chain">${esc(t("在链路", "in chain"))}</span>` : ""}
         ${up}
         <span style="flex:1"></span>
-        <button class="btn ghost" data-act="probe">探活</button>
-        ${p.kind === "self" ? `<button class="btn" data-act="start">启动</button>
-        <button class="btn" data-act="stop">停止</button>` : ""}
-        <button class="btn danger" data-act="delete">删除</button>
+        <button class="btn ghost" data-act="probe">${esc(t("探活", "Probe"))}</button>
+        ${p.kind === "self" ? `<button class="btn" data-act="start">${esc(t("启动", "Start"))}</button>
+        <button class="btn" data-act="stop">${esc(t("停止", "Stop"))}</button>` : ""}
+        <button class="btn danger" data-act="delete">${esc(t("删除", "Delete"))}</button>
       </div>
       <div class="meta" style="margin-top:6px">
         ${esc(p.protocol)} · ${esc(p.model || "?")} · ${esc(p.url || p.weights || "")}
@@ -518,8 +1935,8 @@ function renderPacks(dir) {
       </div>
       <details style="margin-top:8px"><summary class="sub" style="cursor:pointer">config.yaml</summary>
         <textarea spellcheck="false" data-cfg="1">${esc(p.config || "")}</textarea>
-        <div class="row" style="margin-top:8px"><button class="btn primary" data-act="save">保存</button>
-          <span class="hint" style="margin:0">保存的就是这份文件本身，注释会原样留下。</span></div>
+        <div class="row" style="margin-top:8px"><button class="btn primary" data-act="save">${esc(t("保存", "Save"))}</button>
+          <span class="hint" style="margin:0">${esc(t("保存的就是这份文件本身，注释会原样留下。", "Saves this file directly while preserving comments."))}</span></div>
       </details>`;
     el.querySelector('[data-act="probe"]').onclick = () => probe(p.name);
     el.querySelector('[data-act="delete"]').onclick = () => remove(p.name);
@@ -529,14 +1946,16 @@ function renderPacks(dir) {
     }
     el.querySelector('[data-act="save"]').onclick =
       () => savePack(p.name, el.querySelector("[data-cfg]").value);
-    $("pack-list").appendChild(el);
+    list.appendChild(el);
   }
 }
 
 async function probe(name) {
   try {
     const r = await api(`/api/backends/${encodeURIComponent(name)}/probe`, {});
-    toast(r.ok ? `${name} 可用（${r.protocol}）` : `${name} 不可用：${r.reason || "无响应"}`,
+    toast(r.ok
+      ? `${name} ${t("可用", "reachable")}（${r.protocol}）`
+      : `${name} ${t("不可用", "unreachable")}：${r.reason || t("无响应", "no response")}`,
       r.ok ? "ok" : "err");
   } catch (e) { toast(e.message, "err"); }
 }
@@ -552,22 +1971,22 @@ async function backend(name, action) {
 async function savePack(name, text) {
   try {
     const r = await api(`/api/packs/${encodeURIComponent(name)}/config`, { text });
-    toast(`已保存 ${name}` + (r.warnings?.length ? "\n" + r.warnings.join("\n") : ""), "ok");
+    toast(`${t("已保存", "Saved")} ${name}` + (r.warnings?.length ? "\n" + r.warnings.join("\n") : ""), "ok");
     refreshBackends();
   } catch (e) { toast(e.message, "err"); }
 }
 
 async function remove(name) {
-  if (!confirm(`删除后端 ${name} 的整个目录？`)) return;
+  if (!confirm(t(`删除后端 ${name} 的整个目录？`, `Delete backend ${name} directory?`))) return;
   try {
     await api(`/api/packs/${encodeURIComponent(name)}/delete`, {});
   } catch (e) {
-    if (!String(e.message).includes("链路")) return toast(e.message, "err");
-    if (!confirm(e.message + "\n仍然删除？")) return;
+    if (!String(e.message).includes("链路") && !String(e.message).toLowerCase().includes("chain")) return toast(e.message, "err");
+    if (!confirm(e.message + "\n" + t("仍然删除？", "Delete anyway?"))) return;
     try { await api(`/api/packs/${encodeURIComponent(name)}/delete`, { force: true }); }
     catch (e2) { return toast(e2.message, "err"); }
   }
-  toast(`已删除 ${name}`, "ok");
+  toast(`${t("已删除", "Deleted")} ${name}`, "ok");
   refreshBackends();
 }
 
@@ -579,7 +1998,7 @@ $("chain-add-btn").onclick = () => {
 $("chain-save").onclick = async () => {
   try {
     await api("/api/config", { decision: { backends: chainDraft } });
-    toast("链路已保存（下一次 pass 生效）", "ok");
+    toast(t("链路已保存（下一次 pass 生效）", "Chain saved (applies on next pass)"), "ok");
     refreshBackends();
   } catch (e) { toast(e.message, "err"); }
 };
@@ -611,14 +2030,13 @@ if ($("tpl-save")) {
     const model = $("tpl-model").value.trim();
     const api_key_env = $("tpl-key-env").value.trim();
     const auto_activate = $("tpl-auto-activate").checked;
-    if (!name) return toast("先起个后端名", "err");
-    if (!base_url) return toast("请填写 base_url", "err");
+    if (!name) return toast(t("先起个后端名称", "Enter a backend name first"), "err");
+    if (!base_url) return toast(t("请填写服务地址", "Enter a service URL"), "err");
     try {
       try {
         await api("/api/packs", { name, template, base_url, model, api_key_env, auto_activate });
       } catch (err) {
         if (!String(err.message || "").includes("config 文本是空的")) throw err;
-        // Older daemon without template support: synthesize YAML text + chain update.
         const text = buildLegacyExternalYaml(template, base_url, model, api_key_env);
         await api("/api/packs", { name, text });
         if (auto_activate) {
@@ -630,7 +2048,9 @@ if ($("tpl-save")) {
           }
         }
       }
-      toast(auto_activate ? `已创建 ${name} 并加入链路` : `已创建 ${name}`, "ok");
+      toast(auto_activate
+        ? t(`已创建 ${name} 并启用`, `Created and enabled ${name}`)
+        : t(`已创建 ${name}`, `Created ${name}`), "ok");
       refreshBackends();
     } catch (e) { toast(e.message, "err"); }
   };
@@ -643,39 +2063,27 @@ $("new-config").value = TEMPLATES.cloud;
 
 $("new-save").onclick = async () => {
   const name = $("new-name").value.trim();
-  if (!name) return toast("先起个名字", "err");
+  if (!name) return toast(t("先起个名字", "Enter a name first"), "err");
   try {
     await api("/api/packs", { name, text: $("new-config").value });
-    toast(`已创建 ${name}`, "ok");
+    toast(`${t("已创建", "Created")} ${name}`, "ok");
     $("new-name").value = "";
     refreshBackends();
   } catch (e) { toast(e.message, "err"); }
 };
 
-/* ------------------------------------------------------------------ models */
+/* ------------------------------------------------------------------ models & engine */
 
-const FALLBACK_MIRRORS = {
-  official: { label: "HuggingFace 官方 (https://huggingface.co)", endpoint: "https://huggingface.co" },
-  "hf-mirror": { label: "HF-Mirror 国内镜像 (https://hf-mirror.com)", endpoint: "https://hf-mirror.com" },
-};
+const OFFICIAL_SOURCE = "https://huggingface.co";
+const DOMESTIC_SOURCE = "https://hf-mirror.com";
 
 let jobTimer = null;
 let lastModelsData = null;
-let mirrorCatalog = { ...FALLBACK_MIRRORS };
+let lastConfigData = null;
+let lastStatusData = null;
+let mirrorCatalog = {};
 let geekSeeded = false;
 let pendingAutoActivate = "";
-
-function formatPresetSize(size, fallback) {
-  if (typeof size === "number" && Number.isFinite(size) && size > 0) return gb(size);
-  if (typeof size === "string" && size.trim()) return size.trim();
-  return fallback;
-}
-
-function approxSizeText(sizeText) {
-  const s = String(sizeText || "").trim();
-  if (!s) return "";
-  return /^[~≈约]/.test(s) ? s : `约 ${s}`;
-}
 
 function firstPreset(group, preferredKey) {
   if (!group || typeof group !== "object") return null;
@@ -685,23 +2093,17 @@ function firstPreset(group, preferredKey) {
 }
 
 function syncMirrors(apiMirrors) {
-  const hasApi = apiMirrors && typeof apiMirrors === "object" && Object.keys(apiMirrors).length > 0;
-  mirrorCatalog = hasApi ? { ...apiMirrors } : { ...FALLBACK_MIRRORS };
-  const sel = $("qs-mirror");
-  if (!sel) return;
-  const prev = sel.value || "official";
-  const opts = Object.entries(mirrorCatalog).map(([id, m]) => {
-    const lbl = m?.label || id;
-    const ep = m?.endpoint ? ` (${m.endpoint})` : "";
-    const text = m?.label && m?.endpoint && !lbl.includes(m.endpoint) ? `${lbl}${ep}` : lbl;
-    return `<option value="${esc(id)}">${esc(text)}</option>`;
-  });
-  if (!mirrorCatalog.__custom__) {
-    opts.push(`<option value="__custom__">自定义镜像 URL</option>`);
-  }
-  sel.innerHTML = opts.join("");
-  if (prev === "__custom__" || mirrorCatalog[prev]) sel.value = prev;
-  else if (mirrorCatalog.official) sel.value = "official";
+  const select = $("qs-mirror");
+  if (!select) return;
+  const previous = select.value;
+  mirrorCatalog = {
+    official: { label: t("Hugging Face（官方）", "Hugging Face (Default)"), endpoint: apiMirrors?.huggingface?.endpoint || apiMirrors?.official?.endpoint || OFFICIAL_SOURCE },
+  };
+  if (!isEn()) mirrorCatalog["hf-mirror"] = { label: "国内镜像（hf-mirror.com）", endpoint: apiMirrors?.["hf-mirror"]?.endpoint || DOMESTIC_SOURCE };
+  select.replaceChildren(...Object.entries(mirrorCatalog).map(([id, source]) => new Option(source.label, id)),
+    new Option(t("自定义地址", "Custom mirror URL"), "__custom__"));
+  select.value = previous === "__custom__" || mirrorCatalog[previous] ? previous : "official";
+  $("qs-mirror-custom").placeholder = "https://mirror.example.com";
   updateMirrorInput();
 }
 
@@ -730,7 +2132,57 @@ function setInstallButtonsDisabled(disabled) {
   }
 }
 
+function renderEngineCard(m, cfg, stData) {
+  const emb = m?.embedding;
+  const llama = m?.llama || {};
+  const chain = (cfg?.effective?.decision?.backends)
+    || (stData?.backends || []).filter((b) => b.in_chain).map((b) => b.name)
+    || [];
+  const embReady = emb ? Boolean(emb.ready) : null;
+  const configured = Boolean(chain.length || cfg?.effective?.decision?.url);
+  const needsSetup = embReady !== true || !configured;
+
+  const badge = $("engine-readiness-badge");
+  if (badge) {
+    badge.textContent = needsSetup ? t("需要配置", "Setup needed") : t("已配置", "Configured");
+    badge.className = "pill " + (needsSetup ? "warn" : "ok");
+  }
+  if ($("engine-models-card")) {
+    $("engine-models-card").classList.toggle("setup-urgent", needsSetup);
+  }
+  if ($("engine-embed-status") && $("engine-embed-detail")) {
+    $("engine-embed-status").textContent = embReady === true
+      ? t("已就绪", "Ready")
+      : embReady === false ? t("未安装", "Not installed") : t("未上报", "Unknown");
+    $("engine-embed-status").className = "pill " + (embReady === true ? "ok" : embReady === false ? "bad" : "");
+    $("engine-embed-detail").textContent = embReady === true
+      ? t("搜索时也能按意思匹配。", "Search can find matches by meaning.")
+      : t("当前默认仅启用关键词检索", "Keyword search is active by default");
+  }
+  if ($("engine-decision-status") && $("engine-decision-detail")) {
+    $("engine-decision-status").textContent = configured ? t("已配置", "Configured") : t("未配置", "Not configured");
+    $("engine-decision-status").className = "pill " + (configured ? "ok" : "warn");
+    $("engine-decision-detail").textContent = chain.length ? chain.join(" → ")
+      : configured ? t("使用已设定的服务地址。", "Using the configured service address.")
+        : t("装好本地模型或接入服务后，可自动关联记忆。", "Install a local model or connect a service to link related memories automatically.");
+  }
+  if ($("engine-runtime-status") && $("engine-runtime-detail")) {
+    const hasRuntime = Boolean(llama.build);
+    $("engine-runtime-status").textContent = hasRuntime ? t("已安装", "Installed") : t("未安装", "Not installed");
+    $("engine-runtime-status").className = "pill " + (hasRuntime ? "ok" : "");
+    $("engine-runtime-detail").textContent = hasRuntime
+      ? `llama.cpp ${llama.build}`
+      : t("可通过一键安装推荐组合自动配置", "Installed automatically with Recommended Bundle");
+  }
+  if ($("engine-summary-note")) {
+    $("engine-summary-note").textContent = isEn()
+      ? "Keyword search works by default. Install the Recommended Bundle to enable semantic search and automatic organization without restarting, or connect LM Studio, a local service, or a remote API in Backends."
+      : "默认已支持关键词检索；点击「一键安装推荐组合」即可开启语义搜索与自动整理（无需重启），也可在「后端」页接入 LM Studio、本地服务或远程 API。";
+  }
+}
+
 function renderQuickSetup(m, cfg, stData) {
+  renderEngineCard(m, cfg, stData);
   const card = $("quick-setup-card");
   if (!card) return;
   const emb = m?.embedding;
@@ -739,12 +2191,13 @@ function renderQuickSetup(m, cfg, stData) {
     || [];
   const decisionUrl = cfg?.effective?.decision?.url || "";
   const embReady = emb ? Boolean(emb.ready) : null;
-  const needsSetup = embReady === false || chain.length === 0;
+  const configured = Boolean(chain.length || cfg?.effective?.decision?.url);
+  const needsSetup = embReady !== true || !configured;
 
   card.classList.toggle("setup-urgent", needsSetup);
   const badge = $("qs-badge");
   if (badge) {
-    badge.textContent = needsSetup ? "需要配置" : "已就绪";
+    badge.textContent = needsSetup ? t("需要配置", "Setup needed") : t("已配置", "Configured");
     badge.className = "pill " + (needsSetup ? "warn" : "ok");
   }
 
@@ -752,22 +2205,17 @@ function renderQuickSetup(m, cfg, stData) {
   const embDetail = $("qs-embed-detail");
   if (embPill && embDetail) {
     if (embReady === true) {
-      embPill.textContent = "已就绪";
+      embPill.textContent = t("已就绪", "Ready");
       embPill.className = "pill ok";
-      const fileList = Array.isArray(emb.files) && emb.files.length ? ` · 文件: ${emb.files.join(", ")}` : "";
-      embDetail.textContent = (emb.dir || "已检测到 ONNX 模型") + fileList;
+      embDetail.textContent = t("搜索时也能按意思匹配。", "Search can find matches by meaning.");
     } else if (embReady === false) {
-      embPill.textContent = "未就绪";
+      embPill.textContent = t("未就绪", "Not ready");
       embPill.className = "pill bad";
-      const parts = [];
-      if (emb.reason) parts.push(emb.reason);
-      if (emb.dir) parts.push(`目录: ${emb.dir}`);
-      if (Array.isArray(emb.files) && emb.files.length) parts.push(`已有文件: ${emb.files.join(", ")}`);
-      embDetail.textContent = parts.join(" · ") || "未检测到可用的 Qwen3-0.6B ONNX 模型";
+      embDetail.textContent = t("目前可以按关键词搜索。", "Keyword search is available now.");
     } else {
-      embPill.textContent = "未知（旧版 daemon）";
+      embPill.textContent = t("未知", "Unknown");
       embPill.className = "pill";
-      embDetail.textContent = "当前后端未上报 embedding 状态";
+      embDetail.textContent = t("当前服务没有提供搜索模型状态。", "The service did not report whether the search model is ready.");
     }
   }
 
@@ -775,46 +2223,50 @@ function renderQuickSetup(m, cfg, stData) {
   const decDetail = $("qs-decision-detail");
   if (decPill && decDetail) {
     if (chain.length > 0) {
-      decPill.textContent = `已配置 (${chain.length})`;
+      decPill.textContent = isEn() ? `Configured (${chain.length})` : `已配置 (${chain.length})`;
       decPill.className = "pill ok";
       const statusMap = new Map((stData?.backends || []).map((b) => [b.name, b]));
       const summary = chain.map((n) => {
         const info = statusMap.get(n);
         if (!info) return n;
-        if (info.running === true) return `${n} (运行中 :${info.port ?? "?"})`;
-        if (info.needs_key) return `${n} (缺 key)`;
-        return `${n} (${info.kind || "ok"})`;
+        if (info.running === true) return `${n} (${t("运行中", "running")} :${info.port ?? "?"})`;
+        if (info.needs_key) return `${n} (${t("缺密钥", "key required")})`;
+        return n;
       }).join(" → ");
-      decDetail.textContent = `链路: ${summary}`;
+      decDetail.textContent = `${t("链路", "Chain")}: ${summary}`;
     } else {
-      decPill.textContent = "未配置";
-      decPill.className = "pill warn";
+      decPill.textContent = configured ? t("已配置", "Configured") : t("未配置", "Not configured");
+      decPill.className = configured ? "pill ok" : "pill warn";
       decDetail.textContent = decisionUrl
-        ? `decision.backends 为空（当前将回退单端点 ${decisionUrl}）`
-        : "decision.backends 为空（尚未启用任何决策后端）";
+        ? `${t("当前使用默认单端点", "Using single default endpoint")}: ${decisionUrl}`
+        : t("尚未配置自动整理模型。", "No model has been set up to organize memories yet.");
     }
   }
 
   const legacy = $("qs-legacy");
   if (legacy) legacy.hidden = Boolean(m?.presets?.embedding);
-  const embPreset = firstPreset(m?.presets?.embedding, "qwen3-embedding-0.6b");
   const decPreset = firstPreset(m?.presets?.decision, "lev");
-  if ($("qs-qwen-size")) {
-    $("qs-qwen-size").textContent = formatPresetSize(embPreset?.size, "0.63 GB").replace(/^[~≈约]\s*/, "");
+
+  if ($("qs-note-bundle")) {
+    $("qs-note-bundle").innerHTML = isEn()
+      ? `<b>Install Recommended Bundle</b> (~3.6 GB): Semantic search + automatic organization, active immediately with no restart.`
+      : `<b>一键安装推荐组合</b>（约 3.6 GB）：语义搜索 + 自动整理，装完直接生效，无需重启。`;
   }
-  if ($("qs-lev-size")) {
-    const levSize = formatPresetSize(decPreset?.size, "");
-    const levLabel = decPreset?.label || decPreset?.repo || "Lev";
-    $("qs-lev-size").textContent = levSize
-      ? `${approxSizeText(levSize)}（${levLabel}${decPreset?.quant ? " · " + decPreset.quant : ""}）`
-      : "大小取决于所选模型与量化（通常约 2–3 GB）";
+  if ($("qs-note-search")) {
+    $("qs-note-search").innerHTML = isEn()
+      ? `<b>Install Search Model Only</b> (~0.6 GB): Only improves memory search. A good fit for a light laptop or a computer without a dedicated graphics card.`
+      : `<b>只装语义搜索模型</b>（约 0.6 GB）：只增强记忆搜索，适合轻薄本或没有独立显卡的电脑。`;
   }
+
+  if ($("qs-btn-recommended")) $("qs-btn-recommended").textContent = t("一键安装推荐组合", "Install Recommended Bundle");
+  if ($("qs-btn-embedding")) $("qs-btn-embedding").textContent = t("只装语义搜索模型", "Install Search Model Only");
 
   if (!geekSeeded && decPreset) {
     geekSeeded = true;
     if (decPreset.repo && $("inst-repo").value === "ggml-org/lev-GGUF") $("inst-repo").value = decPreset.repo;
     if (decPreset.quant && $("inst-quant").value === "Q4_K_M") $("inst-quant").value = decPreset.quant;
   }
+  if (onboardingOpen && activeTab === "engine") scheduleSpotlightReposition();
 }
 
 async function refreshModels() {
@@ -825,27 +2277,29 @@ async function refreshModels() {
     api("/api/status").catch(() => null),
   ]);
   lastModelsData = m;
+  lastConfigData = cfg;
+  lastStatusData = stData;
   syncMirrors(m?.presets?.mirrors);
   renderQuickSetup(m, cfg, stData);
 
   const llama = m.llama || {};
   $("llama-line").innerHTML = llama.build
     ? `llama.cpp <b>${esc(llama.build)}</b> · ${esc(llama.asset || "")}<br>${esc(llama.binary || "")}`
-    : `<span class="sub">还没装 llama.cpp（可用快速配置或下方高级选项按硬件自动选包）</span>`;
+    : `<span class="sub">${esc(t("还没装 llama.cpp（可用一键安装推荐组合或下方高级选项按硬件自动选包）", "llama.cpp not installed yet (installed automatically with Recommended Bundle or below)"))}</span>`;
 
   if ($("embed-line")) {
     const emb = m.embedding;
     $("embed-line").textContent = emb
       ? (emb.ready
-          ? `向量模型已就绪：${emb.dir || ""}`
-          : `向量模型未就绪：${emb.reason || "未安装"}`)
+          ? `${t("语义搜索模型已就绪", "Semantic search model ready")}：${emb.dir || ""}`
+          : `${t("语义搜索模型未就绪", "Semantic search model not ready")}：${emb.reason || t("未安装", "Not installed")}`)
       : "";
   }
 
   $("model-table").querySelector("tbody").innerHTML = (m.models || []).length
     ? m.models.map((x) => `<tr><td>${esc(x.repo)}/${esc(x.file)}</td>
         <td class="num">${gb(x.size)}</td></tr>`).join("")
-    : `<tr><td class="sub">没有 GGUF</td></tr>`;
+    : `<tr><td class="sub">${esc(t("没有已安装的本地判断模型", "No local judge models installed"))}</td></tr>`;
 
   renderJob(j.job);
   if (j.job?.state === "running") startJobPoll();
@@ -853,18 +2307,24 @@ async function refreshModels() {
 
 function renderJob(job) {
   if (!job) return;
-  const label = { idle: "空闲", running: "进行中", done: "完成", error: "失败" }[job.state] || job.state;
+  const label = isEn()
+    ? ({ idle: "Idle", running: "Running", done: "Done", error: "Failed" }[job.state] || job.state)
+    : ({ idle: "空闲", running: "进行中", done: "完成", error: "失败" }[job.state] || job.state);
   const stepEl = $("job-step");
   if (stepEl) {
     if (job.steps_total > 0) {
       stepEl.style.display = "";
-      stepEl.textContent = `${job.step || 1}/${job.steps_total}`;
+      stepEl.textContent = isEn()
+        ? `Step ${job.step || 1}/${job.steps_total}`
+        : `第 ${job.step || 1}/${job.steps_total} 步`;
     } else {
       stepEl.style.display = "none";
     }
   }
   const phaseParts = [label];
-  if (job.phase) phaseParts.push(job.phase);
+  const phaseLabel = (job.state === "running" || job.state === "error") && job.phase
+    ? ({ embedding: t("语义搜索模型", "Search model"), "llama.cpp": t("本地模型运行程序", "Local model runner"), decision: t("本地整理模型", "Local organizer model") }[job.phase] || job.phase) : "";
+  if (phaseLabel) phaseParts.push(phaseLabel);
   if (job.error) phaseParts.push(job.error);
   $("job-phase").textContent = phaseParts.join(" · ");
 
@@ -883,6 +2343,7 @@ function renderJob(job) {
         ? Math.min(95, Math.round(((job.step - 1) / job.steps_total) * 100))
         : 0;
   $("job-bar").style.width = pct + "%";
+  if ($("job-progressbar")) $("job-progressbar").setAttribute("aria-valuenow", String(pct));
   $("job-num").textContent = job.total
     ? `${mb(job.done || 0)} / ${mb(job.total)} (${pct}%)`
     : job.done
@@ -923,10 +2384,10 @@ function startJobPoll() {
               }
             } catch { /* non-fatal fallback */ }
           }
-          toast("安装完成", "ok");
+          toast(t("安装完成", "Installation complete"), "ok");
         } else if (job.state === "error") {
           pendingAutoActivate = "";
-          toast("安装失败：" + job.error, "err");
+          toast(t("安装失败：", "Install failed: ") + job.error, "err");
         }
         await refreshAfterJob();
       }
@@ -936,14 +2397,13 @@ function startJobPoll() {
 
 async function runInstall(payload, startMsg, fallbackActivateName = "") {
   if ($("qs-mirror")?.value === "__custom__" && !selectedMirrorEndpoint()) {
-    return toast("请输入自定义镜像 URL", "err");
+    return toast(t("请输入自定义镜像 URL", "Enter a custom mirror URL"), "err");
   }
   try {
     const res = await api("/api/install", payload);
-    // Only fall back to client-side chain activation when talking to an older daemon without presets.
     pendingAutoActivate = !lastModelsData?.presets ? fallbackActivateName : "";
     toast(startMsg, "ok");
-    renderJob(res?.job || { state: "running", phase: "准备中", done: 0, total: 0 });
+    renderJob(res?.job || { state: "running", phase: t("准备中", "Preparing"), done: 0, total: 0 });
     startJobPoll();
   } catch (e) { toast(e.message, "err"); }
 }
@@ -956,7 +2416,7 @@ if ($("qs-btn-recommended")) {
     if (endpoint) body.endpoint = endpoint;
     const llamaUrl = $("inst-llama-url")?.value.trim();
     if (llamaUrl) body.llama_url = llamaUrl;
-    runInstall(body, "开始推荐安装（向量模型 + 运行时 + 决策模型）");
+    runInstall(body, t("开始一键安装推荐组合（约 3.6 GB）", "Starting Recommended Bundle install (~3.6 GB)"));
   };
 }
 
@@ -966,7 +2426,7 @@ if ($("qs-btn-embedding")) {
     if (!lastModelsData?.presets?.embedding) return;
     const body = { mode: "embedding_only", auto_activate: false };
     if (endpoint) body.endpoint = endpoint;
-    runInstall(body, "开始安装 Qwen3-0.6B ONNX 向量模型（约 0.63 GB）");
+    runInstall(body, t("开始安装语义搜索模型（约 0.6 GB）", "Starting Search Model Only install (~0.6 GB)"));
   };
 }
 
@@ -976,7 +2436,7 @@ $("install-llama").onclick = async () => {
   const body = { mode: "runtime_only", runtime_only: true };
   if (llama_url) body.llama_url = llama_url;
   if (endpoint) body.endpoint = endpoint;
-  runInstall(body, "开始下载 llama.cpp");
+  runInstall(body, t("开始下载 llama.cpp", "Downloading llama.cpp"));
 };
 
 $("inst-go").onclick = async () => {
@@ -995,64 +2455,63 @@ $("inst-go").onclick = async () => {
   };
   if (endpoint) body.endpoint = endpoint;
   if (llama_url) body.llama_url = llama_url;
-  runInstall(body, "安装任务已开始", auto_activate ? name : "");
+  runInstall(body, t("安装任务已开始", "Installation started"), auto_activate ? name : "");
 };
 
 /* ------------------------------------------------------------------ schedule */
 
-
 const fillText = (translate, text, ...args) => translate(text).replace(/\{(\d+)\}/g, (m, i) => args[+i] ?? m);
 function recalText(r, tr) {
   const f = (text, ...args) => fillText(tr, text, ...args);
-  return ['改变', '否定', '重复', '因为', '细化'].map((rel) => f('{0}：新增 {1}，删除 {2}', tr(rel), r.added?.[rel] ?? '—', r.removed?.[rel] ?? '—')).concat([
-    f('置信度更新的边：{0}', r.confidence_updates ?? '—'), f('跳过的事件对：{0}', r.skipped ?? '—'), f('未覆盖的 Jev 边：{0}', r.uncovered_jev_edges ?? r.uncovered_edges ?? '—'), f('记录了人工删除的事件对：{0}', r.manual_deletion_pairs ?? '—'), ...(r.legacy_deletions_unknown ? [tr('旧版人工删除记录无法确认。')] : [])]).join('\n');
+  return ["改变", "否定", "重复", "因为", "细化"].map((rel) => f("{0}：新增 {1}，删除 {2}", tr(rel), r.added?.[rel] ?? "—", r.removed?.[rel] ?? "—")).concat([
+    f("置信度更新的边：{0}", r.confidence_updates ?? "—"), f("跳过的事件对：{0}", r.skipped ?? "—"), f("未覆盖的 Jev 边：{0}", r.uncovered_jev_edges ?? r.uncovered_edges ?? "—"), f("记录了人工删除的事件对：{0}", r.manual_deletion_pairs ?? "—"), ...(r.legacy_deletions_unknown ? [tr("旧版人工删除记录无法确认。")] : [])]).join("\n");
 }
 function backfillText(r, tr) {
-  return fillText(tr, '历史事件 {0} 条；当前图观察到 {1} 个候选对。该观察值不是最终数量，也不是上限或下限；新边可能改变后续候选。', r.event_count ?? '—', r.observed_pairs ?? '—');
+  return fillText(tr, "历史事件 {0} 条；当前图观察到 {1} 个候选对。该观察值不是最终数量，也不是上限或下限；新边可能改变后续候选。", r.event_count ?? "—", r.observed_pairs ?? "—");
 }
 function progressText(p, tr) {
-  const states = {idle:'尚无补算任务', pending:'等待中', running:'运行中', done:'已结束', error:'失败', completed:'已完成', stopped:'已停止', 'jev-unavailable':'模型不可用', 'jev-error':'模型判定失败'};
-  const state = p?.result?.status || p?.state || 'idle';
-  return fillText(tr, '补算状态：{0}；已判 {1} 对，新增 {2} 条边', tr(states[state] || state), p?.pairs ?? 0, p?.edges ?? 0) + (p?.error ? '\n' + p.error : '');
+  const states = { idle: "尚无补算任务", pending: "等待中", running: "运行中", done: "已结束", error: "失败", completed: "已完成", stopped: "已停止", "jev-unavailable": "模型不可用", "jev-error": "模型判定失败" };
+  const state = p?.result?.status || p?.state || "idle";
+  return fillText(tr, "补算状态：{0}；已判 {1} 对，新增 {2} 条边", tr(states[state] || state), p?.pairs ?? 0, p?.edges ?? 0) + (p?.error ? "\n" + p.error : "");
 }
 
 let scheduleCfg = null;
 let scheduleLang = {};
 const st = (s) => scheduleLang[s] || s;
 const SCHEDULE_ACCEPT = [
-  ['margin', '全局 margin'], ['min_conf_change', '改变最低置信度'],
-  ['min_conf_negate', '否定最低置信度'], ['min_conf_repeat', '重复最低置信度'],
-  ['min_conf_because', '因为最低置信度'], ['min_conf_refine', '细化最低置信度'],
+  ["margin", "全局 margin"], ["min_conf_change", "改变最低置信度"],
+  ["min_conf_negate", "否定最低置信度"], ["min_conf_repeat", "重复最低置信度"],
+  ["min_conf_because", "因为最低置信度"], ["min_conf_refine", "细化最低置信度"],
 ];
 let schedulePreviews = {};
 let backfillTimer = null;
 let backfillGeneration = 0;
 let lastBackfill = null;
-const scheduleSection = $('tab-schedule');
-const marginField = $('f-margin').parentElement;
-const acceptCard = document.createElement('div');
-acceptCard.className = 'card';
-acceptCard.style.marginTop = '14px';
+const scheduleSection = $("tab-schedule");
+const marginField = $("f-margin").parentElement;
+const acceptCard = document.createElement("div");
+acceptCard.className = "card";
+acceptCard.style.marginTop = "14px";
 acceptCard.innerHTML = `<h2 data-st="关系接受条件">关系接受条件</h2><div class="grid c3" id="accept-fields"></div>
   <div class="row" style="margin-top:12px"><button class="btn primary" id="accept-save" data-st="保存接受条件"></button>
   <span class="hint" style="margin:0" data-st="保存后，从下一轮 pass 起的连边一律按这里的 margin 与最低置信度判定；已有边不动（要改历史就用下面的重校准预览）。"></span></div>`;
 scheduleSection.append(acceptCard);
-const recentField = document.createElement('div');
+const recentField = document.createElement("div");
 recentField.innerHTML = `<label data-st="Tier2 · 同会话近期事件数"></label><input id="f-recent" type="number" min="0" step="1" value="3">`;
-$('f-session').parentElement.after(recentField);
-const saveHint = document.createElement('p'); saveHint.className = 'hint';
-saveHint.setAttribute('data-st', '保存未来设置会同时保存候选数量和关系规则；历史操作不会保存未来设置。');
-$('sched-save').parentElement.before(saveHint);
-$('accept-fields').append(marginField);
-marginField.querySelector('label').setAttribute('data-st', '全局 margin');
+$("f-session").parentElement.after(recentField);
+const saveHint = document.createElement("p"); saveHint.className = "hint";
+saveHint.setAttribute("data-st", "保存未来设置会同时保存候选数量和关系规则；历史操作不会保存未来设置。");
+$("sched-save").parentElement.before(saveHint);
+$("accept-fields").append(marginField);
+marginField.querySelector("label").setAttribute("data-st", "全局 margin");
 for (const [key, label] of SCHEDULE_ACCEPT.slice(1)) {
-  const div = document.createElement('div');
+  const div = document.createElement("div");
   div.innerHTML = `<label data-st="${esc(label)}">${esc(label)}</label><input id="f-${key}" type="number" min="0" max="1" step="0.01" value="0">`;
-  $('accept-fields').append(div);
+  $("accept-fields").append(div);
 }
-const historyCard = document.createElement('div');
-historyCard.className = 'card';
-historyCard.style.marginTop = '14px';
+const historyCard = document.createElement("div");
+historyCard.className = "card";
+historyCard.style.marginTop = "14px";
 historyCard.innerHTML = `<h2 data-st="历史关系重校准">历史关系重校准</h2>
   <p class="hint" data-st="只重判已有概率的关系；无法使用的记录会跳过。预览不会修改历史。"></p>
   <p class="hint" data-st="历史概率格式有歧义，模型来源未知。部分后端输出条件概率，但不能假设其他后端相同。默认跳过条件形式；仅在确认后勾选，选择只影响条件形式的记录。"></p>
@@ -1064,30 +2523,30 @@ historyCard.innerHTML = `<h2 data-st="历史关系重校准">历史关系重校�
   <p class="hint" data-st="补算使用已保存的关系阈值，不使用未保存的阈值编辑；候选参数使用当前表单。"></p>
   <div id="backfill-progress-label" class="hint" data-st="任务进度（服务状态）" hidden></div><pre id="backfill-progress"></pre>`;
 scheduleSection.append(historyCard);
-$('sched-save').setAttribute('data-st', '仅保存未来设置');
-$('sched-reset').setAttribute('data-st', '恢复调度默认值');
-scheduleSection.querySelectorAll('h2')[0].setAttribute('data-st', '预设（每轮问多少对）');
-scheduleSection.querySelectorAll('h2')[1].setAttribute('data-st', '候选选择与成本');
-scheduleSection.querySelectorAll('[data-preset]').forEach((el) => el.setAttribute('data-st', el.textContent));
-for (const id of ['f-heads', 'f-cos', 'f-session', 'f-lessons', 'f-skeleton', 'f-cross', 'f-crosscos', 'f-poll']) {
-  const label = $(id).parentElement.querySelector('label');
-  label.setAttribute('data-st', label.textContent);
+$("sched-save").setAttribute("data-st", "仅保存未来设置");
+$("sched-reset").setAttribute("data-st", "恢复调度默认值");
+scheduleSection.querySelectorAll("h2")[0].setAttribute("data-st", "预设（每轮问多少对）");
+scheduleSection.querySelectorAll("h2")[1].setAttribute("data-st", "候选选择与成本");
+scheduleSection.querySelectorAll("[data-preset]").forEach((el) => el.setAttribute("data-st", el.textContent));
+for (const id of ["f-heads", "f-cos", "f-session", "f-lessons", "f-skeleton", "f-cross", "f-crosscos", "f-poll"]) {
+  const label = $(id).parentElement.querySelector("label");
+  label.setAttribute("data-st", label.textContent);
 }
-  const tierHint = scheduleSection.querySelector('.hint');
-  tierHint.setAttribute('data-st', tierHint.textContent.trim());
+const tierHint = scheduleSection.querySelector(".hint");
+tierHint.setAttribute("data-st", tierHint.textContent.trim());
 function translateSchedule() {
-  scheduleSection.querySelectorAll('[data-st]').forEach((el) => { el.textContent = st(el.dataset.st); });
+  scheduleSection.querySelectorAll("[data-st]").forEach((el) => { el.textContent = st(el.dataset.st); });
   updateCost();
   if (lastBackfill) renderBackfill(lastBackfill);
 }
 translateSchedule();
-api('/api/i18n').then((r) => { scheduleLang = r.map || {}; translateSchedule(); }).catch((e) => toast(e.message, 'err'));
+
 function invalidateSchedulePreviews() {
   schedulePreviews = {};
-  $('recal-apply').disabled = true; $('backfill-start').disabled = true;
-  $('recal-result').textContent = ''; $('backfill-result').textContent = '';
+  $("recal-apply").disabled = true; $("backfill-start").disabled = true;
+  $("recal-result").textContent = ""; $("backfill-result").textContent = "";
 }
-scheduleSection.querySelectorAll('input').forEach((el) => el.addEventListener('input', invalidateSchedulePreviews));
+scheduleSection.querySelectorAll("input").forEach((el) => el.addEventListener("input", invalidateSchedulePreviews));
 
 const PRESETS = {
   light: { heads_vec_top_k: 5, session_heads_top_k: 3, unclosed_lessons: 1,
@@ -1104,7 +2563,7 @@ async function refreshSchedule() {
   $("f-heads").value = e.heads_vec_top_k ?? 10;
   $("f-cos").value = e.heads_cos_min ?? 0.35;
   $("f-margin").value = e.margin ?? 0.15;
-  for (const [key] of SCHEDULE_ACCEPT.slice(1)) $('f-' + key).value = e[key] ?? 0;
+  for (const [key] of SCHEDULE_ACCEPT.slice(1)) $("f-" + key).value = e[key] ?? 0;
   $("f-session").value = e.session_heads_top_k ?? 10;
   $("f-recent").value = e.session_recent ?? 3;
   $("f-lessons").value = e.unclosed_lessons ?? 2;
@@ -1115,13 +2574,13 @@ async function refreshSchedule() {
   $("f-schedule").value = e.schedule ?? "interval";
   $("f-schedule-at").value = e.schedule_at ?? "03:30";
   $("f-schedule-weekday").value = String(e.schedule_weekday ?? 0);
-  $("sched-file").textContent = scheduleCfg.file || "（无配置文件）";
+  $("sched-file").textContent = scheduleCfg.file || t("（无配置文件）", "(no config file)");
   updateCost();
   await refreshBackfillStatus();
 }
 
 function updateCost() {
-  $('cost').textContent = st('候选来源会去重，实际数量未知；每对 8 秒仅供参考，当前模型速度未知。');
+  $("cost").textContent = st("候选来源会去重，实际数量未知；每对 8 秒仅供参考，当前模型速度未知。");
 }
 
 ["f-heads", "f-session", "f-lessons", "f-skeleton", "f-cross"].forEach((id) => {
@@ -1138,11 +2597,11 @@ document.querySelectorAll("button[data-preset]").forEach((b) => {
     $("f-cross").value = p.cross_top_k;
     invalidateSchedulePreviews();
     updateCost();
-    toast("已填入预设，点保存才会写盘");
+    toast(t("已填入预设，点保存才会写盘", "Preset filled; save to persist"));
   };
 });
 
-function scheduleKeys() { return ['heads_vec_top_k', 'heads_cos_min', 'margin', 'session_heads_top_k', 'session_recent', 'unclosed_lessons', 'decision_skeleton', 'cross_top_k', 'cross_cos_min', 'poll_seconds', 'schedule', 'schedule_at', 'schedule_weekday', ...SCHEDULE_ACCEPT.slice(1).map(([key]) => key)]; }
+function scheduleKeys() { return ["heads_vec_top_k", "heads_cos_min", "margin", "session_heads_top_k", "session_recent", "unclosed_lessons", "decision_skeleton", "cross_top_k", "cross_cos_min", "poll_seconds", "schedule", "schedule_at", "schedule_weekday", ...SCHEDULE_ACCEPT.slice(1).map(([key]) => key)]; }
 function scheduleEdges() {
   const edges = {
     heads_vec_top_k: +$("f-heads").value,
@@ -1159,13 +2618,13 @@ function scheduleEdges() {
     schedule_at: $("f-schedule-at").value || "03:30",
     schedule_weekday: +$("f-schedule-weekday").value,
   };
-  for (const [key] of SCHEDULE_ACCEPT.slice(1)) edges[key] = +$('f-' + key).value;
-  if ([...scheduleSection.querySelectorAll('input[type=number]')].some((input) => input.value.trim() === '' || !input.validity.valid))
-    throw new Error(st('请输入有效数值（置信度与 margin 为 0–1）'));
+  for (const [key] of SCHEDULE_ACCEPT.slice(1)) edges[key] = +$("f-" + key).value;
+  if ([...scheduleSection.querySelectorAll("input[type=number]")].some((input) => input.value.trim() === "" || !input.validity.valid))
+    throw new Error(st("请输入有效数值（置信度与 margin 为 0–1）"));
   return edges;
 }
 
-$('sched-save').onclick = async () => {
+$("sched-save").onclick = async () => {
   try {
     const edges = scheduleEdges();
     await api("/api/config", { edges });
@@ -1175,91 +2634,87 @@ $('sched-save').onclick = async () => {
   } catch (e) { toast(e.message, "err"); }
 };
 
-// The acceptance rule has its own save, next to the fields it writes: margin plus the five
-// minimum confidences. Later edges use them; existing edges are untouched (that is what the
-// recalibration preview below is for).
-$('accept-save').onclick = async () => {
+$("accept-save").onclick = async () => {
   try {
     const edges = acceptanceEdges(scheduleEdges());
     await api("/api/config", { edges });
     invalidateSchedulePreviews();
-    toast(st('接受条件已保存：之后的连边按该标准判定'), "ok");
+    toast(st("接受条件已保存：之后的连边按该标准判定"), "ok");
     refreshSchedule();
   } catch (e) { toast(e.message, "err"); }
 };
 
 $("sched-reset").onclick = async () => {
-  if (!confirm(st('仅清除调度字段的覆盖？'))) return;
+  if (!confirm(st("仅清除调度字段的覆盖？"))) return;
   try {
     if (!(scheduleCfg?.overrides || {}).edges) { invalidateSchedulePreviews(); await refreshSchedule(); return; }
     const edges = Object.fromEntries(scheduleKeys().map((key) => [key, null]));
     await api("/api/config", { edges });
     invalidateSchedulePreviews();
-    toast("已恢复默认", "ok");
+    toast(t("已恢复默认", "Defaults restored"), "ok");
     refreshSchedule();
   } catch (e) { toast(e.message, "err"); }
 };
 
-
 function renderBackfill(p) {
   lastBackfill = p;
-  $('backfill-progress-label').hidden = false;
-  $('backfill-progress').textContent = progressText(p, st);
-  $('backfill-stop').hidden = !['running', 'pending'].includes(p?.state);
+  $("backfill-progress-label").hidden = false;
+  $("backfill-progress").textContent = progressText(p, st);
+  $("backfill-stop").hidden = !["running", "pending"].includes(p?.state);
 }
 async function refreshBackfillStatus() {
   clearTimeout(backfillTimer); backfillTimer = null;
   const generation = ++backfillGeneration;
   try {
-    const status = await api('/api/status');
-    if (generation !== backfillGeneration || !$('tab-schedule').classList.contains('on')) return;
+    const status = await api("/api/status");
+    if (generation !== backfillGeneration || !$("tab-schedule").classList.contains("on")) return;
     renderBackfill(status.backfill);
-    if (['running', 'pending'].includes(status.backfill?.state)) backfillTimer = setTimeout(refreshBackfillStatus, 5000);
-  } catch (e) { if ($('tab-schedule').classList.contains('on')) toast(e.message, 'err'); }
+    if (["running", "pending"].includes(status.backfill?.state)) backfillTimer = setTimeout(refreshBackfillStatus, 5000);
+  } catch (e) { if ($("tab-schedule").classList.contains("on")) toast(e.message, "err"); }
 }
 
-const candidateEdges = (edges) => Object.fromEntries(Object.entries(edges).filter(([key]) => !SCHEDULE_ACCEPT.some(([name]) => name === key) && key !== 'poll_seconds'));
+const candidateEdges = (edges) => Object.fromEntries(Object.entries(edges).filter(([key]) => !SCHEDULE_ACCEPT.some(([name]) => name === key) && key !== "poll_seconds"));
 const acceptanceEdges = (edges) => Object.fromEntries(SCHEDULE_ACCEPT.map(([key]) => [key, edges[key]]));
 async function schedulePreview(kind) {
-  const id = kind === 'recalibrate' ? 'recal' : 'backfill';
-  const button = $(id + '-preview'); button.disabled = true;
+  const id = kind === "recalibrate" ? "recal" : "backfill";
+  const button = $(id + "-preview"); button.disabled = true;
   delete schedulePreviews[kind];
-  $(kind === 'recalibrate' ? 'recal-apply' : 'backfill-start').disabled = true;
+  $(kind === "recalibrate" ? "recal-apply" : "backfill-start").disabled = true;
   try {
     const values = scheduleEdges();
-    const edges = kind === 'recalibrate' ? acceptanceEdges(values) : candidateEdges(values);
-    const path = kind === 'recalibrate' ? '/api/recalibrate/preview' : '/api/backfill/preview';
-    const historical_scale = kind === 'recalibrate' && $('recal-conditional').checked ? 'conditional' : null;
-    const result = await api(path, kind === 'recalibrate' ? { edges, historical_scale } : { edges });
-    if (!result.token) throw new Error(st('预览未返回令牌，无法应用'));
+    const edges = kind === "recalibrate" ? acceptanceEdges(values) : candidateEdges(values);
+    const path = kind === "recalibrate" ? "/api/recalibrate/preview" : "/api/backfill/preview";
+    const historical_scale = kind === "recalibrate" && $("recal-conditional").checked ? "conditional" : null;
+    const result = await api(path, kind === "recalibrate" ? { edges, historical_scale } : { edges });
+    if (!result.token) throw new Error(st("预览未返回令牌，无法应用"));
     const current = scheduleEdges();
-    if (JSON.stringify(edges) !== JSON.stringify(kind === 'recalibrate' ? acceptanceEdges(current) : candidateEdges(current))) throw new Error(st('参数已改变，请重新预览'));
-    if (kind === 'recalibrate' && historical_scale !== ($('recal-conditional').checked ? 'conditional' : null)) throw new Error(st('参数已改变，请重新预览'));
+    if (JSON.stringify(edges) !== JSON.stringify(kind === "recalibrate" ? acceptanceEdges(current) : candidateEdges(current))) throw new Error(st("参数已改变，请重新预览"));
+    if (kind === "recalibrate" && historical_scale !== ($("recal-conditional").checked ? "conditional" : null)) throw new Error(st("参数已改变，请重新预览"));
     schedulePreviews[kind] = { edges, result, historical_scale };
-    $(id + '-result').textContent = kind === 'recalibrate' ? recalText(result, st) : backfillText(result, st);
-    $(kind === 'recalibrate' ? 'recal-apply' : 'backfill-start').disabled = false;
-  } catch (e) { toast(e.message, 'err'); } finally { button.disabled = false; }
+    $(id + "-result").textContent = kind === "recalibrate" ? recalText(result, st) : backfillText(result, st);
+    $(kind === "recalibrate" ? "recal-apply" : "backfill-start").disabled = false;
+  } catch (e) { toast(e.message, "err"); } finally { button.disabled = false; }
 }
 async function scheduleApply(kind) {
-  const p = schedulePreviews[kind]; if (!p || !confirm(st('确认应用历史操作？此操作不会保存未来设置。'))) return;
-  const button = $(kind === 'recalibrate' ? 'recal-apply' : 'backfill-start'); button.disabled = true;
+  const p = schedulePreviews[kind]; if (!p || !confirm(st("确认应用历史操作？此操作不会保存未来设置。"))) return;
+  const button = $(kind === "recalibrate" ? "recal-apply" : "backfill-start"); button.disabled = true;
   try {
     const current = scheduleEdges();
-    if (JSON.stringify(p.edges) !== JSON.stringify(kind === 'recalibrate' ? acceptanceEdges(current) : candidateEdges(current))) throw new Error(st('参数已改变，请重新预览'));
-    if (kind === 'recalibrate' && p.historical_scale !== ($('recal-conditional').checked ? 'conditional' : null)) throw new Error(st('参数已改变，请重新预览'));
-    const path = kind === 'recalibrate' ? '/api/recalibrate/apply' : '/api/backfill/start';
-    const result = await api(path, kind === 'recalibrate' ? { edges: p.edges, token: p.result.token, historical_scale: p.historical_scale } : { edges: p.edges, token: p.result.token });
+    if (JSON.stringify(p.edges) !== JSON.stringify(kind === "recalibrate" ? acceptanceEdges(current) : candidateEdges(current))) throw new Error(st("参数已改变，请重新预览"));
+    if (kind === "recalibrate" && p.historical_scale !== ($("recal-conditional").checked ? "conditional" : null)) throw new Error(st("参数已改变，请重新预览"));
+    const path = kind === "recalibrate" ? "/api/recalibrate/apply" : "/api/backfill/start";
+    const result = await api(path, kind === "recalibrate" ? { edges: p.edges, token: p.result.token, historical_scale: p.historical_scale } : { edges: p.edges, token: p.result.token });
     delete schedulePreviews[kind];
-    toast(st('请求已提交'), 'ok');
-    if (kind === 'backfill') { renderBackfill(result.backfill); await refreshBackfillStatus(); }
-    else $('recal-result').textContent = recalText(result, st);
-  } catch (e) { toast(e.message, 'err'); }
+    toast(st("请求已提交"), "ok");
+    if (kind === "backfill") { renderBackfill(result.backfill); await refreshBackfillStatus(); }
+    else $("recal-result").textContent = recalText(result, st);
+  } catch (e) { toast(e.message, "err"); }
 }
-$('recal-preview').onclick = () => schedulePreview('recalibrate');
-$('recal-apply').onclick = () => scheduleApply('recalibrate');
-$('backfill-preview').onclick = () => schedulePreview('backfill');
-$('backfill-start').onclick = () => scheduleApply('backfill');
-$('backfill-stop').onclick = async () => { try { await api('/api/stop', {}); toast(st('已请求停止：本轮做完手上这一对就停'), 'ok'); await refreshBackfillStatus(); } catch (e) { toast(e.message, 'err'); } };
+$("recal-preview").onclick = () => schedulePreview("recalibrate");
+$("recal-apply").onclick = () => scheduleApply("recalibrate");
+$("backfill-preview").onclick = () => schedulePreview("backfill");
+$("backfill-start").onclick = () => scheduleApply("backfill");
+$("backfill-stop").onclick = async () => { try { await api("/api/stop", {}); toast(st("已请求停止：本轮做完手上这一对就停"), "ok"); await refreshBackfillStatus(); } catch (e) { toast(e.message, "err"); } };
 
 /* ------------------------------------------------------------------ logs */
 
@@ -1270,99 +2725,349 @@ async function refreshLogs() {
   ).join("\n");
   const pre = $("log-body");
   const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 40;
-  pre.innerHTML = body || `<span class="sub">（还没有日志）</span>`;
+  pre.innerHTML = body || `<span class="sub">${esc(t("（还没有日志）", "(no logs yet)"))}</span>`;
   if (atBottom) pre.scrollTop = pre.scrollHeight;
 }
 
 $("log-refresh").onclick = () => refreshLogs().catch((e) => toast(e.message, "err"));
 
-/* ------------------------------------------------------------------ onboarding */
+/* ------------------------------------------------------------------ language sync */
+
+function applyLanguage(nextLang) {
+  uiLang = nextLang === "en" ? "en" : "zh";
+  document.documentElement.lang = uiLang === "en" ? "en" : "zh-CN";
+  if ($("lang-toggle")) $("lang-toggle").textContent = uiLang === "en" ? "中文" : "EN";
+
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const key = el.dataset.i18n;
+    el.textContent = uiLang === "en" ? (UI_EN[key] || key) : key;
+  });
+
+  if ($("llama-hint")) {
+    $("llama-hint").textContent = t(
+      "按本机硬件自动选包，路径记在本地运行时配置中。",
+      "Automatically picks the runtime build for this machine's hardware."
+    );
+  }
+  if ($("onboarding-dialog")) {
+    $("onboarding-dialog").setAttribute("aria-label", t("eventmem 使用指南", "eventmem guide"));
+  }
+  if ($("onboarding-close")) $("onboarding-close").setAttribute("aria-label", t("关闭", "Close"));
+  if ($("onboarding-skip")) $("onboarding-skip").textContent = t("跳过", "Skip");
+  if ($("onboarding-prev")) $("onboarding-prev").textContent = t("上一步", "Back");
+  if ($("onboarding-next")) $("onboarding-next").textContent = t("下一步", "Next");
+  if ($("onboarding-engine")) $("onboarding-engine").textContent = t("立即打开模型配置", "Open model setup now");
+  if ($("onboarding-finish")) $("onboarding-finish").textContent = t("先自己逛逛", "Explore on my own");
+  if ($("health") && !$("health").classList.contains("ok")) {
+    $("health").textContent = $("health").classList.contains("bad")
+      ? t("daemon 不可达", "Service unreachable")
+      : t("连接中…", "Connecting…");
+  }
+
+  paintPause($("pause-toggle")?.dataset.paused === "1");
+  syncModelsPanelChrome();
+  syncMirrors(lastModelsData?.presets?.mirrors);
+  syncExternalTemplates(lastModelsData?.presets?.external_templates);
+  renderQuickSetup(lastModelsData, lastConfigData, lastStatusData);
+  renderChain();
+  renderArchive();
+  renderGraphControls();
+  if (activeTab === "graph") drawGraph();
+  if (onboardingOpen) renderOnboardingStep();
+}
+
+if ($("lang-toggle")) {
+  $("lang-toggle").onclick = () => {
+    manualLangOverride = true;
+    applyLanguage(isEn() ? "zh" : "en");
+    refresh(activeTab);
+  };
+}
+
+api("/api/i18n").then((r) => {
+  scheduleLang = r.map || {};
+  translateSchedule();
+  if (!manualLangOverride) {
+    const lang = String(r.lang || "").toLowerCase();
+    const detected = (lang.startsWith("en") || scheduleLang["跑一轮"] === "Run a pass") ? "en" : "zh";
+    if (detected !== uiLang) applyLanguage(detected);
+  }
+}).catch(() => {});
+
+/* ------------------------------------------------------------------ spotlight onboarding */
 
 const ONBOARDING_KEY = "eventmem.onboarding.v1";
 
 const ONBOARDING_STEPS = [
   {
-    title: "记忆架构",
-    lead: "原子事件 → 项目与偏好 → 关系图谱",
-    render: () => `
-      <div class="onboarding-flow">
-        <div class="onboarding-step-card">
-          <span class="onboarding-num">01</span>
-          <div>
-            <h3>原子事件流（Append-only）</h3>
-            <p>随时间只追加记录原子事件，保留完整演进轨迹，不覆写原始事实。</p>
+    tab: null,
+    target: null,
+    zh: {
+      title: "欢迎使用 eventmem",
+      lead: "把对话里的关键信息，沉淀成可检索、可关联的长期记忆",
+      render: () => `
+        <div class="onboarding-flow">
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">01</span>
+            <div>
+              <h3>单独保存重要讨论记录</h3>
+              <p>把讨论中的关键决定、尝试、结果、变更与教训独立记录下来，保留完整时间线，不覆写原始事实。</p>
+            </div>
           </div>
-        </div>
-        <div class="onboarding-step-card">
-          <span class="onboarding-num">02</span>
-          <div>
-            <h3>项目分组与常驻偏好分离</h3>
-            <p>自动按项目归组记忆，同时维护跨项目的常驻用户偏好，两者清晰隔离。</p>
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">02</span>
+            <div>
+              <h3>全局习惯与项目档案分开管理</h3>
+              <p>跨项目生效的个人偏好单独存放在常驻偏好中；各个项目的简介、上下文与事件各自独立归档。</p>
+            </div>
           </div>
-        </div>
-        <div class="onboarding-step-card">
-          <span class="onboarding-num">03</span>
-          <div>
-            <h3>异步语义关系图谱与混合召回</h3>
-            <p>后台异步建立因果、演化与更新边；召回结合 FTS5 全文、向量检索与图谱扩展。</p>
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">03</span>
+            <div>
+              <h3>关联记忆辅助后续检索</h3>
+              <p>后台在记忆之间建立语义关系，检索时结合关键词、语义向量与关联记忆共同召回相关上下文。</p>
+            </div>
           </div>
-        </div>
-      </div>`,
+        </div>`,
+    },
+    en: {
+      title: "Welcome to eventmem",
+      lead: "Turn key conversation takeaways into structured, connected long-term memory",
+      render: () => `
+        <div class="onboarding-flow">
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">01</span>
+            <div>
+              <h3>Save important discussion notes separately</h3>
+              <p>Capture key decisions, attempts, results, changes, and lessons as separate append-only notes without overwriting history.</p>
+            </div>
+          </div>
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">02</span>
+            <div>
+              <h3>Separate global habits from project archives</h3>
+              <p>Keep cross-project personal habits in standing preferences while each project keeps its own summary, context, and records.</p>
+            </div>
+          </div>
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">03</span>
+            <div>
+              <h3>Related memories aid retrieval</h3>
+              <p>Background links connect related notes so recall surfaces relevant context beyond exact keyword matches.</p>
+            </div>
+          </div>
+        </div>`,
+    },
   },
   {
-    title: "档案",
-    lead: "该视图位于 DSH / Hermes 宿主控制台；当前独立 Web 在「概览」页展示事件与项目计数。",
-    render: () => `
-      <div class="onboarding-flow">
-        <div class="onboarding-step-card">
-          <span class="onboarding-num">01</span>
-          <div>
-            <h3>常驻偏好与画像</h3>
-            <p>用分区标签筛选，或手动新增、删除偏好。「会话活动」汇总近期会话的时间范围和事件数。</p>
+    tab: "archive",
+    target: '[data-tour="preferences"]',
+    zh: {
+      title: "档案 #01 · 常驻偏好与会话活动",
+      lead: "管理跨项目生效的长期偏好，或查看近期会话活动",
+      render: () => `
+        <div class="onboarding-flow">
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">01</span>
+            <div>
+              <h3>新增、编辑与删除偏好</h3>
+              <p>点「新增」添加一条常驻偏好，点击任意条目可查看或修改；点「删除」勾选条目后确认移除。</p>
+            </div>
           </div>
-        </div>
-        <div class="onboarding-step-card">
-          <span class="onboarding-num">02</span>
-          <div>
-            <h3>项目档案</h3>
-            <p>点开项目卡片查看简介和事件统计，也可编辑简介；用「在星图中探索 →」聚焦项目事件。</p>
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">02</span>
+            <div>
+              <h3>分区筛选与会话活动</h3>
+              <p>有多个标题分区时可按标签筛选；切换到「会话活动」可查看近期会话的时间范围与事件条数。</p>
+            </div>
           </div>
-        </div>
-        <div class="onboarding-step-card">
-          <span class="onboarding-num">03</span>
-          <div>
-            <h3>记忆脉搏</h3>
-            <p>集中查看原子事件、有效关系边与已判事件对；独立 Web 可在「概览」页实时查看对应统计。</p>
+        </div>`,
+    },
+    en: {
+      title: "Archive #01 · Long-Term Preferences",
+      lead: "Manage cross-project preferences and inspect recent session activity",
+      render: () => `
+        <div class="onboarding-flow">
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">01</span>
+            <div>
+              <h3>Add, edit, and delete preferences</h3>
+              <p>Use Add to append a standing preference, click any entry to view or edit it, or click Delete to select and remove items.</p>
+            </div>
           </div>
-        </div>
-      </div>`,
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">02</span>
+            <div>
+              <h3>Sections &amp; session activity</h3>
+              <p>Filter by section chips when headings exist, or switch to Session activity to inspect recent session ranges and event counts.</p>
+            </div>
+          </div>
+        </div>`,
+    },
   },
   {
-    title: "星图",
-    lead: "位于 DSH / Hermes 宿主控制台，以项目聚类与语义轨道呈现记忆网络（独立 Web 不含此面板）。",
-    render: () => `
-      <div class="onboarding-kbd-list">
-        <div class="onboarding-kbd-row"><kbd>左键拖动空白处</kbd><span>平移星图画布</span></div>
-        <div class="onboarding-kbd-row"><kbd>滚轮</kbd><span>缩放查看项目聚落与语义轨道</span></div>
-        <div class="onboarding-kbd-row"><kbd>Shift</kbd> + <kbd>拖动空白处</kbd><span>框选多个星体</span></div>
-        <div class="onboarding-kbd-row"><kbd>点击星体 / 边</kbd><span>在侧栏查看正文与关联边，并可删除误判边</span></div>
-      </div>
-      <div class="onboarding-note">支持按「项目」与「关系类型」筛选节点与连边，快速聚焦特定上下文。</div>`,
+    tab: "archive",
+    target: '[data-tour="projects"]',
+    zh: {
+      title: "档案 #02 · 项目档案",
+      lead: "查看各项目记录、编辑简介与上下文，并直达星图",
+      render: () => `
+        <div class="onboarding-flow">
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">01</span>
+            <div>
+              <h3>打开与编辑项目记录</h3>
+              <p>点击项目卡片查看事件数量、活跃时间、项目简介与基本信息；点「编辑」可安全更新并保存。</p>
+            </div>
+          </div>
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">02</span>
+            <div>
+              <h3>在星图中探索</h3>
+              <p>在项目详情中点击「在星图中探索 →」，即可直接切换到星图并聚焦该项目的记忆节点与关系边。</p>
+            </div>
+          </div>
+        </div>`,
+    },
+    en: {
+      title: "Archive #02 · Projects",
+      lead: "Open project records, edit summaries and context, or jump to the chart",
+      render: () => `
+        <div class="onboarding-flow">
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">01</span>
+            <div>
+              <h3>Open &amp; edit project records</h3>
+              <p>Click any project card to inspect event counts, activity timestamps, description, and context, then choose Edit to update safely.</p>
+            </div>
+          </div>
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">02</span>
+            <div>
+              <h3>Explore in star chart</h3>
+              <p>Click Explore in star chart → inside a project card to jump straight to the Star Chart filtered to that project.</p>
+            </div>
+          </div>
+        </div>`,
+    },
   },
   {
-    title: "引擎",
-    lead: "独立 Web 将这些操作放在「模型」「后端」「调度」「日志」页。",
-    render: () => `
-      <div class="onboarding-two-cards">
-        <div class="card">
-          <h3>新手快速配置（模型页）</h3>
-          <p>在「模型」页选择下载镜像（国内可选 hf-mirror.com），点击「推荐安装」自动配置 Qwen3-0.6B 向量模型与 Lev 决策模型并激活，无需重启；低配主机也可选仅安装向量模型。</p>
-        </div>
-        <div class="card">
-          <h3>进阶配置与日志（模型 / 后端 / 日志）</h3>
-          <p>「模型」页可自定义 Hugging Face GGUF 仓库与量化；「后端」页可用模板接入 LM Studio、本地服务或远程 API，并调整回退顺序；在「调度」设置判边频率，在「日志」查看实时运行。</p>
-        </div>
-      </div>`,
+    tab: "graph",
+    target: '[data-tour="graph-canvas"]',
+    zh: {
+      title: "星图画布",
+      lead: "在交互式星图画布中浏览记忆节点、详情与关系边",
+      render: () => `
+        <div class="onboarding-kbd-list">
+          <div class="onboarding-kbd-row"><kbd>拖动空白处</kbd><span>平移星图画布</span></div>
+          <div class="onboarding-kbd-row"><kbd>滚轮</kbd><span>缩放查看项目聚落与连边</span></div>
+          <div class="onboarding-kbd-row"><kbd>点击节点</kbd><span>在侧栏查看正文与上下游关联边</span></div>
+          <div class="onboarding-kbd-row"><kbd>点击连边</kbd><span>查看关系详情，并可删除误判边</span></div>
+        </div>`,
+    },
+    en: {
+      title: "Star Chart Canvas",
+      lead: "Explore memory nodes, full details, and semantic edges interactively",
+      render: () => `
+        <div class="onboarding-kbd-list">
+          <div class="onboarding-kbd-row"><kbd>Drag empty space</kbd><span>Pan across the canvas</span></div>
+          <div class="onboarding-kbd-row"><kbd>Scroll wheel</kbd><span>Zoom in and out across clusters</span></div>
+          <div class="onboarding-kbd-row"><kbd>Click a node</kbd><span>Open event details and connected edges</span></div>
+          <div class="onboarding-kbd-row"><kbd>Click an edge</kbd><span>Inspect relation details or remove an edge</span></div>
+        </div>`,
+    },
+  },
+  {
+    tab: "engine",
+    target: '[data-tour="models-runtime"]',
+    zh: {
+      title: "引擎 · 模型与运行时",
+      lead: "默认支持关键词检索；配置模型即可开启语义搜索与自动整理",
+      render: () => `
+        <div class="onboarding-flow">
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">01</span>
+            <div>
+              <h3>默认关键词检索 → 一键推荐组合</h3>
+              <p>开箱默认使用关键词检索；点击「一键安装推荐组合」即可启用语义搜索与自动整理，装完即用无需重启，国内网络可选国内镜像源。</p>
+            </div>
+          </div>
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">02</span>
+            <div>
+              <h3>后端链路接入外部服务</h3>
+              <p>也可在「后端」页接入 LM Studio、本机独立服务或远程 API，并按顺序设置自动回退。</p>
+            </div>
+          </div>
+        </div>`,
+    },
+    en: {
+      title: "Engine · Models & Runtime",
+      lead: "Keyword search works by default; add models for semantic search and auto-organization",
+      render: () => `
+        <div class="onboarding-flow">
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">01</span>
+            <div>
+              <h3>Keywords by default → Recommended bundle</h3>
+              <p>Keyword search is ready out of the box. Click Install Recommended Bundle to enable semantic search and automatic organization without restarting.</p>
+            </div>
+          </div>
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">02</span>
+            <div>
+              <h3>Backend chain for external services</h3>
+              <p>Connect LM Studio, a local service, or a remote API in Backends with ordered automatic fallback.</p>
+            </div>
+          </div>
+        </div>`,
+    },
+  },
+  {
+    tab: "engine",
+    target: null,
+    zh: {
+      title: "准备就绪",
+      lead: "你可以现在打开模型配置完成安装，或先自由浏览各个页面",
+      render: () => `
+        <div class="onboarding-flow">
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">01</span>
+            <div>
+              <h3>立即打开模型配置</h3>
+              <p>直接展开当前引擎页的模型配置面板，一键安装推荐组合、只装语义搜索模型或查看高级选项。</p>
+            </div>
+          </div>
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">02</span>
+            <div>
+              <h3>随时重新打开指南</h3>
+              <p>先自己逛逛也不会迷路，随时点击顶部的「指南」即可从头查看本引导。</p>
+            </div>
+          </div>
+        </div>`,
+    },
+    en: {
+      title: "All set to begin",
+      lead: "Open model setup right now or explore eventmem on your own",
+      render: () => `
+        <div class="onboarding-flow">
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">01</span>
+            <div>
+              <h3>Open model setup now</h3>
+              <p>Opens the Model Setup panel right here on Engine so you can install the Recommended Bundle or Search Model Only.</p>
+            </div>
+          </div>
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">02</span>
+            <div>
+              <h3>Reopen anytime</h3>
+              <p>Choose Explore on my own to close this tour; you can reopen Guide anytime from the top bar.</p>
+            </div>
+          </div>
+        </div>`,
+    },
   },
 ];
 
@@ -1370,6 +3075,8 @@ let onboardingOpen = false;
 let onboardingStep = 0;
 let onboardingAutoHandled = false;
 let onboardingPrevFocus = null;
+let onboardingRaf = null;
+let onboardingListenersBound = false;
 
 function readOnboardingDone() {
   try {
@@ -1395,13 +3102,152 @@ function getOnboardingFocusable() {
   )].filter((el) => !el.hidden && el.style.display !== "none" && !el.closest("[hidden]"));
 }
 
-function renderOnboardingStep() {
+function computeSpotlightPlacement(rawRect, cardSize, viewport, headerBottom = 0) {
+  const vw = Number(viewport?.vw) || 1024;
+  const vh = Number(viewport?.vh) || 768;
+  const margin = 12, gap = 14;
+  const limit = vh - margin;
+  const safeTop = Math.max(margin, Math.min(limit - 80, Number(headerBottom) || 0));
+  const cardW = Math.min(vw - 2 * margin, cardSize.width || 380);
+  const fullHeight = Math.min(limit - safeTop, cardSize.height || 300);
+  const hi = {
+    left: Math.max(8, rawRect.left), top: Math.max(safeTop, rawRect.top),
+    right: Math.min(vw - 8, rawRect.right), bottom: Math.min(vh - 8, rawRect.bottom),
+  };
+  if (cardW <= 0 || fullHeight <= 0 || hi.right <= hi.left || hi.bottom <= hi.top) return null;
+
+  const clamp = (value, lo, high) => Math.max(lo, Math.min(value, high));
+  const ready = (left, top, maxHeight, side, rect = hi) => ({
+    highlight: { left: rect.left, top: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top },
+    dialog: { left, top, maxHeight }, side,
+  });
+  const x = clamp(hi.left, margin, vw - margin - cardW);
+  const y = clamp(hi.top, safeTop, limit - fullHeight);
+  const above = hi.top - gap - safeTop, below = limit - hi.bottom - gap;
+  if (hi.right + gap + cardW <= vw - margin) return ready(hi.right + gap, y, fullHeight, "right");
+  if (hi.left - gap - cardW >= margin) return ready(hi.left - gap - cardW, y, fullHeight, "left");
+  if (below >= fullHeight) return ready(x, hi.bottom + gap, fullHeight, "bottom");
+  if (above >= fullHeight) return ready(x, hi.top - gap - fullHeight, fullHeight, "top");
+
+  // A large, wide canvas can be highlighted beside a compact bubble by
+  // reserving a strip on the right; no bubble overlaps the visible highlight.
+  const cutRight = vw - margin - cardW - gap;
+  if (cutRight - hi.left >= 240) return ready(cutRight + gap, y, fullHeight, "right", { ...hi, right: cutRight });
+
+  const onTop = above > below;
+  const free = Math.max(above, below);
+  if (free >= Math.min(165, (limit - safeTop) * 0.42)) {
+    return ready(x, onTop ? safeTop : hi.bottom + gap, free, onTop ? "top" : "bottom");
+  }
+  const keep = Math.min(32, hi.bottom - hi.top);
+  const room = (onTop ? hi.bottom - safeTop : limit - hi.top) - gap - keep;
+  const height = Math.min(fullHeight, (limit - safeTop) * 0.60, room);
+  if (height <= 0) return null;
+  if (onTop) return ready(x, safeTop, height, "top", { ...hi, top: Math.max(hi.top, safeTop + height + gap) });
+  const top = limit - height;
+  return ready(x, top, height, "bottom", { ...hi, bottom: Math.min(hi.bottom, top - gap) });
+}
+
+function scrollTargetIntoViewIfNeeded(target) {
+  if (!target || typeof target.getBoundingClientRect !== "function") return;
+  const r = target.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return;
+  const vh = window.innerHeight || 768;
+  const headerH = ($("app-header")?.getBoundingClientRect?.().bottom) || 0;
+  if (r.top < headerH || r.bottom > vh - 12) {
+    if (typeof target.scrollIntoView === "function") {
+      try { target.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch { target.scrollIntoView(); }
+    }
+  }
+}
+
+function positionOnboardingSpotlight({ allowScroll = false } = {}) {
+  const layer = $("onboarding-modal");
+  const spot = $("onboarding-spotlight");
+  const dialog = $("onboarding-dialog");
+  if (!layer || !spot || !dialog || !onboardingOpen) return;
+
+  const spec = ONBOARDING_STEPS[onboardingStep];
+  const target = spec?.target ? document.querySelector(spec.target) : null;
+
+  if (!target) {
+    layer.classList.add("is-centered");
+    layer.classList.remove("is-anchored");
+    spot.hidden = true;
+    dialog.style.left = "";
+    dialog.style.top = "";
+    dialog.style.removeProperty("--tour-max-height");
+    dialog.dataset.side = "center";
+    return;
+  }
+
+  if (allowScroll) scrollTargetIntoViewIfNeeded(target);
+  const rawRect = target.getBoundingClientRect ? target.getBoundingClientRect() : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+  const vw = window.innerWidth || 1024;
+  const vh = window.innerHeight || 768;
+  const headerBottom = $("app-header")?.getBoundingClientRect?.().bottom || 0;
+
+  // Prepare anchored measurement so dialog offsetWidth/offsetHeight reflect compact popover size
+  layer.classList.remove("is-centered");
+  layer.classList.add("is-anchored");
+  const dialogRect = dialog.getBoundingClientRect ? dialog.getBoundingClientRect() : { width: 0, height: 0 };
+  const cardSize = {
+    width: dialogRect.width || dialog.offsetWidth || Math.min(400, vw - 24),
+    height: Math.max(dialogRect.height, dialog.scrollHeight ? dialog.scrollHeight + 2 : 0) || dialog.offsetHeight || 300,
+  };
+
+  const placed = computeSpotlightPlacement(rawRect, cardSize, { vw, vh }, headerBottom);
+  if (!placed) {
+    layer.classList.add("is-centered");
+    layer.classList.remove("is-anchored");
+    spot.hidden = true;
+    dialog.style.left = "";
+    dialog.style.top = "";
+    dialog.style.removeProperty("--tour-max-height");
+    dialog.dataset.side = "center";
+    return;
+  }
+
+  spot.hidden = false;
+  spot.style.left = placed.highlight.left + "px";
+  spot.style.top = placed.highlight.top + "px";
+  spot.style.width = placed.highlight.width + "px";
+  spot.style.height = placed.highlight.height + "px";
+  dialog.style.left = placed.dialog.left + "px";
+  dialog.style.top = placed.dialog.top + "px";
+  dialog.style.setProperty("--tour-max-height", placed.dialog.maxHeight + "px");
+  dialog.dataset.side = placed.side;
+}
+
+function scheduleSpotlightReposition() {
+  if (!onboardingOpen || onboardingRaf !== null) return;
+  const raf = window.requestAnimationFrame || ((fn) => setTimeout(fn, 16));
+  onboardingRaf = raf(() => {
+    onboardingRaf = null;
+    if (onboardingOpen) positionOnboardingSpotlight({ allowScroll: false });
+  });
+}
+
+function cancelSpotlightReposition() {
+  if (onboardingRaf === null) return;
+  const caf = window.cancelAnimationFrame || clearTimeout;
+  caf(onboardingRaf);
+  onboardingRaf = null;
+}
+
+function renderOnboardingStep({ switchTab = true } = {}) {
   const step = Math.max(0, Math.min(ONBOARDING_STEPS.length - 1, onboardingStep));
   onboardingStep = step;
   const spec = ONBOARDING_STEPS[step];
+  const copy = isEn() ? spec.en : spec.zh;
   const previous = document.activeElement;
   const isFirst = step === 0;
   const isLast = step === ONBOARDING_STEPS.length - 1;
+
+  if (switchTab && spec.tab && activeTab !== spec.tab) {
+    showTab(spec.tab);
+  }
+  if (switchTab && step === 1 && archiveLayer !== "preferences") setArchiveLayer("preferences");
 
   if ($("onboarding-count")) {
     $("onboarding-count").textContent = `${String(step + 1).padStart(2, "0")} / ${String(ONBOARDING_STEPS.length).padStart(2, "0")}`;
@@ -1409,17 +3255,19 @@ function renderOnboardingStep() {
   if ($("onboarding-bar")) {
     $("onboarding-bar").style.width = `${((step + 1) / ONBOARDING_STEPS.length) * 100}%`;
   }
-  if ($("onboarding-title")) $("onboarding-title").textContent = spec.title;
-  if ($("onboarding-lead")) $("onboarding-lead").textContent = spec.lead;
+  if ($("onboarding-title")) $("onboarding-title").textContent = copy.title;
+  if ($("onboarding-lead")) $("onboarding-lead").textContent = copy.lead;
   const body = $("onboarding-body");
   if (body) {
-    body.innerHTML = spec.render();
+    body.innerHTML = copy.render();
     body.scrollTop = 0;
   }
 
   document.querySelectorAll("[data-ems-onboarding-step]").forEach((dot) => {
-    const active = Number(dot.dataset.emsOnboardingStep) === step + 1;
+    const n = Number(dot.dataset.emsOnboardingStep);
+    const active = n === step + 1;
     dot.classList.toggle("on", active);
+    dot.setAttribute("aria-label", isEn() ? `Step ${n}` : `第 ${n} 步`);
     if (active) dot.setAttribute("aria-current", "step");
     else dot.removeAttribute("aria-current");
   });
@@ -1437,11 +3285,13 @@ function renderOnboardingStep() {
   const dialog = $("onboarding-dialog");
   if (onboardingOpen && dialog?.contains(previous)) {
     if (previous !== dialog && (previous.hidden || previous.disabled)) {
-      const target = isLast ? finishBtn : nextBtn;
-      if (target && !target.hidden && !target.disabled) target.focus();
+      const targetBtn = isLast ? engineBtn : nextBtn;
+      if (targetBtn && !targetBtn.hidden && !targetBtn.disabled) targetBtn.focus();
       else dialog.focus();
     }
   }
+
+  if (onboardingOpen) positionOnboardingSpotlight({ allowScroll: true });
 }
 
 function setOnboardingStep(nextStep) {
@@ -1490,6 +3340,22 @@ function handleOnboardingKeydown(e) {
   }
 }
 
+function bindOnboardingListeners() {
+  if (onboardingListenersBound) return;
+  onboardingListenersBound = true;
+  document.addEventListener("keydown", handleOnboardingKeydown);
+  window.addEventListener("resize", scheduleSpotlightReposition);
+  window.addEventListener("scroll", scheduleSpotlightReposition, true);
+}
+
+function unbindOnboardingListeners() {
+  if (!onboardingListenersBound) return;
+  onboardingListenersBound = false;
+  document.removeEventListener("keydown", handleOnboardingKeydown);
+  window.removeEventListener("resize", scheduleSpotlightReposition);
+  window.removeEventListener("scroll", scheduleSpotlightReposition, true);
+}
+
 function openOnboarding(step = 0) {
   const backdrop = $("onboarding-modal");
   const dialog = $("onboarding-dialog");
@@ -1498,33 +3364,35 @@ function openOnboarding(step = 0) {
     onboardingPrevFocus = document.activeElement && !backdrop.contains(document.activeElement)
       ? document.activeElement
       : null;
-    document.addEventListener("keydown", handleOnboardingKeydown);
+    bindOnboardingListeners();
   }
   onboardingOpen = true;
   onboardingStep = Math.max(0, Math.min(ONBOARDING_STEPS.length - 1, step));
-  renderOnboardingStep();
   backdrop.hidden = false;
   backdrop.removeAttribute("aria-hidden");
   backdrop.classList.add("on");
+  renderOnboardingStep();
   dialog.focus();
 }
 
-function closeOnboarding({ goModels = false } = {}) {
+function closeOnboarding({ openModelsPanel = false } = {}) {
   const backdrop = $("onboarding-modal");
   const dialog = $("onboarding-dialog");
+  const spot = $("onboarding-spotlight");
   onboardingOpen = false;
-  document.removeEventListener("keydown", handleOnboardingKeydown);
+  cancelSpotlightReposition();
+  unbindOnboardingListeners();
+  if (spot) spot.hidden = true;
   if (backdrop) {
-    backdrop.classList.remove("on");
+    backdrop.classList.remove("on", "is-centered", "is-anchored");
     backdrop.hidden = true;
     backdrop.setAttribute("aria-hidden", "true");
   }
   const prev = onboardingPrevFocus;
   onboardingPrevFocus = null;
-  if (goModels) {
-    showTab("models");
-    const modelFocus = document.querySelector('nav button[data-tab="models"]');
-    if (modelFocus && typeof modelFocus.focus === "function") modelFocus.focus();
+  if (openModelsPanel) {
+    showTab("engine");
+    setModelsPanelOpen(true, { scroll: true, focus: true });
     return;
   }
   if (prev && prev !== document.body && prev.isConnected && !backdrop?.contains(prev) && typeof prev.focus === "function") {
@@ -1568,7 +3436,7 @@ if ($("onboarding-next")) {
 }
 if ($("onboarding-finish")) $("onboarding-finish").onclick = () => { if (onboardingOpen) dismissOnboarding(); };
 if ($("onboarding-engine")) {
-  $("onboarding-engine").onclick = () => { if (onboardingOpen) dismissOnboarding({ goModels: true }); };
+  $("onboarding-engine").onclick = () => { if (onboardingOpen) dismissOnboarding({ openModelsPanel: true }); };
 }
 document.querySelectorAll("[data-ems-onboarding-step]").forEach((dot) => {
   dot.onclick = () => {
@@ -1577,18 +3445,23 @@ document.querySelectorAll("[data-ems-onboarding-step]").forEach((dot) => {
   };
 });
 
+// Expose helpers for deterministic unit verification in jsdom
+window.computeSpotlightPlacement = computeSpotlightPlacement;
+window.setUiLanguage = (lang) => { manualLangOverride = true; applyLanguage(lang); };
+
 /* ------------------------------------------------------------------ loop */
 
 async function tick() {
   refreshHealth();
-  if ($("log-follow").checked && $("tab-logs").classList.contains("on")) refreshLogs();
-  if ($("tab-overview").classList.contains("on")) {
+  if ($("log-follow")?.checked && $("tab-logs")?.classList.contains("on")) refreshLogs();
+  if ($("tab-overview")?.classList.contains("on")) {
     try { await refreshOverview(); } catch (e) { toast(e.message, "err"); }
   }
-  setTimeout(tick, $("tab-overview").classList.contains("on") ? overviewDelay : 5000);
+  setTimeout(tick, $("tab-overview")?.classList.contains("on") ? overviewDelay : 5000);
 }
 tick();
 
+applyLanguage(uiLang);
 refreshHealth();
 showTab(location.hash.replace("#", "") || "overview");
 maybeAutoOpenOnboarding();

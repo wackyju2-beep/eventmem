@@ -416,17 +416,24 @@ const eventmemTheme = (() => {
     .ems-drawer.wide {width:min(100%,760px)}
     .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px}
     .ems-veil.center > .ems-drawer {flex:none; height:auto; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
-    .ems-veil.center.ems-onboarding-backdrop {z-index:13}
-    .ems-onboarding-dialog {width:min(100%,42rem); max-height:calc(100dvh - 24px); display:flex; flex-direction:column; gap:12px}
-    .ems-onboarding-top {display:flex; align-items:center; flex-wrap:wrap; gap:8px; justify-content:space-between}
-    .ems-onboarding-dots {display:flex; gap:5px; margin-inline-end:auto}
-    .ems-onboarding-dots .ems-button {min-width:27px; padding:4px 6px}
+    /* The highlight paints the scrim outside its ring; the overlay still keeps focus on the guide. */
+    .ems-onboarding-backdrop {position:fixed; inset:0; z-index:13; display:grid; place-items:center; box-sizing:border-box; padding:10px; background:var(--em-overlay); overflow:hidden}
+    .ems-onboarding-backdrop[data-spotlight] {background:transparent}
+    .ems-spotlight-ring {position:absolute; pointer-events:none; border-radius:14px; border:2px solid var(--em-accent); box-shadow:0 0 0 200vmax var(--em-overlay), inset 0 0 16px color-mix(in srgb,var(--em-accent) 30%,transparent)}
+    .ems-onboarding-dialog {width:min(100%,36rem); max-height:calc(100dvh - 20px); display:flex; flex-direction:column; gap:10px; padding:clamp(10px,2vw,18px); overflow:auto; overscroll-behavior:contain; animation:none}
+    .ems-onboarding-backdrop[data-tour-mode='spotlight'] .ems-onboarding-dialog {width:min(calc(100vw - 20px),23rem)}
+    .ems-onboarding-backdrop[data-spotlight] .ems-onboarding-dialog {position:absolute; left:var(--ems-tour-x); top:var(--ems-tour-y); max-height:var(--ems-tour-h,calc(100dvh - 20px))}
+    .ems-onboarding-dialog h2 {margin:5px 0 0; font-size:clamp(15px,2vw,19px); line-height:1.25}
+    .ems-onboarding-top {display:flex; align-items:center; flex-wrap:wrap; gap:6px; justify-content:space-between}
+    .ems-onboarding-dots {display:flex; gap:3px; margin-inline-end:auto}
+    .ems-onboarding-dots .ems-button {min-width:24px; padding:2px 4px}
     .ems-onboarding-dots .ems-button[aria-current='step'] {background:var(--em-primary-bg); color:var(--em-primary-fg)}
-    .ems-onboarding-body {min-height:0; overflow:auto; overscroll-behavior:contain; display:grid; gap:8px; padding:1px}
-    .ems-onboarding-item {display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px; align-items:start; padding:9px 11px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-surface)}
-    .ems-onboarding-item kbd {font:inherit; padding:2px 6px; border:1px solid var(--em-border-hover); border-radius:6px; background:var(--em-panel)}
-    .ems-onboarding-actions,.ems-onboarding-actions > div {display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px}
-    @media (min-width:640px) {.ems-onboarding-body[data-onboarding-step='4'] {grid-template-columns:repeat(2,minmax(0,1fr))}}
+    .ems-onboarding-body {display:grid; gap:7px; padding:1px; flex:none}
+    .ems-onboarding-body p {margin:0}
+    .ems-onboarding-item {display:grid; gap:3px; padding:7px 9px; border:1px solid var(--em-border); border-radius:10px; background:var(--em-surface)}
+    .ems-onboarding-actions,.ems-onboarding-actions > div {display:flex; flex-wrap:wrap; justify-content:space-between; gap:5px}
+    .ems-onboarding-actions .ems-button {white-space:normal; text-align:center}
+    .ems-onboarding-backdrop[data-spotlight] .ems-spotlight-wait {display:none}
     .ems-dialog-actions {display:flex; justify-content:flex-end; gap:7px}
     /* Exit mirrors the entrance; the dialog defers its close callback until this
        animation's animationend, so the panel is never torn down mid-flight. */
@@ -529,25 +536,33 @@ const eventmemTheme = (() => {
       '预算必须是 ≥100 的整数。':'Token budgets must be integers of at least 100.',
       '有未保存的预算改动':'Unsaved budget changes', '预算与生效值一致':'Budgets match the effective values',
       '已保存，但宿主覆盖了这些预算：':'Saved, but the host overrode these budgets:',
-      指南:'Guide', 'eventmem 使用指南':'eventmem guide', 引导步骤:'Guide steps', 跳过引导:'Skip', 上一步:'Back', 下一步:'Next', 开始使用:'Start using',
-      去引擎页配模型:'Configure models', '第 {step} 步：{title}':'Step {step}: {title}', 记忆架构:'Memory architecture',
-      '原子事件 → 项目与偏好 → 关系图谱':'Events → Projects & preferences → Edges & recall',
-      原子事件:'Atomic events', '按时间追加对话中的事实与决策，不覆写原有记录。':'Append facts and decisions in order without overwriting earlier records.',
-      项目与偏好:'Projects & preferences', '自动按项目归类；常驻偏好跨项目生效，项目细节各自保留。':'Events are grouped automatically; standing preferences apply across projects while project details stay separate.',
-      关系图谱:'Edges & recall', '后台异步建立因果、演进与更新等语义边；召回融合 FTS5 全文、向量语义与图谱展开。':'The engine links causes, changes, and updates in the background. Recall combines FTS5, vector search, and graph expansion.',
-      '管理偏好，查看项目与记忆统计。':'Manage preferences and review projects and memory metrics.',
-      '用分区标签筛选，或手动新增、删除偏好。「会话活动」汇总近期会话的时间范围和事件数。':'Filter by section, add or remove preferences, and find recent session ranges and event counts under Session activity.',
-      '点开项目卡片查看或编辑简介；点「在星图中探索 →」聚焦该项目的事件与关系。':'Open a project card to view or edit its description. Use Explore in star chart → to see its events and relationships.',
-      '实时查看原子总数、有效关系边数和后台已判对数。':'See live counts of atoms, active edges, and judged pairs.',
-      '按项目探索时，星体按主项目聚成星团，语义边连成星轨。可按项目和关系类型筛选。':'In project view, stars cluster by primary project and semantic edges connect them. Filter by project or relationship type.',
-      左键拖动空白处:'Left-drag empty space', 平移画布:'Pan the chart', 滚轮:'Scroll wheel', 缩放视图:'Zoom the chart', 'Shift + 拖动空白处':'Shift + drag empty space', 框选多个星体:'Box-select stars',
-      '点击星体 / 边':'Click a star / edge', '在侧栏查看事件原文和上下游关系，或删除误判边。':'Inspect event text and incoming or outgoing edges in the sidebar, or remove incorrect edges.',
-      '一键配置本地模型，或接入自己的服务。':'Set up local models in one click or connect your own services.',
-      一键推荐配置:'Recommended setup', '在「引擎 → 模型与运行时」选下载源（国内推荐 hf-mirror.com）。推荐安装 Qwen3-0.6B 向量与 lev 判别模型，自动激活，无需重启；也可只装向量。':'In Engine → Models & runtime, choose a source (try hf-mirror.com in China). Install Qwen3-0.6B embeddings and the lev judge with automatic activation and no restart, or install embeddings only.',
-      '如服务未连接，先打开服务连接再配置模型。':'Connect to the daemon before configuring models.',
-      '在独立 Web 控制台（默认 127.0.0.1:9123）的「模型」页选择下载源，国内推荐 hf-mirror.com。推荐安装 Qwen3-0.6B 向量与 lev 判别模型，自动激活、无需重启；也可只装向量。':'Open Models in the standalone Web console (default: 127.0.0.1:9123) and pick a source; try hf-mirror.com in China. Install Qwen3-0.6B embeddings and the lev judge with automatic activation and no restart, or install embeddings only.',
-      '在「引擎」安装自定义 Hugging Face GGUF，或在「后端链路」用 YAML 模板添加 LM Studio、本地服务及远程 API，调整回退顺序，并在「实时日志」观察判边与召回。':'In Engine, install custom Hugging Face GGUF weights or use YAML templates under Backend chain for LM Studio, a local service, or a remote API. Set fallback order and monitor edge judging and recall in Live logs.',
-      自定义后端与日志:'Custom backends & logs', '自定义 Hugging Face GGUF，或用模板接入 LM Studio、本地服务及远程 API。可编排后端回退顺序，在「实时日志」观察判边与召回。':'Use custom Hugging Face GGUF weights or templates for LM Studio, a local service, or a remote API. Set fallback order and monitor edge judging and recall in Live logs.',
+      指南:'Guide', '记忆后台使用指南':'Memory Console Guide', 引导步骤:'Guide steps', 跳过引导:'Skip guide', 上一步:'Back', 下一步:'Next',
+      '第 {step} 步：{title}':'Step {step}: {title}', '试试这样点':'Try this',
+      '欢迎来到记忆后台':'Welcome to Memory Console',
+      '自动记下对话重点':'Remember the important parts of your chats',
+      '聊过的重要决定、资料和背景会按时间存成一条条记忆，不会互相覆盖。':'Important decisions, information, and background are saved in order, without overwriting earlier notes.',
+      '习惯通用，项目分开':'Keep your habits consistent and your projects separate',
+      '你的长期习惯到哪都有效，每个项目的讨论各自整理，不会串台。':'Your preferences carry over to every chat, while each project keeps its own history.',
+      '越用越懂你':'Get more helpful context over time',
+      '相关的记忆会自动串起来，下次聊天就能找回最有用的前因后果。':'Related memories are linked so the assistant can find the most useful context next time you chat.',
+      '管理你的长期习惯':'Manage your lasting preferences',
+      '这里存着你希望助手一直遵守的习惯、称呼和工作规矩，每次对话都会用到。':'Save what you want the assistant to remember in every chat, from what to call you to how you like to work.',
+      '点「新增」补充一条，点「删除」移除过时的习惯。切到「会话活动」可看最近聊过的会话。':'Choose “Add” to set a preference or “Delete” to remove outdated ones. Open “Session activity” to see your recent sessions.',
+      '按项目整理记忆':'Keep memories organized by project',
+      '不同主题的对话会分到对应的项目卡片里，就像整理好的文件夹。':'Chats on different topics are grouped into project cards, like tidy folders.',
+      '打开项目卡片可修改简介；点「在星图中探索」翻看这个项目的历史记录和来龙去脉。':'Open a project card to edit its description. Choose “Explore in star chart” to browse its past memories and see how they connect.',
+      '在星图里翻看记忆脉络':'See how your memories connect',
+      '每个光点都是一条记忆，连线表示它们有关联，例如一条记忆补充或更新了另一条。':'Each point is a memory. Lines connect memories that add to, update, or explain one another.',
+      '左键拖动空白处可平移，滚轮可缩放。点光点在右侧看原文和相关记忆；点错连的线可在右侧删掉。':'Left-drag an empty area to pan and scroll to zoom. Select a point to read it and see related memories. Select an incorrect line to remove it in the side panel.',
+      '星图暂未显示；连接服务或等图表载入后即可探索。':'If the chart is not visible yet, check the service connection or wait for it to load.',
+      '安装或更换本地模型':'Install or change local models',
+      '刚装好时可以按关键词搜索。装好本地模型后，搜索能理解意思，记忆之间也能自动连起来。':'You can already search by keyword. Local models let search understand meaning and automatically link related memories.',
+      '在模型面板选择一键安装推荐组合':'Open “Models & runtime” and click “Install Recommended Bundle” to get semantic search and automatic memory linking ready out of the box. Power users can also connect LM Studio, local servers, or remote APIs in “Backend chain”.',
+      '准备就绪':'You’re ready to go',
+      '随时可以点右上角的「指南」再看一遍。现在要先配置模型，还是先随便逛逛？':'Open “Guide” at the top any time to see this again. Set up your models now or take a look around first.',
+      '立即打开模型配置':'Open model setup now', '先自己逛逛':'Explore on my own', '先连接记忆服务':'Connect the memory service',
+      '在本机搜索和整理记忆':'Search and organize memories on this device',
+
     }
     const KIND_NAMES = { decision:'决定', attempt:'尝试', result:'结果', change:'变更', lesson:'教训' }
     const LOG_LEVELS = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
@@ -642,30 +657,63 @@ const eventmemTheme = (() => {
 
     const ONBOARDING_KEY = 'eventmem.onboarding.v1'
     const TOUR = [
-      ['记忆架构', '原子事件 → 项目与偏好 → 关系图谱', [
-        ['原子事件', '按时间追加对话中的事实与决策，不覆写原有记录。'],
-        ['项目与偏好', '自动按项目归类；常驻偏好跨项目生效，项目细节各自保留。'],
-        ['关系图谱', '后台异步建立因果、演进与更新等语义边；召回融合 FTS5 全文、向量语义与图谱展开。'],
-      ]],
-      ['档案', '管理偏好，查看项目与记忆统计。', [
-        ['常驻用户偏好与画像', '用分区标签筛选，或手动新增、删除偏好。「会话活动」汇总近期会话的时间范围和事件数。'],
-        ['项目档案', '点开项目卡片查看或编辑简介；点「在星图中探索 →」聚焦该项目的事件与关系。'],
-        ['记忆脉搏', '实时查看原子总数、有效关系边数和后台已判对数。'],
-      ]],
-      ['星图', '按项目探索时，星体按主项目聚成星团，语义边连成星轨。可按项目和关系类型筛选。', [
-        ['左键拖动空白处', '平移画布'], ['滚轮', '缩放视图'], ['Shift + 拖动空白处', '框选多个星体'],
-        ['点击星体 / 边', '在侧栏查看事件原文和上下游关系，或删除误判边。'],
-      ]],
-      ['引擎', '一键配置本地模型，或接入自己的服务。', [
-        ['一键推荐配置', '在「引擎 → 模型与运行时」选下载源（国内推荐 hf-mirror.com）。推荐安装 Qwen3-0.6B 向量与 lev 判别模型，自动激活，无需重启；也可只装向量。'],
-        ['自定义后端与日志', '自定义 Hugging Face GGUF，或用模板接入 LM Studio、本地服务及远程 API。可编排后端回退顺序，在「实时日志」观察判边与召回。'],
-      ]],
+      { title:'欢迎来到记忆后台', cards:[
+        ['自动记下对话重点', '聊过的重要决定、资料和背景会按时间存成一条条记忆，不会互相覆盖。'],
+        ['习惯通用，项目分开', '你的长期习惯到哪都有效，每个项目的讨论各自整理，不会串台。'],
+        ['越用越懂你', '相关的记忆会自动串起来，下次聊天就能找回最有用的前因后果。'],
+      ] },
+      { space:'archive', target:'preferences', title:'管理你的长期习惯',
+        lead:'这里存着你希望助手一直遵守的习惯、称呼和工作规矩，每次对话都会用到。',
+        tip:'点「新增」补充一条，点「删除」移除过时的习惯。切到「会话活动」可看最近聊过的会话。' },
+      { space:'archive', target:'projects', title:'按项目整理记忆',
+        lead:'不同主题的对话会分到对应的项目卡片里，就像整理好的文件夹。',
+        tip:'打开项目卡片可修改简介；点「在星图中探索」翻看这个项目的历史记录和来龙去脉。' },
+      { space:'graph', target:'graph-canvas', title:'在星图里翻看记忆脉络',
+        lead:'每个光点都是一条记忆，连线表示它们有关联，例如一条记忆补充或更新了另一条。',
+        tip:'左键拖动空白处可平移，滚轮可缩放。点光点在右侧看原文和相关记忆；点错连的线可在右侧删掉。' },
+      { space:'engine', target:'models-runtime', title:'安装或更换本地模型',
+        lead:'刚装好时可以按关键词搜索。装好本地模型后，搜索能理解意思，记忆之间也能自动连起来。',
+        tip:'在模型面板选择一键安装推荐组合',
+        zhTip:'点「模型与运行时」，选「一键安装推荐组合」。下载慢可切换到国内镜像。也可以在「后端链路」接入 LM Studio、本地服务或远程 API。' },
+      { space:'engine', title:'准备就绪', lead:'随时可以点右上角的「指南」再看一遍。现在要先配置模型，还是先随便逛逛？' },
     ]
 
-    const DSH_MODEL_GUIDE = [
-      '在独立 Web 控制台（默认 127.0.0.1:9123）的「模型」页选择下载源，国内推荐 hf-mirror.com。推荐安装 Qwen3-0.6B 向量与 lev 判别模型，自动激活、无需重启；也可只装向量。',
-      '在「引擎」安装自定义 Hugging Face GGUF，或在「后端链路」用 YAML 模板添加 LM Studio、本地服务及远程 API，调整回退顺序，并在「实时日志」观察判边与召回。',
-    ]
+    function intersectTourRects(a, b) {
+      return { left:Math.max(a.left, b.left), top:Math.max(a.top, b.top), right:Math.min(a.right, b.right), bottom:Math.min(a.bottom, b.bottom) }
+    }
+
+    // Fit the whole bubble beside the highlight if possible. A full-viewport
+    // canvas (or a tall card on a phone) leaves no natural gap: reserve a bottom
+    // strip for the bubble and illuminate the visible part above that strip.
+    function placeSpotlight(target, viewport, size) {
+      const inset = 10, gap = 10
+      const left = viewport.left + inset, right = viewport.right - inset
+      const top = viewport.top + inset, bottom = viewport.bottom - inset
+      const clamp = (n, from, to) => Math.max(from, Math.min(to, n))
+      const w = Math.min(size.width, right - left), h = Math.min(size.height, bottom - top)
+      const x = clamp((target.left + target.right - w) / 2, left, right - w)
+      const y = clamp((target.top + target.bottom - h) / 2, top, bottom - h)
+      if (target.right + gap + w <= right) return { x:target.right + gap, y, target }
+      if (target.left - gap - w >= left) return { x:target.left - gap - w, y, target }
+      if (target.bottom + gap + h <= bottom) return { x, y:target.bottom + gap, target }
+      if (target.top - gap - h >= top) return { x, y:target.top - gap - h, target }
+      // Prefer a scrollable card in the free strip before cutting the highlight.
+      const above = target.top - gap - top, below = bottom - target.bottom - gap
+      const onTop = above > below
+      const free = Math.max(above, below)
+      if (free >= Math.min(165, (bottom - top) * 0.42)) {
+        return { x, y:onTop ? top : target.bottom + gap, maxHeight:free, target }
+      }
+      // Large targets such as the canvas can leave no usable strip. Reserve a
+      // shelf for the card while keeping the remaining highlight strictly separate.
+      const room = onTop ? target.bottom - top : bottom - target.top
+      const maxHeight = Math.max(1, Math.floor(Math.min((bottom - top) * 0.60, room - gap - 1)))
+      const actualHeight = Math.min(h, maxHeight)
+      const bubbleY = onTop ? top : bottom - actualHeight
+      return { x, y:bubbleY, maxHeight, target: onTop
+        ? { ...target, top:Math.max(target.top, bubbleY + actualHeight + gap) }
+        : { ...target, bottom:Math.min(target.bottom, bubbleY - gap) } }
+    }
 
     function createSpaces(React) {
       const { createElement: h, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } = React
@@ -698,8 +746,8 @@ const eventmemTheme = (() => {
         }, [api, path, version, revision, interval])
         return { ...view, reload }
       }
-      function Card({ label, title, nth, className = '', action, children }) {
-        return h('section', { className:`ems-card ${className}`, style:{ '--ems-n':nth || 0 } },
+      function Card({ label, title, nth, className = '', action, children, tour }) {
+        return h('section', { className:`ems-card ${className}`, 'data-tour':tour, style:{ '--ems-n':nth || 0 } },
           h('header', { className:'ems-card-head' }, h('div', null, h('div', { className:'ems-kicker' }, label), h('h2', null, title)), action), children)
       }
       function Segments({ entries, value, change, label, groupRef, controls }) {
@@ -986,10 +1034,11 @@ const eventmemTheme = (() => {
               dim(t('档案计入次要归属；星图按主项目显示星体。')),
               button(t('在星图中探索 →'), { className:'ems-button strong', onClick:() => jump({ project:{ id:p.id, name:p.name } }) })))
       }
-      function Archive({ api, t, locale, version, jump }) {
+      function Archive({ api, t, locale, version, jump, tourStep }) {
         const archive = useResource(api, 'mem/archive', version)
         const stats = useResource(api, 'stats', version, 5000)
         const [layer, setLayer] = useState('preferences')
+        useLayoutEffect(() => { if (tourStep === 2) setLayer('preferences') }, [tourStep])
         const [category, setCategory] = useState(null)
         const [detail, setDetail] = useState(null)
         const detailRef = useRef(detail)
@@ -1038,7 +1087,7 @@ const eventmemTheme = (() => {
         return h(React.Fragment, null, h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-archive' },
           h(ErrorLine, { view:archive, t }), h(ErrorLine, { view:stats, t }),
           savedMessage ? h('div', { className:'ems-dim ems-full', role:'status' }, savedMessage) : null,
-          h(Card, { label:'01 / PREFERENCES', title:t(layer === 'preferences' ? '常驻用户偏好与画像' : '会话活动'), className:'ems-preferences',
+          h(Card, { label:'01 / PREFERENCES', title:t(layer === 'preferences' ? '常驻用户偏好与画像' : '会话活动'), className:'ems-preferences', tour:'preferences',
             action:h(Segments, { label:t('会话记录'), entries:[['preferences',t('常驻偏好')],['sessions',t('会话活动')]], value:layer,
               change:value => { setSelection(null); setLayer(value) } }) },
             layer === 'preferences' ? h(React.Fragment, null,
@@ -1075,7 +1124,7 @@ const eventmemTheme = (() => {
               : h(React.Fragment, null, dim(t('按事件聚合的会话时间范围，并非会话摘要。')),
                 h('div', { className:'ems-note-stack', tabIndex:data?.sessions?.length ? 0 : undefined, 'aria-label':t('会话记录') }, data?.sessions?.length ? data.sessions.map(session => h('div', { className:'ems-session', key:session.id },
                   h('strong', { title:session.id }, session.id), h('span', null, `${number(session.count, locale)} ${t('事件')}`), dim(`${guardDate(session.first, locale)} → ${guardDate(session.last, locale)}`))) : dim(t('暂无会话活动'))))),
-          h(Card, { label:'02 / PROJECTS', title:t('项目档案'), nth:1, className:'ems-projects', action:button(t('刷新'), { onClick:archive.reload }) },
+          h(Card, { label:'02 / PROJECTS', title:t('项目档案'), nth:1, className:'ems-projects', tour:'projects', action:button(t('刷新'), { onClick:archive.reload }) },
             projects.length ? h('div', { className:'ems-project-grid' }, projects.map(project => h('button', {
               key:project.id, className:'ems-tile ems-project', type:'button', style:{ '--ems-heat':Math.sqrt(project.events / max || 0) }, onClick:() => { setSavedMessage(''); setDetail({project}) },
             }, h('span', { className:'ems-project-title' }, h('strong', null, project.name), h('b', { title:t('事件') }, number(project.events, locale))),
@@ -1195,7 +1244,7 @@ const eventmemTheme = (() => {
           catch (error) { notify(String(error.message || error), 'err') }
           finally { setBusy(false) }
         }
-        const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, onClick:() => setDrawer({ id, title, ...extra }) },
+        const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, 'data-tour':id === 'models' ? 'models-runtime' : undefined, onClick:() => setDrawer({ id, title, ...extra }) },
           h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
         return h(React.Fragment, null, h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-engine-grid' },
           h(Card, { label:'01 / SCHEDULER', title:t('调度脉冲'), className:'ems-runtime', action:button(t('配置与历史重算'), { onClick:() => setDrawer({id:'schedule',title:t('配置与历史重算')}) }) },
@@ -1211,7 +1260,7 @@ const eventmemTheme = (() => {
               brick('connection','LINK', t('服务连接'), t(health ? '已配置' : '未连接'), Boolean(health)),
               brick('backends','CHAIN', t('后端链路'), `${packs.filter(pack => pack.in_chain).length} / ${packs.length}`, false),
               ...packs.map(pack => brick(`pack:${pack.name}`,'NODE', pack.name, [pack.protocol, pack.model].filter(Boolean).join(' · ') || pack.kind, pack.name === live?.backend || pack.running === true, { pack })),
-              brick('models','RUNTIME', t('模型与运行时'), hardware.data?.llama?.build || 'llama.cpp / GGUF', Boolean(hardware.data?.llama?.build)),
+              brick('models','RUNTIME', t('模型与运行时'), t('在本机搜索和整理记忆'), Boolean(hardware.data?.llama?.build || hardware.data?.embedding?.ready)),
               ...(hardware.data?.models || []).map(model => brick(`asset:${model.repo}/${model.file}`,'GGUF', model.file, model.repo, packs.some(pack => pack.in_chain && pack.weights && pack.weights.replace(/\\/g, '/').endsWith(`/${model.file}`)), { model })))),
           h(Card, { label:'03 / ACTIVITY', title:t('最近几轮 pass'), className:'ems-activity', nth:2 }, runs.length ? h('ol', null, [...runs].reverse().map((run, index) => h('li', { key:`${run.ts}:${index}` },
             statusDot(!run.skipped), h('time', null, guardDate(run.ts, locale)), dim(run.skipped || t('完成')), h('span', { className:'ems-pass-pairs' }, `${number(run.pairs, locale)} ${t('对')}`), h('span', { 'aria-hidden':true }, '→'), h('span', { className:'ems-pass-edges' }, `${number(run.edges, locale)} ${t('边')}`), h('code', null, run.backend || '—')))) : dim(t('暂无运行记录'))),
@@ -1266,22 +1315,25 @@ const eventmemTheme = (() => {
         }
         return { root, move, clear }
       }
-      function Onboarding({ step, setStep, close, openModels, connected, host, t }) {
-        const panel = useRef(null)
-        const closeRef = useRef(close)
-        closeRef.current = close
+      function Onboarding({ step, setStep, close, openModels, connected, root, locale, t }) {
+        const backdrop = useRef(null), panel = useRef(null), light = useRef(null), body = useRef(null)
+        const handlers = useRef({ close, setStep })
+        handlers.current = { close, setStep }
+        const { title, lead, cards, tip, zhTip, space, target } = TOUR[step - 1]
         const action = (id, label, onClick, props) => button(t(label), { key:id, 'data-ems-onboarding-action':id, onClick, ...props })
-        const move = delta => setStep(n => Math.max(1, Math.min(TOUR.length, n + delta)))
-        useEffect(() => {
+        const move = delta => handlers.current.setStep(Math.max(1, Math.min(TOUR.length, step + delta)))
+        const moveRef = useRef(move)
+        moveRef.current = move
+        useLayoutEffect(() => {
           const node = panel.current
-          if (!node) return undefined
           const doc = node.ownerDocument
           const previous = doc.activeElement
-          node.focus()
+          node.focus({ preventScroll:true })
+          const keepFocus = event => { if (!node.contains(event.target)) node.focus({ preventScroll:true }) }
           const keys = event => {
-            if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeRef.current(); return }
+            if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); handlers.current.close(); return }
             if (!event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowLeft','ArrowRight'].includes(event.key)) {
-              event.preventDefault(); event.stopPropagation(); move(event.key === 'ArrowLeft' ? -1 : 1); return
+              event.preventDefault(); event.stopPropagation(); moveRef.current(event.key === 'ArrowLeft' ? -1 : 1); return
             }
             if (event.key !== 'Tab') return
             const buttons = node.querySelectorAll('button:not(:disabled)')
@@ -1290,48 +1342,123 @@ const eventmemTheme = (() => {
             if (active === node || !node.contains(active) || active === (event.shiftKey ? first : last)) {
               event.preventDefault()
               const target = event.shiftKey ? last : first
-              target?.focus()
+              target?.focus({ preventScroll:true })
             }
           }
           doc.addEventListener('keydown', keys, true)
+          doc.addEventListener('focusin', keepFocus, true)
           return () => {
             doc.removeEventListener('keydown', keys, true)
-            if (previous?.isConnected && previous !== doc.body) previous.focus()
+            doc.removeEventListener('focusin', keepFocus, true)
+            if (previous?.isConnected && previous !== doc.body) previous.focus({ preventScroll:true })
           }
         }, [])
-        useEffect(() => {
+        useLayoutEffect(() => {
           const node = panel.current
-          if (!node) return
-          const body = node.querySelector('.ems-onboarding-body')
-          if (body) body.scrollTop = 0
+          body.current.scrollTop = 0
+          node.scrollTop = 0
           const active = node.ownerDocument.activeElement
           if (!node.contains(active) || active.disabled) {
-            const primary = node.querySelector('[data-ems-onboarding-action="finish"], [data-ems-onboarding-action="next"]')
-            ;(primary || node).focus()
+            const primary = node.querySelector('[data-ems-onboarding-action="engine"], [data-ems-onboarding-action="next"]')
+            ;(primary || node).focus({ preventScroll:true })
           }
         }, [step])
-        const [title, lead, rows] = TOUR[step - 1]
+        useLayoutEffect(() => {
+          if (!target) return undefined
+          const stage = root.current, overlay = backdrop.current, node = panel.current, ring = light.current
+          const view = node.ownerDocument.defaultView
+          let active = null, frame = null
+          const observer = view.ResizeObserver ? new view.ResizeObserver(() => schedule()) : null
+          const reset = () => {
+            ring.hidden = true
+            overlay.removeAttribute('data-spotlight')
+            node.style.removeProperty('--ems-tour-x'); node.style.removeProperty('--ems-tour-y'); node.style.removeProperty('--ems-tour-h')
+          }
+          const measure = () => {
+            const page = stage?.querySelector(`[data-space="${space}"][aria-hidden="false"]`)
+            const anchor = page?.querySelector(`[data-tour="${target}"]`) || null
+            if (anchor !== active) {
+              active?.removeAttribute('data-tour-active')
+              if (active) observer?.unobserve(active)
+              active = anchor
+              if (anchor) {
+                observer?.observe(anchor)
+                anchor.setAttribute('data-tour-active', '')
+                const box = anchor.getBoundingClientRect()
+                const scroll = anchor.closest('.ems-scroll')?.getBoundingClientRect()
+                if (scroll && (box.top < scroll.top || box.bottom > scroll.bottom || box.top < 0 || box.bottom > view.innerHeight)) {
+                  anchor.scrollIntoView?.({ block:'nearest', inline:'nearest', behavior:'instant' })
+                }
+              }
+            }
+            if (!anchor) { reset(); return }
+            const origin = overlay.getBoundingClientRect()
+            const viewport = { left:Math.max(0, origin.left), top:Math.max(0, origin.top),
+              right:Math.min(view.innerWidth, origin.right), bottom:Math.min(view.innerHeight, origin.bottom) }
+            const box = anchor.getBoundingClientRect()
+            const scroller = anchor.closest('.ems-scroll')?.getBoundingClientRect() || viewport
+            const bounds = intersectTourRects(intersectTourRects(scroller, viewport), stage.getBoundingClientRect())
+            const rect = intersectTourRects({ left:box.left - 4, right:box.right + 4, top:box.top - 4, bottom:box.bottom + 4 }, bounds)
+            if (rect.right <= rect.left || rect.bottom <= rect.top) { reset(); return }
+            const px = value => `${value}px`
+            const bubble = node.getBoundingClientRect()
+            const fullHeight = Math.max(bubble.height, node.scrollHeight + 2)
+            const position = placeSpotlight(rect, viewport, { width:bubble.width, height:fullHeight })
+            const cut = position.target
+            if (cut.right <= cut.left || cut.bottom <= cut.top) { reset(); return }
+            overlay.setAttribute('data-spotlight', '')
+            node.style.setProperty('--ems-tour-x', px(position.x - origin.left))
+            node.style.setProperty('--ems-tour-y', px(position.y - origin.top))
+            if (position.maxHeight) node.style.setProperty('--ems-tour-h', px(position.maxHeight))
+            else node.style.removeProperty('--ems-tour-h')
+            Object.assign(ring.style, { left:px(cut.left - origin.left), top:px(cut.top - origin.top), width:px(cut.right - cut.left), height:px(cut.bottom - cut.top) })
+            ring.hidden = false
+          }
+          function schedule() {
+            if (frame === null) frame = view.requestAnimationFrame(() => { frame = null; measure() })
+          }
+          observer?.observe(node); if (stage) observer?.observe(stage)
+          const mutations = new view.MutationObserver(schedule)
+          const content = stage?.querySelector('main')
+          if (content) mutations.observe(content, { subtree:true, childList:true, attributes:true, attributeFilter:['data-tour','aria-hidden','hidden'] })
+          view.addEventListener('resize', schedule)
+          view.addEventListener('scroll', schedule, true)
+          stage?.addEventListener('animationend', schedule)
+          measure()
+          return () => {
+            if (frame !== null) view.cancelAnimationFrame(frame)
+            mutations.disconnect(); observer?.disconnect()
+            active?.removeAttribute('data-tour-active')
+            view.removeEventListener('resize', schedule)
+            view.removeEventListener('scroll', schedule, true)
+            stage?.removeEventListener('animationend', schedule)
+            reset()
+          }
+        }, [step, target, space, root])
         const last = step === TOUR.length
-        return h('div', { className:'ems-veil center ems-onboarding-backdrop', 'data-ems-onboarding-backdrop':'',
-          onClick:event => { if (event.target === event.currentTarget) close() } },
-          h('section', { ref:panel, className:'ems-card ems-onboarding-dialog', role:'dialog', 'aria-modal':true, 'aria-label':t('eventmem 使用指南'), tabIndex:-1 },
+        return h('div', { className:'ems-onboarding-backdrop', ref:backdrop, 'data-ems-onboarding-backdrop':'', 'data-tour-mode':target ? 'spotlight' : 'center',
+           onClick:event => { if (event.target === event.currentTarget) close() } },
+          h('div', { className:'ems-spotlight-ring', ref:light, 'aria-hidden':true, hidden:true, 'data-spotlight-for':target }),
+          h('section', { ref:panel, className:'ems-card ems-onboarding-dialog', role:'dialog', 'aria-modal':true, 'aria-label':t('记忆后台使用指南'), tabIndex:-1 },
             h('header', null,
               h('div', { className:'ems-onboarding-top' },
                 h('span', { className:'ems-mono ems-dim' }, `0${step} / 0${TOUR.length}`),
-                h('div', { className:'ems-onboarding-dots', role:'group', 'aria-label':t('引导步骤') }, TOUR.map(([label], i) => {
+                h('div', { className:'ems-onboarding-dots', role:'group', 'aria-label':t('引导步骤') }, TOUR.map(({ title:label }, i) => {
                   const n = i + 1
                   return button(n, { key:n, 'data-ems-onboarding-step':String(n), 'aria-current':step === n ? 'step' : undefined,
                     'aria-label':t('第 {step} 步：{title}').replace('{step}', n).replace('{title}', t(label)), onClick:() => setStep(n) })
                 })),
                 button('×', { 'aria-label':t('关闭'), 'data-ems-onboarding-action':'close', onClick:close })),
-              h('h2', { 'aria-live':'polite', 'aria-atomic':true }, t(title)), dim(t(lead))),
-            h('div', { className:'ems-onboarding-body', 'data-onboarding-step':step }, rows.map(([label, description], i) =>
-              h('div', { key:label, className:'ems-onboarding-item' }, step === 3 ? h('kbd', null, t(label)) : h('span', { className:'ems-mono ems-dim', 'aria-hidden':true }, `0${i + 1}`),
-                h('div', null, step !== 3 ? h('strong', null, t(label)) : null, dim(t(step === 4 && host === 'dsh' ? DSH_MODEL_GUIDE[i] : description)))))),
+              h('h2', { 'aria-live':'polite', 'aria-atomic':true }, t(title))),
+            h('div', { ref:body, className:'ems-onboarding-body', 'data-onboarding-step':step },
+              lead ? h('p', null, t(lead)) : null,
+              cards?.map(([label, description]) => h('div', { key:label, className:'ems-onboarding-item' }, h('strong', null, t(label)), dim(t(description)))),
+              tip ? h('div', { className:'ems-onboarding-item' }, h('strong', null, t('试试这样点')), dim(locale === 'en' || !zhTip ? t(tip) : zhTip)) : null,
+              target === 'graph-canvas' ? dim(t('星图暂未显示；连接服务或等图表载入后即可探索。'), { className:'ems-dim ems-spotlight-wait' }) : null),
             h('footer', { className:'ems-onboarding-actions' },
-              action('skip', '跳过引导', close),
+              last ? action('finish', '先自己逛逛', close) : action('skip', '跳过引导', close),
               h('div', null, action('prev', '上一步', () => move(-1), { disabled:step === 1 }),
-                last ? [action('engine', '去引擎页配模型', openModels, { title:connected ? undefined : t('如服务未连接，先打开服务连接再配置模型。') }), action('finish', '开始使用', close, { className:'ems-button strong' })]
+                last ? action('engine', connected ? '立即打开模型配置' : '先连接记忆服务', openModels, { className:'ems-button strong' })
                   : action('next', '下一步', () => move(1), { className:'ems-button strong' })))))
       }
       function ConsoleSpaces({ api, t:translate, language, host, mode, cycleTheme, health, offline, status, restart, restartPending, restartState, notify, renderControl, renderGraph, setupNeeded, configVersion, onboardingReady = false }) {
@@ -1366,9 +1493,10 @@ const eventmemTheme = (() => {
           if (autoSetup.current) setRequested(current => current?.id === 'connection' ? { id:null } : current)
           setTourStep(1)
         }, [onboardingReady, confirmRestart])
-        const openGuide = () => { tourHandled.current = true; setTourStep(1) }
+        const openGuide = () => { tourHandled.current = true; setTransition(null); setPopped(false); setTourStep(1) }
         const closeGuide = () => {
           try { window.localStorage.setItem(ONBOARDING_KEY, 'done') } catch { /* storage can be disabled */ }
+          setIntent(current => current?.tour ? null : current)
           setTourStep(0)
         }
         useEffect(() => {
@@ -1385,20 +1513,28 @@ const eventmemTheme = (() => {
           document.addEventListener('keydown', keys)
           return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', keys) }
         }, [popped])
-        const choose = key => {
+        const choose = (key, animate = true) => {
           if (key !== space) {
             const view = projection.root.current?.ownerDocument.defaultView
             const reduced = view?.matchMedia?.('(prefers-reduced-motion: reduce)').matches
             const order = ['archive', 'graph', 'engine']
-            setTransition(reduced ? null : { from:space, to:key, direction:order.indexOf(key) > order.indexOf(space) ? 1 : -1 })
+            setTransition(!animate || reduced ? null : { from:space, to:key, direction:order.indexOf(key) > order.indexOf(space) ? 1 : -1 })
             setSpace(key)
           }
           if (key === 'graph') setGraphSeen(true)
           if (key !== 'engine') setRequested(null)
         }
+        const goToTourStep = step => {
+          const destination = TOUR[step - 1]?.space
+          if (destination) choose(destination, false)
+          if (destination === 'graph') setIntent({ tour:true, seq:++serial.current })
+          else setIntent(current => current?.tour ? null : current)
+          if (destination === 'engine') setRequested({ id:null })
+          setTourStep(step)
+        }
         const configureFromGuide = () => {
           closeGuide()
-          choose('engine')
+          choose('engine', false)
           setRequested(onboardingReady ? { id:'models', title:t('模型与运行时') } : { id:'connection', title:t('服务连接') })
         }
         const finishMotion = (key, event) => {
@@ -1449,10 +1585,10 @@ const eventmemTheme = (() => {
             h('p', null, t('重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。')),
             h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => dismiss() }),
               button(t('重启服务'), { className:'ems-button strong', onClick:() => dismiss(() => { setConfirmRestart(false); restart() }) })))) : null,
-          tourStep ? h(Onboarding, { step:tourStep, setStep:setTourStep, close:closeGuide, openModels:configureFromGuide, connected:onboardingReady, host, t }) : null,
+          tourStep ? h(Onboarding, { step:tourStep, setStep:goToTourStep, close:closeGuide, openModels:configureFromGuide, connected:onboardingReady, root:projection.root, locale, t }) : null,
           h('main', { className:'ems-stage' },
             space === 'archive' || transition?.from === 'archive' ? h('div', { ...pageProps('archive'), className:'ems-space-page' },
-              h(Archive, { api, t, locale, version:health?.instance_id, jump })) : null,
+              h(Archive, { api, t, locale, version:health?.instance_id, jump, tourStep })) : null,
             graphSeen ? h('div', { ...pageProps('graph'), className:'ems-space-page ems-atlas' }, renderGraph(intent)) : null,
             space === 'engine' || transition?.from === 'engine' ? h('div', { ...pageProps('engine'), className:'ems-space-page' },
               h(Engine, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested })) : null))
@@ -4945,7 +5081,7 @@ const { createGraphPage } = (() => {
       const project = intent.project
       const byId = project?.id != null && projectGroups.find((group) => group.project?.id != null && String(group.project.id) === String(project.id))
       const projectKey = byId?.key || (typeof project?.name === 'string' && project.name.trim())
-      if (!projectKey && !kind) return null
+      if (!projectKey && !kind && (!intent.tour || focus != null)) return null
 
       const nextDimension = projectKey ? 'project' : dimension
       const nextFilters = { ...filters }
@@ -5236,10 +5372,10 @@ const { createGraphPage } = (() => {
 
         const clearSelection = useCallback(() => { setSelection(null); setHoverAnchor(null) }, [])
         const patch = (change) => { setFilters((f) => ({ ...f, ...change })); clearSelection() }
-        const enter = useCallback((nextDimension, key) => {
+        const enter = useCallback((nextDimension, key, moveFocus = true) => {
           setDimension(nextDimension); setFocus(key); clearSelection(); setCameraTarget(null)
           if (nextDimension === 'date' && key) setMonth(key.slice(0, 7))
-          if (!showStage) entryFocusRef.current = true
+          if (!showStage && moveFocus) entryFocusRef.current = true
         }, [clearSelection, showStage])
         useEffect(() => {
           const seq = intent?.seq
@@ -5249,7 +5385,7 @@ const { createGraphPage } = (() => {
           if (!next) return
           ++searchRequest.current; setSearchBusy(false)
           setFilters(next.filters); setOnlyHits(next.onlyHits)
-          enter(next.dimension, next.key)
+          enter(next.dimension, next.key, !intent.tour)
         }, [data, loading, intent, graph, projectGroups, dimension, focus, filters, onlyHits, hits, enter])
         const back = (nextDimension = dimension) => {
           setDimension(nextDimension); setFocus(null); clearSelection(); setCameraTarget(null)
@@ -5413,7 +5549,7 @@ const { createGraphPage } = (() => {
           onKeyDown: (event) => { if (event.key === 'Escape' && selection) { event.stopPropagation(); clearSelection() } } },
           h('style', null, contents),
           h('div', { className: 'em-atlas-stage', 'aria-hidden': !showStage, ref: (el) => el?.toggleAttribute('inert', !showStage) },
-            h('canvas', { ref: canvasRef, tabIndex: 0, 'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
+            h('canvas', { ref: canvasRef, tabIndex: 0, 'data-tour': showStage ? 'graph-canvas' : undefined, 'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
             showStage && !focusStats?.atoms && h('p', { className: 'em-atlas-status em-atlas-empty' }, t('这个星系没有符合当前筛选的原子。'))),
           h(Entrance, { t, ready: Boolean(data), active: Boolean(data) && !showStage, dimension, setDimension, month, setMonth, dateGroups, projectGroups, facets: filtered.facets, enter }),
           icon('back', '返回入口', () => back(), { hidden: !showStage, ref: exitRef, className: 'em-atlas-icon em-atlas-back' }),
@@ -5577,9 +5713,10 @@ window.__ModuleLoader__.load({
       '正在重新检测…': 'Retesting…',
       '启动后本机控制台地址：': 'Local console address once running: ',
       '部分可选能力未配置': 'Optional capabilities not configured',
-      '向量检索未配置：需要 ONNX 模型，当前召回仅使用 FTS5。': 'Vector retrieval is not configured: an ONNX model is required; recall currently uses FTS5 only.',
+      '向量检索未配置：需要 Qwen3-0.6B 语义搜索模型，当前召回仅使用 FTS5。': 'Vector retrieval is not configured: the Qwen3-0.6B search model is required; recall currently uses FTS5 only.',
       '关系后端未配置：当前不会自动生成新的记忆关联边。': 'Relation backend is not configured: new memory edges are not generated automatically.',
       '打开本机控制台': 'Open local console',
+      '打开本地模型配置': 'Open local model setup',
       '打开内置模型安装': 'Open built-in model setup',
       '收起模型配置': 'Hide model setup',
       '安全：daemon 默认只监听 loopback。若开启 token，本页通过 token 文件读取，不会把 token 写进配置。': 'Security: the daemon listens on loopback by default. If a token is enabled, this page reads it from the token file and never writes the token into configuration.',
@@ -5623,7 +5760,7 @@ window.__ModuleLoader__.load({
       '完成': 'done',
       '这一进程还没跑过 pass': 'No pass in this process yet',
       '后端链路': 'Backend chain',
-      '空（用 decision.url 单端点）': 'empty (single decision.url endpoint)',
+      '未设置服务顺序': 'No service order set',
       '顺序即回退顺序：一轮开始时逐项探活，第一个活着的负责整轮。': 'Order is fallback order: one probe each at pass start, the first live one owns the pass.',
       '连边数据': 'Edge data',
       '清空会删掉全部边和「判过的对」并把游标归零：下一轮 pass 从最早的事件重新判。': 'Clearing removes every edge and evaluated pair and resets the cursor, so the next pass re-judges from the oldest event.',
@@ -5634,7 +5771,7 @@ window.__ModuleLoader__.load({
       '移除': 'Remove',
       '加到末尾': 'Append',
       '保存链路': 'Save chain',
-      '空链路 = 只用 decision.url 那个单端点（v2.1 行为）。': 'An empty chain means only the single decision.url endpoint (v2.1 behaviour).',
+      '如果没有设置顺序，就使用已保存的默认服务地址。': 'If no order is set, the saved default service address is used.',
       '新建后端': 'New backend',
       '名字，例如 typesafe / lev': 'name, e.g. typesafe / lev',
       '创建后还要把它加进链路，再重启 daemon 才会自动拉起本地进程。': 'After creating it, add it to the chain; a local process starts on the next daemon pass.',
@@ -5653,6 +5790,79 @@ window.__ModuleLoader__.load({
       '保存': 'Save',
       '创建': 'Create',
       '删除后端': 'Delete backend',
+      '外部服务模板': 'External service template',
+      '手写 config.yaml': 'Raw config.yaml',
+      '模板': 'Template',
+      '服务地址': 'Base URL',
+      '模型名': 'Model',
+      'API Key 环境变量（可选）': 'API key env var (optional)',
+      '创建后自动启用': 'Enable automatically after creation',
+      '创建后端': 'Create backend',
+      '提交模板参数创建后端；勾选后会自动启用并加入后端链路。': 'Create a backend from this template; when enabled, it is added to the backend chain automatically.',
+      '先起个后端名': 'Enter a backend name first',
+      '请填写服务地址': 'Enter a base URL first',
+      '已创建 {0} 并启用': 'Created and enabled {0}',
+      'lmstudio · LM Studio 本地服务': 'lmstudio · LM Studio local server',
+      'local-judge · 本机独立 Judge 服务': 'local-judge · Local judge service',
+      'startlux · StartLux 4B Instant': 'startlux · StartLux 4B Instant',
+      'typesafe · TypeSafe 云端服务': 'typesafe · TypeSafe Cloud',
+      'openai-compatible · OpenAI 兼容服务': 'openai-compatible · OpenAI-compatible',
+      '快速配置': 'Quick Setup',
+      '需要配置': 'Setup needed',
+      '已就绪': 'Ready',
+      '已配置（本地）': 'Configured (local)',
+      '已配置（远程）': 'Configured (remote)',
+      '已配置（本地 + 远程）': 'Configured (local + remote)',
+      '单地址（本地）': 'Single endpoint (local)',
+      '单地址（远程）': 'Single endpoint (remote)',
+      '未就绪': 'Not ready',
+      '未知（旧版服务）': 'Unknown (older service)',
+      '当前服务未上报语义搜索模型状态': 'Current service does not report search model status',
+      '未检测到可用的 Qwen3-0.6B 模型': 'No usable Qwen3-0.6B model detected',
+      'Qwen3-0.6B 语义搜索模型': 'Qwen3-0.6B semantic search',
+      '自动整理模型': 'Automatic organizer',
+      '已配置 ({0})': 'Configured ({0})',
+      '当前链路：{0}': 'Active chain: {0}',
+      '当前使用远程后端：{0}。如需离线本地整理，可安装推荐组合。': 'Active remote organizer: {0}. Install the recommended bundle for local offline organizing.',
+      '本地运行中 :{0}': 'local running :{0}',
+      '本地': 'local',
+      '远程': 'remote',
+      '缺密钥': 'missing key',
+      '未配置后端链路，当前使用单地址：{0}': 'No backend chain configured; using single endpoint: {0}',
+      '尚未启用任何自动整理后端': 'No automatic organizer enabled yet',
+      '下载源': 'Download source',
+      'Hugging Face 官方': 'Hugging Face (Default)',
+      '自定义镜像 URL': 'Custom mirror URL',
+      '已配置': 'Configured',
+      '搜索时也能按意思匹配。': 'Search can find matches by meaning.',
+      '目前可以按关键词搜索。': 'Keyword search is available now.',
+      '语义搜索模型': 'Search model',
+      '本地模型运行程序': 'Local model runner',
+      '本地整理模型': 'Local organizer model',
+      '接入外部服务': 'Connect an external service',
+      '启用后，记忆后台就能使用这个服务。': 'Once enabled, Memory Console can use this service.',
+      '自定义镜像地址': 'Custom mirror URL',
+      '请输入自定义镜像 URL': 'Enter a custom mirror URL',
+      '安装说明：': 'What each option installs:',
+      '推荐组合（约 3.6 GB）：装好语义搜索和自动整理全套本地模型，装完直接生效，无需重启。': 'Recommended bundle (~3.6 GB): sets up local models for semantic search and automatic organization. No restart needed.',
+      '仅语义搜索模型（约 0.6 GB）：只增强记忆搜索，适合轻薄本或没有独立显卡的电脑。': 'Search model only (~0.6 GB): only improves memory search. A good fit for a light laptop or a computer without a dedicated graphics card.',
+      '当前记忆服务版本较旧，请升级后使用一键安装与语义搜索模型安装。': 'Upgrade the memory service to enable quick install bundles and search model setup.',
+      '一键安装推荐组合': 'Install Recommended Bundle',
+      '只装语义搜索模型': 'Install Search Model Only',
+      '已开始安装推荐组合（语义搜索 + 运行时 + 整理模型）': 'Started installing recommended bundle (search + runtime + organizer)',
+      '已开始安装 Qwen3-0.6B 语义搜索模型（约 0.6 GB）': 'Started installing Qwen3-0.6B search model (~0.6 GB)',
+      '高级选项（自定义仓库 / 量化、llama.cpp 地址、单独安装）': 'Advanced options (custom repo / quant, llama.cpp URL, individual actions)',
+      'Hugging Face 模型仓库': 'Hugging Face repo',
+      '自定义 llama.cpp 下载地址（留空按硬件自动匹配）': 'Custom llama.cpp URL (leave empty for hardware auto-match)',
+      '装完自动启用': 'Enable automatically',
+      '覆盖已有配置': 'Overwrite existing config',
+      '安装 GGUF 模型': 'Install GGUF model',
+      '下载 / 更新 llama.cpp': 'Download / update llama.cpp',
+      '步骤 {0}/{1}': 'Step {0}/{1}',
+      '语义搜索模型已就绪：{0}': 'Search model ready: {0}',
+      '语义搜索模型未就绪：{0}': 'Search model not ready: {0}',
+      '尚未安装 llama.cpp（可用上方推荐组合或下方高级选项按硬件自动匹配）': 'llama.cpp not installed yet (use the recommended bundle above or Advanced options below to pick a hardware build)',
+      '安装中…': 'Installing…',
       '运行时': 'Runtime',
       '还没装 llama.cpp（点右边按钮，按硬件自动选包）': 'llama.cpp is not installed (the button picks a build for this machine)',
       '下载/更新 llama.cpp': 'Download / update llama.cpp',
@@ -6264,6 +6474,21 @@ window.__ModuleLoader__.load({
 .emc-setup-warn{flex-direction:column;gap:8px}
 .emc-setup-warn-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .emc-setup-console-link{text-decoration:none}
+.emc-setup-card.urgent{border-color:color-mix(in srgb,var(--em-warning) 55%,var(--em-border));box-shadow:0 0 0 1px color-mix(in srgb,var(--em-warning) 18%,transparent)}
+.emc-status-box{border:.5px solid var(--em-border);border-radius:var(--em-radius-control);padding:9px 11px;background:var(--em-surface)}
+.emc-status-box-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.emc-status-detail{margin-top:4px;font-size:11.5px;line-height:1.5;color:var(--em-text-secondary);font-family:var(--em-mono);overflow-wrap:anywhere}
+.emc-explain{margin-top:10px;padding:8px 11px;border:.5px solid var(--em-border);border-radius:var(--em-radius-control);background:var(--em-surface);color:var(--em-text-secondary);font-size:12px;line-height:1.55}
+.emc-explain ul{margin:4px 0 0;padding-left:18px}
+.emc-seg-mini{display:inline-flex;gap:4px;padding:3px;border:.5px solid var(--em-border);border-radius:var(--em-radius-control);background:var(--em-surface);margin-bottom:10px}
+.emc-seg-mini button{appearance:none;border:0;background:transparent;color:var(--em-text-secondary);border-radius:4px;padding:3px 9px;font:inherit;font-size:12px;cursor:pointer}
+.emc-seg-mini button.on{background:var(--em-primary-bg);color:var(--em-primary-fg)}
+.emc-tag.ok{color:var(--em-success);border-color:var(--em-success)}
+.emc-tag.warn{color:var(--em-warning);border-color:var(--em-warning)}
+.emc-tag.bad{color:var(--em-danger);border-color:var(--em-danger)}
+.emc-tag.info{color:var(--em-accent);border-color:var(--em-accent)}
+.emc-details summary{cursor:pointer;color:var(--em-text-secondary);font-size:12px}
+.emc-file-chip{font-family:var(--em-mono);font-size:11.5px;padding:1px 6px;border-radius:4px;border:.5px solid var(--em-border);background:var(--em-surface)}
 `
 
     // ------------------------------------------------------------- widgets
@@ -6377,7 +6602,7 @@ window.__ModuleLoader__.load({
      * differ between a single-machine install and a remote one. It writes through the
      * adapter's `setup/save` route, which uses the profile config editor — no YAML editing.
      */
-    function Setup({ t, setup, testResult, busy, message, onTest, onSave, onRefresh, onRetest, notify, configChanged }) {
+    function Setup({ t, setup, testResult, busy, message, onTest, onSave, onRefresh, onRetest, notify, configChanged, status, onRefreshAll }) {
       const config = (setup && setup.config) || {}
       const [draft, setDraft] = useState({
         mode: config.mode || 'local',
@@ -6472,30 +6697,27 @@ window.__ModuleLoader__.load({
         daemonUp && (embeddingWarn || decisionWarn)
           ? h('div', { className: 'emc-banner emc-setup-warn', role: 'status', 'data-setup-warning': 'capabilities' },
               h('b', null, t('部分可选能力未配置')),
-              embeddingWarn ? h('div', null, t('向量检索未配置：需要 ONNX 模型，当前召回仅使用 FTS5。')) : null,
+              embeddingWarn ? h('div', null, t('向量检索未配置：需要 Qwen3-0.6B 语义搜索模型，当前召回仅使用 FTS5。')) : null,
               decisionWarn ? h('div', null, t('关系后端未配置：当前不会自动生成新的记忆关联边。')) : null,
               h('div', { className: 'emc-setup-warn-actions' },
-                h('a', {
-                  className: 'emc-btn primary sm emc-setup-console-link',
-                  href: localConsoleUrl,
-                  target: '_blank',
-                  rel: 'noopener noreferrer',
-                  'data-console-link': 'local',
-                }, `${t('打开本机控制台')} (${localConsoleUrl})`),
-                decisionWarn && notify
-                  ? h(Btn, {
-                      kind: 'sm',
-                      onClick: () => setShowModels((prev) => !prev),
-                      'data-toggle-models': 'setup',
-                    }, showModels ? t('收起模型配置') : t('打开内置模型安装'))
-                  : null))
+                h(Btn, {
+                  kind: 'primary sm',
+                  onClick: () => setShowModels((prev) => !prev),
+                  'data-toggle-models': 'setup',
+                  'data-open-models': 'setup',
+                }, showModels ? t('收起模型配置') : t('打开本地模型配置'))))
           : null,
-        daemonUp && decisionWarn && showModels && notify
+        daemonUp && (embeddingWarn || decisionWarn) && showModels
           ? h(Models, {
               t,
-              notify,
+              notify: notify || (() => {}),
+              status,
               configChanged: () => {
                 if (configChanged) configChanged()
+                onRefresh()
+              },
+              onRefreshAll: () => {
+                if (onRefreshAll) onRefreshAll()
                 onRefresh()
               },
             })
@@ -6672,10 +6894,195 @@ window.__ModuleLoader__.load({
         confirmDialog)
     }
 
-    function Backends({ t, notify, configChanged, packName }) {
+    const FALLBACK_EXTERNAL_TEMPLATES = {
+      lmstudio: {
+        label: 'lmstudio · LM Studio 本地服务',
+        base_url: 'http://127.0.0.1:1234',
+        model: 'lev',
+        api_key_env: '',
+        protocol: 'systemone',
+        external: true,
+      },
+      'local-judge': {
+        label: 'local-judge · 本机独立 Judge 服务',
+        base_url: 'http://127.0.0.1:18090',
+        model: 'local-judge',
+        api_key_env: '',
+        protocol: 'systemone',
+        external: true,
+      },
+      startlux: {
+        label: 'startlux · StartLux 4B Instant',
+        base_url: 'http://127.0.0.1:18090',
+        model: 'StartLux-Decision-v1.1-4B-Instant',
+        api_key_env: '',
+        protocol: 'systemone',
+        external: true,
+      },
+      typesafe: {
+        label: 'typesafe · TypeSafe 云端服务',
+        base_url: 'https://api.typesafe.ai',
+        model: 'jev-latest',
+        api_key_env: 'TYPESAFE_API_KEY',
+        protocol: 'systemone',
+        external: false,
+      },
+      'openai-compatible': {
+        label: 'openai-compatible · OpenAI 兼容服务',
+        base_url: 'http://127.0.0.1:1234',
+        model: 'gpt-6-luna',
+        api_key_env: 'OPENAI_API_KEY',
+        protocol: 'openai-decisions',
+        external: true,
+      },
+    }
+
+
+    const isLocalEndpoint = (url) => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/|$)/i.test(String(url || '').trim())
+
+    function mergeExternalTemplates(apiTemplates) {
+      const merged = { ...FALLBACK_EXTERNAL_TEMPLATES }
+      if (apiTemplates && typeof apiTemplates === 'object') {
+        for (const [id, spec] of Object.entries(apiTemplates)) {
+          if (spec && typeof spec === 'object') {
+            merged[id] = { ...(merged[id] || {}), ...spec }
+          }
+        }
+      }
+      return merged
+    }
+
+    function buildLegacyExternalYaml(merged, templateId, baseUrl, model, apiKeyEnv) {
+      const spec = merged[templateId] || {}
+      const protocol = spec.protocol || (templateId === 'openai-compatible' ? 'openai-decisions' : 'systemone')
+      const lines = [
+        `protocol: ${JSON.stringify(protocol)}`,
+        `model: ${JSON.stringify(model || spec.model || 'lev')}`,
+        `base_url: ${JSON.stringify(baseUrl || spec.base_url || '')}`,
+      ]
+      const isExternal = spec.external !== undefined ? Boolean(spec.external) : !apiKeyEnv && templateId !== 'typesafe'
+      if (isExternal) lines.push('external: true')
+      if (apiKeyEnv) lines.push(`api_key_env: ${JSON.stringify(apiKeyEnv)}`)
+      return lines.join('\n') + '\n'
+    }
+
+    function ExternalServiceForm({ t, notify, templates, onCreated, source = 'backend' }) {
+      const [extTemplate, setExtTemplate] = useState('lmstudio')
+      const [extName, setExtName] = useState('lmstudio')
+      const [extUrl, setExtUrl] = useState('http://127.0.0.1:1234')
+      const [extModel, setExtModel] = useState('lev')
+      const [extKeyEnv, setExtKeyEnv] = useState('')
+      const [extAutoActivate, setExtAutoActivate] = useState(true)
+      const [busy, setBusy] = useState(false)
+
+      const extTemplates = mergeExternalTemplates(templates)
+
+      const selectExtTemplate = (nextId) => {
+        setExtTemplate(nextId)
+        const spec = extTemplates[nextId]
+        if (!spec) return
+        if (!extName.trim() || Object.prototype.hasOwnProperty.call(extTemplates, extName.trim())) {
+          setExtName(nextId)
+        }
+        setExtUrl(spec.base_url || '')
+        setExtModel(spec.model || '')
+        setExtKeyEnv(spec.api_key_env || '')
+      }
+
+      const createExternal = async () => {
+        const target = extName.trim()
+        const base_url = extUrl.trim()
+        const model = extModel.trim()
+        const api_key_env = extKeyEnv.trim()
+        if (!target) { notify(t('先起个后端名'), 'err'); return }
+        if (!base_url) { notify(t('请填写服务地址'), 'err'); return }
+        setBusy(true)
+        try {
+          try {
+            await api('packs', { name: target, template: extTemplate, base_url, model, api_key_env, auto_activate: extAutoActivate })
+          } catch (err) {
+            if (!String(err.message || '').includes('config 文本是空的')) throw err
+            const yamlText = buildLegacyExternalYaml(extTemplates, extTemplate, base_url, model, api_key_env)
+            await api('packs', { name: target, text: yamlText })
+            if (extAutoActivate) {
+              const cfg = await api('config')
+              const nextChain = [...((cfg.effective && cfg.effective.decision && cfg.effective.decision.backends) || [])]
+              if (!nextChain.includes(target)) {
+                nextChain.push(target)
+                await api('config', { decision: { backends: nextChain } })
+              }
+            }
+          }
+          notify(extAutoActivate ? fill(t, '已创建 {0} 并启用', target) : `${t('已创建')} ${target}`)
+          await onCreated?.()
+        } catch (e) {
+          notify(e.message, 'err')
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      return h('div', { 'data-external-template-form': 'true' },
+                h('div', { className: 'emc-grid c2' },
+                  h(Field, { label: t('模板') },
+                    h(Select, {
+                      label: t('模板'),
+                      value: extTemplate,
+                      onChange: selectExtTemplate,
+                      options: Object.entries(extTemplates).map(([id, spec]) => ({
+                        value: id,
+                        label: t((FALLBACK_EXTERNAL_TEMPLATES[id] && FALLBACK_EXTERNAL_TEMPLATES[id].label) || spec.label || id),
+                      })),
+                    })),
+                  h(Field, { label: t('后端名') },
+                    h('input', {
+                      className: 'emc-input',
+                      value: extName,
+                      onChange: (event) => setExtName(event.target.value),
+                      'data-ext-field': 'name',
+                    })),
+                  h(Field, { label: t('服务地址') },
+                    h('input', {
+                      className: 'emc-input',
+                      placeholder: 'http://127.0.0.1:1234',
+                      value: extUrl,
+                      onChange: (event) => setExtUrl(event.target.value),
+                      'data-ext-field': 'base_url',
+                    })),
+                  h(Field, { label: t('模型名') },
+                    h('input', {
+                      className: 'emc-input',
+                      value: extModel,
+                      onChange: (event) => setExtModel(event.target.value),
+                      'data-ext-field': 'model',
+                    })),
+                  h(Field, { label: t('API Key 环境变量（可选）') },
+                    h('input', {
+                      className: 'emc-input',
+                      placeholder: 'TYPESAFE_API_KEY / OPENAI_API_KEY',
+                      value: extKeyEnv,
+                      onChange: (event) => setExtKeyEnv(event.target.value),
+                      'data-ext-field': 'api_key_env',
+                    })),
+                  h('label', { className: 'emc-check', style: { alignSelf: 'end', paddingBottom: 6 } },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: extAutoActivate,
+                      onChange: (event) => setExtAutoActivate(event.target.checked),
+                      'data-ext-field': 'auto_activate',
+                    }),
+                    t('创建后自动启用'))),
+                h('div', { className: 'emc-row', style: { marginTop: 10 } },
+                  h(Btn, { kind: 'primary', disabled: busy, onClick: createExternal, 'data-create-external': source }, t('创建后端')),
+                  h('span', { className: 'emc-hint', style: { margin: 0 } }, t('启用后，记忆后台就能使用这个服务。'))))
+    }
+
+    function Backends({ t, notify, configChanged, packName, onRefreshAll }) {
       const [packs, setPacks] = useState(null)
+      const [modelsData, setModelsData] = useState(null)
       const [chain, setChain] = useState([])
       const [error, setError] = useState('')
+      const [createMode, setCreateMode] = useState('template')
       const [template, setTemplate] = useState('cloud')
       const [name, setName] = useState('')
       const [text, setText] = useState(TEMPLATES.cloud)
@@ -6686,8 +7093,13 @@ window.__ModuleLoader__.load({
 
       const load = useCallback(async () => {
         try {
-          const [packData, config] = await Promise.all([api('packs'), api('config')])
+          const [packData, config, modelSnap] = await Promise.all([
+            api('packs'),
+            api('config'),
+            api('models').catch(() => null),
+          ])
           setPacks(packData)
+          if (modelSnap) setModelsData(modelSnap)
           if (!dirty.current) {
             setChain([...((config.effective && config.effective.decision && config.effective.decision.backends) || [])])
           }
@@ -6711,6 +7123,7 @@ window.__ModuleLoader__.load({
         try {
           await api('config', { decision: { backends: chain } })
           configChanged()
+          if (onRefreshAll) onRefreshAll()
           dirty.current = false
           notify(t('保存成功'))
           load()
@@ -6776,7 +7189,7 @@ window.__ModuleLoader__.load({
                     type: 'button', title: t('移除'),
                     onClick: () => updateChain(chain.filter((_, at) => at !== index)),
                   }, '✕')))
-              : h('span', { className: 'emc-hint', style: { margin: 0 } }, t('空（用 decision.url 单端点）'))),
+              : h('span', { className: 'emc-hint', style: { margin: 0 } }, t('未设置服务顺序'))),
           h('div', { className: 'emc-row', style: { marginTop: 10 } },
             h(Select, { label:t('后端'), value:addPick, onChange:setAddPick,
               options:[{ value:'', label:available.length ? '—' : t('暂无') }, ...available.map(value => ({ value, label:value }))] }),
@@ -6786,25 +7199,46 @@ window.__ModuleLoader__.load({
               },
             }, t('加到末尾')),
             h(Btn, { kind: 'primary', disabled: busy, onClick: saveChain }, t('保存链路'))),
-          h('p', { className: 'emc-hint' }, t('空链路 = 只用 decision.url 那个单端点（v2.1 行为）。'))),
+          h('p', { className: 'emc-hint' }, t('如果没有设置顺序，就使用已保存的默认服务地址。'))),
 
         h(Card, { title: t('新建后端') },
-          h('div', { className: 'emc-row' },
-            h(Select, { label:t('新建后端'), value:template,
-              onChange:value => { setTemplate(value); setText(TEMPLATES[value] || '') },
-              options:[{ value:'cloud', label:t('云端 API（System One 协议）') }, { value:'lmstudio', label:t('LM Studio / 已装好的本地服务') }, { value:'local', label:t('本地 GGUF（自己托管，daemon 负责启动）') }] }),
-            h('input', {
-              className: 'emc-input', value: name, placeholder: t('名字，例如 typesafe / lev'),
-              onChange: (event) => setName(event.target.value),
-            })),
-          h('textarea', {
-            className: 'emc-area', spellCheck: false, value: text,
-            onChange: (event) => setText(event.target.value),
-            style: { marginTop: 10 },
-          }),
-          h('div', { className: 'emc-row', style: { marginTop: 10 } },
-            h(Btn, { kind: 'primary', disabled: busy, onClick: create }, t('创建')),
-            h('span', { className: 'emc-hint', style: { margin: 0 } }, t('创建后还要把它加进链路，再重启 daemon 才会自动拉起本地进程。')))),
+          h('div', { className: 'emc-seg-mini', role: 'group' },
+            h('button', {
+              type: 'button',
+              className: createMode === 'template' ? 'on' : '',
+              onClick: () => setCreateMode('template'),
+              'data-backend-mode': 'template',
+            }, t('外部服务模板')),
+            h('button', {
+              type: 'button',
+              className: createMode === 'raw' ? 'on' : '',
+              onClick: () => setCreateMode('raw'),
+              'data-backend-mode': 'raw',
+            }, t('手写 config.yaml'))),
+          createMode === 'template'
+            ? h(ExternalServiceForm, { t, notify, templates:modelsData?.presets?.external_templates, onCreated:() => {
+                dirty.current = false
+                configChanged()
+                onRefreshAll?.()
+                return load()
+              } })
+            : h('div', null,
+                h('div', { className: 'emc-row' },
+                  h(Select, { label:t('新建后端'), value:template,
+                    onChange:value => { setTemplate(value); setText(TEMPLATES[value] || '') },
+                    options:[{ value:'cloud', label:t('云端 API（System One 协议）') }, { value:'lmstudio', label:t('LM Studio / 已装好的本地服务') }, { value:'local', label:t('本地 GGUF（自己托管，daemon 负责启动）') }] }),
+                  h('input', {
+                    className: 'emc-input', value: name, placeholder: t('名字，例如 typesafe / lev'),
+                    onChange: (event) => setName(event.target.value),
+                  })),
+                h('textarea', {
+                  className: 'emc-area', spellCheck: false, value: text,
+                  onChange: (event) => setText(event.target.value),
+                  style: { marginTop: 10 },
+                }),
+                h('div', { className: 'emc-row', style: { marginTop: 10 } },
+                  h(Btn, { kind: 'primary', disabled: busy, onClick: create }, t('创建')),
+                  h('span', { className: 'emc-hint', style: { margin: 0 } }, t('创建后还要把它加进链路，再重启 daemon 才会自动拉起本地进程。'))))),
 
         h(Card, { title: `${t('后端')} · ${packs ? (packs.dir || '') : ''}` },
           !packs || !(packs.packs || []).length
@@ -6816,115 +7250,339 @@ window.__ModuleLoader__.load({
 
     // --------------------------------------------------------------- models
 
-    function Models({ t, notify, model: selectedModel, configChanged }) {
+    function Models({ t, notify, model: selectedModel, configChanged, status: hostStatus, onRefreshAll }) {
       const [models, setModels] = useState(null)
       const [job, setJob] = useState(null)
+      const [config, setConfig] = useState(null)
+      const [statusData, setStatusData] = useState(null)
       const [error, setError] = useState('')
+      const [mirrorId, setMirrorId] = useState('official')
+      const [customMirror, setCustomMirror] = useState('')
       const [name, setName] = useState('lev')
       const [repo, setRepo] = useState('ggml-org/lev-GGUF')
       const [quant, setQuant] = useState('Q4_K_M')
+      const [llamaUrl, setLlamaUrl] = useState('')
       const [skipLlama, setSkipLlama] = useState(false)
-      const [addChain, setAddChain] = useState(false)
+      const [autoActivate, setAutoActivate] = useState(true)
+      const [force, setForce] = useState(false)
       const [busy, setBusy] = useState(false)
       const alive = useRef(true)
+      const geekSeeded = useRef(false)
+      const lastJobState = useRef('')
+      const pendingAutoActivate = useRef('')
 
-      useEffect(() => () => { alive.current = false }, [])
+      useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
 
       const load = useCallback(async () => {
         try {
-          const [modelData, jobData] = await Promise.all([api('models'), api('job')])
+          const [modelData, jobData, cfgData, stSnap] = await Promise.all([
+            api('models'),
+            api('job'),
+            api('config').catch(() => null),
+            api('status').catch(() => null),
+          ])
+          if (!alive.current) return
           setModels(modelData)
-          setJob(jobData.job)
+          setJob(jobData && jobData.job)
+          if (cfgData) setConfig(cfgData)
+          if (stSnap) setStatusData(stSnap)
           setError('')
         } catch (e) {
-          setError(e.message)
+          if (alive.current) setError(e.message)
         }
       }, [])
 
       useEffect(() => { load() }, [load])
 
+      const decPreset = (models && models.presets && models.presets.decision && (models.presets.decision.lev || Object.values(models.presets.decision)[0])) || null
+      useEffect(() => {
+        if (geekSeeded.current || !decPreset) return
+        geekSeeded.current = true
+        if (decPreset.repo) setRepo((prev) => (prev === 'ggml-org/lev-GGUF' ? decPreset.repo : prev))
+        if (decPreset.quant) setQuant((prev) => (prev === 'Q4_K_M' ? decPreset.quant : prev))
+      }, [decPreset])
+
+      const finalizeJob = useCallback(async (finishedJob) => {
+        if (finishedJob && finishedJob.state === 'done') {
+          if (pendingAutoActivate.current) {
+            const target = pendingAutoActivate.current
+            pendingAutoActivate.current = ''
+            try {
+              const cfg = await api('config')
+              const chain = [...((cfg.effective && cfg.effective.decision && cfg.effective.decision.backends) || [])]
+              if (!chain.includes(target)) {
+                chain.push(target)
+                await api('config', { decision: { backends: chain } })
+              }
+            } catch { /* non-fatal fallback */ }
+          }
+          notify(t('安装完成'))
+        } else if (finishedJob && finishedJob.state === 'error') {
+          pendingAutoActivate.current = ''
+          notify(`${t('安装失败')}：${finishedJob.error || ''}`, 'err')
+        }
+        await load()
+        if (configChanged) configChanged()
+        if (onRefreshAll) await onRefreshAll()
+      }, [load, notify, t, configChanged, onRefreshAll])
+
       const running = Boolean(job && job.state === 'running')
+      useEffect(() => {
+        if (!job) return
+        if (job.state === 'running') {
+          lastJobState.current = 'running'
+          return
+        }
+        if (lastJobState.current === 'running' && (job.state === 'done' || job.state === 'error')) {
+          lastJobState.current = job.state
+          finalizeJob(job)
+        }
+      }, [job, finalizeJob])
+
       useEffect(() => {
         if (!running) return undefined
         const timer = setInterval(async () => {
           try {
             const data = await api('job')
+            if (!alive.current) return
             setJob(data.job)
             if (!data.job || data.job.state !== 'running') {
               clearInterval(timer)
-              if (data.job && data.job.state === 'done') notify(t('安装完成'))
-              if (data.job && data.job.state === 'error') notify(`${t('安装失败')}：${data.job.error || ''}`, 'err')
-              load()
             }
           } catch {
             clearInterval(timer)
           }
         }, 1200)
         return () => clearInterval(timer)
-      }, [running, notify, load])
+      }, [running])
 
-      const install = async (body) => {
+      const isEn = t('模型') !== '模型'
+      const apiMirrors = models?.presets?.mirrors
+      const mirrorOptions = [
+        { value: 'official', label: isEn ? 'Hugging Face (Default)' : 'Hugging Face（官方）' },
+        ...(!isEn ? [{ value:'hf-mirror', label:'国内镜像（hf-mirror.com）' }] : []),
+        { value:'__custom__', label:isEn ? 'Custom mirror URL' : '自定义地址' },
+      ]
+      const activeMirrorId = mirrorOptions.some(({ value }) => value === mirrorId) ? mirrorId : 'official'
+      const mirrorEndpoint = activeMirrorId === '__custom__' ? customMirror.trim()
+        : activeMirrorId === 'hf-mirror' ? apiMirrors?.['hf-mirror']?.endpoint || 'https://hf-mirror.com'
+          : apiMirrors?.huggingface?.endpoint || apiMirrors?.official?.endpoint || 'https://huggingface.co'
+
+      const install = async (body, startNotice, fallbackActivate = '') => {
+        if (body.mode !== 'runtime_only' && activeMirrorId === '__custom__' && !mirrorEndpoint) {
+          notify(t('请输入自定义镜像 URL'), 'err')
+          return
+        }
         setBusy(true)
         try {
-          await api('install', body)
-          notify(t('安装任务已开始'))
-          const data = await api('job')
-          setJob(data.job)
-          if (!data.job || data.job.state !== 'running') {
-            setTimeout(async () => {
-              try {
-                const later = await api('job')
-                if (alive.current) setJob(later.job)
-              } catch { /* ignore */ }
-            }, 800)
+          const accepted = await api('install', body)
+          pendingAutoActivate.current = !(models && models.presets) ? fallbackActivate : ''
+          lastJobState.current = 'running'
+          notify(startNotice || t('安装任务已开始'))
+          if (accepted && accepted.job) {
+            setJob(accepted.job)
+          } else {
+            const data = await api('job')
+            if (alive.current) setJob(data.job)
           }
         } catch (e) {
           notify(e.message, 'err')
         } finally {
-          setBusy(false)
+          if (alive.current) setBusy(false)
         }
+      }
+
+      const canQuickSetup = Boolean(models && models.presets && models.presets.embedding)
+      const installRecommended = () => {
+        if (!canQuickSetup) return
+        const body = { mode: 'recommended', auto_activate: true }
+        if (mirrorEndpoint) body.endpoint = mirrorEndpoint
+        if (llamaUrl.trim()) body.llama_url = llamaUrl.trim()
+        return install(body, t('已开始安装推荐组合（语义搜索 + 运行时 + 整理模型）'))
+      }
+
+      const installEmbeddingOnly = () => {
+        if (!canQuickSetup) return
+        const body = { mode: 'embedding_only', auto_activate: false }
+        if (mirrorEndpoint) body.endpoint = mirrorEndpoint
+        return install(body, t('已开始安装 Qwen3-0.6B 语义搜索模型（约 0.6 GB）'))
       }
 
       const startGguf = async () => {
         const trimmed = name.trim() || 'lev'
-        await install({ name: trimmed, repo: repo.trim(), quant: quant.trim(), skip_llama: skipLlama, force: false })
-        if (addChain) {
-          try {
-            const config = await api('config')
-            const chain = [...((config.effective && config.effective.decision && config.effective.decision.backends) || [])]
-            if (!chain.includes(trimmed)) {
-              chain.push(trimmed)
-              await api('config', { decision: { backends: chain } })
-              configChanged()
-              notify(t('装完自动加入链路'))
-            }
-          } catch (e) {
-            notify(e.message, 'err')
-          }
+        const body = {
+          mode: 'decision',
+          name: trimmed,
+          repo: repo.trim(),
+          quant: quant.trim(),
+          skip_llama: skipLlama,
+          auto_activate: autoActivate,
+          force,
         }
+        if (mirrorEndpoint) body.endpoint = mirrorEndpoint
+        if (llamaUrl.trim()) body.llama_url = llamaUrl.trim()
+        await install(body, t('安装任务已开始'), autoActivate ? trimmed : '')
       }
+
+      const installRuntime = () => {
+        const body = { mode: 'runtime_only', runtime_only: true }
+        if (mirrorEndpoint) body.endpoint = mirrorEndpoint
+        if (llamaUrl.trim()) body.llama_url = llamaUrl.trim()
+        return install(body, t('开始下载 llama.cpp'))
+      }
+
+      const emb = models && models.embedding
+      const embReady = emb ? Boolean(emb.ready) : null
+      const stData = statusData || hostStatus || {}
+      const statusMap = new Map(((stData && stData.backends) || []).map((b) => [b.name, b]))
+      const chain = (config && config.effective && config.effective.decision && config.effective.decision.backends)
+        || ((stData && stData.backends) || []).filter((b) => b.in_chain).map((b) => b.name)
+        || []
+      const decisionUrl = (config && config.effective && config.effective.decision && config.effective.decision.url) || ''
+      const isPackLocal = (info) => Boolean(info && (info.kind === 'self' || isLocalEndpoint(info.url)))
+      const isPackRemote = (info) => Boolean(info && info.kind !== 'self' && info.url && !isLocalEndpoint(info.url))
+      const chainHasLocal = chain.some((item) => isPackLocal(statusMap.get(item)))
+      const chainHasRemote = chain.some((item) => isPackRemote(statusMap.get(item)))
+      const chainSummary = chain.map((item) => {
+        const info = statusMap.get(item)
+        if (!info) return item
+        if (info.running === true) return `${item} (${fill(t, '本地运行中 :{0}', info.port ?? '?')})`
+        if (info.needs_key) return `${item} (${t('缺密钥')})`
+        if (isPackLocal(info)) return `${item} (${t('本地')})`
+        if (isPackRemote(info)) return `${item} (${t('远程')})`
+        return item
+      }).join(' → ')
+      const decisionTag = chain.length > 0
+        ? {
+            cls: 'ok',
+            label: chainHasLocal && chainHasRemote
+              ? t('已配置（本地 + 远程）')
+              : chainHasLocal
+                ? t('已配置（本地）')
+                : chainHasRemote
+                  ? t('已配置（远程）')
+                  : fill(t, '已配置 ({0})', chain.length),
+          }
+        : decisionUrl
+          ? { cls: 'warn', label: t(isLocalEndpoint(decisionUrl) ? '单地址（本地）' : '单地址（远程）') }
+          : { cls: 'warn', label: t('未配置') }
+      const decisionDetail = chain.length > 0
+        ? (!chainHasLocal && chainHasRemote
+            ? fill(t, '当前使用远程后端：{0}。如需离线本地整理，可安装推荐组合。', chainSummary)
+            : fill(t, '当前链路：{0}', chainSummary))
+        : decisionUrl
+          ? fill(t, '未配置后端链路，当前使用单地址：{0}', decisionUrl)
+          : t('尚未启用任何自动整理后端')
+      const needsQuickSetup = embReady !== true || (chain.length === 0 && !decisionUrl)
 
       const llama = (models && models.llama) || {}
       const jobLabel = job
         ? ({ idle: t('空闲'), running: t('进行中'), done: t('完成'), error: t('失败') }[job.state] || job.state)
-        : ''
-      const pct = job && job.total ? Math.min(100, Math.round((job.done / job.total) * 100)) : (job && job.state === 'done' ? 100 : 0)
+        : t('空闲')
+      const pct = job && job.total
+        ? Math.min(100, Math.round((job.done / job.total) * 100))
+        : job && job.state === 'done'
+          ? 100
+          : job && job.state === 'running' && job.steps_total > 0 && job.step
+            ? Math.min(95, Math.round(((job.step - 1) / job.steps_total) * 100))
+            : 0
+      const stepText = job && job.steps_total > 0 ? fill(t, '步骤 {0}/{1}', job.step || 1, job.steps_total) : ''
+      const fileLabel = job && job.label && job.label !== job.phase ? job.label : ''
+      const phase = (job?.state === 'running' || job?.state === 'error') ? job.phase : ''
+      const phaseLabel = phase ? ({ embedding: t('语义搜索模型'), 'llama.cpp': t('本地模型运行程序'), decision: t('本地整理模型') }[phase] || phase) : ''
 
       return h('div', { className: 'emc-body-in' },
         error ? h(Notice, { text: error, kind: 'err' }) : null,
 
         selectedModel ? h(Card, { title:selectedModel.file }, h('div', { className:'emc-meta' }, selectedModel.repo, ' · ', gb(selectedModel.size))) : null,
+
+        h('section', { className: `emc-card emc-setup-card${needsQuickSetup ? ' urgent' : ''}`, 'data-models-quick': 'true' },
+          h('div', { className: 'emc-card-head' },
+            h('h3', null, t('快速配置')),
+            h('span', { className: `emc-tag ${needsQuickSetup ? 'warn' : 'ok'}` }, t(needsQuickSetup ? '需要配置' : '已配置'))),
+          h('div', { className: 'emc-grid c2' },
+            h('div', { className: 'emc-status-box', 'data-readiness': 'search' },
+              h('div', { className: 'emc-status-box-head' },
+                h('strong', null, t('Qwen3-0.6B 语义搜索模型')),
+                h('span', {
+                  className: `emc-tag ${embReady === true ? 'ok' : embReady === false ? 'bad' : ''}`,
+                }, embReady === true ? t('已就绪') : embReady === false ? t('未就绪') : t('未知（旧版服务）'))),
+              h('div', { className: 'emc-status-detail' },
+                embReady === true
+                  ? t('搜索时也能按意思匹配。')
+                  : embReady === false
+                    ? t('目前可以按关键词搜索。')
+                    : t('当前服务未上报语义搜索模型状态'))),
+            h('div', { className: 'emc-status-box', 'data-readiness': 'organizer' },
+              h('div', { className: 'emc-status-box-head' },
+                h('strong', null, t('自动整理模型')),
+                h('span', { className: `emc-tag ${decisionTag.cls}` }, decisionTag.label)),
+              h('div', { className: 'emc-status-detail' }, decisionDetail))),
+          h('div', { className: 'emc-grid c2', style: { marginTop: 10 } },
+            h(Field, { label: t('下载源') },
+              h(Select, {
+                label: t('下载源'),
+                value: activeMirrorId,
+                onChange: setMirrorId,
+                options: mirrorOptions,
+              })),
+            activeMirrorId === '__custom__'
+              ? h(Field, { label: t('自定义镜像地址') },
+                  h('input', {
+                    className: 'emc-input',
+                    placeholder: 'https://mirror.example.com',
+                    value: customMirror,
+                    onChange: (event) => setCustomMirror(event.target.value),
+                    'data-mirror-custom': 'models',
+                  }))
+              : null),
+          h('div', { className: 'emc-explain' },
+            h('div', null, t('安装说明：')),
+            h('ul', null,
+              h('li', null, t('推荐组合（约 3.6 GB）：装好语义搜索和自动整理全套本地模型，装完直接生效，无需重启。')),
+              h('li', null, t('仅语义搜索模型（约 0.6 GB）：只增强记忆搜索，适合轻薄本或没有独立显卡的电脑。')))),
+          h('div', { className: 'emc-row', style: { marginTop: 10 } },
+            models && !canQuickSetup
+              ? h('span', { className: 'emc-hint', style: { margin: 0 }, 'data-legacy-guard': 'models' }, t('当前记忆服务版本较旧，请升级后使用一键安装与语义搜索模型安装。'))
+              : null,
+            h(Btn, {
+              kind: 'primary',
+              disabled: busy || running || !canQuickSetup,
+              onClick: installRecommended,
+              'data-install-mode': 'recommended',
+            }, running ? t('安装中…') : t('一键安装推荐组合')),
+            h(Btn, {
+              disabled: busy || running || !canQuickSetup,
+              onClick: installEmbeddingOnly,
+              'data-install-mode': 'embedding_only',
+            }, t('只装语义搜索模型'))),
+          job && (job.state !== 'idle' || job.phase || job.steps_total > 0)
+            ? h('div', { style: { marginTop: 10 }, 'data-job-progress': 'models' },
+                h('div', { className: 'emc-row' },
+                  stepText ? h('span', { className: 'emc-tag info', 'data-job-step': 'models' }, stepText) : null,
+                  h('span', { className: 'emc-hint', style: { margin: 0 } },
+                    `${jobLabel}${phaseLabel ? ' · ' + phaseLabel : ''}${job.error ? ' · ' + job.error : ''}`),
+                  fileLabel ? h('code', { className: 'emc-file-chip', 'data-job-file': 'models' }, fileLabel) : null,
+                  h('span', { style: { flex: 1 } }),
+                  h('span', { className: 'emc-hint', style: { margin: 0 }, 'data-job-totals': 'models' },
+                    job.total ? `${mb(job.done)} / ${mb(job.total)} (${pct}%)` : (job.done ? mb(job.done) : (job.elapsed ? job.elapsed + 's' : '')))),
+                h('div', { className: 'emc-progress', style: { marginTop: 6 } },
+                  h(Bar, { ratio: pct / 100 }),
+                  h('span', { className: 'n' }, pct + '%')))
+            : null),
+
         h('div', { className: 'emc-grid c2' },
           h(Card, { title: t('运行时') },
             llama.build
               ? h('div', null,
                   h('div', { className: 'emc-meta' }, 'llama.cpp ', h('b', null, llama.build), ' · ', llama.asset || ''),
                   h('div', { className: 'emc-meta' }, llama.binary || ''))
-              : h(Empty, null, t('还没装 llama.cpp（点右边按钮，按硬件自动选包）')),
-            h('div', { className: 'emc-row', style: { marginTop: 10 } },
-              h(Btn, { disabled: busy || running, onClick: () => install({ runtime_only: true }) },
-                t('下载/更新 llama.cpp')))),
+              : h(Empty, null, t('尚未安装 llama.cpp（可用上方推荐组合或下方高级选项按硬件自动匹配）'))),
           h(Card, { title: t('已装模型') },
+            emb
+              ? h('div', { className: 'emc-hint', style: { marginTop: 0, marginBottom: 6 } },
+                  emb.ready ? fill(t, '语义搜索模型已就绪：{0}', emb.dir || '') : fill(t, '语义搜索模型未就绪：{0}', emb.reason || ''))
+              : null,
             (models && models.models || []).length
               ? h('table', { className: 'emc-table' }, h('tbody', null, models.models.map((model) =>
                   h('tr', { key: model.repo + model.file },
@@ -6932,35 +7590,47 @@ window.__ModuleLoader__.load({
                     h('td', { className: 'n' }, gb(model.size))))))
               : h(Empty, null, t('没有GGUF')))),
 
-        h(Card, { title: t('安装 GGUF + 生成 pack') },
-          h('div', { className: 'emc-grid c3' },
-            h(Field, { label: t('后端名') },
-              h('input', { className: 'emc-input', value: name, onChange: (event) => setName(event.target.value) })),
-            h(Field, { label: 'HuggingFace repo' },
-              h('input', { className: 'emc-input', value: repo, onChange: (event) => setRepo(event.target.value) })),
-            h(Field, { label: t('量化') },
-              h('input', { className: 'emc-input', value: quant, onChange: (event) => setQuant(event.target.value) }))),
-          h('div', { className: 'emc-row', style: { marginTop: 10 } },
-            h('label', { className: 'emc-check' },
-              h('input', { type: 'checkbox', checked: skipLlama, onChange: (event) => setSkipLlama(event.target.checked) }),
-              t('跳过 llama.cpp（我已经有）')),
-            h('label', { className: 'emc-check' },
-              h('input', { type: 'checkbox', checked: addChain, onChange: (event) => setAddChain(event.target.checked) }),
-              t('装完自动加入链路')),
-            h('span', { style: { flex: 1 } }),
-            h(Btn, { kind: 'primary', disabled: busy || running, onClick: startGguf }, t('开始安装'))),
-          job && (job.state !== 'idle' || job.phase)
-            ? h('div', null,
-                h('div', { className: 'emc-row', style: { marginTop: 10 } },
-                  h('span', { className: 'emc-hint', style: { margin: 0 } },
-                    `${jobLabel}${job.phase ? ' · ' + job.phase : ''}${job.error ? ' · ' + job.error : ''}`),
-                  h('span', { style: { flex: 1 } }),
-                  h('span', { className: 'emc-hint', style: { margin: 0 } },
-                    job.total ? `${mb(job.done)} / ${mb(job.total)}` : (job.elapsed ? job.elapsed + 's' : ''))),
-                h('div', { className: 'emc-progress', style: { marginTop: 6 } },
-                  h(Bar, { ratio: pct / 100 }),
-                  h('span', { className: 'n' }, pct + '%')))
-            : null))
+        h(Card, null,
+          h('details', { className: 'emc-details', 'data-advanced-models': 'true' },
+            h('summary', null, t('高级选项（自定义仓库 / 量化、llama.cpp 地址、单独安装）')),
+            h('div', { style: { marginTop: 10 } },
+              h('div', { className: 'emc-grid c3' },
+                h(Field, { label: t('后端名') },
+                  h('input', { className: 'emc-input', value: name, onChange: (event) => setName(event.target.value), 'data-adv-field': 'name' })),
+                h(Field, { label: t('Hugging Face 模型仓库') },
+                  h('input', { className: 'emc-input', value: repo, onChange: (event) => setRepo(event.target.value), 'data-adv-field': 'repo' })),
+                h(Field, { label: t('量化') },
+                  h('input', { className: 'emc-input', value: quant, onChange: (event) => setQuant(event.target.value), 'data-adv-field': 'quant' }))),
+              h('div', { style: { marginTop: 10 } },
+                h(Field, { label: t('自定义 llama.cpp 下载地址（留空按硬件自动匹配）') },
+                  h('input', {
+                    className: 'emc-input',
+                    placeholder: 'https://github.com/ggml-org/llama.cpp/releases/download/...',
+                    value: llamaUrl,
+                    onChange: (event) => setLlamaUrl(event.target.value),
+                    'data-adv-field': 'llama_url',
+                  }))),
+              h('div', { className: 'emc-row', style: { marginTop: 10 } },
+                h('label', { className: 'emc-check' },
+                  h('input', { type: 'checkbox', checked: autoActivate, onChange: (event) => setAutoActivate(event.target.checked), 'data-adv-field': 'auto_activate' }),
+                  t('装完自动启用')),
+                h('label', { className: 'emc-check' },
+                  h('input', { type: 'checkbox', checked: skipLlama, onChange: (event) => setSkipLlama(event.target.checked), 'data-adv-field': 'skip_llama' }),
+                  t('跳过 llama.cpp（我已经有）')),
+                h('label', { className: 'emc-check' },
+                  h('input', { type: 'checkbox', checked: force, onChange: (event) => setForce(event.target.checked), 'data-adv-field': 'force' }),
+                  t('覆盖已有配置')),
+                h('span', { style: { flex: 1 } }),
+                h(Btn, { disabled: busy || running, onClick: installRuntime, 'data-install-mode': 'runtime_only' },
+                  t('下载 / 更新 llama.cpp')),
+                h(Btn, { kind: 'primary', disabled: busy || running, onClick: startGguf, 'data-install-mode': 'decision' },
+                  running ? t('安装中…') : t('安装 GGUF 模型')))))),
+        h(Card, null,
+          h('details', { className: 'emc-details' },
+            h('summary', null, t('接入外部服务')),
+            h('div', { style: { marginTop: 10 } },
+              h(ExternalServiceForm, { t, notify, source:'models', templates:models?.presets?.external_templates,
+                onCreated:async () => { await load(); configChanged?.(); await onRefreshAll?.() } })))))
     }
 
     // ------------------------------------------------------------- schedule
@@ -7616,11 +8286,20 @@ window.__ModuleLoader__.load({
       }
       useEffect(() => () => { restartRef.current = null }, [])
 
+      const refreshAll = useCallback(async () => {
+        configChanged()
+        await Promise.all([
+          api('health').then((nextHealth) => { setHealth(nextHealth); setOffline(false) }).catch(() => {}),
+          api('status').then((nextStatus) => { setStatus(nextStatus) }).catch(() => {}),
+          loadSetup({ quiet: true }).catch(() => {}),
+        ])
+      }, [configChanged, loadSetup])
+
       const renderControl = drawer => {
-        if (drawer.id === 'connection') return h(Setup, { t, setup, testResult, busy:setupBusy, message:setupMessage, onTest:testSetup, onSave:saveSetupDraft, onRefresh:() => loadSetup(), onRetest:retestSetup, notify, configChanged })
+        if (drawer.id === 'connection') return h(Setup, { t, setup, testResult, busy:setupBusy, message:setupMessage, onTest:testSetup, onSave:saveSetupDraft, onRefresh:() => loadSetup(), onRetest:retestSetup, notify, configChanged, status, onRefreshAll:refreshAll })
         if (drawer.id === 'schedule') return h(Schedule, { t, notify, status, setStatus })
-        if (drawer.id === 'backends' || drawer.pack) return h(Backends, { t, notify, packName:drawer.pack?.name, configChanged })
-        return h(Models, { t, notify, model:drawer.model, configChanged })
+        if (drawer.id === 'backends' || drawer.pack) return h(Backends, { t, notify, packName:drawer.pack?.name, configChanged, onRefreshAll:refreshAll })
+        return h(Models, { t, notify, model:drawer.model, configChanged, status, onRefreshAll:refreshAll })
       }
       const renderGraph = intent => {
         const graph = h(Graph, { t, api:graphApi, host:'dsh', themeMode:mode, intent })
