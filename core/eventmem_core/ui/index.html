@@ -28,6 +28,17 @@
 
 <!-- ------------------------------------------------------------------ 概览 -->
 <section id="tab-overview" class="on">
+  <div class="card setup-urgent" id="overview-setup-banner" style="display:none;margin-bottom:14px">
+    <div class="row">
+      <div>
+        <h2 style="margin-bottom:4px">快速配置提示</h2>
+        <div class="sub" id="overview-setup-msg">检测到向量模型或决策后端尚未配置完成。</div>
+      </div>
+      <div class="spacer"></div>
+      <button class="btn primary" id="overview-setup-btn">前往模型快速配置</button>
+    </div>
+  </div>
+
   <div class="grid c3" style="margin-bottom:14px">
     <div class="card"><h2>事件</h2><div class="big flip" id="n-events">—</div>
       <div class="sub" id="n-newest">—</div></div>
@@ -92,19 +103,67 @@
 
   <div class="card" style="margin-top:14px">
     <h2>新建后端</h2>
-    <div class="row">
-      <select id="new-template" class="grow">
-        <option value="cloud">云端 API（System One 协议）</option>
-        <option value="lmstudio">LM Studio / 已装好的本地服务</option>
-        <option value="local">本地 GGUF（自己托管，daemon 负责启动）</option>
-      </select>
-      <input id="new-name" placeholder="名字，例如 typesafe / lev" style="max-width:240px">
+    <div class="seg-switch" role="group" aria-label="新建后端方式">
+      <button type="button" id="new-mode-tpl" class="on">外部服务模板</button>
+      <button type="button" id="new-mode-raw">手写 config.yaml</button>
     </div>
-    <label>config.yaml（可以先改再保存）</label>
-    <textarea id="new-config" spellcheck="false"></textarea>
-    <div class="row" style="margin-top:10px">
-      <button class="btn primary" id="new-save">创建</button>
-      <span class="hint" style="margin:0">创建后还要把它加进链路，再重启 daemon 才会自动拉起本地进程。</span>
+
+    <div id="new-tpl-pane">
+      <div class="grid c2">
+        <div>
+          <label for="tpl-kind">模板（template）</label>
+          <select id="tpl-kind">
+            <option value="lmstudio">lmstudio · LM Studio 本地服务</option>
+            <option value="local-judge">local-judge · 本机独立 Judge 服务</option>
+            <option value="startlux">startlux · StartLux 4B Instant</option>
+            <option value="typesafe">typesafe · TypeSafe Cloud</option>
+            <option value="openai-compatible">openai-compatible · OpenAI Decisions 兼容</option>
+          </select>
+        </div>
+        <div>
+          <label for="tpl-name">后端名（name）</label>
+          <input id="tpl-name" value="lmstudio" placeholder="例如 lmstudio / startlux / typesafe">
+        </div>
+        <div>
+          <label for="tpl-url">服务地址（base_url）</label>
+          <input id="tpl-url" value="http://127.0.0.1:1234" placeholder="http://127.0.0.1:1234">
+        </div>
+        <div>
+          <label for="tpl-model">模型名（model）</label>
+          <input id="tpl-model" value="lev" placeholder="例如 lev / jev-latest">
+        </div>
+        <div>
+          <label for="tpl-key-env">API Key 环境变量（api_key_env，本地服务可留空）</label>
+          <input id="tpl-key-env" value="" placeholder="例如 TYPESAFE_API_KEY / OPENAI_API_KEY">
+        </div>
+        <div style="display:flex;align-items:flex-end;padding-bottom:4px">
+          <label class="row" style="margin:0;gap:6px;cursor:pointer">
+            <input type="checkbox" id="tpl-auto-activate" checked style="width:auto">
+            创建后自动激活加入链路（auto_activate）
+          </label>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn primary" id="tpl-save">创建后端</button>
+        <span class="hint" style="margin:0">提交模板参数生成 pack；勾选自动激活会将其加入 <code>decision.backends</code>。</span>
+      </div>
+    </div>
+
+    <div id="new-raw-pane" style="display:none">
+      <div class="row">
+        <select id="new-template" class="grow">
+          <option value="cloud">云端 API（System One 协议）</option>
+          <option value="lmstudio">LM Studio / 已装好的本地服务</option>
+          <option value="local">本地 GGUF（自己托管，daemon 负责启动）</option>
+        </select>
+        <input id="new-name" placeholder="名字，例如 typesafe / lev" style="max-width:240px">
+      </div>
+      <label>config.yaml（可以先改再保存）</label>
+      <textarea id="new-config" spellcheck="false"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button class="btn primary" id="new-save">创建</button>
+        <span class="hint" style="margin:0">创建后还要把它加进链路，再重启 daemon 才会自动拉起本地进程。</span>
+      </div>
     </div>
   </div>
 
@@ -113,39 +172,107 @@
 
 <!-- ------------------------------------------------------------------ 模型 -->
 <section id="tab-models">
+  <div class="card" id="quick-setup-card" style="margin-bottom:14px">
+    <div class="row" style="margin-bottom:10px">
+      <h2 style="margin:0">快速配置（Quick Setup）</h2>
+      <span class="pill" id="qs-badge">检查中…</span>
+      <div class="spacer"></div>
+    </div>
+
+    <div class="setup-status">
+      <div class="setup-box">
+        <div class="row">
+          <strong>Qwen3-0.6B ONNX 向量模型</strong>
+          <span class="pill" id="qs-embed-status">—</span>
+        </div>
+        <div class="setup-detail" id="qs-embed-detail">—</div>
+      </div>
+      <div class="setup-box">
+        <div class="row">
+          <strong>决策后端（decision）</strong>
+          <span class="pill" id="qs-decision-status">—</span>
+        </div>
+        <div class="setup-detail" id="qs-decision-detail">—</div>
+      </div>
+    </div>
+
+    <div class="row" style="align-items:flex-end">
+      <div style="min-width:240px;flex:1">
+        <label for="qs-mirror" style="margin-top:0">下载镜像（HuggingFace Mirror）</label>
+        <select id="qs-mirror">
+          <option value="official">HuggingFace 官方 (https://huggingface.co)</option>
+          <option value="hf-mirror">HF-Mirror 国内镜像 (https://hf-mirror.com)</option>
+          <option value="__custom__">自定义镜像 URL</option>
+        </select>
+      </div>
+      <div id="qs-mirror-custom-wrap" style="min-width:240px;flex:1.2;display:none">
+        <label for="qs-mirror-custom" style="margin-top:0">自定义镜像地址（endpoint）</label>
+        <input id="qs-mirror-custom" placeholder="https://hf-mirror.com">
+      </div>
+    </div>
+
+    <div class="setup-notes" id="qs-explain">
+      <div>安装体积与行为说明：</div>
+      <ul>
+        <li>向量模型（Qwen3-0.6B ONNX）：约 <span id="qs-qwen-size">0.63 GB</span>。</li>
+        <li>决策模型（Lev）：<span id="qs-lev-size">体积取决于预设与量化版本</span>；llama.cpp 运行时大小取决于本机平台与硬件加速。</li>
+        <li><b>推荐配置（recommended）</b>：一键安装向量模型 + 运行时 + 决策模型，并默认自动激活加入 <code>decision.backends</code>。</li>
+        <li><b>仅向量模型（embedding_only）</b>：仅安装 Qwen3-0.6B ONNX（约 0.63 GB），适合低配置主机，或搭配「后端」页中的外部/云端决策服务使用。</li>
+      </ul>
+    </div>
+
+    <div class="row" style="margin-top:12px">
+      <span id="qs-legacy" class="sub" hidden>请升级 daemon 以启用向量安装与推荐配置。</span>
+      <button class="btn primary" id="qs-btn-recommended" disabled>推荐安装（recommended）</button>
+      <button class="btn" id="qs-btn-embedding" disabled>仅安装向量模型（embedding_only）</button>
+    </div>
+
+    <div style="margin-top:12px" id="job-panel">
+      <div class="row">
+        <span class="pill" id="job-step" style="display:none"></span>
+        <span class="sub" id="job-phase">空闲</span>
+        <code id="job-file" style="display:none"></code>
+        <div class="spacer"></div>
+        <span class="sub" id="job-num"></span>
+      </div>
+      <div class="bar" style="margin-top:6px"><i id="job-bar" style="width:0%"></i></div>
+    </div>
+  </div>
+
   <div class="grid c2">
     <div class="card">
       <h2>运行时</h2>
       <div id="llama-line" class="meta">—</div>
-      <div class="row" style="margin-top:10px">
-        <button class="btn" id="install-llama">下载/更新 llama.cpp</button>
-        <span class="hint" style="margin:0">按本机硬件自动选包，路径记在 <code>runtimes/llama.cpp/current.json</code></span>
-      </div>
+      <div class="hint">按本机硬件自动选包，路径记在 <code>runtimes/llama.cpp/current.json</code></div>
     </div>
     <div class="card">
       <h2>已装模型</h2>
+      <div id="embed-line" class="sub" style="margin-bottom:8px"></div>
       <table id="model-table"><tbody></tbody></table>
     </div>
   </div>
 
   <div class="card" style="margin-top:14px">
-    <h2>安装 GGUF + 生成 pack</h2>
-    <div class="row">
-      <div class="grow"><label>后端名</label><input id="inst-name" value="lev"></div>
-      <div class="grow"><label>HuggingFace repo</label><input id="inst-repo" value="ggml-org/lev-GGUF"></div>
-      <div class="grow"><label>量化</label><input id="inst-quant" value="Q4_K_M"></div>
-    </div>
-    <div class="row" style="margin-top:10px">
-      <label class="row" style="margin:0;gap:6px"><input type="checkbox" id="inst-skip" style="width:auto"> 跳过 llama.cpp（我已经有）</label>
-      <label class="row" style="margin:0;gap:6px"><input type="checkbox" id="inst-chain" style="width:auto"> 装完自动加入链路</label>
-      <div class="spacer"></div>
-      <button class="btn primary" id="inst-go">开始安装</button>
-    </div>
-    <div style="margin-top:12px">
-      <div class="row"><span class="sub" id="job-phase">—</span><div class="spacer"></div>
-        <span class="sub" id="job-num"></span></div>
-      <div class="bar" style="margin-top:6px"><i id="job-bar" style="width:0%"></i></div>
-    </div>
+    <details class="advanced" id="geek-advanced">
+      <summary>极客 / 高级选项（自定义 repo / 量化、llama.cpp URL、独立安装）</summary>
+      <div class="row">
+        <div class="grow"><label>后端名</label><input id="inst-name" value="lev"></div>
+        <div class="grow"><label>HuggingFace repo</label><input id="inst-repo" value="ggml-org/lev-GGUF"></div>
+        <div style="min-width:120px"><label>量化</label><input id="inst-quant" value="Q4_K_M"></div>
+      </div>
+      <div style="margin-top:8px">
+        <label for="inst-llama-url">自定义 llama.cpp URL（llama_url，留空则按硬件自动匹配）</label>
+        <input id="inst-llama-url" placeholder="https://github.com/ggml-org/llama.cpp/releases/download/...">
+      </div>
+      <div class="row" style="margin-top:10px">
+        <label class="row" style="margin:0;gap:6px"><input type="checkbox" id="inst-auto-activate" checked style="width:auto"> 装完自动激活加入链路（auto_activate）</label>
+        <label class="row" style="margin:0;gap:6px"><input type="checkbox" id="inst-skip" style="width:auto"> 跳过 llama.cpp（我已经有）</label>
+        <label class="row" style="margin:0;gap:6px"><input type="checkbox" id="inst-force" style="width:auto"> 覆盖已有 pack（force）</label>
+        <div class="spacer"></div>
+        <button class="btn" id="install-llama">仅下载/更新 llama.cpp</button>
+        <button class="btn primary" id="inst-go">安装 GGUF + 生成 pack</button>
+      </div>
+    </details>
   </div>
 </section>
 

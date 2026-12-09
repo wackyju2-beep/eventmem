@@ -33,3 +33,62 @@ test('missing host metadata does not break graph retrieval', async () => {
   assert.equal(response.status, 200)
   assert.equal((await response.json()).sessions[0].title, undefined)
 })
+
+test('setup route returns installHints when daemon is unreachable or health probe throws', async () => {
+  let handler
+  const ctx = { get: () => undefined, inject: (_, fn) => fn({ effect: fn => fn(), connection: { fetch: { register: route => { handler = route.fetch } } } }) }
+  registerConsole(
+    ctx,
+    { mode: 'local', baseUrl: 'http://127.0.0.1:9123' },
+    { health: async () => null, lastHealthError: 'connect ECONNREFUSED 127.0.0.1:9123' },
+  )
+  const response = await handler(new Request('http://localhost/api/eventmem?path=setup'))
+  assert.equal(response.status, 200)
+  const body = await response.json()
+  assert.equal(body.daemon, null)
+  assert.equal(body.installHints.windows, 'irm https://raw.githubusercontent.com/wackyju2-beep/eventmem/main/install.ps1 | iex')
+  assert.equal(body.installHints.unix, 'curl -fsSL https://raw.githubusercontent.com/wackyju2-beep/eventmem/main/install.sh | sh')
+  assert.equal(body.installHints.consoleUrl, 'http://127.0.0.1:9123')
+
+  registerConsole(
+    ctx,
+    { mode: 'local', baseUrl: 'http://127.0.0.1:9123' },
+    { health: async () => { throw new Error('probe exploded') } },
+  )
+  const thrown = await handler(new Request('http://localhost/api/eventmem?path=setup'))
+  assert.equal(thrown.status, 200)
+  const thrownBody = await thrown.json()
+  assert.equal(thrownBody.daemon, null)
+  assert.match(thrownBody.error, /probe exploded/)
+  assert.equal(thrownBody.installHints.consoleUrl, 'http://127.0.0.1:9123')
+})
+
+test('setup route returns consoleUrl and capability warnings when connected', async () => {
+  let handler
+  const ctx = { get: () => undefined, inject: (_, fn) => fn({ effect: fn => fn(), connection: { fetch: { register: route => { handler = route.fetch } } } }) }
+  registerConsole(
+    ctx,
+    { mode: 'local', baseUrl: 'http://127.0.0.1:9123' },
+    {
+      health: async () => ({
+        status: 'ok',
+        service: 'eventmem-daemon',
+        api: 1,
+        schema: 12,
+        instance_id: 'abcd1234',
+        db_id: '0123456789abcdef',
+        auth: 'none',
+        capabilities: { embedding: false, decision: true },
+      }),
+    },
+  )
+  const response = await handler(new Request('http://localhost/api/eventmem?path=setup'))
+  assert.equal(response.status, 200)
+  const body = await response.json()
+  assert.equal(body.installHints, null)
+  assert.equal(body.daemon.ok, true)
+  assert.equal(body.daemon.consoleUrl, 'http://127.0.0.1:9123')
+  const byId = Object.fromEntries(body.checks.map((item) => [item.id, item]))
+  assert.equal(byId.embedding.state, 'warn')
+  assert.equal(byId.decision.state, 'ok')
+})

@@ -152,7 +152,16 @@ export function registerConsole(ctx, cfg, net) {
         const route = String(url.searchParams.get('path') || '').replace(/^\/+/, '')
         // Local routes first: they are answered by the adapter and never forwarded.
         if (route === 'setup' && request.method === 'GET') {
-          const health = await net.health({ timeoutMs: 6000 })
+          let health = null
+          try {
+            if (net && typeof net.health === 'function') {
+              health = await net.health({ timeoutMs: 6000 })
+            }
+          } catch (error) {
+            const message = error && error.message ? String(error.message) : 'daemon unreachable'
+            const fallbackNet = { ...(net || {}), lastHealth: null, lastHealthError: message }
+            return json(200, setupSnapshot({ cfg, net: fallbackNet, health: null }))
+          }
           return json(200, setupSnapshot({ cfg, net, health }))
         }
         if (route === 'setup/test' && request.method === 'POST') {

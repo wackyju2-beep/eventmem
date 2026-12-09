@@ -10,6 +10,13 @@
 import { Net } from './net.js'
 import { ADAPTER_VERSION, normalizeDraft, publicConfig } from './config.js'
 
+export const INSTALL_COMMANDS = Object.freeze({
+  windows: 'irm https://raw.githubusercontent.com/wackyju2-beep/eventmem/main/install.ps1 | iex',
+  unix: 'curl -fsSL https://raw.githubusercontent.com/wackyju2-beep/eventmem/main/install.sh | sh',
+})
+
+export const DEFAULT_LOCAL_CONSOLE_URL = 'http://127.0.0.1:9123'
+
 function check(id, label, state, detail) {
   return { id, label, state, detail: String(detail || '') }
 }
@@ -27,14 +34,35 @@ function endpointOf(baseUrl) {
   }
 }
 
+function consoleUrlFor(endpoint) {
+  if (endpoint && isLoopbackHost(endpoint.hostname)) return endpoint.origin
+  return DEFAULT_LOCAL_CONSOLE_URL
+}
+
+function installHintsFor(endpoint) {
+  return {
+    windows: INSTALL_COMMANDS.windows,
+    unix: INSTALL_COMMANDS.unix,
+    consoleUrl: DEFAULT_LOCAL_CONSOLE_URL,
+    endpointUrl: consoleUrlFor(endpoint),
+    commands: [
+      { id: 'windows', label: 'Windows (PowerShell)', command: INSTALL_COMMANDS.windows },
+      { id: 'unix', label: 'Linux / macOS', command: INSTALL_COMMANDS.unix },
+    ],
+  }
+}
+
 /**
  * One snapshot for the setup page. `health` is optional: when it has not been probed yet
  * this uses the Net instance's last result, so the page can render immediately.
  */
-export function setupSnapshot({ cfg, net, health }) {
-  const h = health || net.lastHealth
-  const config = publicConfig(cfg)
-  const endpoint = endpointOf(cfg.baseUrl)
+export function setupSnapshot({ cfg, net, health } = {}) {
+  const safeCfg = cfg && typeof cfg === 'object' ? cfg : {}
+  const safeNet = net && typeof net === 'object' ? net : {}
+  const h = health || safeNet.lastHealth || null
+  const config = publicConfig(safeCfg)
+  const baseUrl = safeCfg.baseUrl || DEFAULT_LOCAL_CONSOLE_URL
+  const endpoint = endpointOf(baseUrl)
   const checks = [
     check('adapter', '适配器已加载', 'ok', `dsh-eventmem ${ADAPTER_VERSION}`),
   ]
@@ -44,36 +72,36 @@ export function setupSnapshot({ cfg, net, health }) {
       `${h.schema !== undefined ? 'schema ' + h.schema : 'reachable'}${h.instance_id ? ' · ' + String(h.instance_id).slice(0, 8) : ''}`))
   } else {
     checks.push(check('daemon', '记忆服务', 'bad',
-      net.identityError || net.lastHealthError || `不可达：${cfg.baseUrl}`))
+      safeNet.identityError || safeNet.lastHealthError || `不可达：${baseUrl}`))
   }
 
   if (h) {
     const db = h.db_id ? `db ${h.db_id}` : ''
-    const expected = cfg.expectDbId ? (h.db_id === cfg.expectDbId ? 'matches expectDbId' : 'does not match expectDbId') : ''
+    const expected = safeCfg.expectDbId ? (h.db_id === safeCfg.expectDbId ? 'matches expectDbId' : 'does not match expectDbId') : ''
     checks.push(check('database', '数据库身份', expected.includes('does not') ? 'bad' : 'ok',
       [db, expected].filter(Boolean).join(' · ') || 'daemon did not report an id'))
   }
 
-  if (h && h.auth === 'token' && !net.token) {
+  if (h && h.auth === 'token' && !safeNet.token) {
     checks.push(check('auth', 'API token', 'bad', 'daemon requires a token; set tokenFile'))
-  } else if (net.tokenError) {
-    checks.push(check('auth', 'API token', 'bad', net.tokenError))
+  } else if (safeNet.tokenError) {
+    checks.push(check('auth', 'API token', 'bad', safeNet.tokenError))
   } else {
     checks.push(check('auth', 'API token', 'ok', h && h.auth === 'token' ? 'configured' : 'not required on this endpoint'))
   }
 
+  const caps = h && h.capabilities && typeof h.capabilities === 'object' ? h.capabilities : {}
   if (h) {
-    const caps = h.capabilities || {}
     checks.push(check('embedding', '向量检索', caps.embedding ? 'ok' : 'warn',
       caps.embedding ? 'encoder available' : 'optional · not configured, recall uses FTS5'))
     checks.push(check('decision', '关系后端', caps.decision ? 'ok' : 'warn',
       caps.decision ? 'configured' : 'optional · no decision backend, no new edges'))
   }
 
-  if (cfg.mode === 'remote' && !cfg.tunnelHost) {
+  if (safeCfg.mode === 'remote' && !safeCfg.tunnelHost) {
     checks.push(check('tunnel', '远程模式', 'bad', 'remote mode needs tunnelHost'))
-  } else if (cfg.mode === 'remote') {
-    checks.push(check('tunnel', '远程模式', 'ok', `ssh ${cfg.tunnelHost}`))
+  } else if (safeCfg.mode === 'remote') {
+    checks.push(check('tunnel', '远程模式', 'ok', `ssh ${safeCfg.tunnelHost}`))
   } else if (endpoint && !isLoopbackHost(endpoint.hostname)) {
     checks.push(check('tunnel', '本机模式', 'warn', `baseUrl points at ${endpoint.hostname}, not loopback`))
   } else {
@@ -91,16 +119,22 @@ export function setupSnapshot({ cfg, net, health }) {
       instanceId: h.instance_id,
       api: h.api,
       auth: h.auth,
+      capabilities: {
+        embedding: Boolean(caps.embedding),
+        decision: Boolean(caps.decision),
+      },
+      consoleUrl: consoleUrlFor(endpoint),
     } : null,
-    error: h ? '' : (net.identityError || net.lastHealthError || ''),
+    error: h ? '' : (safeNet.identityError || safeNet.lastHealthError || ''),
     checks,
+    installHints: h ? null : installHintsFor(endpoint),
   }
 }
 
 /** Probe a draft without saving it. Always returns a 200-shaped result. */
 export async function testDraft(draft) {
   const normalized = normalizeDraft(draft)
-  if (!normalized.ok) return { ok: false, error: normalized.error, checks: [], health: null }
+  if (!normalized.ok) return { ok: false, error: normalized.error, checks: [], installHints: null, health: null }
   const probe = new Net({
     baseUrl: normalized.patch.baseUrl,
     tokenFile: normalized.patch.tokenFile,
@@ -109,10 +143,12 @@ export async function testDraft(draft) {
   })
   const health = await probe.health({ timeoutMs: 5000 })
   if (!health) {
+    const snap = setupSnapshot({ cfg: { ...normalized.patch }, net: probe })
     return {
       ok: false,
       error: probe.identityError || probe.tokenError || probe.lastHealthError || 'daemon did not answer',
-      checks: setupSnapshot({ cfg: { ...normalized.patch }, net: probe }).checks,
+      checks: snap.checks,
+      installHints: snap.installHints,
       health: null,
     }
   }
@@ -126,11 +162,20 @@ export async function testDraft(draft) {
       authError = error && error.message ? error.message : 'status request failed'
     }
   }
+  const snap = setupSnapshot({ cfg: { ...normalized.patch }, net: probe, health })
   return {
     ok: !authError,
     error: authError,
-    checks: setupSnapshot({ cfg: { ...normalized.patch }, net: probe, health }).checks,
-    health: { schema: health.schema, db: health.db, dbId: health.db_id, instanceId: health.instance_id },
+    checks: snap.checks,
+    installHints: null,
+    health: {
+      schema: health.schema,
+      db: health.db,
+      dbId: health.db_id,
+      instanceId: health.instance_id,
+      capabilities: snap.daemon.capabilities,
+      consoleUrl: snap.daemon.consoleUrl,
+    },
   }
 }
 

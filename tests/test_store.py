@@ -972,6 +972,21 @@ def new_store() -> tuple[Store, str]:
     return Store(os.path.join(tmpdir, "mem.db")), tmpdir
 
 
+# The legacy script still runs without pytest; when collected, use its same isolated DB setup.
+try:
+    import pytest
+except ImportError:
+    pass
+else:
+    @pytest.fixture
+    def store(tmp_path):
+        db = Store(str(tmp_path / "mem.db"))
+        try:
+            yield db
+        finally:
+            db.close()
+
+
 def main() -> int:
     for fn in CASES:
         tmpdir = None

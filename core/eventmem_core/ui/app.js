@@ -215,8 +215,8 @@ function setFlip(el, value) {
 }
 
 async function refreshOverview() {
-  const [stats, status, config] = await Promise.all([
-    api("/api/stats"), api("/api/status"), api("/api/config")]);
+  const [stats, status, config, models] = await Promise.all([
+    api("/api/stats"), api("/api/status"), api("/api/config"), api("/api/models").catch(() => null)]);
   overviewDelay = status.live ? 1500 : 5000;
   paintPause(Boolean(status.paused));
 
@@ -269,6 +269,21 @@ async function refreshOverview() {
     ? chain.map((n, i) => `<span class="item">${i + 1}. ${esc(n)}</span>`).join("")
     : `<span class="sub">空（用 decision.url 单端点）</span>`;
 
+  const banner = $("overview-setup-banner");
+  if (banner) {
+    const embMissing = models?.embedding && models.embedding.ready === false;
+    const chainEmpty = chain.length === 0;
+    banner.style.display = (embMissing || chainEmpty) ? "" : "none";
+    const parts = [];
+    if (embMissing) parts.push("Qwen3-0.6B ONNX 向量模型未就绪");
+    if (chainEmpty) parts.push("decision.backends 链路为空");
+    if ($("overview-setup-msg")) {
+      $("overview-setup-msg").textContent = parts.length
+        ? parts.join("；") + "。建议前往「模型」页使用快速配置。"
+        : "";
+    }
+  }
+
   /* 抽取失败：那一轮什么都没写。放在概览最上面，不让它只活在日志里。 */
   const failures = stats.failures || { count: 0, last: [] };
   const card = $("notice-card");
@@ -312,6 +327,10 @@ $("edges-clear").onclick = async () => {
   }
 };
 
+if ($("overview-setup-btn")) {
+  $("overview-setup-btn").onclick = () => showTab("models");
+}
+
 /* ------------------------------------------------------------------ backends */
 
 const TEMPLATES = {
@@ -340,16 +359,107 @@ license: apache-2.0
 `,
 };
 
+const FALLBACK_EXTERNAL_TEMPLATES = {
+  lmstudio: {
+    label: "lmstudio · LM Studio 本地服务",
+    base_url: "http://127.0.0.1:1234",
+    model: "lev",
+    api_key_env: "",
+    protocol: "systemone",
+    external: true,
+  },
+  "local-judge": {
+    label: "local-judge · 本机独立 Judge 服务",
+    base_url: "http://127.0.0.1:18090",
+    model: "local-judge",
+    api_key_env: "",
+    protocol: "systemone",
+    external: true,
+  },
+  startlux: {
+    label: "startlux · StartLux 4B Instant",
+    base_url: "http://127.0.0.1:18090",
+    model: "StartLux-Decision-v1.1-4B-Instant",
+    api_key_env: "",
+    protocol: "systemone",
+    external: true,
+  },
+  typesafe: {
+    label: "typesafe · TypeSafe Cloud",
+    base_url: "https://api.typesafe.ai",
+    model: "jev-latest",
+    api_key_env: "TYPESAFE_API_KEY",
+    protocol: "systemone",
+    external: false,
+  },
+  "openai-compatible": {
+    label: "openai-compatible · OpenAI Decisions 兼容",
+    base_url: "http://127.0.0.1:1234",
+    model: "gpt-6-luna",
+    api_key_env: "OPENAI_API_KEY",
+    protocol: "openai-decisions",
+    external: true,
+  },
+};
+
+let externalTemplates = { ...FALLBACK_EXTERNAL_TEMPLATES };
 let chainDraft = [];
 let packData = [];
 let packNames = [];
 
+function syncExternalTemplates(apiTemplates) {
+  externalTemplates = { ...FALLBACK_EXTERNAL_TEMPLATES };
+  if (apiTemplates && typeof apiTemplates === "object") {
+    for (const [id, spec] of Object.entries(apiTemplates)) {
+      if (spec && typeof spec === "object") {
+        externalTemplates[id] = { ...(externalTemplates[id] || {}), ...spec };
+      }
+    }
+  }
+  const sel = $("tpl-kind");
+  if (!sel) return;
+  const current = sel.value || "lmstudio";
+  sel.innerHTML = Object.entries(externalTemplates)
+    .map(([id, spec]) => `<option value="${esc(id)}">${esc(spec.label || id)}</option>`)
+    .join("");
+  if (externalTemplates[current]) sel.value = current;
+}
+
+function applyExternalTemplateFields(templateId, forceName = false) {
+  const spec = externalTemplates[templateId];
+  if (!spec) return;
+  const nameEl = $("tpl-name");
+  const prevNames = new Set(Object.keys(externalTemplates));
+  if (forceName || !nameEl.value.trim() || prevNames.has(nameEl.value.trim())) {
+    nameEl.value = templateId;
+  }
+  $("tpl-url").value = spec.base_url || "";
+  $("tpl-model").value = spec.model || "";
+  $("tpl-key-env").value = spec.api_key_env || "";
+}
+
+function buildLegacyExternalYaml(templateId, baseUrl, model, apiKeyEnv) {
+  const spec = externalTemplates[templateId] || {};
+  const protocol = spec.protocol || (templateId === "openai-compatible" ? "openai-decisions" : "systemone");
+  const lines = [
+    `protocol: ${protocol}`,
+    `model: ${model || spec.model || "lev"}`,
+    `base_url: ${baseUrl || spec.base_url || ""}`,
+  ];
+  const isExternal = spec.external !== undefined ? Boolean(spec.external) : !apiKeyEnv && templateId !== "typesafe";
+  if (isExternal) lines.push("external: true");
+  if (apiKeyEnv) lines.push(`api_key_env: ${apiKeyEnv}`);
+  return lines.join("\n") + "\n";
+}
+
 async function refreshBackends() {
-  const [packs, config] = await Promise.all([api("/api/packs"), api("/api/config")]);
+  const [packs, config, models] = await Promise.all([
+    api("/api/packs"), api("/api/config"), api("/api/models").catch(() => null)]);
   packData = packs.packs || [];
   packNames = packData.map((p) => p.name);
   // The server is authoritative on every (re)load; local edits live in `renderChain` only.
   chainDraft = [...((config.effective?.decision?.backends) || [])];
+  syncExternalTemplates(models?.presets?.external_templates);
   if (packs.problems?.length) toast("有 pack 加载失败：\n" + packs.problems.join("\n"), "err");
   renderChain();
   renderPacks(packs.dir);
@@ -474,6 +584,58 @@ $("chain-save").onclick = async () => {
   } catch (e) { toast(e.message, "err"); }
 };
 
+if ($("new-mode-tpl") && $("new-mode-raw")) {
+  $("new-mode-tpl").onclick = () => {
+    $("new-mode-tpl").classList.add("on");
+    $("new-mode-raw").classList.remove("on");
+    $("new-tpl-pane").style.display = "";
+    $("new-raw-pane").style.display = "none";
+  };
+  $("new-mode-raw").onclick = () => {
+    $("new-mode-raw").classList.add("on");
+    $("new-mode-tpl").classList.remove("on");
+    $("new-raw-pane").style.display = "";
+    $("new-tpl-pane").style.display = "none";
+  };
+}
+
+if ($("tpl-kind")) {
+  $("tpl-kind").onchange = () => applyExternalTemplateFields($("tpl-kind").value);
+}
+
+if ($("tpl-save")) {
+  $("tpl-save").onclick = async () => {
+    const template = $("tpl-kind").value;
+    const name = $("tpl-name").value.trim();
+    const base_url = $("tpl-url").value.trim();
+    const model = $("tpl-model").value.trim();
+    const api_key_env = $("tpl-key-env").value.trim();
+    const auto_activate = $("tpl-auto-activate").checked;
+    if (!name) return toast("先起个后端名", "err");
+    if (!base_url) return toast("请填写 base_url", "err");
+    try {
+      try {
+        await api("/api/packs", { name, template, base_url, model, api_key_env, auto_activate });
+      } catch (err) {
+        if (!String(err.message || "").includes("config 文本是空的")) throw err;
+        // Older daemon without template support: synthesize YAML text + chain update.
+        const text = buildLegacyExternalYaml(template, base_url, model, api_key_env);
+        await api("/api/packs", { name, text });
+        if (auto_activate) {
+          const cfg = await api("/api/config");
+          const chain = [...(cfg.effective?.decision?.backends || [])];
+          if (!chain.includes(name)) {
+            chain.push(name);
+            await api("/api/config", { decision: { backends: chain } });
+          }
+        }
+      }
+      toast(auto_activate ? `已创建 ${name} 并加入链路` : `已创建 ${name}`, "ok");
+      refreshBackends();
+    } catch (e) { toast(e.message, "err"); }
+  };
+}
+
 $("new-template").onchange = () => {
   $("new-config").value = TEMPLATES[$("new-template").value] || "";
 };
@@ -492,14 +654,193 @@ $("new-save").onclick = async () => {
 
 /* ------------------------------------------------------------------ models */
 
+const FALLBACK_MIRRORS = {
+  official: { label: "HuggingFace 官方 (https://huggingface.co)", endpoint: "https://huggingface.co" },
+  "hf-mirror": { label: "HF-Mirror 国内镜像 (https://hf-mirror.com)", endpoint: "https://hf-mirror.com" },
+};
+
 let jobTimer = null;
+let lastModelsData = null;
+let mirrorCatalog = { ...FALLBACK_MIRRORS };
+let geekSeeded = false;
+let pendingAutoActivate = "";
+
+function formatPresetSize(size, fallback) {
+  if (typeof size === "number" && Number.isFinite(size) && size > 0) return gb(size);
+  if (typeof size === "string" && size.trim()) return size.trim();
+  return fallback;
+}
+
+function approxSizeText(sizeText) {
+  const s = String(sizeText || "").trim();
+  if (!s) return "";
+  return /^[~≈约]/.test(s) ? s : `约 ${s}`;
+}
+
+function firstPreset(group, preferredKey) {
+  if (!group || typeof group !== "object") return null;
+  if (preferredKey && group[preferredKey]) return group[preferredKey];
+  const vals = Object.values(group);
+  return vals.length ? vals[0] : null;
+}
+
+function syncMirrors(apiMirrors) {
+  const hasApi = apiMirrors && typeof apiMirrors === "object" && Object.keys(apiMirrors).length > 0;
+  mirrorCatalog = hasApi ? { ...apiMirrors } : { ...FALLBACK_MIRRORS };
+  const sel = $("qs-mirror");
+  if (!sel) return;
+  const prev = sel.value || "official";
+  const opts = Object.entries(mirrorCatalog).map(([id, m]) => {
+    const lbl = m?.label || id;
+    const ep = m?.endpoint ? ` (${m.endpoint})` : "";
+    const text = m?.label && m?.endpoint && !lbl.includes(m.endpoint) ? `${lbl}${ep}` : lbl;
+    return `<option value="${esc(id)}">${esc(text)}</option>`;
+  });
+  if (!mirrorCatalog.__custom__) {
+    opts.push(`<option value="__custom__">自定义镜像 URL</option>`);
+  }
+  sel.innerHTML = opts.join("");
+  if (prev === "__custom__" || mirrorCatalog[prev]) sel.value = prev;
+  else if (mirrorCatalog.official) sel.value = "official";
+  updateMirrorInput();
+}
+
+function updateMirrorInput() {
+  const sel = $("qs-mirror");
+  const wrap = $("qs-mirror-custom-wrap");
+  if (!sel || !wrap) return;
+  wrap.style.display = sel.value === "__custom__" ? "" : "none";
+}
+
+if ($("qs-mirror")) {
+  $("qs-mirror").onchange = updateMirrorInput;
+}
+
+function selectedMirrorEndpoint() {
+  const sel = $("qs-mirror");
+  if (!sel) return "";
+  if (sel.value === "__custom__") return ($("qs-mirror-custom")?.value || "").trim();
+  return (mirrorCatalog[sel.value]?.endpoint || "").trim();
+}
+
+function setInstallButtonsDisabled(disabled) {
+  for (const id of ["qs-btn-recommended", "qs-btn-embedding", "inst-go", "install-llama"]) {
+    const el = $(id);
+    if (el) el.disabled = Boolean(disabled) || (id.startsWith("qs-") && !lastModelsData?.presets?.embedding);
+  }
+}
+
+function renderQuickSetup(m, cfg, stData) {
+  const card = $("quick-setup-card");
+  if (!card) return;
+  const emb = m?.embedding;
+  const chain = (cfg?.effective?.decision?.backends)
+    || (stData?.backends || []).filter((b) => b.in_chain).map((b) => b.name)
+    || [];
+  const decisionUrl = cfg?.effective?.decision?.url || "";
+  const embReady = emb ? Boolean(emb.ready) : null;
+  const needsSetup = embReady === false || chain.length === 0;
+
+  card.classList.toggle("setup-urgent", needsSetup);
+  const badge = $("qs-badge");
+  if (badge) {
+    badge.textContent = needsSetup ? "需要配置" : "已就绪";
+    badge.className = "pill " + (needsSetup ? "warn" : "ok");
+  }
+
+  const embPill = $("qs-embed-status");
+  const embDetail = $("qs-embed-detail");
+  if (embPill && embDetail) {
+    if (embReady === true) {
+      embPill.textContent = "已就绪";
+      embPill.className = "pill ok";
+      const fileList = Array.isArray(emb.files) && emb.files.length ? ` · 文件: ${emb.files.join(", ")}` : "";
+      embDetail.textContent = (emb.dir || "已检测到 ONNX 模型") + fileList;
+    } else if (embReady === false) {
+      embPill.textContent = "未就绪";
+      embPill.className = "pill bad";
+      const parts = [];
+      if (emb.reason) parts.push(emb.reason);
+      if (emb.dir) parts.push(`目录: ${emb.dir}`);
+      if (Array.isArray(emb.files) && emb.files.length) parts.push(`已有文件: ${emb.files.join(", ")}`);
+      embDetail.textContent = parts.join(" · ") || "未检测到可用的 Qwen3-0.6B ONNX 模型";
+    } else {
+      embPill.textContent = "未知（旧版 daemon）";
+      embPill.className = "pill";
+      embDetail.textContent = "当前后端未上报 embedding 状态";
+    }
+  }
+
+  const decPill = $("qs-decision-status");
+  const decDetail = $("qs-decision-detail");
+  if (decPill && decDetail) {
+    if (chain.length > 0) {
+      decPill.textContent = `已配置 (${chain.length})`;
+      decPill.className = "pill ok";
+      const statusMap = new Map((stData?.backends || []).map((b) => [b.name, b]));
+      const summary = chain.map((n) => {
+        const info = statusMap.get(n);
+        if (!info) return n;
+        if (info.running === true) return `${n} (运行中 :${info.port ?? "?"})`;
+        if (info.needs_key) return `${n} (缺 key)`;
+        return `${n} (${info.kind || "ok"})`;
+      }).join(" → ");
+      decDetail.textContent = `链路: ${summary}`;
+    } else {
+      decPill.textContent = "未配置";
+      decPill.className = "pill warn";
+      decDetail.textContent = decisionUrl
+        ? `decision.backends 为空（当前将回退单端点 ${decisionUrl}）`
+        : "decision.backends 为空（尚未启用任何决策后端）";
+    }
+  }
+
+  const legacy = $("qs-legacy");
+  if (legacy) legacy.hidden = Boolean(m?.presets?.embedding);
+  const embPreset = firstPreset(m?.presets?.embedding, "qwen3-embedding-0.6b");
+  const decPreset = firstPreset(m?.presets?.decision, "lev");
+  if ($("qs-qwen-size")) {
+    $("qs-qwen-size").textContent = formatPresetSize(embPreset?.size, "0.63 GB").replace(/^[~≈约]\s*/, "");
+  }
+  if ($("qs-lev-size")) {
+    const levSize = formatPresetSize(decPreset?.size, "");
+    const levLabel = decPreset?.label || decPreset?.repo || "Lev";
+    $("qs-lev-size").textContent = levSize
+      ? `${approxSizeText(levSize)}（${levLabel}${decPreset?.quant ? " · " + decPreset.quant : ""}）`
+      : "大小取决于所选模型与量化（通常约 2–3 GB）";
+  }
+
+  if (!geekSeeded && decPreset) {
+    geekSeeded = true;
+    if (decPreset.repo && $("inst-repo").value === "ggml-org/lev-GGUF") $("inst-repo").value = decPreset.repo;
+    if (decPreset.quant && $("inst-quant").value === "Q4_K_M") $("inst-quant").value = decPreset.quant;
+  }
+}
 
 async function refreshModels() {
-  const [m, j] = await Promise.all([api("/api/models"), api("/api/job")]);
+  const [m, j, cfg, stData] = await Promise.all([
+    api("/api/models"),
+    api("/api/job"),
+    api("/api/config").catch(() => null),
+    api("/api/status").catch(() => null),
+  ]);
+  lastModelsData = m;
+  syncMirrors(m?.presets?.mirrors);
+  renderQuickSetup(m, cfg, stData);
+
   const llama = m.llama || {};
   $("llama-line").innerHTML = llama.build
     ? `llama.cpp <b>${esc(llama.build)}</b> · ${esc(llama.asset || "")}<br>${esc(llama.binary || "")}`
-    : `<span class="sub">还没装 llama.cpp（点右边按钮，按硬件自动选包）</span>`;
+    : `<span class="sub">还没装 llama.cpp（可用快速配置或下方高级选项按硬件自动选包）</span>`;
+
+  if ($("embed-line")) {
+    const emb = m.embedding;
+    $("embed-line").textContent = emb
+      ? (emb.ready
+          ? `向量模型已就绪：${emb.dir || ""}`
+          : `向量模型未就绪：${emb.reason || "未安装"}`)
+      : "";
+  }
 
   $("model-table").querySelector("tbody").innerHTML = (m.models || []).length
     ? m.models.map((x) => `<tr><td>${esc(x.repo)}/${esc(x.file)}</td>
@@ -513,12 +854,52 @@ async function refreshModels() {
 function renderJob(job) {
   if (!job) return;
   const label = { idle: "空闲", running: "进行中", done: "完成", error: "失败" }[job.state] || job.state;
-  $("job-phase").textContent = label + (job.phase ? " · " + job.phase : "") +
-    (job.error ? " · " + job.error : "");
-  const pct = job.total ? Math.min(100, Math.round((job.done / job.total) * 100)) : (job.state === "done" ? 100 : 0);
+  const stepEl = $("job-step");
+  if (stepEl) {
+    if (job.steps_total > 0) {
+      stepEl.style.display = "";
+      stepEl.textContent = `${job.step || 1}/${job.steps_total}`;
+    } else {
+      stepEl.style.display = "none";
+    }
+  }
+  const phaseParts = [label];
+  if (job.phase) phaseParts.push(job.phase);
+  if (job.error) phaseParts.push(job.error);
+  $("job-phase").textContent = phaseParts.join(" · ");
+
+  const fileEl = $("job-file");
+  if (fileEl) {
+    const fileLabel = job.label && job.label !== job.phase ? job.label : "";
+    fileEl.style.display = fileLabel ? "" : "none";
+    fileEl.textContent = fileLabel;
+  }
+
+  const pct = job.total
+    ? Math.min(100, Math.round(((job.done || 0) / job.total) * 100))
+    : job.state === "done"
+      ? 100
+      : job.state === "running" && job.steps_total > 0 && job.step
+        ? Math.min(95, Math.round(((job.step - 1) / job.steps_total) * 100))
+        : 0;
   $("job-bar").style.width = pct + "%";
-  $("job-num").textContent = job.total ? `${mb(job.done)} / ${mb(job.total)}` :
-    (job.elapsed ? job.elapsed + "s" : "");
+  $("job-num").textContent = job.total
+    ? `${mb(job.done || 0)} / ${mb(job.total)} (${pct}%)`
+    : job.done
+      ? mb(job.done)
+      : job.elapsed
+        ? job.elapsed + "s"
+        : "";
+  setInstallButtonsDisabled(job.state === "running");
+}
+
+async function refreshAfterJob() {
+  await Promise.all([
+    refreshModels().catch(() => {}),
+    refreshHealth().catch(() => {}),
+    refreshBackends().catch(() => {}),
+    refreshOverview().catch(() => {}),
+  ]);
 }
 
 function startJobPoll() {
@@ -529,44 +910,92 @@ function startJobPoll() {
       renderJob(job);
       if (job.state !== "running") {
         clearInterval(jobTimer); jobTimer = null;
-        if (job.state === "done") toast("安装完成", "ok");
-        else if (job.state === "error") toast("安装失败：" + job.error, "err");
-        refreshModels();
+        if (job.state === "done") {
+          if (pendingAutoActivate) {
+            const target = pendingAutoActivate;
+            pendingAutoActivate = "";
+            try {
+              const cfg = await api("/api/config");
+              const chain = [...(cfg.effective?.decision?.backends || [])];
+              if (!chain.includes(target)) {
+                chain.push(target);
+                await api("/api/config", { decision: { backends: chain } });
+              }
+            } catch { /* non-fatal fallback */ }
+          }
+          toast("安装完成", "ok");
+        } else if (job.state === "error") {
+          pendingAutoActivate = "";
+          toast("安装失败：" + job.error, "err");
+        }
+        await refreshAfterJob();
       }
-    } catch { clearInterval(jobTimer); jobTimer = null; }
-  }, 1200);
+    } catch { clearInterval(jobTimer); jobTimer = null; setInstallButtonsDisabled(false); }
+  }, 1000);
+}
+
+async function runInstall(payload, startMsg, fallbackActivateName = "") {
+  if ($("qs-mirror")?.value === "__custom__" && !selectedMirrorEndpoint()) {
+    return toast("请输入自定义镜像 URL", "err");
+  }
+  try {
+    const res = await api("/api/install", payload);
+    // Only fall back to client-side chain activation when talking to an older daemon without presets.
+    pendingAutoActivate = !lastModelsData?.presets ? fallbackActivateName : "";
+    toast(startMsg, "ok");
+    renderJob(res?.job || { state: "running", phase: "准备中", done: 0, total: 0 });
+    startJobPoll();
+  } catch (e) { toast(e.message, "err"); }
+}
+
+if ($("qs-btn-recommended")) {
+  $("qs-btn-recommended").onclick = () => {
+    const endpoint = selectedMirrorEndpoint();
+    if (!lastModelsData?.presets?.embedding) return;
+    const body = { mode: "recommended", auto_activate: true };
+    if (endpoint) body.endpoint = endpoint;
+    const llamaUrl = $("inst-llama-url")?.value.trim();
+    if (llamaUrl) body.llama_url = llamaUrl;
+    runInstall(body, "开始推荐安装（向量模型 + 运行时 + 决策模型）");
+  };
+}
+
+if ($("qs-btn-embedding")) {
+  $("qs-btn-embedding").onclick = () => {
+    const endpoint = selectedMirrorEndpoint();
+    if (!lastModelsData?.presets?.embedding) return;
+    const body = { mode: "embedding_only", auto_activate: false };
+    if (endpoint) body.endpoint = endpoint;
+    runInstall(body, "开始安装 Qwen3-0.6B ONNX 向量模型（约 0.63 GB）");
+  };
 }
 
 $("install-llama").onclick = async () => {
-  try {
-    await api("/api/install", { runtime_only: true });
-    toast("开始下载 llama.cpp", "ok");
-    startJobPoll();
-  } catch (e) { toast(e.message, "err"); }
+  const endpoint = selectedMirrorEndpoint();
+  const llama_url = ($("inst-llama-url")?.value || "").trim();
+  const body = { mode: "runtime_only", runtime_only: true };
+  if (llama_url) body.llama_url = llama_url;
+  if (endpoint) body.endpoint = endpoint;
+  runInstall(body, "开始下载 llama.cpp");
 };
 
 $("inst-go").onclick = async () => {
-  try {
-    await api("/api/install", {
-      name: $("inst-name").value.trim() || "lev",
-      repo: $("inst-repo").value.trim(),
-      quant: $("inst-quant").value.trim(),
-      skip_llama: $("inst-skip").checked,
-      force: false,
-    });
-    toast("安装任务已开始（首次要下 2 GB 左右）", "ok");
-    startJobPoll();
-    if ($("inst-chain").checked) {
-      const name = $("inst-name").value.trim() || "lev";
-      const cfg = await api("/api/config");
-      const chain = [...(cfg.effective?.decision?.backends || [])];
-      if (!chain.includes(name)) {
-        chain.push(name);
-        await api("/api/config", { decision: { backends: chain } });
-        toast(`装完会自动把 ${name} 加进链路`, "ok");
-      }
-    }
-  } catch (e) { toast(e.message, "err"); }
+  const name = $("inst-name").value.trim() || "lev";
+  const endpoint = selectedMirrorEndpoint();
+  const llama_url = ($("inst-llama-url")?.value || "").trim();
+  const auto_activate = $("inst-auto-activate").checked;
+  const body = {
+    mode: "decision",
+    name,
+    repo: $("inst-repo").value.trim(),
+    quant: $("inst-quant").value.trim(),
+    skip_llama: $("inst-skip").checked,
+    auto_activate,
+    force: Boolean($("inst-force")?.checked),
+  };
+  if (endpoint) body.endpoint = endpoint;
+  if (llama_url) body.llama_url = llama_url;
+  runInstall(body, "安装任务已开始", auto_activate ? name : "");
 };
 
 /* ------------------------------------------------------------------ schedule */

@@ -993,23 +993,27 @@ def test_jev_choice_parsing():
     def one(payload):
         c = jev_mod.JevClient(base_url="http://127.0.0.1:9")
         c._post = lambda _p: {"answers": {"a": payload}}
-        return c.decide_choice("s", [("a", "q", {"改变": "x", "否定": "y"})])
+        return c.decide_choice("s", [("a", "q", {"change": "x", "negate": "y"})])
 
+    # The protocol requires a complete, normalized distribution.
+    valid = {"choice": "change", "probabilities": {"change": 0.66, "negate": 0.24},
+             "none_probability": 0.1}
+    answer = one(valid)
     check("choice parse: confidence from probabilities",
-          one({"choice": "改变", "probabilities": {"改变": 0.66}, "none_probability": 0.1})[0]["confidence"] == 0.66,
-          repr(one({"choice": "改变", "probabilities": {"改变": 0.66}, "none_probability": 0.1})))
+          bool(answer and answer[0] and answer[0]["confidence"] == 0.66), repr(answer))
+    assert answer and answer[0] and answer[0]["confidence"] == 0.66
     check("choice parse: unknown label -> None",
-          one({"choice": "也许", "confidence": 0.9}) == [None],
-          repr(one({"choice": "也许", "confidence": 0.9})))
+          one({"choice": "maybe", "confidence": 0.9}) == [None],
+          repr(one({"choice": "maybe", "confidence": 0.9})))
     check("choice parse: bad confidence -> None",
-          one({"choice": "改变", "confidence": "nope"}) == [None],
-          repr(one({"choice": "改变", "confidence": "nope"})))
+          one({**valid, "confidence": "nope"}) == [None],
+          repr(one({**valid, "confidence": "nope"})))
     check("choice parse: missing choice -> None",
           one({"confidence": 0.9}) == [None], repr(one({"confidence": 0.9})))
 
     c = jev_mod.JevClient(base_url="http://127.0.0.1:9")
     c._post = lambda _p: (_ for _ in ()).throw(TimeoutError("boom"))
-    check("choice exception -> None", c.decide_choice("s", [("a", "q", {"改变": "x"})]) is None)
+    check("choice exception -> None", c.decide_choice("s", [("a", "q", {"change": "x"})]) is None)
 
 
 def test_jev_malformed_responses():

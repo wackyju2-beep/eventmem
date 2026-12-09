@@ -14,6 +14,13 @@ dist/
 *.db-shm
 events.db*
 
+# Third-party model weights and in-progress downloads must never be committed.
+*.[oO][nN][nN][xX]
+*.[oO][nN][nN][xX]_data
+*.[gG][gG][uU][fF]
+*.[bB][iI][nN]
+*.part
+
 # Editors / OS
 .DS_Store
 .idea/

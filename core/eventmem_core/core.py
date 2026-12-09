@@ -126,6 +126,13 @@ class EventMem:
             self._encoder = None
         return self._encoder
 
+    def reset_encoder(self) -> None:
+        """Forget cached availability after a managed model installation."""
+        reset = getattr(self._encoder, "reset", None)
+        if callable(reset):
+            reset()
+        self._encoder_dead = False
+
     def load_encoder(self) -> Any:
         """Force the (slow) model load; safe to call from a background thread."""
         enc = self.encoder()

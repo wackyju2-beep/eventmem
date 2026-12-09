@@ -86,6 +86,7 @@ import sys
 import threading
 import time
 import uuid
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Optional
@@ -106,6 +107,7 @@ from .graph_metadata import enrich_graph_projects
 from .packs import Pack, PackError
 from .recall import _summary_vector
 from .schema import SCHEMA_VERSION
+from .service_settings import SettingsFile, append_backend, default_root
 from .settings import CoreSettings, describe
 from .store import Store, KINDS, RELS, _KEEP
 from .wakeup import Listener as WakeupListener
@@ -231,6 +233,8 @@ class Daemon:
         #: ``Authorization: Bearer <token>``. Empty means loopback trust only.
         self.api_token = str(api_token or "").strip()
         self.packs_root = str(packs_root or getattr(settings.decision, "packs_dir", "") or "")
+        if self.packs_root and not settings.models_root:
+            self.settings = replace(settings, models_root=str(Path(self.packs_root).parent / "models"))
         self.started = time.time()
         self.instance_id = uuid.uuid4().hex
         self._restart_lock = threading.Lock()
@@ -274,8 +278,9 @@ class Daemon:
         self.logs: collections.deque = collections.deque(maxlen=400)
         _log_target = logging.getLogger("eventmem_core")
         _log_target.addHandler(_RingHandler(self.logs))
-        self._job_lock = threading.Lock()
+        self._job_lock = threading.RLock()
         self._job: dict[str, Any] = {"state": "idle", "phase": "", "done": 0, "total": 0,
+                                     "step": 0, "steps_total": 0, "label": "",
                                      "error": "", "result": None, "started": 0, "finished": 0}
         self._job_thread: Optional[threading.Thread] = None
         #: When the last pass finished (0 = never).  The interval/daily/weekly schedule below
@@ -532,21 +537,22 @@ class Daemon:
 
     def _capabilities(self) -> dict[str, Any]:
         """Cheap feature probes for the setup page (no model load, no network)."""
-        now = time.time()
-        cached = getattr(self, "_caps_cache", None)
-        if cached and now - cached[0] < 30:
-            return cached[1]
-        try:
-            from .embed import Encoder
+        with self._config_lock:
+            now = time.time()
+            cached = getattr(self, "_caps_cache", None)
+            if cached and now - cached[0] < 30:
+                return cached[1]
+            try:
+                from .embed import Encoder
 
-            embedding = bool(Encoder(self.settings.models_root or None).available())
-        except Exception:  # noqa: BLE001 - a broken optional runtime is just "off"
-            embedding = False
-        decision = bool(getattr(self.settings.decision, "backends", ())
-                        or getattr(self.settings.decision, "url", ""))
-        value = {"embedding": embedding, "decision": decision}
-        self._caps_cache = (now, value)
-        return value
+                embedding = bool(Encoder(self.settings.models_root or None).available())
+            except Exception:  # noqa: BLE001 - a broken optional runtime is just "off"
+                embedding = False
+            decision = bool(getattr(self.settings.decision, "backends", ())
+                            or getattr(self.settings.decision, "url", ""))
+            value = {"embedding": embedding, "decision": decision}
+            self._caps_cache = (now, value)
+            return value
 
     def health(self, *, authorized: bool = True) -> dict[str, Any]:
         body: dict[str, Any] = {
@@ -597,6 +603,7 @@ class Daemon:
     def status(self) -> dict[str, Any]:
         body = self.health()
         body["backends"] = [self.backend_status(p) for p in self.packs()]
+        body["decision"] = {"backends": list(self.settings.decision.backends)}
         body["runs"] = list(self._runs)[-5:]
         body["cursor"] = self._cursor_view()
         # Live pass state: the console's "using <backend>, +1 per pair" strip polls this.
@@ -876,6 +883,7 @@ class Daemon:
         try:
             with self._config_lock:
                 self.settings = self.settings_store.write(body)
+                self._caps_cache = None
         except (PackError, ValueError) as exc:
             return 400, {"error": str(exc)}
         except Exception as exc:  # noqa: BLE001
@@ -950,22 +958,54 @@ class Daemon:
             raise PackError("config 文本是空的")
         return str(body.get("name") or ""), text
 
+    def _activate_pack(self, name: str) -> None:
+        with self._config_lock:
+            if self.settings_store is None:
+                raise ValueError("这个 daemon 没有配置存储，无法自动激活")
+            self.settings = append_backend(self.settings_store, self.settings, name)
+            self._caps_cache = None
+            self._down.pop(name, None)
+
     def create_pack(self, body: Any) -> tuple[int, dict[str, Any]]:
-        if not self.packs_root:
-            return 400, {"error": "packs_dir 未设置"}
-        try:
-            name, text = self._pack_text(body)
-        except PackError as exc:
-            return 400, {"error": str(exc)}
-        name = name.strip()
-        if not name or "/" in name or "\\" in name or name.startswith((".", "_")):
-            return 400, {"error": "名字只能是一层目录名（不能含 /，不能以 . 或 _ 开头）"}
-        folder = Path(self.packs_root) / name
+        if not self.packs_root or not isinstance(body, dict):
+            return 400, {"error": "packs_dir 未设置" if not self.packs_root else "要一个 JSON 对象"}
+        templated = "template" in body
+        activate = body.get("auto_activate", templated)
+        if not isinstance(activate, bool):
+            return 400, {"error": "auto_activate 必须是布尔值"}
+        if activate and self.settings_store is None:
+            return 501, {"error": "这个 daemon 没有配置存储，无法自动激活"}
         warnings: list[str] = []
         try:
-            pack = packs_mod.parse_text(name, folder, text, warn=warnings.append)
-            packs_mod.save_text(folder, text, create_only=True)
-        except PackError as exc:
+            if templated:
+                template = str(body["template"])
+                spec = install_mod.EXTERNAL_TEMPLATES.get(template)
+                if spec is None:
+                    raise ValueError(f"未知后端模板：{template}")
+                name = str(body.get("name") or template)
+                mapping = {k: v for k, v in spec.items() if k != "label"}
+                for key in ("base_url", "model", "api_key_env"):
+                    value = body.get(key, mapping.get(key, ""))
+                    if not isinstance(value, str):
+                        raise ValueError(f"{key} 必须是字符串")
+                    mapping[key] = value.strip()
+                mapping["base_url"] = install_mod.http_url(mapping["base_url"])
+                env_key = mapping["api_key_env"]
+                if env_key and not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", env_key):
+                    raise ValueError("api_key_env 只能填环境变量名，不要填 API key")
+                import yaml
+
+                text = yaml.safe_dump(mapping, allow_unicode=True, sort_keys=False)
+            else:
+                name, text = self._pack_text(body)
+            name = install_mod.validate_name(name.strip())
+            folder = Path(self.packs_root) / name
+            with self._config_lock:
+                pack = packs_mod.parse_text(name, folder, text, warn=warnings.append)
+                packs_mod.save_text(folder, text, create_only=True)
+                if activate:
+                    self._activate_pack(name)
+        except ValueError as exc:
             return 400, {"error": str(exc)}
         _log.info("eventmem daemon: pack %s created (%s)", name, pack.kind)
         return 200, {"ok": True, "pack": self.backend_status(pack), "warnings": warnings}
@@ -1007,15 +1047,20 @@ class Daemon:
         _log.info("eventmem daemon: pack %s deleted", name)
         return 200, {"ok": True, "deleted": name}
 
+    def _install_paths(self, root: Path) -> install_mod.Paths:
+        return install_mod.Paths(str(root), self.settings.models_root, self.packs_root)
+
     def models_view(self) -> dict[str, Any]:
         root = self._root()
         if root is None:
             return {"root": "", "llama": {}, "models": [], "backends": [],
-                    "error": "packs_dir 未设置"}
-        return install_mod.state(install_mod.Paths(str(root)))
+                    "embedding": {"ready": False, "dir": "", "files": [], "reason": "packs_dir 未设置"},
+                    "presets": install_mod.presets(), "error": "packs_dir 未设置"}
+        return install_mod.state(self._install_paths(root))
 
     def job_view(self) -> dict[str, Any]:
-        job = dict(self._job)
+        with self._job_lock:
+            job = dict(self._job)
         job["elapsed"] = round((job.get("finished") or time.time()) - job["started"], 1) \
             if job.get("started") else 0.0
         return {"job": job}
@@ -1024,47 +1069,93 @@ class Daemon:
         root = self._root()
         if root is None:
             return 400, {"error": "packs_dir 未设置"}
-        if not isinstance(body, dict):
-            body = {}
+        body = dict(body) if isinstance(body, dict) else {}
+        mode = body.get("mode")
+        if mode is not None and mode not in ("recommended", "embedding_only", "decision", "runtime_only"):
+            return 400, {"error": "未知安装模式"}
+        effective_mode = mode or ("runtime_only" if body.get("runtime_only") else "decision")
+        activate = body.get("auto_activate", mode in ("recommended", "decision"))
+        if not isinstance(activate, bool):
+            return 400, {"error": "auto_activate 必须是布尔值"}
+        activate = activate and effective_mode in ("recommended", "decision")
+        if activate and self.settings_store is None:
+            return 501, {"error": "这个 daemon 没有配置存储，无法自动激活"}
         with self._job_lock:
             if self._job["state"] == "running":
                 return 409, {"error": "已经有一个安装任务在跑", **self.job_view()}
-            self._job = {"state": "running", "phase": "准备中", "done": 0, "total": 0,
-                         "error": "", "result": None, "started": time.time(), "finished": 0}
-        thread = threading.Thread(target=self._install_worker, args=(body, root),
-                                  name="eventmem-install", daemon=True)
-        self._job_thread = thread
-        thread.start()
-        return 202, self.job_view()
+            self._job = {"state": "running", "phase": "准备中", "label": "", "done": 0, "total": 0,
+                         "step": 0, "steps_total": 0, "error": "", "result": None,
+                         "started": time.time(), "finished": 0}
+            accepted = self.job_view()
+            self._job_thread = threading.Thread(
+                target=self._install_worker, args=(body, self._install_paths(root), effective_mode, activate),
+                name="eventmem-install", daemon=True)
+            self._job_thread.start()
+        return 202, accepted
+
+    def _on_stage(self, step: int, total: int, phase: str) -> None:
+        with self._job_lock:
+            self._job.update(step=step, steps_total=total, phase=phase, label="", done=0, total=0)
 
     def _on_progress(self, label: str, done: int, total: int, done_flag: bool) -> None:
-        self._job.update(phase=str(label), done=int(done), total=int(total))
+        with self._job_lock:
+            values = {"label": str(label), "done": int(done), "total": int(total)}
+            if not self._job["step"]:  # legacy callers only reporting byte progress
+                values["phase"] = str(label)
+            self._job.update(values)
 
-    def _install_worker(self, body: dict[str, Any], root: Path) -> None:
-        paths = install_mod.Paths(str(root))
+    def _refresh_embedding(self) -> None:
+        with self._mem_lock:
+            if self._mem_obj is not None:
+                self._mem_obj.reset_encoder()
+        with self._config_lock:
+            self._caps_cache = None
+
+    def _install_worker(self, body: dict[str, Any], paths: install_mod.Paths, mode: str,
+                        activate: bool) -> None:
         install_mod.set_progress(self._on_progress)
+        result = None
+        error = ""
         try:
-            if body.get("runtime_only"):
+            llama_url = str(body.get("llama_url") or "")
+            llama_mirror = str(body.get("llama_mirror") or "")
+            endpoint = str(body.get("endpoint") or "")
+            kwargs = {"skip_llama": bool(body.get("skip_llama")), "llama_url": llama_url,
+                      "llama_mirror": llama_mirror, "endpoint": endpoint, "force": bool(body.get("force")),
+                      "on_stage": self._on_stage}
+            name = "lev" if mode == "recommended" else str(body.get("name") or "lev").strip()
+            if mode == "runtime_only":
+                self._on_stage(1, 1, "llama.cpp")
                 result = {"hardware": install_mod.probe_hardware(),
-                          "llama": install_mod.install_llama(
-                              paths, asset_url=str(body.get("llama_url") or ""))}
+                          "llama": install_mod.install_llama(paths, asset_url=llama_url, llama_mirror=llama_mirror)}
+            elif mode == "embedding_only":
+                self._on_stage(1, 1, "embedding")
+                result = {"embedding": install_mod.install_embedding(
+                    paths, repo=str(body.get("repo") or ""), quant=str(body.get("quant") or "int8"),
+                    model_file=str(body.get("model_file") or ""), tokenizer_file=str(body.get("tokenizer_file") or ""),
+                    endpoint=endpoint, force=kwargs["force"])}
+                self._refresh_embedding()
+            elif mode == "recommended":
+                result = install_mod.install_recommended(paths, on_embedding=self._refresh_embedding, **kwargs)
             else:
                 result = install_mod.install(
-                    paths,
-                    str(body.get("name") or "lev"),
-                    repo=str(body.get("repo") or install_mod.DEFAULT_REPO),
-                    quant=str(body.get("quant") or install_mod.DEFAULT_QUANT),
-                    skip_llama=bool(body.get("skip_llama")),
-                    llama_url=str(body.get("llama_url") or ""),
-                    force=bool(body.get("force")),
-                )
-            self._job.update(state="done", result=result, phase="完成")
+                    paths, name, repo=str(body.get("repo") or install_mod.DEFAULT_REPO),
+                    quant=str(body.get("quant") or install_mod.DEFAULT_QUANT), **kwargs)
+            if activate and result.get("pack"):
+                if self.find(name) is None:
+                    raise PackError(f"无法读取后端 {name} 的配置")
+                self._activate_pack(name)
+                result["activated"] = name
         except Exception as exc:  # noqa: BLE001 - the job reports, the daemon lives on
-            self._job.update(state="error", error=f"{type(exc).__name__}: {exc}")
+            error = f"{type(exc).__name__}: {exc}"
             _log.warning("eventmem daemon: install failed (%s)", exc)
         finally:
             install_mod.set_progress(None)
-            self._job["finished"] = time.time()
+            with self._job_lock:
+                self._job.update(state="error" if error else "done", error=error,
+                                 result=result, finished=time.time())
+                if not error:
+                    self._job["phase"] = "完成"
 
     def _root(self) -> Optional[Path]:
         return Path(self.packs_root).parent if self.packs_root else None
@@ -2074,13 +2165,14 @@ def serve(daemon: Daemon, *, host: str = "127.0.0.1", port: int = API_PORT,
 
 def main(argv: Optional[list[str]] = None, *, settings: Optional[CoreSettings] = None,
          settings_store: Optional[Any] = None) -> int:
-    st = settings or CoreSettings()
     parser = argparse.ArgumentParser(description="eventmem daemon (passes + backend supervision)")
-    parser.add_argument("--db", default=st.db_path or os.environ.get("EVENTMEM_DB", ""))
+    parser.add_argument("--root", default=default_root(), help="directory for settings, models and backends")
+    parser.add_argument("--db", default=settings.db_path if settings and settings.db_path
+                        else os.environ.get("EVENTMEM_DB", ""))
     parser.add_argument("--host", default=os.environ.get("EVENTMEM_DAEMON_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int,
                         default=int(os.environ.get("EVENTMEM_DAEMON_PORT", API_PORT)))
-    parser.add_argument("--poll", type=float, default=st.edges.poll_seconds)
+    parser.add_argument("--poll", type=float, default=None)
     parser.add_argument("--token", default=os.environ.get("EVENTMEM_DAEMON_TOKEN", ""),
                         help="require Bearer auth on every API route except /api/health")
     parser.add_argument("--token-file", default=os.environ.get("EVENTMEM_DAEMON_TOKEN_FILE", ""),
@@ -2091,7 +2183,11 @@ def main(argv: Optional[list[str]] = None, *, settings: Optional[CoreSettings] =
 
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    from dataclasses import replace
+    if settings is None:
+        settings_store = SettingsFile(args.root, db=args.db)
+        st = settings_store.load()
+    else:
+        st = settings
 
     token = str(args.token or "").strip()
     if args.token_file:
@@ -2128,7 +2224,8 @@ def main(argv: Optional[list[str]] = None, *, settings: Optional[CoreSettings] =
     original = getattr(sys, "orig_argv", None)
     daemon._restart_enabled = bool(original and len(original) > 1 and sys.executable)
     try:
-        serve(daemon, host=args.host, port=args.port, poll=args.poll)
+        serve(daemon, host=args.host, port=args.port,
+              poll=st.edges.poll_seconds if args.poll is None else args.poll)
     finally:
         if lock is not NO_GUARD:
             os.close(lock)

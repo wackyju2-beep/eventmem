@@ -5422,6 +5422,19 @@ window.__ModuleLoader__.load({
       '连接可用。保存后插件会按这份配置重载。': 'Connection works. Saving reloads the adapter with this configuration.',
       '没有 daemon 时，记忆功能会静默降级：召回不注入，回合结束不写事件。': 'Without a daemon, memory degrades silently: no recall injection and no turn-end writes.',
       '安装 daemon：': 'Install the daemon:',
+      '安装并启动 daemon': 'Install and start the daemon',
+      '复制命令': 'Copy command',
+      '已复制': 'Copied',
+      '未能自动复制，请手动选择命令复制': 'Could not copy automatically; copy the command manually',
+      '重新检测连接': 'Retest connection',
+      '正在重新检测…': 'Retesting…',
+      '启动后本机控制台地址：': 'Local console address once running: ',
+      '部分可选能力未配置': 'Optional capabilities not configured',
+      '向量检索未配置：需要 ONNX 模型，当前召回仅使用 FTS5。': 'Vector retrieval is not configured: an ONNX model is required; recall currently uses FTS5 only.',
+      '关系后端未配置：当前不会自动生成新的记忆关联边。': 'Relation backend is not configured: new memory edges are not generated automatically.',
+      '打开本机控制台': 'Open local console',
+      '打开内置模型安装': 'Open built-in model setup',
+      '收起模型配置': 'Hide model setup',
       '安全：daemon 默认只监听 loopback。若开启 token，本页通过 token 文件读取，不会把 token 写进配置。': 'Security: the daemon listens on loopback by default. If a token is enabled, this page reads it from the token file and never writes the token into configuration.',
       '可选：向量检索需要 ONNX 模型；关系连边需要一个 decision 后端。': 'Optional: vector retrieval needs the ONNX model; edge building needs a decision backend.',
       '细节': 'Detail',
@@ -6094,13 +6107,23 @@ window.__ModuleLoader__.load({
 .emc-setup-seg{display:flex;gap:6px;flex-wrap:wrap}
 .emc-setup-code{font-family:var(--em-mono);
   font-size:11.5px;line-height:17px;white-space:pre-wrap;word-break:break-word;color:var(--em-text-secondary)}
+.emc-setup-cmds{display:flex;flex-direction:column;gap:8px}
+.emc-setup-cmd{display:flex;flex-direction:column;gap:4px;padding:8px 10px;
+  border:.5px solid var(--em-border);border-radius:var(--em-radius-control);background:var(--em-surface)}
+.emc-setup-cmd-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.emc-setup-cmd-label{font-size:11.5px;font-weight:500;color:var(--em-text-secondary)}
+.emc-setup-cmd code{font-family:var(--em-mono);font-size:11.5px;line-height:17px;
+  white-space:pre-wrap;word-break:break-all;color:var(--em-text-primary)}
+.emc-setup-warn{flex-direction:column;gap:8px}
+.emc-setup-warn-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.emc-setup-console-link{text-decoration:none}
 `
 
     // ------------------------------------------------------------- widgets
 
-    function Btn({ children, onClick, kind, disabled, title, style }) {
+    function Btn({ children, onClick, kind, disabled, title, style, ...rest }) {
       const cls = 'emc-btn' + (kind ? ' ' + kind : '')
-      return h('button', { type: 'button', className: cls, onClick, disabled, title, style }, children)
+      return h('button', { ...rest, type: 'button', className: cls, onClick, disabled, title, style }, children)
     }
 
     function Pill({ ok, children }) {
@@ -6169,12 +6192,45 @@ window.__ModuleLoader__.load({
 
     // --------------------------------------------------------------- setup
 
+    const FALLBACK_INSTALL_HINTS = {
+      windows: 'irm https://raw.githubusercontent.com/wackyju2-beep/eventmem/main/install.ps1 | iex',
+      unix: 'curl -fsSL https://raw.githubusercontent.com/wackyju2-beep/eventmem/main/install.sh | sh',
+      consoleUrl: 'http://127.0.0.1:9123',
+    }
+
+    async function copyText(value) {
+      const text = String(value || '')
+      if (!text) return false
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(text)
+          return true
+        }
+      } catch { /* fall through to textarea fallback */ }
+      try {
+        if (typeof document === 'undefined' || !document.body) return false
+        const area = document.createElement('textarea')
+        area.value = text
+        area.setAttribute('readonly', '')
+        area.style.position = 'fixed'
+        area.style.opacity = '0'
+        area.style.pointerEvents = 'none'
+        document.body.appendChild(area)
+        area.select()
+        const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false
+        area.remove()
+        return Boolean(ok)
+      } catch {
+        return false
+      }
+    }
+
     /**
      * The first-run page: what works, what is optional, and the two fields that actually
      * differ between a single-machine install and a remote one. It writes through the
      * adapter's `setup/save` route, which uses the profile config editor — no YAML editing.
      */
-    function Setup({ t, setup, testResult, busy, message, onTest, onSave, onRefresh }) {
+    function Setup({ t, setup, testResult, busy, message, onTest, onSave, onRefresh, onRetest, notify, configChanged }) {
       const config = (setup && setup.config) || {}
       const [draft, setDraft] = useState({
         mode: config.mode || 'local',
@@ -6183,7 +6239,12 @@ window.__ModuleLoader__.load({
         expectDbId: config.expectDbId || '',
         tokenFile: config.tokenFile || '',
       })
+      const [copiedId, setCopiedId] = useState('')
+      const [showModels, setShowModels] = useState(false)
+      const copyTimer = useRef(null)
       const synced = useRef('')
+
+      useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current) }, [])
 
       useEffect(() => {
         if (!setup || !setup.config) return
@@ -6205,8 +6266,41 @@ window.__ModuleLoader__.load({
       const checks = (testResult && testResult.checks && testResult.checks.length)
         ? testResult.checks
         : ((setup && setup.checks) || [])
+      const daemonUp = Boolean((setup && setup.daemon && setup.daemon.ok) || (testResult && testResult.ok && testResult.health))
+      const disconnected = Boolean(setup && !daemonUp)
+      const embeddingCheck = checks.find((item) => item.id === 'embedding')
+      const decisionCheck = checks.find((item) => item.id === 'decision')
+      const embeddingWarn = Boolean(daemonUp && embeddingCheck && embeddingCheck.state !== 'ok')
+      const decisionWarn = Boolean(daemonUp && decisionCheck && decisionCheck.state !== 'ok')
+      const localConsoleUrl = (setup && setup.daemon && setup.daemon.consoleUrl)
+        || (testResult && testResult.health && testResult.health.consoleUrl)
+        || (setup && setup.config && setup.config.baseUrl)
+        || FALLBACK_INSTALL_HINTS.consoleUrl
+      const hints = (testResult && !testResult.ok && testResult.installHints)
+        || (setup && setup.installHints)
+        || FALLBACK_INSTALL_HINTS
+      const installCommands = Array.isArray(hints.commands) && hints.commands.length
+        ? hints.commands
+        : [
+            { id: 'windows', label: 'Windows (PowerShell)', command: hints.windows || FALLBACK_INSTALL_HINTS.windows },
+            { id: 'unix', label: 'Linux / macOS', command: hints.unix || FALLBACK_INSTALL_HINTS.unix },
+          ]
+      const hintConsoleUrl = hints.consoleUrl || FALLBACK_INSTALL_HINTS.consoleUrl
+
+      const copyCommand = async (id, command) => {
+        const ok = await copyText(command)
+        if (ok) {
+          setCopiedId(id)
+          if (copyTimer.current) clearTimeout(copyTimer.current)
+          copyTimer.current = setTimeout(() => setCopiedId(''), 2000)
+        } else if (notify) {
+          notify(t('未能自动复制，请手动选择命令复制'), 'err')
+        }
+      }
+
       const change = (key) => (event) => setDraft((prev) => ({ ...prev, [key]: event.target.value }))
       const remote = draft.mode === 'remote'
+      const retesting = busy === 'refresh' || busy === 'test'
 
       return h('div', { className: 'emc-setup' },
         h(Card, { title: t('开始使用 eventmem'),
@@ -6228,6 +6322,64 @@ window.__ModuleLoader__.load({
         testResult && testResult.error ? h(Notice, { text: testResult.error, kind: 'err' }) : null,
         testResult && testResult.ok ? h(Notice, { text: t('连接可用。保存后插件会按这份配置重载。') }) : null,
         message ? h(Notice, { text: message }) : null),
+        daemonUp && (embeddingWarn || decisionWarn)
+          ? h('div', { className: 'emc-banner emc-setup-warn', role: 'status', 'data-setup-warning': 'capabilities' },
+              h('b', null, t('部分可选能力未配置')),
+              embeddingWarn ? h('div', null, t('向量检索未配置：需要 ONNX 模型，当前召回仅使用 FTS5。')) : null,
+              decisionWarn ? h('div', null, t('关系后端未配置：当前不会自动生成新的记忆关联边。')) : null,
+              h('div', { className: 'emc-setup-warn-actions' },
+                h('a', {
+                  className: 'emc-btn primary sm emc-setup-console-link',
+                  href: localConsoleUrl,
+                  target: '_blank',
+                  rel: 'noopener noreferrer',
+                  'data-console-link': 'local',
+                }, `${t('打开本机控制台')} (${localConsoleUrl})`),
+                decisionWarn && notify
+                  ? h(Btn, {
+                      kind: 'sm',
+                      onClick: () => setShowModels((prev) => !prev),
+                      'data-toggle-models': 'setup',
+                    }, showModels ? t('收起模型配置') : t('打开内置模型安装'))
+                  : null))
+          : null,
+        daemonUp && decisionWarn && showModels && notify
+          ? h(Models, {
+              t,
+              notify,
+              configChanged: () => {
+                if (configChanged) configChanged()
+                onRefresh()
+              },
+            })
+          : null,
+        disconnected
+          ? h(Card, {
+              title: t('安装并启动 daemon'),
+              actions: h(Btn, {
+                kind: 'primary sm',
+                onClick: () => (onRetest ? onRetest(draft) : onRefresh()),
+                disabled: busy !== '',
+                'data-retest': 'setup',
+              }, retesting ? t('正在重新检测…') : t('重新检测连接')),
+            },
+            h('div', { className: 'emc-setup-cmds' }, installCommands.map((item) =>
+              h('div', { key: item.id, className: 'emc-setup-cmd', 'data-install-cmd': item.id },
+                h('div', { className: 'emc-setup-cmd-head' },
+                  h('span', { className: 'emc-setup-cmd-label' }, item.label),
+                  h(Btn, {
+                    kind: 'sm',
+                    onClick: () => copyCommand(item.id, item.command),
+                    'data-copy': item.id,
+                  }, copiedId === item.id ? t('已复制') : t('复制命令'))),
+                h('code', null, item.command)))),
+            h('p', { className: 'emc-hint' },
+              t('启动后本机控制台地址：'),
+              h('a', { href: hintConsoleUrl, target: '_blank', rel: 'noopener noreferrer' }, hintConsoleUrl)),
+            h('p', { className: 'emc-hint' },
+              t('没有 daemon 时，记忆功能会静默降级：召回不注入，回合结束不写事件。') +
+              ' ' + t('可选：向量检索需要 ONNX 模型；关系连边需要一个 decision 后端。')))
+          : null,
         h('div', { className: 'emc-setup-form' },
           h('div', { className: 'emc-setup-seg' },
             h('button', { type: 'button', className: 'emc-btn' + (!remote ? ' on' : ''),
@@ -6255,12 +6407,6 @@ window.__ModuleLoader__.load({
               busy === 'test' ? t('正在测试…') : t('测试连接')),
             h(Btn, { kind: 'primary', onClick: () => onSave(draft), disabled: busy !== '' },
               busy === 'save' ? t('正在保存…') : t('保存并重新加载')))),
-        h(Card, { title: t('安装 daemon：') },
-          h('div', { className: 'emc-setup-code' },
-            'git clone https://github.com/wackyju2-beep/eventmem.git eventmem\ncd eventmem\n.\\install.cmd   # Windows\n./install.sh    # Linux: links adapters; start the daemon separately'),
-          h('p', { className: 'emc-hint' },
-            t('没有 daemon 时，记忆功能会静默降级：召回不注入，回合结束不写事件。') +
-            ' ' + t('可选：向量检索需要 ONNX 模型；关系连边需要一个 decision 后端。'))),
         h('p', { className: 'emc-hint' },
           t('安全：daemon 默认只监听 loopback。若开启 token，本页通过 token 文件读取，不会把 token 写进配置。')))
     }
@@ -7182,15 +7328,36 @@ window.__ModuleLoader__.load({
       const [testResult, setTestResult] = useState(null)
       const [toast, notify] = useToast(t)
 
-      const loadSetup = useCallback(async () => {
+      const loadSetup = useCallback(async ({ quiet = false } = {}) => {
+        if (!quiet) {
+          setSetupBusy('refresh')
+          setTestResult(null)
+          setSetupMessage('')
+        }
         try {
-          setSetup(await api('setup'))
+          const nextSetup = await api('setup')
+          setSetup(nextSetup)
+          if (!quiet && nextSetup && nextSetup.daemon && nextSetup.daemon.ok) {
+            try {
+              const nextHealth = await api('health')
+              setHealth(nextHealth)
+              setOffline(false)
+              try {
+                setStatus(await api('status'))
+              } catch { /* status is optional */ }
+            } catch { /* keep polling state */ }
+          } else if (!quiet && nextSetup && nextSetup.daemon === null) {
+            setHealth(null)
+            setOffline(true)
+          }
         } catch (error) {
           setSetup({ config: null, checks: [], error: error.message })
+        } finally {
+          if (!quiet) setSetupBusy('')
         }
       }, [])
 
-      useEffect(() => { loadSetup() }, [loadSetup])
+      useEffect(() => { loadSetup({ quiet: true }) }, [loadSetup])
       const testSetup = async (draft) => {
         setSetupBusy('test')
         setTestResult(null)
@@ -7204,6 +7371,20 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const retestSetup = (draft) => {
+        const cfg = setup && setup.config
+        const sameAsSaved = Boolean(
+          cfg && draft &&
+          (draft.mode || 'local') === (cfg.mode || 'local') &&
+          (draft.baseUrl || '') === (cfg.baseUrl || '') &&
+          (draft.tunnelHost || '') === (cfg.tunnelHost || '') &&
+          (draft.expectDbId || '') === (cfg.expectDbId || '') &&
+          (draft.tokenFile || '') === (cfg.tokenFile || '')
+        )
+        if (!cfg || sameAsSaved) return loadSetup()
+        return testSetup(draft)
+      }
+
       const saveSetupDraft = async (draft) => {
         setSetupBusy('save')
         setTestResult(null)
@@ -7211,7 +7392,7 @@ window.__ModuleLoader__.load({
         try {
           await api('setup/save', draft)
           setSetupMessage(t('已保存。适配器正在重新加载，稍后会重新连接。'))
-          setTimeout(() => { loadSetup() }, 1200)
+          setTimeout(() => { loadSetup({ quiet: true }) }, 1200)
         } catch (error) {
           setTestResult({ ok: false, error: error.message, checks: [] })
         } finally {
@@ -7289,7 +7470,7 @@ window.__ModuleLoader__.load({
       useEffect(() => () => { restartRef.current = null }, [])
 
       const renderControl = drawer => {
-        if (drawer.id === 'connection') return h(Setup, { t, setup, testResult, busy:setupBusy, message:setupMessage, onTest:testSetup, onSave:saveSetupDraft, onRefresh:loadSetup })
+        if (drawer.id === 'connection') return h(Setup, { t, setup, testResult, busy:setupBusy, message:setupMessage, onTest:testSetup, onSave:saveSetupDraft, onRefresh:() => loadSetup(), onRetest:retestSetup, notify, configChanged })
         if (drawer.id === 'schedule') return h(Schedule, { t, notify, status, setStatus })
         if (drawer.id === 'backends' || drawer.pack) return h(Backends, { t, notify, packName:drawer.pack?.name, configChanged })
         return h(Models, { t, notify, model:drawer.model, configChanged })

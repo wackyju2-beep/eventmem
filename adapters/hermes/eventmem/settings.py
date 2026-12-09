@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from eventmem_core.i18n import set_language_provider
-from eventmem_core.settings import CoreSettings, apply, describe
+from eventmem_core.settings import CoreSettings, apply, describe, merge
 
 logger = logging.getLogger(__name__)
 
@@ -263,23 +263,6 @@ def read_overrides(home: Optional[str | Path] = None) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def merge(base: Optional[dict], incoming: Optional[dict]) -> dict:
-    """Deep-merge *incoming* over *base*.  A ``None`` value deletes a key.
-
-    Deleting is how the GUI undoes a setting: ``{"edges": {"margin": null}}`` drops the
-    override, and the default takes over again.
-    """
-    out = dict(base or {})
-    for key, value in (incoming or {}).items():
-        if value is None:
-            out.pop(key, None)
-        elif isinstance(value, dict) and isinstance(out.get(key), dict):
-            out[key] = merge(out[key], value)
-        else:
-            out[key] = value
-    return out
-
-
 _HEADER = "# eventmem 自己的设置：GUI 与手写读写同一份，改完 daemon 会重读，不用重启。\n"
 
 
@@ -307,7 +290,8 @@ class FileStore:
     """
 
     def __init__(self, home: Optional[str | Path] = None, *, db: Optional[str] = None,
-                 section: Optional[dict] = None, warn=None):
+                 section: Optional[dict] = None, warn=None, prefer_local_chain=False):
+        self.prefer_local_chain = prefer_local_chain
         self.home = hermes_home(home)
         self.db = db
         self.section = section
@@ -320,6 +304,19 @@ class FileStore:
     def read(self) -> dict:
         return read_overrides(self.home)
 
+    def load(self) -> CoreSettings:
+        current = build(self.home, db=self.db, section=self.section, warn=self.warn)
+        if self.prefer_local_chain:
+            # The daemon's UI owns this explicit list once settings.yaml sets it. Other
+            # settings keep the legacy Hermes profile precedence; providers are unchanged.
+            local = self.read()
+            chain = local.get("decision.backends")
+            if chain is None and isinstance(local.get("decision"), dict):
+                chain = local["decision"].get("backends")
+            if chain is not None:
+                current = apply(current, {"decision.backends": chain}, warn=self.warn)
+        return current
+
     def write(self, mapping) -> CoreSettings:
         if not isinstance(mapping, dict):
             raise ValueError("要一个 JSON 对象")
@@ -328,4 +325,4 @@ class FileStore:
         apply(clean, merged, strict=True)      # raises ValueError; nothing written
         write_overrides(merged, self.home)
         logger.info("eventmem: settings.yaml updated (%s)", ", ".join(sorted(mapping)))
-        return build(self.home, db=self.db, section=self.section, warn=self.warn)
+        return self.load()

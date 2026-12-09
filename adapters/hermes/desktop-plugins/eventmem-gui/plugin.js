@@ -1368,8 +1368,70 @@ const PAGE = '/eventmem-gui'
 */
 let LANG = 'zh'
 let MAP = {}
+const LOCAL_EN = {
+  '外部服务模板': 'External service template',
+  '手写 config.yaml': 'Raw config.yaml',
+  '模板（template）': 'Template',
+  '后端名（name）': 'Backend name',
+  '服务地址（base_url）': 'Base URL',
+  '模型名（model）': 'Model',
+  'API Key 环境变量（可选）': 'API key env var (optional)',
+  '创建后自动激活加入链路（auto_activate）': 'Auto-activate into chain after creation (auto_activate)',
+  '创建后端': 'Create backend',
+  '提交模板参数生成 pack；勾选自动激活会将其加入 decision.backends。': 'Submits template parameters to create the pack; auto-activate appends it to decision.backends.',
+  '先起个后端名': 'Enter a backend name first',
+  '请填写 base_url': 'Enter a base_url first',
+  '已创建 {0} 并加入链路': 'Created {0} and activated in chain',
+  '快速配置（Quick Setup）': 'Quick Setup',
+  '需要配置': 'Setup needed',
+  '已就绪': 'Ready',
+  '未就绪': 'Not ready',
+  '未知（旧版 daemon）': 'Unknown (older daemon)',
+  '当前后端未上报 embedding 状态': 'Current daemon does not report embedding status',
+  '未检测到可用的 Qwen3-0.6B ONNX 模型': 'No usable Qwen3-0.6B ONNX model detected',
+  'Qwen3-0.6B ONNX 向量模型': 'Qwen3-0.6B ONNX embedding',
+  '决策后端（decision）': 'Decision backend',
+  '已配置 ({0})': 'Configured ({0})',
+  '未配置': 'Not configured',
+  '链路：{0}': 'Chain: {0}',
+  'decision.backends 为空（当前将回退单端点 {0}）': 'decision.backends is empty (falling back to decision.url: {0})',
+  'decision.backends 为空（尚未启用任何决策后端）': 'decision.backends is empty (no decision backend active)',
+  '下载镜像（HuggingFace Mirror）': 'Download mirror',
+  '自定义镜像 URL': 'Custom mirror URL',
+  '自定义镜像地址（endpoint）': 'Custom mirror endpoint',
+  '请输入自定义镜像 URL': 'Enter a custom mirror URL',
+  '安装体积与行为说明：': 'Size & behavior notes:',
+  '向量模型（Qwen3-0.6B ONNX）：约 {0}。': 'Embedding model (Qwen3-0.6B ONNX): ~{0}.',
+  '决策模型（Lev）：约 {0}（{1}）；llama.cpp 运行时大小取决于本机平台与硬件加速。': 'Decision model (Lev): ~{0} ({1}); llama.cpp runtime size depends on platform & accelerator.',
+  '决策模型（Lev）：大小取决于预设与量化版本；llama.cpp 运行时大小取决于本机平台与硬件加速。': 'Decision model (Lev): size depends on preset and quant; llama.cpp runtime depends on platform.',
+  '推荐配置（recommended）：一键安装向量模型 + 运行时 + 决策模型，并默认自动激活加入 decision.backends。': 'Recommended: installs embedding + runtime + decision model, and activates in decision.backends by default.',
+  '仅向量模型（embedding_only）：仅安装 Qwen3-0.6B ONNX（约 0.63 GB），适合低配置主机或搭配外部/云端决策服务。': 'Embedding only: installs only Qwen3-0.6B ONNX (~0.63 GB), ideal for lower-spec machines or external/cloud decision services.',
+  '请升级 daemon 以启用向量安装与推荐配置。': 'Upgrade the daemon to install embeddings or the recommended bundle.',
+  '推荐安装（recommended）': 'Recommended (recommended)',
+  '仅安装向量模型（embedding_only）': 'Embedding only (embedding_only)',
+  '开始推荐安装（向量模型 + 运行时 + 决策模型）': 'Started recommended install (embedding + runtime + decision)',
+  '开始安装 Qwen3-0.6B ONNX 向量模型（约 0.63 GB）': 'Started Qwen3-0.6B ONNX embedding install (~0.63 GB)',
+  '极客 / 高级选项（自定义 repo / 量化、llama.cpp URL、独立安装）': 'Geek / Advanced options (custom repo/quant, llama.cpp URL, individual actions)',
+  '自定义 llama.cpp URL（留空则按硬件自动匹配）': 'Custom llama.cpp URL (leave empty for hardware auto-match)',
+  '装完自动激活加入链路（auto_activate）': 'Auto-activate into chain when done (auto_activate)',
+  '覆盖已有 pack（force）': 'Overwrite existing pack (force)',
+  '步骤 {0}/{1}': 'Step {0}/{1}',
+  '向量模型已就绪：{0}': 'Embedding ready: {0}',
+  '向量模型未就绪：{0}': 'Embedding not ready: {0}',
+  '还没装 llama.cpp（可用快速配置或下方高级选项按硬件自动选包）': 'llama.cpp not installed yet (use Quick Setup or Advanced below to pick hardware build)',
+  '安装任务已开始': 'Install job started',
+  'HuggingFace 官方': 'Official HuggingFace',
+  'HF-Mirror 国内镜像': 'HF-Mirror',
+  'lmstudio · LM Studio 本地服务': 'lmstudio · LM Studio local server',
+  'local-judge · 本机独立 Judge 服务': 'local-judge · Local judge service',
+  'startlux · StartLux 4B Instant': 'startlux · StartLux 4B Instant',
+  'typesafe · TypeSafe Cloud': 'typesafe · TypeSafe Cloud',
+  'openai-compatible · OpenAI Decisions 兼容': 'openai-compatible · OpenAI Decisions compatible',
+}
 const t = (text) => (LANG === 'en' && MAP[text]) || text
 const fmt = (text, ...args) => t(text).replace(/\{(\d+)\}/g, (whole, index) => (args[Number(index)] ?? whole))
+const lx = (text) => (LANG === 'en' && (MAP[text] || LOCAL_EN[text])) || text
+const flx = (text, ...args) => lx(text).replace(/\{(\d+)\}/g, (whole, index) => (args[Number(index)] ?? whole))
 const CSS = `
 .emg{height:100%;min-height:0;display:flex;flex-direction:column;color:var(--em-text-primary);
   font-family:var(--em-sans);font-size:12.5px;background:var(--em-canvas-bg);container:emg-shell / inline-size}
@@ -1561,6 +1623,14 @@ const CSS = `
   color:var(--em-text-secondary);white-space:pre-wrap;max-height:76px;overflow:auto}
 .emg-note.err{color:var(--em-danger);border-color:var(--em-danger)}
 .emg-note.ok{color:var(--em-success);border-color:var(--em-success)}
+.emg-tag.warn{color:var(--em-warning);border-color:var(--em-warning)}
+.emg-setup.urgent{border-color:color-mix(in srgb,var(--em-warning) 55%,var(--em-border));box-shadow:0 0 0 1px color-mix(in srgb,var(--em-warning) 18%,transparent)}
+.emg-status-box{border:1px solid var(--em-border);border-radius:8px;padding:9px 11px;background:var(--em-surface)}
+.emg-explain{border:1px solid var(--em-border);border-radius:8px;padding:8px 11px;background:var(--em-surface);color:var(--em-text-secondary);font-size:11.5px;line-height:1.55;margin-top:10px}
+.emg-explain ul{margin:4px 0 0;padding-left:18px}
+.emg-seg-mini{display:inline-flex;gap:4px;padding:3px;border:1px solid var(--em-border);border-radius:7px;background:var(--em-surface);margin-bottom:10px}
+.emg-seg-mini button{border:0;background:transparent;color:var(--em-text-secondary);border-radius:5px;padding:3px 9px;font:inherit;font-size:11.5px;cursor:pointer}
+.emg-seg-mini button.on{background:var(--em-primary-bg);color:var(--em-primary-fg)}
 .emg-log{margin:0;font-family:var(--em-mono);font-size:11px;
   line-height:1.55;white-space:pre-wrap;word-break:break-word;height:calc(100vh - 220px);
   min-height:220px;overflow:auto}
@@ -1612,8 +1682,16 @@ function sizeGb(bytes) {
 }
 
 function sizeMb(bytes) {
-  if (!bytes) return '—'
-  return `${(bytes / 1e6).toFixed(bytes > 1e8 ? 0 : 1)} MB`
+  if (bytes === null || bytes === undefined || Number.isNaN(Number(bytes))) return '—'
+  const n = Number(bytes)
+  if (!n) return '0.0 MB'
+  return `${(n / 1e6).toFixed(n > 1e8 ? 0 : 1)} MB`
+}
+
+function formatPresetSize(size, fallback) {
+  if (typeof size === 'number' && Number.isFinite(size) && size > 0) return sizeGb(size)
+  if (typeof size === 'string' && size.trim()) return size.trim()
+  return fallback
 }
 
 /** GET one path (repeatedly when `every` is set). Returns {data, error, reload}. */
@@ -1867,16 +1945,100 @@ function PackCard({ pack, ctx, onChanged, notify, configChanged, expanded = fals
   })
 }
 
-function Backends({ ctx, notify, packName, configChanged }) {
+const FALLBACK_EXTERNAL_TEMPLATES = {
+  lmstudio: {
+    label: 'lmstudio · LM Studio 本地服务',
+    base_url: 'http://127.0.0.1:1234',
+    model: 'lev',
+    api_key_env: '',
+    protocol: 'systemone',
+    external: true,
+  },
+  'local-judge': {
+    label: 'local-judge · 本机独立 Judge 服务',
+    base_url: 'http://127.0.0.1:18090',
+    model: 'local-judge',
+    api_key_env: '',
+    protocol: 'systemone',
+    external: true,
+  },
+  startlux: {
+    label: 'startlux · StartLux 4B Instant',
+    base_url: 'http://127.0.0.1:18090',
+    model: 'StartLux-Decision-v1.1-4B-Instant',
+    api_key_env: '',
+    protocol: 'systemone',
+    external: true,
+  },
+  typesafe: {
+    label: 'typesafe · TypeSafe Cloud',
+    base_url: 'https://api.typesafe.ai',
+    model: 'jev-latest',
+    api_key_env: 'TYPESAFE_API_KEY',
+    protocol: 'systemone',
+    external: false,
+  },
+  'openai-compatible': {
+    label: 'openai-compatible · OpenAI Decisions 兼容',
+    base_url: 'http://127.0.0.1:1234',
+    model: 'gpt-6-luna',
+    api_key_env: 'OPENAI_API_KEY',
+    protocol: 'openai-decisions',
+    external: true,
+  },
+}
+
+const FALLBACK_MIRRORS = {
+  official: { label: 'HuggingFace 官方', endpoint: 'https://huggingface.co' },
+  'hf-mirror': { label: 'HF-Mirror 国内镜像', endpoint: 'https://hf-mirror.com' },
+}
+
+function mergeExternalTemplates(apiTemplates) {
+  const merged = { ...FALLBACK_EXTERNAL_TEMPLATES }
+  if (apiTemplates && typeof apiTemplates === 'object') {
+    for (const [id, spec] of Object.entries(apiTemplates)) {
+      if (spec && typeof spec === 'object') {
+        merged[id] = { ...(merged[id] || {}), ...spec }
+      }
+    }
+  }
+  return merged
+}
+
+function buildLegacyExternalYaml(merged, templateId, baseUrl, model, apiKeyEnv) {
+  const spec = merged[templateId] || {}
+  const protocol = spec.protocol || (templateId === 'openai-compatible' ? 'openai-decisions' : 'systemone')
+  const lines = [
+    `protocol: ${protocol}`,
+    `model: ${model || spec.model || 'lev'}`,
+    `base_url: ${baseUrl || spec.base_url || ''}`,
+  ]
+  const isExternal = spec.external !== undefined ? Boolean(spec.external) : !apiKeyEnv && templateId !== 'typesafe'
+  if (isExternal) lines.push('external: true')
+  if (apiKeyEnv) lines.push(`api_key_env: ${apiKeyEnv}`)
+  return lines.join('\n') + '\n'
+}
+
+function Backends({ ctx, notify, packName, configChanged, onRefreshAll }) {
   const packs = useFetch(ctx, '/api/packs')
   const config = useFetch(ctx, '/api/config')
+  const models = useFetch(ctx, '/api/models')
   const [draft, setDraft] = useState([])
   const [pick, setPick] = useState('')
+  const [createMode, setCreateMode] = useState('template')
+  const [extTemplate, setExtTemplate] = useState('lmstudio')
+  const [extName, setExtName] = useState('lmstudio')
+  const [extUrl, setExtUrl] = useState('http://127.0.0.1:1234')
+  const [extModel, setExtModel] = useState('lev')
+  const [extKeyEnv, setExtKeyEnv] = useState('')
+  const [extAutoActivate, setExtAutoActivate] = useState(true)
   const [template, setTemplate] = useState('cloud')
   const [newName, setNewName] = useState('')
   const [newText, setNewText] = useState(() => templates().cloud)
   const [busy, setBusy] = useState(false)
   const seeded = useRef('')
+
+  const extTemplates = mergeExternalTemplates(models.data?.presets?.external_templates)
 
   // The server is authoritative on every reload; local ordering lives in `draft` only,
   // so "add to the end" is never wiped by a background refresh.
@@ -1912,9 +2074,62 @@ function Backends({ ctx, notify, packName, configChanged }) {
     try {
       await ctx.rest('/api/config', { method: 'POST', body: { decision: { backends: draft } } })
       configChanged()
+      onRefreshAll?.()
       notify(t('链路已保存（下一次 pass 生效）'), 'ok')
       seeded.current = ''
       config.reload()
+    } catch (error) {
+      notify(msg(error), 'err')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const selectExtTemplate = (nextId) => {
+    setExtTemplate(nextId)
+    const spec = extTemplates[nextId]
+    if (!spec) return
+    if (!extName.trim() || Object.prototype.hasOwnProperty.call(extTemplates, extName.trim())) {
+      setExtName(nextId)
+    }
+    setExtUrl(spec.base_url || '')
+    setExtModel(spec.model || '')
+    setExtKeyEnv(spec.api_key_env || '')
+  }
+
+  const createExternal = async () => {
+    const target = extName.trim()
+    const base_url = extUrl.trim()
+    const model = extModel.trim()
+    const api_key_env = extKeyEnv.trim()
+    if (!target) return notify(lx('先起个后端名'), 'err')
+    if (!base_url) return notify(lx('请填写 base_url'), 'err')
+    setBusy(true)
+    try {
+      try {
+        await ctx.rest('/api/packs', {
+          method: 'POST',
+          body: { name: target, template: extTemplate, base_url, model, api_key_env, auto_activate: extAutoActivate },
+        })
+      } catch (error) {
+        if (!msg(error).includes('config 文本是空的')) throw error
+        const text = buildLegacyExternalYaml(extTemplates, extTemplate, base_url, model, api_key_env)
+        await ctx.rest('/api/packs', { method: 'POST', body: { name: target, text } })
+        if (extAutoActivate) {
+          const cfg = await ctx.rest('/api/config')
+          const chain = [...((((cfg || {}).effective || {}).decision || {}).backends || [])]
+          if (!chain.includes(target)) {
+            chain.push(target)
+            await ctx.rest('/api/config', { method: 'POST', body: { decision: { backends: chain } } })
+          }
+        }
+      }
+      notify(extAutoActivate ? flx('已创建 {0} 并加入链路', target) : fmt('已创建 {0}', target), 'ok')
+      seeded.current = ''
+      packs.reload()
+      config.reload()
+      configChanged()
+      onRefreshAll?.()
     } catch (error) {
       notify(msg(error), 'err')
     } finally {
@@ -1994,45 +2209,120 @@ function Backends({ ctx, notify, packName, configChanged }) {
         children: jsxs('div', {
           children: [
             jsxs('div', {
-              className: 'emg-row',
-              style: { flexWrap: 'wrap' },
+              className: 'emg-seg-mini',
+              role: 'group',
               children: [
-                jsx(Select, {
-                  value: template,
-                  onChange: (next) => {
-                    setTemplate(next)
-                    setNewText(templates()[next] || '')
-                  },
-                  options: [
-                    { value: 'cloud', label: t('云端 API（System One 协议）') },
-                    { value: 'lmstudio', label: t('LM Studio / 已装好的本地服务') },
-                    { value: 'local', label: t('本地 GGUF（自己托管，daemon 负责启动）') }
+                jsx('button', { type: 'button', className: createMode === 'template' ? 'on' : '', onClick: () => setCreateMode('template'), children: lx('外部服务模板') }),
+                jsx('button', { type: 'button', className: createMode === 'raw' ? 'on' : '', onClick: () => setCreateMode('raw'), children: lx('手写 config.yaml') }),
+              ]
+            }),
+            createMode === 'template'
+              ? jsxs('div', {
+                  children: [
+                    jsxs('div', {
+                      className: 'emg-grid c2',
+                      children: [
+                        jsxs('div', {
+                          children: [
+                            jsx('span', { className: 'emg-label', children: lx('模板（template）') }),
+                            jsx(Select, {
+                              value: extTemplate,
+                              onChange: selectExtTemplate,
+                              options: Object.entries(extTemplates).map(([id, spec]) => ({
+                                value: id,
+                                label: lx(spec.label || id),
+                              })),
+                            })
+                          ]
+                        }),
+                        jsxs('div', {
+                          children: [
+                            jsx('span', { className: 'emg-label', children: lx('后端名（name）') }),
+                            jsx('input', { className: 'emg-in', style: { width: '100%' }, value: extName, onChange: (event) => setExtName(event.target.value) })
+                          ]
+                        }),
+                        jsxs('div', {
+                          children: [
+                            jsx('span', { className: 'emg-label', children: lx('服务地址（base_url）') }),
+                            jsx('input', { className: 'emg-in', style: { width: '100%' }, value: extUrl, onChange: (event) => setExtUrl(event.target.value) })
+                          ]
+                        }),
+                        jsxs('div', {
+                          children: [
+                            jsx('span', { className: 'emg-label', children: lx('模型名（model）') }),
+                            jsx('input', { className: 'emg-in', style: { width: '100%' }, value: extModel, onChange: (event) => setExtModel(event.target.value) })
+                          ]
+                        }),
+                        jsxs('div', {
+                          children: [
+                            jsx('span', { className: 'emg-label', children: lx('API Key 环境变量（可选）') }),
+                            jsx('input', { className: 'emg-in', style: { width: '100%' }, placeholder: 'TYPESAFE_API_KEY / OPENAI_API_KEY', value: extKeyEnv, onChange: (event) => setExtKeyEnv(event.target.value) })
+                          ]
+                        }),
+                        jsxs('label', {
+                          className: 'emg-row',
+                          style: { gap: 6, alignSelf: 'end', paddingBottom: 4 },
+                          children: [
+                            jsx('input', { type: 'checkbox', checked: extAutoActivate, onChange: (event) => setExtAutoActivate(event.target.checked) }),
+                            jsx('span', { className: 'emg-sub', children: lx('创建后自动激活加入链路（auto_activate）') })
+                          ]
+                        })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'emg-row wrap',
+                      style: { marginTop: 10 },
+                      children: [
+                        jsx(Btn, { primary: true, disabled: busy, onClick: createExternal, children: lx('创建后端') }),
+                        jsx('span', { className: 'emg-sub', children: lx('提交模板参数生成 pack；勾选自动激活会将其加入 decision.backends。') })
+                      ]
+                    })
                   ]
-                }),
-                jsx('input', {
-                  className: 'emg-in',
-                  style: { width: 220 },
-                  placeholder: t('名字，例如 typesafe / lev'),
-                  value: newName,
-                  onChange: (event) => setNewName(event.target.value)
                 })
-              ]
-            }),
-            jsx('div', {
-              style: { marginTop: 8 },
-              children: [
-                jsx('span', { className: 'emg-label', children: t('config.yaml（可以先改再保存）') }),
-                jsx('textarea', { className: 'emg-ta', spellCheck: false, rows: 8, value: newText, onChange: (event) => setNewText(event.target.value) })
-              ]
-            }),
-            jsxs('div', {
-              className: 'emg-row',
-              style: { marginTop: 8 },
-              children: [
-                jsx(Btn, { primary: true, disabled: busy, onClick: create, children: t('创建') }),
-                jsx('span', { className: 'emg-sub', children: t('创建后还要把它加进链路，再重启 daemon 才会自动拉起本地进程。') })
-              ]
-            })
+              : jsxs('div', {
+                  children: [
+                    jsxs('div', {
+                      className: 'emg-row',
+                      style: { flexWrap: 'wrap' },
+                      children: [
+                        jsx(Select, {
+                          value: template,
+                          onChange: (next) => {
+                            setTemplate(next)
+                            setNewText(templates()[next] || '')
+                          },
+                          options: [
+                            { value: 'cloud', label: t('云端 API（System One 协议）') },
+                            { value: 'lmstudio', label: t('LM Studio / 已装好的本地服务') },
+                            { value: 'local', label: t('本地 GGUF（自己托管，daemon 负责启动）') }
+                          ]
+                        }),
+                        jsx('input', {
+                          className: 'emg-in',
+                          style: { width: 220 },
+                          placeholder: t('名字，例如 typesafe / lev'),
+                          value: newName,
+                          onChange: (event) => setNewName(event.target.value)
+                        })
+                      ]
+                    }),
+                    jsx('div', {
+                      style: { marginTop: 8 },
+                      children: [
+                        jsx('span', { className: 'emg-label', children: t('config.yaml（可以先改再保存）') }),
+                        jsx('textarea', { className: 'emg-ta', spellCheck: false, rows: 8, value: newText, onChange: (event) => setNewText(event.target.value) })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'emg-row',
+                      style: { marginTop: 8 },
+                      children: [
+                        jsx(Btn, { primary: true, disabled: busy, onClick: create, children: t('创建') }),
+                        jsx('span', { className: 'emg-sub', children: t('创建后还要把它加进链路，再重启 daemon 才会自动拉起本地进程。') })
+                      ]
+                    })
+                  ]
+                })
           ]
         })
       }),
@@ -2054,19 +2344,56 @@ function Backends({ ctx, notify, packName, configChanged }) {
 
 /* ------------------------------------------------------------------ 模型 */
 
-function Models({ ctx, notify, model: selectedModel, configChanged }) {
+function Models({ ctx, notify, model: selectedModel, configChanged, status: hostStatus, onRefreshAll }) {
   const models = useFetch(ctx, '/api/models')
+  const config = useFetch(ctx, '/api/config')
+  const statusFetch = useFetch(ctx, '/api/status')
   const job = useFetch(ctx, '/api/job', 1200)
+  const [mirrorId, setMirrorId] = useState('official')
+  const [customMirror, setCustomMirror] = useState('')
   const [name, setName] = useState('lev')
   const [repo, setRepo] = useState('ggml-org/lev-GGUF')
   const [quant, setQuant] = useState('Q4_K_M')
+  const [llamaUrl, setLlamaUrl] = useState('')
   const [skipLlama, setSkipLlama] = useState(false)
-  const [autoChain, setAutoChain] = useState(false)
+  const [autoActivate, setAutoActivate] = useState(true)
+  const [force, setForce] = useState(false)
   const [busy, setBusy] = useState(false)
   const lastState = useRef('')
+  const geekSeeded = useRef(false)
+  const pendingAutoActivate = useRef('')
 
   const current = (job.data && job.data.job) || null
   const running = Boolean(current && current.state === 'running')
+
+  const apiMirrors = models.data?.presets?.mirrors
+  const mirrors = apiMirrors && typeof apiMirrors === 'object' && Object.keys(apiMirrors).length > 0
+    ? apiMirrors
+    : FALLBACK_MIRRORS
+  const mirrorOptions = [
+    ...Object.entries(mirrors).map(([id, item]) => {
+      const lbl = lx(item?.label || id)
+      const ep = item?.endpoint || ''
+      return { value: id, label: ep && !lbl.includes(ep) ? `${lbl} (${ep})` : lbl }
+    }),
+    ...(mirrors.__custom__ ? [] : [{ value: '__custom__', label: lx('自定义镜像 URL') }]),
+  ]
+  const activeMirrorId = mirrorId === '__custom__' || mirrors[mirrorId]
+    ? mirrorId
+    : (mirrors.official ? 'official' : Object.keys(mirrors)[0] || '__custom__')
+  const mirrorEndpoint = activeMirrorId === '__custom__'
+    ? customMirror.trim()
+    : (mirrors[activeMirrorId]?.endpoint || '').trim()
+
+  const embPreset = (models.data?.presets?.embedding && (models.data.presets.embedding['qwen3-embedding-0.6b'] || models.data.presets.embedding['qwen3-0.6b-onnx'] || Object.values(models.data.presets.embedding)[0])) || null
+  const decPreset = (models.data?.presets?.decision && (models.data.presets.decision.lev || Object.values(models.data.presets.decision)[0])) || null
+
+  useEffect(() => {
+    if (geekSeeded.current || !decPreset) return
+    geekSeeded.current = true
+    if (decPreset.repo) setRepo((prev) => (prev === 'ggml-org/lev-GGUF' ? decPreset.repo : prev))
+    if (decPreset.quant) setQuant((prev) => (prev === 'Q4_K_M' ? decPreset.quant : prev))
+  }, [decPreset])
 
   useEffect(() => {
     if (!current) return
@@ -2076,15 +2403,40 @@ function Models({ ctx, notify, model: selectedModel, configChanged }) {
     }
     if (lastState.current === 'running') {
       lastState.current = current.state
-      models.reload()
+      const finalize = async () => {
+        if (current.state === 'done' && pendingAutoActivate.current) {
+          const target = pendingAutoActivate.current
+          pendingAutoActivate.current = ''
+          try {
+            const cfg = await ctx.rest('/api/config')
+            const chain = [...((((cfg || {}).effective || {}).decision || {}).backends || [])]
+            if (!chain.includes(target)) {
+              chain.push(target)
+              await ctx.rest('/api/config', { method: 'POST', body: { decision: { backends: chain } } })
+            }
+          } catch { /* non-fatal fallback */ }
+        } else if (current.state === 'error') {
+          pendingAutoActivate.current = ''
+        }
+        models.reload()
+        config.reload()
+        statusFetch.reload()
+        configChanged()
+        onRefreshAll?.()
+      }
+      finalize()
       notify(current.state === 'done' ? t('安装完成') : fmt('安装失败：{0}', current.error || ''), current.state === 'done' ? 'ok' : 'err')
     }
   }, [current, running])
 
-  const install = async (body, label) => {
+  const install = async (body, label, fallbackActivate = '') => {
+    if (activeMirrorId === '__custom__' && !mirrorEndpoint) {
+      return notify(lx('请输入自定义镜像 URL'), 'err')
+    }
     setBusy(true)
     try {
       await ctx.rest('/api/install', { method: 'POST', body })
+      pendingAutoActivate.current = !models.data?.presets ? fallbackActivate : ''
       notify(label, 'ok')
       job.reload()
     } catch (error) {
@@ -2094,34 +2446,229 @@ function Models({ ctx, notify, model: selectedModel, configChanged }) {
     }
   }
 
+  const canQuickSetup = Boolean(models.data?.presets?.embedding)
+  const installRecommended = () => {
+    if (!canQuickSetup) return
+    const body = { mode: 'recommended', auto_activate: true }
+    if (mirrorEndpoint) body.endpoint = mirrorEndpoint
+    if (llamaUrl.trim()) body.llama_url = llamaUrl.trim()
+    return install(body, lx('开始推荐安装（向量模型 + 运行时 + 决策模型）'))
+  }
+
+  const installEmbeddingOnly = () => {
+    if (!canQuickSetup) return
+    const body = { mode: 'embedding_only', auto_activate: false }
+    if (mirrorEndpoint) body.endpoint = mirrorEndpoint
+    return install(body, lx('开始安装 Qwen3-0.6B ONNX 向量模型（约 0.63 GB）'))
+  }
+
   const installModel = async () => {
     const target = name.trim() || 'lev'
-    await install({ name: target, repo: repo.trim(), quant: quant.trim(), skip_llama: skipLlama, force: false }, t('安装任务已开始（首次要下 2 GB 左右）'))
-    if (!autoChain) return
-    try {
-      const config = await ctx.rest('/api/config')
-      const chain = [...((((config || {}).effective || {}).decision || {}).backends || [])]
-      if (!chain.includes(target)) {
-        chain.push(target)
-        await ctx.rest('/api/config', { method: 'POST', body: { decision: { backends: chain } } })
-        configChanged()
-        notify(fmt('装完会自动把 {0} 加进链路', target), 'ok')
-      }
-    } catch (error) {
-      notify(msg(error), 'err')
+    const body = {
+      mode: 'decision',
+      name: target,
+      repo: repo.trim(),
+      quant: quant.trim(),
+      skip_llama: skipLlama,
+      auto_activate: autoActivate,
+      force,
     }
+    if (mirrorEndpoint) body.endpoint = mirrorEndpoint
+    if (llamaUrl.trim()) body.llama_url = llamaUrl.trim()
+    await install(body, lx('安装任务已开始'), autoActivate ? target : '')
   }
+
+  const installRuntime = () => {
+    const body = { mode: 'runtime_only', runtime_only: true }
+    if (mirrorEndpoint) body.endpoint = mirrorEndpoint
+    if (llamaUrl.trim()) body.llama_url = llamaUrl.trim()
+    return install(body, t('开始下载 llama.cpp'))
+  }
+
+  const emb = models.data?.embedding
+  const embReady = emb ? Boolean(emb.ready) : null
+  const stData = statusFetch.data || hostStatus || {}
+  const chain = (config.data?.effective?.decision?.backends)
+    || (stData?.backends || []).filter((b) => b.in_chain).map((b) => b.name)
+    || []
+  const decisionUrl = config.data?.effective?.decision?.url || ''
+  const needsQuickSetup = embReady === false || chain.length === 0
+
+  const qwenSizeText = formatPresetSize(embPreset?.size, '0.63 GB').replace(/^[~≈约]\s*/, '')
+  const levSizeText = formatPresetSize(decPreset?.size, '').replace(/^[~≈约]\s*/, '')
+  const levDesc = decPreset ? `${decPreset.label || decPreset.repo || 'Lev'}${decPreset.quant ? ` · ${decPreset.quant}` : ''}` : 'Lev'
 
   const llama = (models.data && models.data.llama) || {}
   const pct = current && current.total
-    ? Math.min(100, Math.round((current.done / current.total) * 100))
+    ? Math.min(100, Math.round(((current.done || 0) / current.total) * 100))
     : current && current.state === 'done'
       ? 100
-      : 0
+      : current && current.state === 'running' && current.steps_total > 0 && current.step
+        ? Math.min(95, Math.round(((current.step - 1) / current.steps_total) * 100))
+        : 0
+
+  const stateLabel = current
+    ? (current.state === 'running' ? t('运行中') : current.state === 'done' ? t('完成') : current.state === 'error' ? t('失败') : t('空闲'))
+    : t('空闲')
+  const stepText = current && current.steps_total > 0 ? flx('步骤 {0}/{1}', current.step || 1, current.steps_total) : ''
+  const fileLabel = current && current.label && current.label !== current.phase ? current.label : ''
 
   return jsxs('div', { className: 'emg-page',
     children: [
       selectedModel ? jsx(Card, { title:selectedModel.file, children:jsx('div', { className:'emg-mono', children:`${selectedModel.repo} · ${sizeGb(selectedModel.size)}` }) }) : null,
+
+      jsxs('div', {
+        className: `emg-card emg-setup${needsQuickSetup ? ' urgent' : ''}`,
+        children: [
+          jsxs('div', {
+            className: 'emg-row',
+            style: { marginBottom: 8 },
+            children: [
+              jsx('h3', { style: { margin: 0 }, children: lx('快速配置（Quick Setup）') }),
+              jsx('span', { className: `emg-tag ${needsQuickSetup ? 'warn' : 'ok'}`, children: lx(needsQuickSetup ? '需要配置' : '已就绪') }),
+              jsx('span', { className: 'emg-grow' })
+            ]
+          }),
+          jsxs('div', {
+            className: 'emg-grid c2',
+            children: [
+              jsxs('div', {
+                className: 'emg-status-box',
+                children: [
+                  jsxs('div', {
+                    className: 'emg-row',
+                    children: [
+                      jsx('strong', { children: lx('Qwen3-0.6B ONNX 向量模型') }),
+                      jsx('span', { className: 'emg-grow' }),
+                      jsx('span', {
+                        className: `emg-tag ${embReady === true ? 'ok' : embReady === false ? 'bad' : ''}`,
+                        children: embReady === true ? lx('已就绪') : embReady === false ? lx('未就绪') : lx('未知（旧版 daemon）')
+                      })
+                    ]
+                  }),
+                  jsx('div', {
+                    className: 'emg-sub emg-mono',
+                    style: { marginTop: 4, overflowWrap: 'anywhere' },
+                    children: embReady === true
+                      ? `${emb.dir || ''}${Array.isArray(emb.files) && emb.files.length ? ` · ${emb.files.join(', ')}` : ''}`
+                      : embReady === false
+                        ? [emb.reason, emb.dir].filter(Boolean).join(' · ') || lx('未检测到可用的 Qwen3-0.6B ONNX 模型')
+                        : lx('当前后端未上报 embedding 状态')
+                  })
+                ]
+              }),
+              jsxs('div', {
+                className: 'emg-status-box',
+                children: [
+                  jsxs('div', {
+                    className: 'emg-row',
+                    children: [
+                      jsx('strong', { children: lx('决策后端（decision）') }),
+                      jsx('span', { className: 'emg-grow' }),
+                      jsx('span', {
+                        className: `emg-tag ${chain.length > 0 ? 'ok' : 'warn'}`,
+                        children: chain.length > 0 ? flx('已配置 ({0})', chain.length) : lx('未配置')
+                      })
+                    ]
+                  }),
+                  jsx('div', {
+                    className: 'emg-sub emg-mono',
+                    style: { marginTop: 4, overflowWrap: 'anywhere' },
+                    children: chain.length > 0
+                      ? flx('链路：{0}', chain.join(' → '))
+                      : decisionUrl
+                        ? flx('decision.backends 为空（当前将回退单端点 {0}）', decisionUrl)
+                        : lx('decision.backends 为空（尚未启用任何决策后端）')
+                  })
+                ]
+              })
+            ]
+          }),
+
+          jsxs('div', {
+            className: 'emg-row wrap',
+            style: { marginTop: 10, alignItems: 'flex-end' },
+            children: [
+              jsxs('div', {
+                className: 'emg-grow',
+                children: [
+                  jsx('span', { className: 'emg-label', children: lx('下载镜像（HuggingFace Mirror）') }),
+                  jsx(Select, {
+                    value: activeMirrorId,
+                    onChange: setMirrorId,
+                    options: mirrorOptions,
+                  })
+                ]
+              }),
+              activeMirrorId === '__custom__'
+                ? jsxs('div', {
+                    className: 'emg-grow',
+                    children: [
+                      jsx('span', { className: 'emg-label', children: lx('自定义镜像地址（endpoint）') }),
+                      jsx('input', { className: 'emg-in', style: { width: '100%' }, placeholder: 'https://hf-mirror.com', value: customMirror, onChange: (event) => setCustomMirror(event.target.value) })
+                    ]
+                  })
+                : null
+            ]
+          }),
+
+          jsxs('div', {
+            className: 'emg-explain',
+            children: [
+              jsx('div', { children: lx('安装体积与行为说明：') }),
+              jsxs('ul', {
+                children: [
+                  jsx('li', { children: flx('向量模型（Qwen3-0.6B ONNX）：约 {0}。', qwenSizeText) }),
+                  jsx('li', { children: levSizeText ? flx('决策模型（Lev）：约 {0}（{1}）；llama.cpp 运行时大小取决于本机平台与硬件加速。', levSizeText, levDesc) : lx('决策模型（Lev）：大小取决于预设与量化版本；llama.cpp 运行时大小取决于本机平台与硬件加速。') }),
+                  jsx('li', { children: lx('推荐配置（recommended）：一键安装向量模型 + 运行时 + 决策模型，并默认自动激活加入 decision.backends。') }),
+                  jsx('li', { children: lx('仅向量模型（embedding_only）：仅安装 Qwen3-0.6B ONNX（约 0.63 GB），适合低配置主机或搭配外部/云端决策服务。') }),
+                ]
+              })
+            ]
+          }),
+
+          jsxs('div', {
+            className: 'emg-row wrap',
+            style: { marginTop: 10 },
+            children: [
+              models.data && !canQuickSetup && jsx('span', { className: 'sub', children: lx('请升级 daemon 以启用向量安装与推荐配置。') }),
+               jsx(Btn, { primary: true, disabled: busy || running || !canQuickSetup, onClick: installRecommended, children: running ? t('安装中…') : lx('推荐安装（recommended）') }),
+              jsx(Btn, { disabled: busy || running || !canQuickSetup, onClick: installEmbeddingOnly, children: lx('仅安装向量模型（embedding_only）') }),
+            ]
+          }),
+
+          jsxs('div', {
+            style: { marginTop: 12 },
+            children: [
+              jsxs('div', {
+                className: 'emg-row wrap',
+                children: [
+                  stepText ? jsx('span', { className: 'emg-tag info', children: stepText }) : null,
+                  jsx('span', {
+                    className: 'emg-sub emg-grow',
+                    children: current
+                      ? `${stateLabel}${current.phase ? ` · ${current.phase}` : ''}${current.error ? ` · ${current.error}` : ''}`
+                      : t('空闲')
+                  }),
+                  fileLabel ? jsx('code', { className: 'emg-mono', children: fileLabel }) : null,
+                  jsx('span', {
+                    className: 'emg-sub emg-mono',
+                    children: current && current.total
+                      ? `${sizeMb(current.done || 0)} / ${sizeMb(current.total)} (${pct}%)`
+                      : current && current.done
+                        ? sizeMb(current.done)
+                        : current && current.elapsed
+                          ? `${current.elapsed}s`
+                          : ''
+                  })
+                ]
+              }),
+              jsx('div', { className: 'emg-bar', style: { marginTop: 6 }, children: jsx('i', { style: { width: `${pct}%` } }) })
+            ]
+          })
+        ]
+      }),
+
       jsxs('div', {
         className: 'emg-grid c2',
         children: [
@@ -2136,108 +2683,116 @@ function Models({ ctx, notify, model: selectedModel, configChanged }) {
                         jsx('div', { className: 'emg-sub emg-mono emg-trunc', children: llama.binary || '' })
                       ]
                     })
-                  : jsx('div', { className: 'emg-sub', children: t('还没装 llama.cpp（按硬件自动选包）') }),
-                jsx('div', {
-                  className: 'emg-row',
-                  style: { marginTop: 10 },
-                  children: jsx(Btn, { disabled: busy || running, onClick: () => install({ runtime_only: true }, t('开始下载 llama.cpp')), children: t('下载 / 更新 llama.cpp') })
-                })
+                  : jsx('div', { className: 'emg-sub', children: lx('还没装 llama.cpp（可用快速配置或下方高级选项按硬件自动选包）') }),
               ]
             })
           }),
           jsx(Card, {
             title: t('已装模型'),
-            children: (models.data && models.data.models || []).length
-              ? models.data.models.map((item) =>
-                  jsxs(
-                    'div',
-                    {
-                      className: 'emg-line first',
-                      children: [
-                        jsx('span', { className: 'emg-grow emg-mono emg-trunc', children: `${item.repo}/${item.file}` }),
-                        jsx('span', { className: 'emg-mono', children: sizeGb(item.size) })
-                      ]
-                    },
-                    `${item.repo}/${item.file}`
-                  )
-                )
-              : jsx('div', { className: 'emg-sub', children: t('没有 GGUF') })
+            children: jsxs('div', {
+              children: [
+                emb ? jsx('div', {
+                  className: 'emg-sub',
+                  style: { marginBottom: 6 },
+                  children: emb.ready ? flx('向量模型已就绪：{0}', emb.dir || '') : flx('向量模型未就绪：{0}', emb.reason || '')
+                }) : null,
+                (models.data && models.data.models || []).length
+                  ? models.data.models.map((item) =>
+                      jsxs(
+                        'div',
+                        {
+                          className: 'emg-line first',
+                          children: [
+                            jsx('span', { className: 'emg-grow emg-mono emg-trunc', children: `${item.repo}/${item.file}` }),
+                            jsx('span', { className: 'emg-mono', children: sizeGb(item.size) })
+                          ]
+                        },
+                        `${item.repo}/${item.file}`
+                      )
+                    )
+                  : jsx('div', { className: 'emg-sub', children: t('没有 GGUF') })
+              ]
+            })
           })
         ]
       }),
 
       jsx(Card, {
-        title: t('安装 GGUF + 生成 pack'),
-        children: jsxs('div', {
+        children: jsxs('details', {
+          className: 'emg-details',
+          style: { marginTop: 0 },
           children: [
+            jsx('summary', { children: lx('极客 / 高级选项（自定义 repo / 量化、llama.cpp URL、独立安装）') }),
             jsxs('div', {
-              className: 'emg-row',
-              style: { flexWrap: 'wrap', alignItems: 'flex-end' },
-              children: [
-                jsxs('div', {
-                  className: 'emg-grow',
-                  children: [
-                    jsx('span', { className: 'emg-label', children: t('后端名') }),
-                    jsx('input', { className: 'emg-in', style: { width: '100%' }, value: name, onChange: (event) => setName(event.target.value) })
-                  ]
-                }),
-                jsxs('div', {
-                  className: 'emg-grow',
-                  children: [
-                    jsx('span', { className: 'emg-label', children: 'HuggingFace repo' }),
-                    jsx('input', { className: 'emg-in', style: { width: '100%' }, value: repo, onChange: (event) => setRepo(event.target.value) })
-                  ]
-                }),
-                jsxs('div', {
-                  style: { width: 120 },
-                  children: [
-                    jsx('span', { className: 'emg-label', children: t('量化') }),
-                    jsx('input', { className: 'emg-in', style: { width: '100%' }, value: quant, onChange: (event) => setQuant(event.target.value) })
-                  ]
-                })
-              ]
-            }),
-            jsxs('div', {
-              className: 'emg-row',
-              style: { marginTop: 10, flexWrap: 'wrap' },
-              children: [
-                jsxs('label', {
-                  className: 'emg-row',
-                  style: { gap: 6 },
-                  children: [
-                    jsx('input', { type: 'checkbox', checked: skipLlama, onChange: (event) => setSkipLlama(event.target.checked) }),
-                    jsx('span', { className: 'emg-sub', children: t('跳过 llama.cpp（我已经有）') })
-                  ]
-                }),
-                jsxs('label', {
-                  className: 'emg-row',
-                  style: { gap: 6 },
-                  children: [
-                    jsx('input', { type: 'checkbox', checked: autoChain, onChange: (event) => setAutoChain(event.target.checked) }),
-                    jsx('span', { className: 'emg-sub', children: t('装完自动加入链路') })
-                  ]
-                }),
-                jsx('span', { className: 'emg-grow' }),
-                jsx(Btn, { primary: true, disabled: busy || running, onClick: installModel, children: running ? t('安装中…') : t('开始安装') })
-              ]
-            }),
-            jsxs('div', {
-              style: { marginTop: 12 },
+              style: { marginTop: 10 },
               children: [
                 jsxs('div', {
                   className: 'emg-row',
+                  style: { flexWrap: 'wrap', alignItems: 'flex-end' },
                   children: [
-                    jsx('span', {
-                      className: 'emg-sub emg-grow',
-                      children: current ? `${current.state}${current.phase ? ` · ${current.phase}` : ''}${current.error ? ` · ${current.error}` : ''}` : t('空闲')
+                    jsxs('div', {
+                      className: 'emg-grow',
+                      children: [
+                        jsx('span', { className: 'emg-label', children: t('后端名') }),
+                        jsx('input', { className: 'emg-in', style: { width: '100%' }, value: name, onChange: (event) => setName(event.target.value) })
+                      ]
                     }),
-                    jsx('span', {
-                      className: 'emg-sub emg-mono',
-                      children: current && current.total ? `${sizeMb(current.done)} / ${sizeMb(current.total)}` : current && current.elapsed ? `${current.elapsed}s` : ''
+                    jsxs('div', {
+                      className: 'emg-grow',
+                      children: [
+                        jsx('span', { className: 'emg-label', children: 'HuggingFace repo' }),
+                        jsx('input', { className: 'emg-in', style: { width: '100%' }, value: repo, onChange: (event) => setRepo(event.target.value) })
+                      ]
+                    }),
+                    jsxs('div', {
+                      style: { width: 120 },
+                      children: [
+                        jsx('span', { className: 'emg-label', children: t('量化') }),
+                        jsx('input', { className: 'emg-in', style: { width: '100%' }, value: quant, onChange: (event) => setQuant(event.target.value) })
+                      ]
                     })
                   ]
                 }),
-                jsx('div', { className: 'emg-bar', style: { marginTop: 6 }, children: jsx('i', { style: { width: `${pct}%` } }) })
+                jsxs('div', {
+                  style: { marginTop: 8 },
+                  children: [
+                    jsx('span', { className: 'emg-label', children: lx('自定义 llama.cpp URL（留空则按硬件自动匹配）') }),
+                    jsx('input', { className: 'emg-in', style: { width: '100%' }, placeholder: 'https://github.com/ggml-org/llama.cpp/releases/download/...', value: llamaUrl, onChange: (event) => setLlamaUrl(event.target.value) })
+                  ]
+                }),
+                jsxs('div', {
+                  className: 'emg-row wrap',
+                  style: { marginTop: 10 },
+                  children: [
+                    jsxs('label', {
+                      className: 'emg-row',
+                      style: { gap: 6 },
+                      children: [
+                        jsx('input', { type: 'checkbox', checked: autoActivate, onChange: (event) => setAutoActivate(event.target.checked) }),
+                        jsx('span', { className: 'emg-sub', children: lx('装完自动激活加入链路（auto_activate）') })
+                      ]
+                    }),
+                    jsxs('label', {
+                      className: 'emg-row',
+                      style: { gap: 6 },
+                      children: [
+                        jsx('input', { type: 'checkbox', checked: skipLlama, onChange: (event) => setSkipLlama(event.target.checked) }),
+                        jsx('span', { className: 'emg-sub', children: t('跳过 llama.cpp（我已经有）') })
+                      ]
+                    }),
+                    jsxs('label', {
+                      className: 'emg-row',
+                      style: { gap: 6 },
+                      children: [
+                        jsx('input', { type: 'checkbox', checked: force, onChange: (event) => setForce(event.target.checked) }),
+                        jsx('span', { className: 'emg-sub', children: lx('覆盖已有 pack（force）') })
+                      ]
+                    }),
+                    jsx('span', { className: 'emg-grow' }),
+                    jsx(Btn, { disabled: busy || running, onClick: installRuntime, children: t('下载 / 更新 llama.cpp') }),
+                    jsx(Btn, { primary: true, disabled: busy || running, onClick: installModel, children: running ? t('安装中…') : t('安装 GGUF + 生成 pack') })
+                  ]
+                })
               ]
             })
           ]
@@ -2775,11 +3330,17 @@ function Console({ ctx }) {
     }, 120000)
   }
 
+  const refreshAll = useCallback(() => {
+    health.reload()
+    status.reload()
+    configChanged()
+  }, [health.reload, status.reload, configChanged])
+
   const renderControl = drawer => {
     if (drawer.id === 'connection') return jsx(ConnectionStatus, { ctx, health:health.data })
     if (drawer.id === 'schedule') return jsx(Schedule, { ctx, notify })
-    if (drawer.id === 'backends' || drawer.pack) return jsx(Backends, { ctx, notify, packName:drawer.pack?.name, configChanged })
-    return jsx(Models, { ctx, notify, model:drawer.model, configChanged })
+    if (drawer.id === 'backends' || drawer.pack) return jsx(Backends, { ctx, notify, packName:drawer.pack?.name, configChanged, onRefreshAll:refreshAll })
+    return jsx(Models, { ctx, notify, model:drawer.model, configChanged, status:status.data, onRefreshAll:refreshAll })
   }
   return jsxs('div', {
     className: 'emg em-console', ref: rootRef,

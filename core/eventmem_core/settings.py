@@ -299,6 +299,23 @@ def _validate(policy: Any, name: str, warn) -> None:
 
 # --------------------------------------------------------------------------- mapping
 
+def merge(base: Optional[dict], incoming: Optional[dict]) -> dict:
+    """Deep-merge *incoming* over *base*.  A ``None`` value deletes a key.
+
+    Deleting is how the GUI undoes a setting: ``{"edges": {"margin": null}}`` drops the
+    override, and the default takes over again.
+    """
+    out = dict(base or {})
+    for key, value in (incoming or {}).items():
+        if value is None:
+            out.pop(key, None)
+        elif isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
 def _flatten(mapping: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
     """``{"edges": {"margin": 0.2}}`` and ``{"edges.margin": 0.2}`` mean the same thing."""
     flat: dict[str, Any] = {}

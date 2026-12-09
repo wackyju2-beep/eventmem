@@ -80,14 +80,14 @@ class Encoder:
     def __init__(self, model_dir: str | Path | None = None, dim: int = DEFAULT_DIM,
                  threads: int = THREADS) -> None:
         self._dim = max(32, int(dim))
-        self._root = Path(model_dir) if model_dir else _models_root()
+        self._root = Path(model_dir).expanduser() if model_dir else None
         self._threads = max(1, int(threads))
         self._dir: Path | None = None
         self._resolved = False
         self._sess: Any = None
         self._tok: Any = None
         self._error = ""
-        self._load_lock = threading.Lock()
+        self._load_lock = threading.RLock()
         self._run_lock = threading.Lock()
 
     # -- discovery / lifecycle
@@ -112,15 +112,21 @@ class Encoder:
         return None
 
     def _resolve(self) -> Path | None:
-        if self._resolved:
+        with self._load_lock:
+            if not self._resolved:
+                try:
+                    self._dir = self._find(self._root or _models_root())
+                    self._resolved = self._dir is not None
+                except Exception as exc:  # noqa: BLE001
+                    self._error = f"{type(exc).__name__}: {exc}"
             return self._dir
-        self._resolved = True
-        try:
-            self._dir = self._find(self._root)
-        except Exception as exc:  # noqa: BLE001
-            self._error = f"{type(exc).__name__}: {exc}"
-            self._dir = None
-        return self._dir
+
+    def reset(self) -> None:
+        """Drop the lazy session and rescan on the next use. In-flight calls keep their pair."""
+        with self._load_lock:
+            self._dir = self._sess = self._tok = None
+            self._resolved = False
+            self._error = ""
 
     def available(self) -> bool:
         """True only when numpy *and* the ONNX runtime are importable and the model resolves.
@@ -137,7 +143,7 @@ class Encoder:
             return False
         if self._resolve() is None:
             if not self._error:
-                self._error = f"model not found under {self._root}"
+                self._error = f"model not found under {self._root or _models_root()}"
             return False
         return True
 
@@ -148,19 +154,17 @@ class Encoder:
         return self._error or "encoder unavailable"
 
     def load(self) -> bool:
-        if self._sess is not None:
-            return True
-        if _np is None:
-            self._error = "numpy missing"
-            return False
-        model_dir = self._resolve()
-        if model_dir is None:
-            if not self._error:
-                self._error = f"model not found under {self._root}"
-            return False
         with self._load_lock:
             if self._sess is not None:
                 return True
+            if _np is None:
+                self._error = "numpy missing"
+                return False
+            model_dir = self._resolve()
+            if model_dir is None:
+                if not self._error:
+                    self._error = f"model not found under {self._root or _models_root()}"
+                return False
             try:
                 import onnxruntime as ort
                 from tokenizers import Tokenizer
@@ -202,10 +206,12 @@ class Encoder:
         try:
             if not isinstance(text, str) or not text.strip():
                 return None
-            if _np is None or not self.load():
-                return None
+            with self._load_lock:
+                if _np is None or not self.load():
+                    return None
+                session, tokenizer = self._sess, self._tok
             payload = (INSTRUCTION + text) if is_query else text
-            ids = list(self._tok.encode(payload).ids)
+            ids = list(tokenizer.encode(payload).ids)
             if not ids:
                 return None
             arr = _np.asarray([ids], dtype=_np.int64)
@@ -214,13 +220,13 @@ class Encoder:
                 "attention_mask": _np.ones_like(arr),
                 "position_ids": _np.arange(arr.shape[1], dtype=_np.int64)[None, :],
             }
-            names = {i.name for i in self._sess.get_inputs()}
+            names = {i.name for i in session.get_inputs()}
             for name in names:
                 if name.startswith("past_key_values."):
                     feeds[name] = _np.zeros((1, 8, 0, 128), dtype=_np.float32)
             feeds = {k: v for k, v in feeds.items() if k in names}
             with self._run_lock:
-                out = self._sess.run(None, feeds)[0]
+                out = session.run(None, feeds)[0]
             vec = _np.asarray(out[0, -1, :], dtype=_np.float32)  # last-token pooling
             if vec.size == 0:
                 return None

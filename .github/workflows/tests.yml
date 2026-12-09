@@ -55,7 +55,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: adapter contract (defaults, identity, token, setup)
-        run: node tests/test_dsh_adapter.mjs
+        run: node --test tests/test_dsh_adapter.mjs tests/test_dsh_console.mjs tests/test_dsh_setup_ui.mjs
       - name: adapter host integration (real HTTP stub)
         run: node tests/test_dsh_host.mjs
       - name: project routing contracts
@@ -102,5 +102,7 @@ jobs:
           python-version: "3.12"
       - name: install contract
         run: python tests/test_install_contract.py
+      - name: offline PowerShell bootstrap (clone, update, preserve local edits)
+        run: python -c "import runpy; runpy.run_path('tests/test_service_scripts.py')['test_windows_piped_bootstrap_clones_and_fast_forwards_offline']()"
       - name: adapter metadata parses as JSON
         run: python -c "import json; json.load(open('adapters/dsh/package.json', encoding='utf-8'))"

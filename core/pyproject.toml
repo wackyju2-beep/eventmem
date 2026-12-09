@@ -4,9 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "eventmem-core"
-version = "0.6.0"
+version = "0.6.1"
 description = "Event-shaped local memory: append-only events, human-named projects, nightly relation edges."
-readme = "README.md"
+readme = { text = "Eventmem's standalone service, model installer, and memory backend.", content-type = "text/plain" }
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "wackyju2-beep" }]
@@ -20,9 +20,16 @@ classifiers = [
 # The vector arm.  Without these recall degrades to FTS5-only; nothing else changes.
 vector = ["numpy>=1.26,<3", "onnxruntime>=1.20,<2", "tokenizers>=0.20,<1"]
 
+[project.scripts]
+eventmem-daemon = "eventmem_core.daemon:main"
+eventmem-models = "eventmem_core.install:main"
+
 [project.urls]
 Repository = "https://github.com/wackyju2-beep/eventmem"
 
 [tool.setuptools]
-packages = ["eventmem_core"]
+packages = ["eventmem_core", "eventmem_core.ui"]
 package-dir = { eventmem_core = "eventmem_core" }
+
+[tool.setuptools.package-data]
+eventmem_core = ["ui/*.html", "ui/*.css", "ui/*.js"]

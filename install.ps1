@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
     eventmem - single-machine installer for Windows.
 
@@ -26,9 +26,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $TaskName = 'eventmem-daemon'
-
-if (-not $RepoRoot) { $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path }
-$RepoRoot = (Resolve-Path $RepoRoot).Path
+$RunningFromFile = [bool]$MyInvocation.MyCommand.Path
 
 if (-not $HomeDir) {
     if ($env:HERMES_HOME) { $HomeDir = $env:HERMES_HOME }
@@ -43,23 +41,6 @@ $CmdPath = Join-Path $DataDir 'daemon.cmd'
 $LogPath = Join-Path $DataDir 'daemon.log'
 $TokenPath = Join-Path $DataDir 'daemon.token'
 $Url = "http://127.0.0.1:$Port"
-
-# A token file from an earlier run is kept: once the daemon requires a token, dropping it
-# would silently reopen every management route on the next login.
-$UseToken = (-not $Uninstall) -and ($RequireToken -or (Test-Path $TokenPath))
-$script:Token = ''
-if ($UseToken) {
-    if (-not (Test-Path $DataDir)) { New-Item -ItemType Directory -Force -Path $DataDir | Out-Null }
-    if ($RequireToken -or -not (Test-Path $TokenPath)) {
-        $bytes = New-Object byte[] 32
-        $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
-        $token = -join ($bytes | ForEach-Object { $_.ToString('x2') })
-        [IO.File]::WriteAllText($TokenPath, $token, [Text.Encoding]::ASCII)
-        Write-Host "    generated API token at $TokenPath" -ForegroundColor Green
-    }
-    $script:Token = ([IO.File]::ReadAllText($TokenPath)).Trim()
-}
 
 function Write-Step([string]$Message) { Write-Host "==> $Message" -ForegroundColor Cyan }
 function Write-Ok([string]$Message) { Write-Host "    $Message" -ForegroundColor Green }
@@ -91,11 +72,7 @@ function Find-BasePython {
 function Install-Python {
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return $false }
     Write-Step 'Python 3.12 not found; installing it with winget (a few minutes)'
-    $old = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try { & winget install --id Python.Python.3.12 -e --silent --accept-package-agreements --accept-source-agreements }
-    finally { $ErrorActionPreference = $old }
-    return ($LASTEXITCODE -eq 0)
+    return ((Invoke-Native 'winget' @('install', '--id', 'Python.Python.3.12', '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements')) -eq 0)
 }
 
 function Get-Health {
@@ -110,7 +87,8 @@ function Invoke-Native([string]$Exe, [string[]]$Arguments, [switch]$Silent) {
     $old = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        if ($Silent) { & $Exe @Arguments *> $null } else { & $Exe @Arguments }
+        if ($Silent) { & $Exe @Arguments *> $null }
+        else { & $Exe @Arguments 2>&1 | Out-Host }
     } finally {
         $ErrorActionPreference = $old
     }
@@ -128,13 +106,28 @@ function Get-OwnDaemonPids {
         ForEach-Object { $_.ProcessId }
 }
 
-Write-Host ''
-Write-Host 'eventmem on one machine' -ForegroundColor Cyan
-Write-Host "  repo: $RepoRoot"
-Write-Host "  home: $HomeDir"
-Write-Host ''
+function Test-EventmemRepo([string]$Path) {
+    return (
+        $Path -and
+        (Test-Path (Join-Path $Path 'core\pyproject.toml')) -and
+        (Test-Path (Join-Path $Path 'adapters\hermes\eventmem'))
+    )
+}
+
+function Exit-Installer([int]$Code, [string]$ErrorMessage = '') {
+    if ($ErrorMessage) { Write-Bad $ErrorMessage }
+    if ($RunningFromFile) { exit $Code }
+    if ($Code -ne 0) {
+        $msg = if ($ErrorMessage) { $ErrorMessage } else { "eventmem installer failed with exit code $Code" }
+        throw $msg
+    }
+}
 
 if ($Uninstall) {
+    Write-Host ''
+    Write-Host 'eventmem on one machine' -ForegroundColor Cyan
+    Write-Host "  home: $HomeDir"
+    Write-Host ''
     Invoke-Native 'schtasks' @('/delete', '/tn', $TaskName, '/f') -Silent | Out-Null
     $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'eventmem-daemon.lnk'
     if (Test-Path $lnk) { Remove-Item $lnk -Force }
@@ -142,29 +135,109 @@ if ($Uninstall) {
     foreach ($pidValue in $pids) { Stop-Process -Id $pidValue -Force -ErrorAction SilentlyContinue }
     if ($pids) { Write-Ok "stopped daemon (pid $($pids -join ', '))" }
     Write-Ok "autostart removed; data kept in $DataDir"
-    exit 0
+    if ($MyInvocation.MyCommand.Path) { exit 0 }
+    return
 }
 
+$explicitRepoRoot = $PSBoundParameters.ContainsKey('RepoRoot') -and [bool]$RepoRoot
+if (-not $explicitRepoRoot) {
+    $scriptDir = ''
+    if ($MyInvocation.MyCommand.Path) {
+        $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+    }
+    if (Test-EventmemRepo $scriptDir) {
+        $RepoRoot = $scriptDir
+    } elseif (Test-EventmemRepo (Get-Location).Path) {
+        $RepoRoot = (Get-Location).Path
+    } else {
+        $AppDir = if ($env:EVENTMEM_APP_DIR) { $env:EVENTMEM_APP_DIR } else { Join-Path $env:USERPROFILE '.hermes\eventmem\app' }
+        $RepoUrl = if ($env:EVENTMEM_REPO_URL) { $env:EVENTMEM_REPO_URL } else { 'https://github.com/wackyju2-beep/eventmem.git' }
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+            Exit-Installer 1 "git is required to clone or update eventmem into $AppDir"
+        }
+        if (Test-Path $AppDir) {
+            $insideGit = (Test-Path (Join-Path $AppDir '.git')) -and (Invoke-Native 'git' @('-C', $AppDir, 'rev-parse', '--is-inside-work-tree') -Silent) -eq 0
+            if ($insideGit) {
+                $oldEap = $ErrorActionPreference
+                $ErrorActionPreference = 'Continue'
+                try { $dirty = @(& git -C $AppDir status --porcelain 2>$null) } finally { $ErrorActionPreference = $oldEap }
+                if ($LASTEXITCODE -ne 0 -or $dirty.Count -gt 0) {
+                    Write-Warn "dirty checkout in $AppDir; skipping git update to preserve local changes"
+                } else {
+                    Write-Step "updating $AppDir (fast-forward)"
+                    if ((Invoke-Native 'git' @('-C', $AppDir, 'pull', '--ff-only')) -ne 0) {
+                        Exit-Installer 1 "could not fast-forward $AppDir; resolve local git state and retry"
+                    }
+                }
+            } elseif ((Test-Path $AppDir -PathType Container) -and (@(Get-ChildItem -Force $AppDir).Count -eq 0)) {
+                Write-Step "cloning eventmem into $AppDir"
+                if ((Invoke-Native 'git' @('clone', $RepoUrl, $AppDir)) -ne 0) {
+                    Exit-Installer 1 "git clone failed for $RepoUrl"
+                }
+            } else {
+                Exit-Installer 1 "$AppDir already exists and is not a git checkout; refusing to overwrite"
+            }
+        } else {
+            Write-Step "cloning eventmem into $AppDir"
+            $appParent = Split-Path -Parent $AppDir
+            if ($appParent -and -not (Test-Path $appParent)) { New-Item -ItemType Directory -Force -Path $appParent | Out-Null }
+            if ((Invoke-Native 'git' @('clone', $RepoUrl, $AppDir)) -ne 0) {
+                Exit-Installer 1 "git clone failed for $RepoUrl"
+            }
+        }
+
+        $targetInstaller = Join-Path $AppDir 'install.ps1'
+        if (-not (Test-EventmemRepo $AppDir) -or -not (Test-Path $targetInstaller)) {
+            Exit-Installer 1 "cloned checkout does not contain eventmem installer: $AppDir"
+        }
+
+        # Continue in the already-running script: irm | iex does not require running a .ps1
+        # file under the host's execution policy, nor changing that policy.
+        $RepoRoot = $AppDir
+    }
+}
+
+$RepoRoot = (Resolve-Path $RepoRoot).Path
+
+# A token file from an earlier run is kept: once the daemon requires a token, dropping it
+# would silently reopen every management route on the next login.
+$UseToken = (-not $Uninstall) -and ($RequireToken -or (Test-Path $TokenPath))
+$script:Token = ''
+if ($UseToken) {
+    if (-not (Test-Path $DataDir)) { New-Item -ItemType Directory -Force -Path $DataDir | Out-Null }
+    if ($RequireToken -or -not (Test-Path $TokenPath)) {
+        $bytes = New-Object byte[] 32
+        $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+        $token = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+        [IO.File]::WriteAllText($TokenPath, $token, [Text.Encoding]::ASCII)
+        Write-Host "    generated API token at $TokenPath" -ForegroundColor Green
+    }
+    $script:Token = ([IO.File]::ReadAllText($TokenPath)).Trim()
+}
+
+Write-Host ''
+Write-Host 'eventmem on one machine' -ForegroundColor Cyan
+Write-Host "  repo: $RepoRoot"
+Write-Host "  home: $HomeDir"
+Write-Host ''
+
 if (-not (Test-Path (Join-Path $RepoRoot 'core\pyproject.toml'))) {
-    Write-Bad "this does not look like the eventmem repository: $RepoRoot"
-    exit 1
+    Exit-Installer 1 "this does not look like the eventmem repository: $RepoRoot"
 }
 
 $base = Find-BasePython
 if (-not $base) {
     if ($NoPythonInstall) {
-        Write-Bad 'Python 3.11+ is required: https://www.python.org/downloads/windows/'
-        exit 1
+        Exit-Installer 1 'Python 3.11+ is required: https://www.python.org/downloads/windows/'
     }
     if (-not (Install-Python)) {
-        Write-Bad 'could not install Python automatically; install it from https://www.python.org/downloads/windows/'
-        exit 1
+        Exit-Installer 1 'could not install Python automatically; install it from https://www.python.org/downloads/windows/'
     }
     $base = Find-BasePython
 }
 if (-not $base) {
-    Write-Bad 'Python is installed but not visible yet; open a new terminal and run the installer again'
-    exit 1
+    Exit-Installer 1 'Python is installed but not visible yet; open a new terminal and run the installer again'
 }
 Write-Ok "python $($base.Version)  $($base.Path)"
 
@@ -174,8 +247,7 @@ if (-not (Test-Path $PyExe)) {
     Write-Step "creating the virtualenv (first run): $Venv"
     $code = Invoke-Native $base.Path @('-m', 'venv', $Venv)
     if ($code -ne 0 -or -not (Test-Path $PyExe)) {
-        Write-Bad 'could not create the virtualenv'
-        exit 1
+        Exit-Installer 1 'could not create the virtualenv'
     }
 }
 
@@ -184,13 +256,11 @@ $spec = Join-Path $RepoRoot 'core'
 if (-not $NoVector) { $spec = $spec + '[vector]' }
 $code = Invoke-Native $PyExe @('-m', 'pip', 'install', '--disable-pip-version-check', '--quiet', '-e', $spec)
 if ($code -ne 0) {
-    Write-Bad 'pip install failed; check the network/proxy and run this script again'
-    exit 1
+    Exit-Installer 1 'pip install failed; check the network/proxy and run this script again'
 }
 $code = Invoke-Native $PyExe @('-m', 'pip', 'install', '--disable-pip-version-check', '--quiet', 'pyyaml')
 if ($code -ne 0) {
-    Write-Bad 'could not install PyYAML'
-    exit 1
+    Exit-Installer 1 'could not install PyYAML'
 }
 Write-Ok 'eventmem-core installed'
 
@@ -243,7 +313,7 @@ if ($health) {
         Write-Warn "  its db: $running"
         Write-Warn "  ours:   $DbPath"
         Write-Warn 'nothing changed; stop that daemon or choose another -Port'
-        exit 1
+        Exit-Installer 1
     }
     Write-Ok "daemon already running on $Url"
 } else {
@@ -251,7 +321,7 @@ if ($health) {
     if ($existing.Count -gt 0) {
         Write-Warn "a daemon for this database is already running (pid $($existing -join ', ')) but not on $Url"
         Write-Warn "stop it with this script's -Uninstall, or use the port it listens on"
-        exit 1
+        Exit-Installer 1
     }
     Write-Step "starting the daemon on $Url"
     Start-Process -FilePath $CmdPath -WindowStyle Hidden
@@ -263,7 +333,7 @@ if ($health) {
     if (-not $health) {
         Write-Bad "the daemon did not answer within 30 s; last lines of $LogPath"
         if (Test-Path $LogPath) { Get-Content $LogPath -Tail 15 | ForEach-Object { Write-Host "    $_" } }
-        exit 1
+        Exit-Installer 1
     }
     Write-Ok "daemon up (schema $($health.schema)) on $Url"
 }
@@ -295,13 +365,27 @@ if (Test-Path $selfcheck) {
     } else {
         & $PyExe $selfcheck --url $Url --db $DbPath
     }
+    if ($LASTEXITCODE -ne 0) { Exit-Installer 1 "self-check failed for $Url" }
 }
 
 Write-Host ''
+Write-Host "Service URL: $Url" -ForegroundColor Green
+Write-Host ''
 Write-Host 'Next steps' -ForegroundColor Cyan
-Write-Host "  1. In DSH: Plugins -> Add plugin, choose $(Join-Path $RepoRoot 'adapters\dsh')"
-Write-Host "     then open the plugin's 连接 page and set tokenFile to $TokenPath" -ForegroundColor Yellow
-Write-Host "  2. Relation edges need a decision backend: open $Url -> Backends, or Models to download a GGUF (~2.4 GB)"
+Write-Host "  1. Open $Url in your browser, or connect from DSH."
+Write-Host "     In DSH: Plugins -> Add plugin, choose $(Join-Path $RepoRoot 'adapters\dsh')"
+if ($UseToken) {
+    Write-Host "     then open the plugin's Setup page and set tokenFile to $TokenPath" -ForegroundColor Yellow
+} else {
+    Write-Host "     (if you later enable -RequireToken, set tokenFile to $TokenPath)"
+}
+Write-Host '  2. Model setup (recommended or custom):'
+Write-Host "     - Recommended bundle: `"lev`" (ggml-org/lev-GGUF, Q4_K_M ~3.03 GB) + Qwen3-Embedding-0.6B ONNX (~0.63 GB)"
+Write-Host "       Open $Url -> Models, or run:"
+Write-Host "         `"$PyExe`" `"$runPy`" models recommended"
+Write-Host '     - Custom model / backend:'
+Write-Host "       Open $Url -> Backends to configure a custom GGUF, local, or remote endpoint, or run:"
+Write-Host "         `"$PyExe`" `"$runPy`" models install <name> --repo <hf-repo> --quant <quant>"
 Write-Host "  3. Semantic recall needs the ONNX encoder in $DataDir\models; without it recall uses FTS5 only"
 Write-Host "  log: $LogPath"
 Write-Host ''

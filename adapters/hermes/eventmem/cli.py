@@ -63,8 +63,8 @@ def daemon_main(argv: Optional[list[str]] = None) -> int:
 
     home, rest = _peel(argv)
     S.install_language_provider(home or None)
-    store = S.FileStore(home or None)
-    return D.main(rest, settings=S.build(home or None), settings_store=store)
+    store = S.FileStore(home or None, prefer_local_chain=True)
+    return D.main(rest, settings=store.load(), settings_store=store)
 
 
 def models_main(argv: Optional[list[str]] = None) -> int:
@@ -75,7 +75,7 @@ def models_main(argv: Optional[list[str]] = None) -> int:
 
     home, rest = _peel(argv)
     root = S.hermes_home(home or None) / "eventmem"
-    return I.main(rest, root=str(root))
+    return I.main(rest, root=str(root), settings_store=S.FileStore(home or None, prefer_local_chain=True))
 
 
 def main(argv: Optional[list[str]] = None) -> int:

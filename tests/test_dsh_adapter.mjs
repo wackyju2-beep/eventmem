@@ -265,12 +265,46 @@ await test('setup snapshot marks basic memory usable and optional arms off', () 
   const snap = setupSnapshot({ cfg: fakeCfg, net, health })
   const byId = Object.fromEntries(snap.checks.map((check) => [check.id, check]))
   assert.equal(snap.adapter.loaded, true)
+  assert.equal(snap.installHints, null)
+  assert.equal(snap.daemon.consoleUrl, 'http://127.0.0.1:9123')
+  assert.deepEqual(snap.daemon.capabilities, { embedding: false, decision: false })
   assert.equal(byId.adapter.state, 'ok')
   assert.equal(byId.daemon.state, 'ok')
   assert.equal(byId.database.state, 'ok')
   assert.equal(byId.embedding.state, 'warn')
   assert.equal(byId.decision.state, 'warn')
   assert.equal(byId.auth.state, 'ok')
+})
+
+await test('setup snapshot returns structured installHints when daemon is unreachable', () => {
+  const net = new Net({ baseUrl: fakeCfg.baseUrl })
+  net.lastHealthError = 'Error: connect ECONNREFUSED 127.0.0.1:9123'
+  const snap = setupSnapshot({ cfg: fakeCfg, net, health: null })
+  const byId = Object.fromEntries(snap.checks.map((check) => [check.id, check]))
+  assert.equal(snap.daemon, null)
+  assert.equal(byId.daemon.state, 'bad')
+  assert.ok(snap.installHints)
+  assert.equal(
+    snap.installHints.windows,
+    'irm https://raw.githubusercontent.com/wackyju2-beep/eventmem/main/install.ps1 | iex',
+  )
+  assert.equal(
+    snap.installHints.unix,
+    'curl -fsSL https://raw.githubusercontent.com/wackyju2-beep/eventmem/main/install.sh | sh',
+  )
+  assert.equal(snap.installHints.consoleUrl, 'http://127.0.0.1:9123')
+  assert.deepEqual(snap.installHints.commands, [
+    {
+      id: 'windows',
+      label: 'Windows (PowerShell)',
+      command: 'irm https://raw.githubusercontent.com/wackyju2-beep/eventmem/main/install.ps1 | iex',
+    },
+    {
+      id: 'unix',
+      label: 'Linux / macOS',
+      command: 'curl -fsSL https://raw.githubusercontent.com/wackyju2-beep/eventmem/main/install.sh | sh',
+    },
+  ])
 })
 
 await test('setup snapshot flags a missing token and a wrong database', () => {
@@ -290,7 +324,16 @@ await test('setup/test probes a draft end to end', async () => {
     const result = await testDraft({ mode: 'local', baseUrl })
     assert.equal(result.ok, true, result.error)
     assert.ok(result.health.schema === 12)
+    assert.equal(result.installHints, null)
   })
+  const server = createServer()
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const deadUrl = 'http://127.0.0.1:' + server.address().port
+  await new Promise((resolve) => server.close(resolve))
+  const unreachable = await testDraft({ mode: 'local', baseUrl: deadUrl })
+  assert.equal(unreachable.ok, false)
+  assert.ok(unreachable.installHints)
+  assert.equal(unreachable.installHints.consoleUrl, 'http://127.0.0.1:9123')
   const bad = await testDraft({ mode: 'local', baseUrl: 'ftp://nope' })
   assert.equal(bad.ok, false)
 })

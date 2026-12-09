@@ -225,6 +225,10 @@ def test(fn):
     return fn
 
 
+# This is the script's test-registration decorator, not a collected case.
+test.__test__ = False
+
+
 def _tight_store():
     """项目骨架用例的语料：一条最老的「决定」+ 一堆又新又长的边缘命中。"""
     store = FakeStore()
