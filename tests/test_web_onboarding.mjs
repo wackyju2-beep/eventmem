@@ -99,12 +99,26 @@ function mountApp({
   token = '',
   archiveData = defaultArchive(),
   graphData = defaultGraph(),
+  healthExtra = {},
+  statusData = { backends: [], runs: [], paused: false },
+  onShutdown = null,
+  hangArchive = false,
+  hangGraph = false,
+  archiveError = '',
+  graphError = '',
 } = {}) {
   const dom = new JSDOM(HTML, { url, runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
   const fetchCalls = [];
-  let currentArchive = structuredClone(archiveData);
-  let currentGraph = structuredClone(graphData);
+  let currentArchive = archiveData instanceof Error ? archiveData : structuredClone(archiveData);
+  let currentGraph = graphData instanceof Error ? graphData : structuredClone(graphData);
+  let currentStatus = structuredClone(statusData);
+  let currentHealthExtra = structuredClone(healthExtra);
+  let currentArchiveError = archiveError;
+  let currentGraphError = graphError;
+  let currentHangArchive = hangArchive;
+  let currentHangGraph = hangGraph;
+  let currentOnShutdown = onShutdown;
 
   if (token) {
     window.sessionStorage.setItem('eventmem.token', token);
@@ -137,7 +151,11 @@ function mountApp({
       };
     }
     if (u.includes('api/health')) {
-      return { ok: true, json: async () => ({ schema: 12, pid: 101, db: 'test.db', instance_id: 'inst-1' }) };
+      return { ok: true, json: async () => ({ schema: 12, pid: 101, db: 'test.db', instance_id: 'inst-1', ...currentHealthExtra }) };
+    }
+    if (u.includes('api/shutdown') && opts.method === 'POST') {
+      if (currentOnShutdown) return currentOnShutdown({ url: u, method: opts.method, body });
+      return { ok: true, json: async () => ({ ok: true, stopping: true }) };
     }
     if (u.includes('api/config')) {
       return { ok: true, json: async () => ({ effective: { decision: { backends: [] }, edges: {} } }) };
@@ -146,7 +164,7 @@ function mountApp({
       return { ok: true, json: async () => ({ events: 2, edges: 1, pairs: 1, kinds: { '决定': 1, '结果': 1 }, projects: [] }) };
     }
     if (u.includes('api/status')) {
-      return { ok: true, json: async () => ({ backends: [], runs: [], paused: false }) };
+      return { ok: true, json: async () => structuredClone(currentStatus) };
     }
     if (u.includes('api/models')) {
       return { ok: true, json: async () => structuredClone(DEFAULT_MODELS) };
@@ -158,6 +176,8 @@ function mountApp({
       return { ok: true, json: async () => ({ packs: [], dir: '/tmp/packs' }) };
     }
     if (u.includes('api/mem/archive')) {
+      if (currentHangArchive) return new Promise(() => {});
+      if (currentArchiveError) return { ok: false, status: 500, json: async () => ({ error: currentArchiveError }) };
       return { ok: true, json: async () => structuredClone(currentArchive) };
     }
     if (u.includes('api/mem/front/preferences') && opts.method === 'POST') {
@@ -185,6 +205,8 @@ function mountApp({
       return { ok: true, json: async () => ({ ok: true, hits: [{ id: 1, score: 0.9 }] }) };
     }
     if (u.includes('api/mem/graph')) {
+      if (currentHangGraph) return new Promise(() => {});
+      if (currentGraphError) return { ok: false, status: 500, json: async () => ({ error: currentGraphError }) };
       return { ok: true, json: async () => structuredClone(currentGraph) };
     }
     if (u.includes('api/mem/events/')) {
@@ -215,7 +237,14 @@ function mountApp({
     dom.window.close();
   };
 
-  return { dom, window, el, all, key, isOpen, fetchCalls, tick, close };
+  return {
+    dom, window, el, all, key, isOpen, fetchCalls, tick, close,
+    setArchive: (next) => { currentArchive = structuredClone(next); },
+    setGraph: (next) => { currentGraph = structuredClone(next); },
+    setStatus: (next) => { currentStatus = structuredClone(next); },
+    setHealthExtra: (next) => { currentHealthExtra = structuredClone(next); },
+    setOnShutdown: (fn) => { currentOnShutdown = fn; },
+  };
 }
 
 test('CSS uses responsive spotlight and overlay layout rules', () => {
@@ -653,3 +682,237 @@ test('blocked localStorage auto-opens once without crashing and Guide always reo
   assert.equal(app.isOpen(), true);
   assert.equal(app.el('#onboarding-count').textContent, '01 / 06');
 });
+
+for (const lang of ['zh', 'en']) {
+  test(`Web UI (${lang}): Engine lifecycle badge covers default/custom/persistent and stays hidden for older service`, async (t) => {
+    const app = mountApp({
+      lang, seen: true,
+      healthExtra: { lifecycle: { mode: 'on-demand', idle_timeout: 600 } },
+      statusData: { backends: [], runs: [], paused: false, lifecycle: { mode: 'on-demand', idle_timeout: 600 } },
+    });
+    t.after(() => app.close());
+    await app.tick(25);
+    app.window.showTab('engine');
+    await app.tick(25);
+    const badge = app.el('#engine-lifecycle-badge');
+    assert.equal(badge.hidden, false);
+    assert.equal(
+      badge.textContent,
+      lang === 'en' ? 'On-demand (sleeps after 10 min idle)' : '按需运行（空闲 10 分钟后自动休眠）',
+    );
+
+    app.setStatus({ backends: [], runs: [], paused: false, lifecycle: { mode: 'on-demand', idle_timeout: 180 } });
+    app.setHealthExtra({ lifecycle: { mode: 'on-demand', idle_timeout: 180 } });
+    await app.window.refreshHealth();
+    app.window.showTab('engine');
+    await app.tick(25);
+    assert.equal(
+      badge.textContent,
+      lang === 'en' ? 'On-demand (sleeps after 3 min idle)' : '按需运行（空闲 3 分钟后自动休眠）',
+    );
+
+    app.setStatus({ backends: [], runs: [], paused: false, lifecycle: { mode: 'persistent', idle_timeout: 0 } });
+    app.setHealthExtra({ lifecycle: { mode: 'persistent', idle_timeout: 0 } });
+    await app.window.refreshHealth();
+    app.window.showTab('engine');
+    await app.tick(25);
+    assert.equal(badge.textContent, lang === 'en' ? 'Always-on' : '常驻运行');
+
+    // Older service without lifecycle makes no claims
+    app.setStatus({ backends: [], runs: [], paused: false });
+    app.setHealthExtra({});
+    await app.window.refreshHealth();
+    app.window.showTab('engine');
+    await app.tick(25);
+    assert.equal(badge.hidden, true);
+    assert.equal(badge.textContent, '');
+    assert.doesNotMatch(app.el('#tab-engine').textContent, /Always-on|On-demand|常驻运行|按需运行/);
+  });
+
+  test(`Web UI (${lang}): Stop service modal cancel/Escape, confirm POST /api/shutdown, error feedback, never relaunches`, async (t) => {
+    const app = mountApp({ lang, seen: true });
+    t.after(() => app.close());
+    await app.tick(25);
+
+    const stopBtn = app.el('#shutdown');
+    const modal = app.el('#shutdown-modal');
+    assert.ok(stopBtn);
+    assert.equal(stopBtn.textContent.trim(), lang === 'en' ? 'Stop service' : '停止服务');
+
+    // Cancel path
+    stopBtn.click();
+    assert.equal(modal.classList.contains('on'), true);
+    app.el('#shutdown-cancel').click();
+    assert.equal(modal.classList.contains('on'), false);
+    assert.equal(app.fetchCalls.some((c) => c.url.includes('api/shutdown')), false);
+
+    // Escape path
+    stopBtn.click();
+    assert.equal(modal.classList.contains('on'), true);
+    app.key('Escape');
+    assert.equal(modal.classList.contains('on'), false);
+    assert.equal(app.fetchCalls.some((c) => c.url.includes('api/shutdown')), false);
+
+    // Error path
+    app.setOnShutdown(async () => ({ ok: false, status: 502, json: async () => ({ error: 'stop failed' }) }));
+    stopBtn.click();
+    app.el('#shutdown-ok').click();
+    await app.tick(25);
+    assert.match(app.el('#restart-status').textContent, /stop failed/);
+    assert.match(app.el('#toast').textContent, /stop failed/);
+    assert.equal(stopBtn.disabled, false);
+    assert.equal(app.fetchCalls.some((c) => c.url.includes('api/restart')), false);
+
+    // Confirm copy says in-flight work finishes first
+    stopBtn.click();
+    assert.match(app.el('#shutdown-modal .modal').textContent, lang === 'en' ? /In-flight work will finish first/ : /正在进行的工作/);
+    app.el('#shutdown-cancel').click();
+    assert.equal(modal.classList.contains('on'), false);
+
+    // Confirm success path, never relaunches
+    app.fetchCalls.length = 0;
+    app.setOnShutdown(async () => ({ ok: true, json: async () => ({ ok: true, stopping: true }) }));
+    stopBtn.click();
+    app.el('#shutdown-ok').click();
+    await app.tick(25);
+    const shutCall = app.fetchCalls.find((c) => c.url.includes('api/shutdown') && c.method === 'POST');
+    assert.ok(shutCall);
+    assert.equal(app.fetchCalls.some((c) => c.url.includes('api/restart')), false, 'never calls restart');
+    assert.match(
+      app.el('#restart-status').textContent,
+      lang === 'en' ? /Stop requested.*Reopen the Agent or launch eventmem/ : /已请求停止服务.*重新打开 Agent 或启动 eventmem/,
+    );
+    // The service must stay stopped until a new instance answers health.
+    assert.equal(stopBtn.disabled, true, 'stop stays disabled while stopped');
+    assert.match(app.el('#health').textContent, lang === 'en' ? /Service stopped/ : /服务已停止/);
+    await app.window.refreshHealth();
+    assert.equal(stopBtn.disabled, true, 'same instance must not unlock');
+    app.setHealthExtra({ instance_id: 'inst-next' });
+    await app.window.refreshHealth();
+    await app.tick(20);
+    assert.equal(app.el('#restart-status').textContent, '', 'feedback clears on a genuinely new instance');
+    assert.equal(stopBtn.disabled, false, 'controls unlock once the service is back');
+  });
+
+  test(`Web UI (${lang}): Spotlight examples appear only on matching empty steps and remove on leave/close/data`, async (t) => {
+    const emptyArchive = { preferences: { configured: true, text: '' }, projects: [], sessions: [] };
+    const emptyGraph = { events: [], edges: [], pairs: [], positions: [], projects: [], kinds: ['决定', '尝试', '结果', '变更', '教训'], rels: ['改变', '否定', '重复', '因为', '细化'] };
+    const app = mountApp({ lang, archiveData: emptyArchive, graphData: emptyGraph });
+    t.after(() => app.close());
+    await app.tick(25);
+
+    assert.equal(app.el('[data-tour-example]'), null);
+
+    // Step 2: two read-only sample prefs (concise first & default Python)
+    app.el('[data-ems-onboarding-step="2"]').click();
+    await app.tick(25);
+    const prefExamples = app.all('[data-tour-example="preferences"]');
+    assert.equal(prefExamples.length, 2);
+    for (const item of prefExamples) {
+      assert.equal(item.tagName, 'DIV');
+      assert.ok(item.classList.contains('example-item'));
+      assert.match(item.textContent, lang === 'en' ? /Example/ : /示例/);
+    }
+    const combinedPrefs = prefExamples.map((n) => n.textContent).join('\n');
+    assert.match(combinedPrefs, lang === 'en' ? /concise/i : /精简/);
+    assert.match(combinedPrefs, /Python/);
+    prefExamples[0].click();
+    assert.equal(app.fetchCalls.some((c) => c.url.includes('api/mem/front/preferences') && c.method === 'POST'), false);
+
+    // Step 3: Step 2 removed, two sample project cards shown
+    app.el('[data-ems-onboarding-step="3"]').click();
+    await app.tick(25);
+    assert.equal(app.el('[data-tour-example="preferences"]'), null);
+    const projExamples = app.all('[data-tour-example="projects"]');
+    assert.equal(projExamples.length, 2);
+    for (const card of projExamples) {
+      assert.equal(card.tagName, 'DIV');
+      assert.ok(card.classList.contains('example-card'));
+      assert.match(card.textContent, lang === 'en' ? /Example/ : /示例/);
+      assert.match(card.textContent, /\d+/);
+    }
+
+    // Real data appears while on Step 3 -> example removed immediately
+    app.setArchive(defaultArchive());
+    app.el('#archive-refresh').click();
+    await app.tick(25);
+    assert.equal(app.el('[data-tour-example="projects"]'), null, 'real data removes Step 3 examples');
+
+    // Step 4: real empty canvas overlay with themed SVG and localized hint
+    app.el('[data-ems-onboarding-step="4"]').click();
+    await app.tick(25);
+    const graphOverlay = app.el('[data-tour-example="graph"]');
+    assert.ok(graphOverlay);
+    assert.match(graphOverlay.textContent, lang === 'en' ? /Example/ : /示例/);
+    assert.match(graphOverlay.textContent, lang === 'en' ? /No memories yet/ : /暂无记忆/);
+    const circles = graphOverlay.querySelectorAll('svg circle');
+    const lines = graphOverlay.querySelectorAll('svg line');
+    assert.ok(circles.length >= 4 && circles.length <= 5);
+    assert.ok(lines.length >= 4);
+
+    // Real graph data appears while on Step 4 -> overlay removed immediately
+    app.setGraph(defaultGraph());
+    app.el('#graph-refresh').click();
+    await app.tick(25);
+    assert.equal(app.el('[data-tour-example="graph"]'), null, 'real graph removes Step 4 overlay');
+
+    // Also verify closing removes Step 4 overlay when graph is empty
+    app.setGraph(emptyGraph);
+    app.el('#graph-refresh').click();
+    await app.tick(25);
+    assert.ok(app.el('[data-tour-example="graph"]'));
+    app.el('[data-ems-onboarding-action="close"]').click();
+    assert.equal(app.el('[data-tour-example]'), null, 'closing guide removes overlay immediately');
+  });
+
+  test(`Web UI (${lang}): unconfigured empty prefs keep the real notice beside the samples`, async (t) => {
+    const emptyArchive = { preferences: { configured: false, text: '' }, projects: [], sessions: [] };
+    const app = mountApp({ lang, archiveData: emptyArchive, graphData: { events: [], edges: [], pairs: [], positions: [], projects: [] } });
+    t.after(() => app.close());
+    await app.tick(25);
+    app.el('[data-ems-onboarding-step="2"]').click();
+    await app.tick(25);
+    assert.equal(app.all('[data-tour-example="preferences"]').length, 2);
+    const notice = app.el('#archive-pref-list .sub');
+    assert.ok(notice, 'real empty notice stays visible beside the examples');
+    assert.match(notice.textContent, lang === 'en' ? /No front-memory directory configured/ : /未配置前置记忆目录/);
+    assert.equal(app.fetchCalls.some((c) => c.url.includes('api/mem/front/preferences') && c.method === 'POST'), false);
+  });
+
+  test(`Web UI (${lang}): Spotlight examples stay hidden when loading, errored, or graph is merely filtered`, async (t) => {
+    const loadingApp = mountApp({ lang, hangArchive: true, hangGraph: true });
+    t.after(() => loadingApp.close());
+    loadingApp.el('[data-ems-onboarding-step="2"]').click();
+    await loadingApp.tick(15);
+    assert.equal(loadingApp.el('[data-tour-example="preferences"]'), null);
+    loadingApp.el('[data-ems-onboarding-step="3"]').click();
+    await loadingApp.tick(15);
+    assert.equal(loadingApp.el('[data-tour-example="projects"]'), null);
+    loadingApp.el('[data-ems-onboarding-step="4"]').click();
+    await loadingApp.tick(15);
+    assert.equal(loadingApp.el('[data-tour-example="graph"]'), null);
+
+    const errApp = mountApp({ lang, archiveError: 'archive down', graphError: 'graph down' });
+    t.after(() => errApp.close());
+    errApp.el('[data-ems-onboarding-step="2"]').click();
+    await errApp.tick(25);
+    assert.equal(errApp.el('[data-tour-example="preferences"]'), null);
+    errApp.el('[data-ems-onboarding-step="4"]').click();
+    await errApp.tick(25);
+    assert.equal(errApp.el('[data-tour-example="graph"]'), null);
+
+    // Filtered empty graph (real events > 0, filtered to 0 visible nodes) -> NO Step 4 overlay
+    const filteredApp = mountApp({ lang, seen: true });
+    t.after(() => filteredApp.close());
+    filteredApp.window.showTab('graph');
+    await filteredApp.tick(25);
+    filteredApp.el('#graph-search-input').value = '#999999';
+    filteredApp.el('#graph-search-form').dispatchEvent(new filteredApp.window.Event('submit', { bubbles: true, cancelable: true }));
+    await filteredApp.tick(25);
+    assert.match(filteredApp.el('#graph-stats').textContent, /^0 /);
+    filteredApp.el('[data-ems-onboarding-open]').click();
+    filteredApp.el('[data-ems-onboarding-step="4"]').click();
+    await filteredApp.tick(25);
+    assert.equal(filteredApp.el('[data-tour-example="graph"]'), null, 'filtered empty graph must NOT show example');
+  });
+}

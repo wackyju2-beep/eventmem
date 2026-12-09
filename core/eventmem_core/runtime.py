@@ -34,15 +34,15 @@ _log = logging.getLogger(__name__)
 
 __all__ = [
     "STATE_FILE", "LOG_FILE", "state_path", "read_state", "write_state", "clear_state",
-    "alive", "free_port", "resolve_command", "start", "stop", "status",
+    "alive", "free_port", "resolve_command", "start", "stop", "status", "stop_children",
 ]
 
 STATE_FILE = ".runtime.json"
 LOG_FILE = ".runtime.log"
 
-#: pid -> Popen for every child this process launched.  Needed to reap them: a killed but
-#: unreaped child is a zombie, and ``os.kill(pid, 0)`` still succeeds for a zombie.
-_CHILDREN: dict[int, subprocess.Popen] = {}
+#: The process handle proves ownership; the original pack locates its state even if the
+#: active configuration or discovery result changed since launch.
+_CHILDREN: dict[int, tuple[subprocess.Popen, Pack]] = {}
 
 #: How long a freshly started server gets to answer, and how long SIGTERM gets before SIGKILL.
 START_TIMEOUT = 120.0
@@ -181,12 +181,12 @@ def resolve_command(pack: Pack, port: int) -> list[str]:
     return command
 
 
-def _popen(command: list[str], cwd: str, log_path: Path) -> subprocess.Popen:
+def _popen(command: list[str], pack: Pack, log_path: Path) -> subprocess.Popen:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     handle = open(log_path, "a", encoding="utf-8")  # noqa: SIM115 - handed to the child
     handle.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(command)}\n")
     handle.flush()
-    kwargs: dict[str, Any] = {"cwd": cwd, "stdout": handle, "stderr": subprocess.STDOUT}
+    kwargs: dict[str, Any] = {"cwd": pack.path, "stdout": handle, "stderr": subprocess.STDOUT}
     if os.name == "nt":
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
@@ -196,20 +196,20 @@ def _popen(command: list[str], cwd: str, log_path: Path) -> subprocess.Popen:
     finally:
         handle.close()  # the child keeps its own descriptor
     # 记住句柄，否则被杀掉的子进程会变成僵尸（os.kill(pid,0) 对僵尸仍然成功）。
-    _CHILDREN[process.pid] = process
+    _CHILDREN[process.pid] = process, pack
     return process
 
 
 def _reap(pid: Any) -> None:
     """Wait on a child we launched, so it does not linger as a zombie."""
     try:
-        process = _CHILDREN.pop(int(pid), None)
+        entry = _CHILDREN.pop(int(pid), None)
     except (TypeError, ValueError):
         return
-    if process is None:
+    if entry is None:
         return
     try:
-        process.wait(timeout=1.0)
+        entry[0].wait(timeout=1.0)
     except Exception:  # noqa: BLE001 - still running; the caller decides
         pass
 
@@ -235,7 +235,7 @@ def start(
     port = int(pack.port) or free_port()
     command = resolve_command(pack, port)
     log_path = Path(pack.path) / LOG_FILE
-    process = _popen(command, pack.path, log_path)
+    process = _popen(command, pack, log_path)
     state = write_state(pack, {
         "pid": process.pid, "port": port, "started": time.time(), "command": command,
     })
@@ -274,6 +274,20 @@ def stop(pack: Pack, *, timeout: float = STOP_TIMEOUT) -> bool:
     return True
 
 
+def stop_children() -> None:
+    """Stop/reap only children this process started, not other PIDs from pack state."""
+    for pid, (process, pack) in list(_CHILDREN.items()):
+        try:
+            if process.poll() is None:
+                _terminate(pid, STOP_TIMEOUT)
+            else:
+                _reap(pid)
+            if (read_state(pack) or {}).get("pid") == pid:
+                clear_state(pack)
+        except (OSError, subprocess.SubprocessError) as exc:
+            _log.warning("eventmem runtime: cleanup %s pid=%s failed (%s)", pack.name, pid, exc)
+
+
 def _terminate(pid: int, timeout: float) -> None:
     if os.name == "nt":  # pragma: no cover - the daemon runs on Linux for now
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
@@ -284,7 +298,8 @@ def _terminate(pid: int, timeout: float) -> None:
         group = os.getpgid(pid)
     except OSError:
         group = None
-    child = _CHILDREN.get(pid)
+    entry = _CHILDREN.get(pid)
+    child = entry[0] if entry is not None else None
 
     def send(sig) -> None:
         try:

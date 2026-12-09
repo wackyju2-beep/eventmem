@@ -66,10 +66,19 @@ export function makeProjectCache(net, cfg) {
  * @param {{net: any, cfg: any, book: any, t: any, redact: Function, tag: Function, sessionIdOf: Function, projects: any, sticky: any}} deps
  */
 export function registerTools(ctx, deps) {
-  const { net, cfg, book, t, redact, tag, sessionIdOf, projects, sticky } = deps
+  const { net, cfg, book, t, redact, tag, sessionIdOf, projects, sticky, waitReady } = deps
   const limit = cfg.maxEventsPerCall
+  const defineTool = (name, description, parameters, run) => define(
+    name,
+    description,
+    parameters,
+    async (input, exec) => {
+      if (typeof waitReady === 'function') await waitReady(exec && exec.signal)
+      return run(input, exec)
+    },
+  )
 
-  const evtAdd = define('evt_add', t.evtAdd(limit), {
+  const evtAdd = defineTool('evt_add', t.evtAdd(limit), {
     type: 'object',
     properties: {
       events: {
@@ -230,7 +239,7 @@ export function registerTools(ctx, deps) {
     return result
   })
 
-  const expand = define('expand', t.expand, {
+  const expand = defineTool('expand', t.expand, {
     type: 'object',
     properties: { event_id: { type: 'integer', description: t.pEventId } },
     required: ['event_id'],
@@ -245,7 +254,7 @@ export function registerTools(ctx, deps) {
     }
   })
 
-  const neighbors = define('mem_neighbors', t.neighbors, {
+  const neighbors = defineTool('mem_neighbors', t.neighbors, {
     type: 'object',
     properties: {
       event_id: { type: 'integer', description: t.pEventId },
@@ -279,7 +288,7 @@ export function registerTools(ctx, deps) {
     }
   })
 
-  const recall = define('mem_recall', t.recall, {
+  const recall = defineTool('mem_recall', t.recall, {
     type: 'object',
     properties: {
       query: { type: 'string', description: t.pQuery },
@@ -304,7 +313,7 @@ export function registerTools(ctx, deps) {
     }
   })
 
-  const projAdd = define('proj_add', t.projAdd, {
+  const projAdd = defineTool('proj_add', t.projAdd, {
     type: 'object',
     properties: { name: { type: 'string', description: t.pName } },
     required: ['name'],
@@ -331,7 +340,7 @@ export function registerTools(ctx, deps) {
     }
   })
 
-  const projList = define('proj_list', t.projList, { type: 'object', properties: {} }, async () => {
+  const projList = defineTool('proj_list', t.projList, { type: 'object', properties: {} }, async () => {
     try {
       const rows = await projects.get(true)
       return {
@@ -349,7 +358,7 @@ export function registerTools(ctx, deps) {
     }
   })
 
-  const forget = define('evt_forget', t.forget, {
+  const forget = defineTool('evt_forget', t.forget, {
     type: 'object',
     properties: { event_id: { type: 'integer', description: t.pEventId } },
     required: ['event_id'],
@@ -381,7 +390,7 @@ export function registerTools(ctx, deps) {
    * omits it, this adapter reads the current text first instead of writing blind. A
    * conflict is returned, never retried: a retry would overwrite whoever won the race.
    */
-  const frontUpdate = define('front_update', t.frontUpdate, {
+  const frontUpdate = defineTool('front_update', t.frontUpdate, {
     type: 'object',
     properties: {
       target: { type: 'string', enum: ['user-preferences', 'project-summary', 'project-context'], description: t.pFrontTarget },

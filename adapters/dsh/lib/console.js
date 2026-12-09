@@ -23,7 +23,7 @@ const GET_ROUTES = [
 
 /** POST routes the console page actually calls. */
 const POST_ROUTES = [
-  /^pause$/, /^stop$/, /^switch$/, /^restart$/, /^notices\/clear$/, /^edges\/clear$/, /^config$/, /^packs$/,
+  /^pause$/, /^stop$/, /^switch$/, /^restart$/, /^shutdown$/, /^notices\/clear$/, /^edges\/clear$/, /^config$/, /^packs$/,
   /^packs\/[A-Za-z0-9._-]+\/(config|delete)$/,
   /^backends\/[A-Za-z0-9._-]+\/(probe|start|stop)$/,
   /^install$/,
@@ -80,7 +80,8 @@ async function withSessionTitles(ctx, graph) {
 }
 
 /** One console request, forwarded as-is. Never throws into the HTTP bridge. */
-async function forward(net, method, route, request, timeoutMs, ctx) {
+async function forward(net, method, route, request, timeoutMs, ctx, options = {}) {
+  const onShutdown = options && typeof options.onShutdown === 'function' ? options.onShutdown : null
   let payload
   if (method === 'POST') {
     try {
@@ -91,6 +92,12 @@ async function forward(net, method, route, request, timeoutMs, ctx) {
   }
   try {
     const data = await net.request(method, '/api/' + route, payload, { timeoutMs })
+    // Only an accepted shutdown (2xx; `net.request` throws otherwise) means the daemon is
+    // stopping. A 409 "restart already in progress" is not an explicit stop and must leave
+    // the keepalive running so the restarted daemon is not idle-timed-out later.
+    if (method === 'POST' && route === 'shutdown' && onShutdown) {
+      try { onShutdown() } catch { /* never break response */ }
+    }
     if (route === 'mem/graph' && method === 'GET') {
       try { await withSessionTitles(ctx, data) } catch { /* Graph remains usable if host metadata is unavailable. */ }
     }
@@ -140,8 +147,9 @@ function timeoutFor(cfg, route) {
  * @param {any} ctx Cordis context of the bundle row.
  * @param {{baseUrl: string, timeoutMs?: number}} cfg resolved adapter config.
  * @param {{request: Function}} net the adapter's `Net` instance.
+ * @param {{onShutdown?: Function}} [options]
  */
-export function registerConsole(ctx, cfg, net) {
+export function registerConsole(ctx, cfg, net, options = {}) {
   ctx.inject(['connection'], (sub) => {
     sub.effect(() => sub.connection.fetch.register({
       path: ROUTE_PATH,
@@ -178,7 +186,7 @@ export function registerConsole(ctx, cfg, net) {
         if (!route || !allowed(request.method, route)) {
           return json(404, { error: 'not found' })
         }
-        return forward(net, request.method, route, request, timeoutFor(cfg, route), ctx)
+        return forward(net, request.method, route, request, timeoutFor(cfg, route), ctx, options)
       },
     }), 'eventmem: console route')
   })

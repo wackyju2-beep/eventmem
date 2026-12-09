@@ -52,6 +52,11 @@ module.exports = `
 .ems-segments > button:active {transform:scale(.985)}
 .ems-health-pop {position:absolute; top:calc(100% + 8px); left:0; width:min(330px,100%); padding:14px; display:grid; gap:8px; justify-items:start; border:1px solid var(--em-border-hover); border-radius:16px; background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-appear 220ms var(--ems-ease) both}
 .ems-health-pop code {overflow-wrap:anywhere; font:12px var(--em-mono)}
+.ems-health-actions {display:flex; gap:6px; flex-wrap:wrap}
+.ems-lifecycle {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary)}
+.ems-example {border:1px dashed var(--em-border-hover); background:color-mix(in srgb,var(--em-accent) 4%,var(--em-surface)); pointer-events:none; user-select:none; cursor:default; box-shadow:none}
+.ems-example-head {display:flex; align-items:center; justify-content:space-between; gap:6px}
+.ems-example-badge {flex:none; border:1px dashed var(--em-border-hover); background:var(--em-panel); color:var(--em-text-secondary); border-radius:999px; padding:1px 6px; font:600 10px/1.4 var(--em-mono); letter-spacing:.04em}
 .ems-restart {margin:7px 0 0; text-align:center; color:var(--em-text-secondary); font:11px var(--em-mono)}
 /* Overlap as normal grid items, not positioned containers: drawers must remain
    anchored to the workspace, above the command bar, even during a transition. */
@@ -110,6 +115,7 @@ module.exports = `
 .ems-tile:hover {border-color:var(--em-border-hover); box-shadow:0 5px 10px var(--em-border)}
 .ems-project:hover,.ems-brick:hover {transform:translateY(-1.5px)}
 .ems-project:active,.ems-brick:active {transform:scale(.985)}
+.ems-tile.ems-example:hover,.ems-tile.ems-example:active {transform:none; border-color:var(--em-border-hover); box-shadow:none}
 .ems-pref {display:grid; gap:4px}
 .ems-pref small,.ems-project small,.ems-brick small {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary); overflow-wrap:anywhere}
 .ems-pref > span,.ems-project .ems-dim {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere}

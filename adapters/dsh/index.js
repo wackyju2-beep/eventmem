@@ -26,6 +26,7 @@ import { ExtractError, extractEvents, isTrivial, squash } from './lib/extract.js
 import { redact } from './lib/redact.js'
 import { createNotifier } from './lib/notify.js'
 import { TunnelSupervisor } from './lib/tunnel.js'
+import { LocalDaemonManager } from './lib/daemon.js'
 import { registerConsole } from './lib/console.js'
 
 /** Cordis plugin name (loader diagnostics and `agent/created` filtering). */
@@ -213,6 +214,7 @@ export function apply(ctx, rawConfig) {
   // changed value enters the following assembly. Never discard the last good value on
   // network or protocol failure. A successful empty string deliberately clears it.
   let userPrompt = ''
+  let userPromptLoaded = false
   let promptRefresh = null
   let active = true
   const disposeSection = ctx.systemPrompt.section({
@@ -239,7 +241,10 @@ export function apply(ctx, rawConfig) {
           deadline,
         ])
         if (!data || typeof data.system_prompt !== 'string') throw new Error('invalid user front response')
-        if (active) userPrompt = data.system_prompt
+        if (active) {
+          userPrompt = data.system_prompt
+          userPromptLoaded = true
+        }
       } catch (error) {
         debug(`user front refresh skipped: ${error && error.message ? error.message : error}`)
       } finally {
@@ -248,6 +253,38 @@ export function apply(ctx, rawConfig) {
     })().finally(() => { promptRefresh = null })
     return promptRefresh
   }
+
+  // ---- local daemon lifecycle (loopback only, never blocks activation) ---
+  const localDaemon = new LocalDaemonManager({
+    cfg,
+    net,
+    notify,
+    onConnected: (health) => {
+      if (!active) return
+      if (Number(health.schema) !== 12) {
+        warn(`daemon reports schema ${String(health.schema)}, expected 12 (old daemon code?)`)
+      }
+      if (health.auth === 'token' && !net.token) {
+        warn('daemon requires an API token but none is configured; set tokenFile in the adapter configuration')
+      }
+      if (!userPromptLoaded) void refreshUserPrompt()
+      projects.get().catch((error) => {
+        debug(`project vocabulary warm-up failed (${error && error.message ? error.message : error})`)
+      })
+    },
+  })
+  ctx.effect(() => () => localDaemon.stop())
+
+  // Start the initial health probe before the prompt warm-up so both share the single
+  // in-flight probe (and local launch, if the first probe sees connection unavailable).
+  const initialStartup = localDaemon.start().then((health) => {
+    if (!health && active) {
+      if (net.identityError) warn(`refusing to use ${cfg.baseUrl}: ${net.identityError}`)
+      else if (cfg.tunnel && cfg.tunnelHost) debug(`data plane not up yet at ${cfg.baseUrl}; the tunnel supervisor owns bringing it up`)
+      else warn(`data plane unreachable at ${cfg.baseUrl} (${net.lastHealthError || 'no answer'}); memory degrades silently`)
+    }
+    return health
+  }).catch(() => null)
 
   // Refresh immediately for agents predating activation, and again at turn end.
   // pre-step is after assembly: it can refresh only the next step's prompt.
@@ -331,6 +368,7 @@ export function apply(ctx, rawConfig) {
         const state = book.get(raw)
         let data
         try {
+          await localDaemon.waitIfStarting(signal)
           const body = {
             query,
             session: tagSession(raw),
@@ -499,7 +537,7 @@ export function apply(ctx, rawConfig) {
 
   // ---- memory console (the Hermes backstage, over the same daemon) -------
 
-  registerConsole(ctx, cfg, net)
+  registerConsole(ctx, cfg, net, { onShutdown: () => localDaemon.markExplicitStop() })
 
   // ---- tools and middleware ---------------------------------------------
 
@@ -513,32 +551,17 @@ export function apply(ctx, rawConfig) {
     sessionIdOf,
     projects,
     sticky,
+    waitReady: (signal) => localDaemon.waitIfStarting(signal),
   })
   const disposeMiddleware = registerMiddleware(ctx, { cfg, book, t, sessionIdOf })
 
-  // ---- warm-up (never blocks activation) --------------------------------
-
-  net.health().then((health) => {
-    if (!health) {
-      if (net.identityError) warn(`refusing to use ${cfg.baseUrl}: ${net.identityError}`)
-      else if (cfg.tunnel && cfg.tunnelHost) debug(`data plane not up yet at ${cfg.baseUrl}; the tunnel supervisor owns bringing it up`)
-      else warn(`data plane unreachable at ${cfg.baseUrl} (${net.lastHealthError || 'no answer'}); memory degrades silently`)
-      return
-    }
-    if (Number(health.schema) !== 12) {
-      warn(`daemon reports schema ${String(health.schema)}, expected 12 (old daemon code?)`)
-    }
-    if (health.auth === 'token' && !net.token) {
-      warn('daemon requires an API token but none is configured; set tokenFile in the adapter configuration')
-    }
-    projects.get().catch((error) => {
-      debug(`project vocabulary warm-up failed (${error && error.message ? error.message : error})`)
-    })
-  }).catch(() => {})
+  // Keep initialStartup attached (all warm-up + keepalive logic runs in LocalDaemonManager).
+  void initialStartup
 
   return () => {
     active = false
     try { disposeSection() } catch { /* fiber teardown */ }
+    try { localDaemon.stop() } catch { /* fiber teardown */ }
     try { if (tunnel) tunnel.stop() } catch { /* fiber teardown */ }
     try { disposeMiddleware() } catch { /* fiber teardown */ }
     try { disposeTools() } catch { /* fiber teardown */ }

@@ -38,6 +38,7 @@ Routes::
     GET  /api/job                    the install job's state
     GET  /api/logs                   this process's recent log lines
     POST /api/restart                gracefully restart this standalone daemon (202 accepted)
+    POST /api/shutdown               gracefully stop this daemon (200 accepted)
     POST /api/run-once               run one pass now (409 if one is already running)
     GET  /api/runs                   the last few pass results
     -- data plane (a thin mirror of EventMem, for a host on another machine) --
@@ -222,7 +223,7 @@ class Daemon:
     costs ~1.3 s and a remote host recalls every turn."""
 
     def __init__(self, settings: CoreSettings, *, packs_root: str = "",
-                 settings_store: Optional[Any] = None, api_token: str = ""):
+                 settings_store: Optional[Any] = None, api_token: str = "", idle_timeout: int = 0):
         #: *settings_store* is the adapter's ``~/.hermes/eventmem/settings.yaml`` handle: an
         #: object with ``path``, ``read() -> dict`` and ``write(mapping) -> CoreSettings``.
         #: ``None`` (tests, ``--once``) makes ``POST /api/config`` answer 501 rather than
@@ -237,7 +238,11 @@ class Daemon:
             self.settings = replace(settings, models_root=str(Path(self.packs_root).parent / "models"))
         self.started = time.time()
         self.instance_id = uuid.uuid4().hex
-        self._restart_lock = threading.Lock()
+        self.idle_timeout = int(idle_timeout)
+        self._lifecycle_lock = threading.Lock()
+        self._last_activity = time.monotonic()
+        self._active_requests = 0
+        self._shutdown_requested = threading.Event()
         self._restart_requested = threading.Event()
         self._restart_enabled = False
         self._pass_lock = threading.Lock()
@@ -291,6 +296,53 @@ class Daemon:
         #: starts at all, however the schedule is set, until the button is pressed again.
         #: Persisted in the database so a daemon restart does not restart the work.
         self._paused = self._read_paused()
+
+    # ------------------------------------------------------------------ lifecycle
+
+    def _lifecycle_view(self) -> dict[str, Any]:
+        return {"mode": "on-demand" if self.idle_timeout > 0 else "persistent",
+                "idle_timeout": self.idle_timeout}
+
+    def _begin_request(self, *, lifecycle_request: bool) -> str:
+        """Atomically admit an HTTP request or return the reason the service is draining."""
+        with self._lifecycle_lock:
+            if not lifecycle_request:
+                if self._restart_requested.is_set():
+                    return "restart in progress"
+                if self._shutdown_requested.is_set() or self._stop.is_set():
+                    return "shutdown in progress"
+            self._active_requests += 1
+        return ""
+
+    def _end_request(self, valid: bool) -> None:
+        with self._lifecycle_lock:
+            if valid:
+                self._last_activity = time.monotonic()
+            self._active_requests -= 1
+
+    def _signal_exit(self) -> None:
+        self._stop.set()
+        self._wake.set()
+
+    def _stop_if_idle(self) -> bool:
+        # Lock order: lifecycle -> job. A new HTTP request or scheduled pass and the idle
+        # decision cannot cross one another; a slow admitted request is work, not idle time.
+        with self._lifecycle_lock, self._job_lock:
+            if (self.idle_timeout <= 0 or self._stop.is_set()
+                    or self._restart_requested.is_set() or self._shutdown_requested.is_set()
+                    or self._active_requests or self._pass_lock.locked()
+                    or self._job["state"] == "running"
+                    or time.monotonic() - self._last_activity < self.idle_timeout):
+                return False
+            self._shutdown_requested.set()
+            self._signal_exit()
+        _log.info("eventmem daemon: idle for %d seconds, shutting down", self.idle_timeout)
+        return True
+
+    def _watch_idle(self) -> None:
+        while not self._stop.wait(min(1.0, self.idle_timeout)):
+            if self._stop_if_idle():
+                return
 
     # ------------------------------------------------------------------ packs
 
@@ -366,8 +418,11 @@ class Daemon:
     # ------------------------------------------------------------------ passes
 
     def run_pass(self) -> dict[str, Any]:
-        if not self._pass_lock.acquire(blocking=False):
-            return {"skipped": "busy"}
+        with self._lifecycle_lock:
+            if self._stop.is_set() or self._shutdown_requested.is_set() or self._restart_requested.is_set():
+                return {"skipped": "stopping"}
+            if not self._pass_lock.acquire(blocking=False):
+                return {"skipped": "busy"}
         self._abort.clear()
         started = time.time()
         self._live = {"backend": "", "pairs": 0, "edges": 0, "since": started, "updated": started,
@@ -565,6 +620,7 @@ class Daemon:
             "uptime": round(time.time() - self.started, 1),
             "auth": "token" if self.api_token else "none",
             "capabilities": self._capabilities(),
+            "lifecycle": self._lifecycle_view(),
         }
         if authorized:
             # Paths, PIDs and pack names are for the local operator. A remote caller that
@@ -1809,13 +1865,23 @@ class Daemon:
             return self.data_plane(method, tail[1:], body)
 
         if method == "POST" and tail == ["restart"]:
-            with self._restart_lock:
+            with self._lifecycle_lock:
+                if self._shutdown_requested.is_set():
+                    return 409, {"error": "shutdown already in progress"}
                 if not self._restart_enabled:
                     return 503, {"error": "restart is unavailable in this hosting mode"}
                 if self._restart_requested.is_set():
                     return 409, {"error": "restart already in progress"}
                 self._restart_requested.set()
             return 202, {"ok": True, "restarting": True, "instance_id": self.instance_id}
+        if method == "POST" and tail == ["shutdown"]:
+            with self._lifecycle_lock:
+                if self._restart_requested.is_set():
+                    return 409, {"error": "restart already in progress"}
+                if self._shutdown_requested.is_set():
+                    return 409, {"error": "shutdown already in progress"}
+                self._shutdown_requested.set()
+            return 200, {"ok": True, "stopping": True}
         if method == "GET" and tail == ["health"]:
             return 200, self.health(authorized=authorized)
         if method == "GET" and tail == ["status"]:
@@ -1923,6 +1989,8 @@ class _DrainServer(ThreadingHTTPServer):
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "eventmem-daemon/1"
+    # Do not let an abandoned connection block server_close while draining HTTP.
+    timeout = 30.0
     daemon: Daemon  # set by make_server
 
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
@@ -2009,6 +2077,7 @@ class _Handler(BaseHTTPRequestHandler):
 
         parts = [part for part in path.split("/") if part]
         is_restart = parts == ["api", "restart"]
+        is_shutdown = method == "POST" and parts == ["api", "shutdown"]
         # A browser on another site must not be able to drive a loopback service through a
         # simple cross-origin form POST. Applies to every API write, not only restart.
         if method == "POST" and not self._same_origin():
@@ -2026,20 +2095,22 @@ class _Handler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError):
             return self._send_json(400, {"error": "请求体不是合法 JSON"})
 
+        reason = self.daemon._begin_request(lifecycle_request=is_restart or is_shutdown)
+        if reason:
+            return self._send_json(503, {"error": reason})
+        status = 500
         try:
-            if self.daemon._restart_requested.is_set() and not is_restart:
-                status, payload = 503, {"error": "restart in progress"}
-            else:
+            try:
                 status, payload = self.daemon.route(method, parts, body, authorized=authorized)
-        except Exception as exc:  # noqa: BLE001 - never leak a traceback to the client
-            status, payload = 500, {"error": f"{type(exc).__name__}: {exc}"}
-        try:
+            except Exception as exc:  # noqa: BLE001 - never leak a traceback to the client
+                payload = {"error": f"{type(exc).__name__}: {exc}"}
             self._send_json(status, payload)
         finally:
-            if is_restart and status == 202:
-                # Only wake the lifecycle after the acceptance response has been attempted.
-                self.daemon._stop.set()
-                self.daemon._wake.set()
+            self.daemon._end_request(200 <= status < 500 and status != 404)
+            # The response is sent before waking the process loop; server_close then joins
+            # the handler threads, so no reply or in-flight work is abandoned on exit.
+            if (is_restart and status == 202) or (is_shutdown and status == 200):
+                self.daemon._signal_exit()
 
     def _serve_static(self, path: str) -> None:
         """``/`` and ``/ui/…`` out of :data:`UI_DIR`; nothing else is reachable."""
@@ -2141,18 +2212,24 @@ class _RingHandler(logging.Handler):
 
 def serve(daemon: Daemon, *, host: str = "127.0.0.1", port: int = API_PORT,
           poll: Optional[float] = None) -> None:
+    server = make_server(daemon, host, port)
     daemon._wakeup_listener = WakeupListener(daemon.settings.db_path, daemon._on_event_wakeup)
     if not daemon._wakeup_listener.start():
         _log.warning("eventmem daemon: event wakeup socket unavailable; timer fallback remains active")
-    server = make_server(daemon, host, port)
     thread = threading.Thread(target=server.serve_forever, name="eventmem-api", daemon=True)
     thread.start()
+    idle_thread = None
+    if daemon.idle_timeout > 0:
+        idle_thread = threading.Thread(target=daemon._watch_idle, name="eventmem-idle", daemon=True)
+        idle_thread.start()
     _log.info("eventmem daemon: api on http://%s:%s  (GUI at /, auth=%s)",
               host, server.server_address[1], "token" if daemon.api_token else "none")
     try:
         daemon.loop(poll=poll)
     finally:
-        daemon._stop.set()
+        daemon._signal_exit()
+        if idle_thread is not None:
+            idle_thread.join()
         server.shutdown()
         server.server_close()  # drain all HTTP requests before closing their shared resources
         for background in (daemon._job_thread, daemon._backfill_thread):
@@ -2160,7 +2237,38 @@ def serve(daemon: Daemon, *, host: str = "127.0.0.1", port: int = API_PORT,
                 background.join()
         if daemon._wakeup_listener is not None:
             daemon._wakeup_listener.close()
-        daemon.close_mem()
+        try:
+            runtime.stop_children()
+        finally:
+            daemon.close_mem()
+
+
+def _idle_seconds(value: str) -> int:
+    try:
+        seconds = int(value)
+    except ValueError:
+        seconds = -1
+    if seconds < 0:
+        raise argparse.ArgumentTypeError("idle timeout must be a non-negative integer in seconds")
+    return seconds
+
+
+def _stop_own_user_unit() -> None:
+    """Honor intentional shutdown under Restart=always without changing startup config."""
+    if sys.platform != "linux" or not os.environ.get("INVOCATION_ID"):
+        return
+    try:
+        groups = Path("/proc/self/cgroup").read_text(encoding="utf-8").splitlines()
+        for group in groups:
+            parts = group.split(":", 2)[-1].split("/")
+            unit = parts[-1]
+            if (unit in {"eventmem-daemon.service", "eventmem-worker.service"}
+                    and f"user@{os.getuid()}.service" in parts):
+                subprocess.run(["systemctl", "--user", "--no-block", "stop", unit],
+                               check=True, timeout=5)
+                return
+    except (OSError, subprocess.SubprocessError) as exc:
+        _log.warning("eventmem daemon: could not notify its user service manager (%s)", exc)
 
 
 def main(argv: Optional[list[str]] = None, *, settings: Optional[CoreSettings] = None,
@@ -2173,6 +2281,9 @@ def main(argv: Optional[list[str]] = None, *, settings: Optional[CoreSettings] =
     parser.add_argument("--port", type=int,
                         default=int(os.environ.get("EVENTMEM_DAEMON_PORT", API_PORT)))
     parser.add_argument("--poll", type=float, default=None)
+    parser.add_argument("--idle-timeout", type=_idle_seconds,
+                        default=os.environ.get("EVENTMEM_IDLE_TIMEOUT") or "0",
+                        help="seconds of inactivity before exit (0: stay running; default)")
     parser.add_argument("--token", default=os.environ.get("EVENTMEM_DAEMON_TOKEN", ""),
                         help="require Bearer auth on every API route except /api/health")
     parser.add_argument("--token-file", default=os.environ.get("EVENTMEM_DAEMON_TOKEN_FILE", ""),
@@ -2209,7 +2320,7 @@ def main(argv: Optional[list[str]] = None, *, settings: Optional[CoreSettings] =
     if not st.db_path:
         parser.error("--db is required (db_path is empty and $EVENTMEM_DB is unset)")
 
-    daemon = Daemon(st, settings_store=settings_store, api_token=token)
+    daemon = Daemon(st, settings_store=settings_store, api_token=token, idle_timeout=args.idle_timeout)
     if args.once:
         print(json.dumps(daemon.run_pass(), ensure_ascii=False, default=str))
         return 0
@@ -2239,6 +2350,8 @@ def main(argv: Optional[list[str]] = None, *, settings: Optional[CoreSettings] =
         except OSError:
             _log.exception("eventmem daemon: restart failed after shutdown")
             return 1
+    if daemon._shutdown_requested.is_set():
+        _stop_own_user_unit()
     return 0
 
 

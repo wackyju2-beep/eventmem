@@ -69,7 +69,7 @@ Set-Location D:\eventmem
 .\install.cmd
 ```
 
-The installer creates a venv, installs core, PyYAML and the optional vector runtime, starts the daemon on `127.0.0.1:9123`, sets up login autostart and runs a self-check. It can install Python 3.12 with `winget` if needed. Use `-NoPythonInstall`, `-NoVector`, or `-NoAutostart` to opt out of those steps. The data directory is `%HERMES_HOME%\eventmem` if set, otherwise `%USERPROFILE%\.hermes\eventmem`.
+The installer creates a venv, installs core, PyYAML and the optional vector runtime, starts the daemon on `127.0.0.1:9123` and runs a self-check. A new install runs on demand and stops after 10 idle minutes. Use `-Autostart` for login startup and always-on operation. Reinstalling without a flag preserves existing startup; `-NoAutostart` explicitly removes it. The installer can install Python 3.12 with `winget`; use `-NoPythonInstall` or `-NoVector` to skip those optional steps. The data directory is `%HERMES_HOME%\eventmem` if set, otherwise `%USERPROFILE%\.hermes\eventmem`.
 
 In DSH, choose **Plugins → Add plugin** and select `D:\eventmem\adapters\dsh`. The bundle is a separate install and uses local mode by default. Open **Memory console → Engine → Service connection**. If you installed with `-RequireToken`, point **token file (optional)** (`tokenFile`) at the `daemon.token` path printed by the installer. See the [DSH adapter guide](adapters/dsh/README.md) for version compatibility, options and manual self-check commands.
 
@@ -91,7 +91,7 @@ plugins:
   enabled: [eventmem-graph, eventmem-gui]
 ```
 
-Restart the relevant Hermes host processes, start a new session, and use **Cmd/Ctrl+K → Reload desktop plugins** in the desktop app. `install.sh` makes symlinks; it does not start the daemon. For the console and worker, run the following from the clone with the Python environment used by your Hermes installation (adjust the interpreter path if needed):
+Restart the relevant Hermes host processes, start a new session, and use **Cmd/Ctrl+K → Reload desktop plugins** in the desktop app. `install.sh` links the Hermes plugins and starts the daemon. A new install runs on demand and stops after 10 idle minutes. Use `--autostart` for persistent startup; without either flag, reinstalling preserves already-enabled startup. Only `--no-autostart` or `--uninstall` removes it. To link plugins without installing or starting the daemon, use `--links-only`. For a manual launch from the clone, use the Python environment of your Hermes installation (adjust the interpreter path if needed):
 
 ```bash
 em_home="${HERMES_HOME:-$HOME/.hermes}"
@@ -100,6 +100,8 @@ em_home="${HERMES_HOME:-$HOME/.hermes}"
 ```
 
 In another terminal, run `curl -fsS http://127.0.0.1:9123/api/health`. The daemon's own `/` serves a smaller operations UI; use the desktop status bar's **Memory console** for the three workspaces. The [Hermes catalog edition](adapters/hermes-catalog/eventmem/README.md) is an alternative **provider-only** install, not the full daemon or console.
+
+The Hermes provider runs the standard launcher on demand: one health probe at session start, a detached standard launch (with `--idle-timeout 600`) only when that probe finds the configured loopback endpoint connection-unavailable, a health check every few minutes while connected, and no respawn after an explicit stop. In a tunneled setup where the daemon lives on another machine (see [Share over SSH](#share-over-ssh)), set `EVENTMEM_NO_LOCAL_LAUNCH=1` in the Hermes environment so the provider never spawns a competing local daemon against the forwarded port; a missing launcher otherwise fails silently.
 
 ### Share over SSH
 
@@ -110,6 +112,8 @@ Alternatively, keep DSH in local mode at `http://127.0.0.1:9124` and run the for
 ```sh
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9124:127.0.0.1:9123 my-server
 ```
+
+**When you own the forward.** A manually forwarded loopback port looks exactly like a local daemon, so a host still configured as local may try to start a competing one when the tunnel is down. Set `EVENTMEM_NO_LOCAL_LAUNCH=1` in that host's environment (both the DSH adapter and the Hermes provider honor it); `mode: remote` / `tunnel: true` already skip launching without it.
 
 **Verify the handoff:** record a distinctive result in DSH, recall it in a new Hermes session, then use `expand` on the returned ID to check the event's source and project. Try the reverse direction too. This is a suggested check, not a guarantee that a particular query will match.
 

@@ -69,7 +69,7 @@ Set-Location D:\eventmem
 .\install.cmd
 ```
 
-安装器创建虚拟环境，安装 core、PyYAML 和可选向量运行时，在 `127.0.0.1:9123` 启动 daemon，设置登录自启并运行自检。缺少 Python 时可以通过 `winget` 安装 Python 3.12；用 `-NoPythonInstall`、`-NoVector` 或 `-NoAutostart` 跳过相应步骤。设了 `HERMES_HOME` 时，数据目录是 `%HERMES_HOME%\eventmem`；否则用 `%USERPROFILE%\.hermes\eventmem`。
+安装器创建虚拟环境，安装 core、PyYAML 和可选向量运行时，在 `127.0.0.1:9123` 启动 daemon 并运行自检。全新安装默认按需运行，空闲 10 分钟后退出。小主机可用 `-Autostart` 启用登录自启并常驻；不带开关重装会保留已有自启，`-NoAutostart` 才明确移除。缺少 Python 时可以通过 `winget` 安装 Python 3.12；用 `-NoPythonInstall` 或 `-NoVector` 跳过相应可选步骤。设了 `HERMES_HOME` 时，数据目录是 `%HERMES_HOME%\eventmem`；否则用 `%USERPROFILE%\.hermes\eventmem`。
 
 在 DSH 中打开**插件 → 添加插件**，选择 `D:\eventmem\adapters\dsh`。插件需单独安装，默认走本地模式。打开**记忆后台 → 引擎 → 服务连接**；如果安装时用了 `-RequireToken`，把安装器打印的 `daemon.token` 路径填入 **token 文件（可选）**（`tokenFile`）。兼容版本、安装选项、手动自检命令见 [DSH 适配器指南](adapters/dsh/README.md)。
 
@@ -91,7 +91,7 @@ plugins:
   enabled: [eventmem-graph, eventmem-gui]
 ```
 
-重启相关 Hermes 宿主进程并开启新会话；桌面版用 **Cmd/Ctrl+K → Reload desktop plugins** 重载桌面插件。`install.sh` 只建软链接，不启动 daemon。要用控制台和 worker，请在克隆目录下用 Hermes 的 Python 环境启动 daemon；解释器路径按实际安装位置调整：
+重启相关 Hermes 宿主进程并开启新会话；桌面版用 **Cmd/Ctrl+K → Reload desktop plugins** 重载桌面插件。`install.sh` 会链接 Hermes 插件并启动 daemon。全新安装默认按需运行，空闲 10 分钟后退出；用 `--autostart` 显式启用自启和常驻，不带开关重装保留已有自启，只有 `--no-autostart` 或 `--uninstall` 才移除。只需链接插件时用 `--links-only`。如果想手动启动，可在克隆目录下用 Hermes 的 Python 环境执行；解释器路径按实际安装位置调整：
 
 ```bash
 em_home="${HERMES_HOME:-$HOME/.hermes}"
@@ -100,6 +100,8 @@ em_home="${HERMES_HOME:-$HOME/.hermes}"
 ```
 
 在另一个终端运行 `curl -fsS http://127.0.0.1:9123/api/health` 自检。daemon 的 `/` 是简化的运维网页；要用三个工作空间，请从桌面状态栏打开**记忆后台**。[Hermes 目录版](adapters/hermes-catalog/eventmem/README.md)是另一个安装选项，**只提供记忆 provider**，不包含完整的 daemon 或控制台。
+
+Hermes provider 会按需拉起标准启动器：会话开始时只探测一次，仅当配置的回环端点返回连接不可用时才以分离进程启动（带 `--idle-timeout 600`）；连接期间每隔几分钟探测一次，显式停止后不再拉起。若 daemon 在另一台机器上、通过隧道访问（见[通过 SSH 跨机共享](#通过-ssh-跨机共享)），请在 Hermes 环境里设置 `EVENTMEM_NO_LOCAL_LAUNCH=1`，让 provider 不再对着转发端口启动本地 daemon；找不到启动器时本身保持静默。
 
 ### 通过 SSH 跨机共享
 
@@ -110,6 +112,8 @@ em_home="${HERMES_HOME:-$HOME/.hermes}"
 ```sh
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9124:127.0.0.1:9123 my-server
 ```
+
+**转发由你自己维护时。** 手动转发的回环端口和本机 daemon 在配置上完全一样，隧道断开时宿主可能去抢着启动另一个本地 daemon。请在对应宿主的环境里设置 `EVENTMEM_NO_LOCAL_LAUNCH=1`（DSH 适配器和 Hermes provider 都识别）；`mode: remote` / `tunnel: true` 本来就不会拉起本地 daemon，无需额外设置。
 
 **试一次交接：**让 DSH 记一条容易辨认的结果，在新的 Hermes 会话里召回，用 `expand` 核对返回事件的来源和项目。也可以反过来试。这是建议的验证步骤，不保证某个查询一定命中。
 

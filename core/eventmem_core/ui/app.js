@@ -36,6 +36,7 @@ const UI_EN = {
   "日志": "Logs",
   "指南": "Guide",
   "重启服务": "Restart service",
+  "停止服务": "Stop service",
   "快速配置提示": "Quick setup notice",
   "前往模型快速配置": "Open model setup",
   "事件": "Events",
@@ -129,6 +130,9 @@ const UI_EN = {
   "自动刷新": "Auto-refresh",
   "重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。":
     "Restart the eventmem service? It will be briefly unavailable while in-flight work finishes.",
+  "停止 eventmem 服务？服务会先处理完正在进行的工作，然后退出，且不会自动重新启动。":
+    "Stop the eventmem service? In-flight work will finish first, then the service exits and will not restart automatically.",
+  "服务已停止": "Service stopped",
 };
 
 const KIND_EN = {
@@ -288,6 +292,47 @@ if ($("engine-open-backends-btn")) {
 
 let restartPending = null;
 let restartTimer = null;
+let shutdownPending = false;
+let shutdownRequested = false;
+let shutdownInstanceId = null;
+let sawShutdownOffline = false;
+let lastHealthData = null;
+let lastStatusData = null;
+
+function formatLifecycle(lifecycle, en) {
+  if (!lifecycle || typeof lifecycle !== "object") return "";
+  const mode = lifecycle.mode;
+  if (mode === "persistent" || mode === "always-on") {
+    return en ? "Always-on" : "常驻运行";
+  }
+  if (mode === "on-demand") {
+    const secs = Number(lifecycle.idle_timeout ?? lifecycle.idleTimeout);
+    if (!Number.isFinite(secs) || secs <= 0) return en ? "On-demand" : "按需运行";
+    const rounded = Math.round(secs);
+    if (rounded % 60 === 0) {
+      const mins = rounded / 60;
+      return en ? `On-demand (sleeps after ${mins} min idle)` : `按需运行（空闲 ${mins} 分钟后自动休眠）`;
+    }
+    return en ? `On-demand (sleeps after ${rounded} sec idle)` : `按需运行（空闲 ${rounded} 秒后自动休眠）`;
+  }
+  return "";
+}
+
+function renderEngineLifecycle(stData, healthData) {
+  const badge = $("engine-lifecycle-badge");
+  if (!badge) return;
+  const lc = stData?.lifecycle || healthData?.lifecycle;
+  const text = formatLifecycle(lc, isEn());
+  if (text) {
+    badge.textContent = text;
+    badge.hidden = false;
+    badge.dataset.lifecycle = lc.mode;
+  } else {
+    badge.textContent = "";
+    badge.hidden = true;
+    delete badge.dataset.lifecycle;
+  }
+}
 
 function setRestartStatus(text) {
   const el = $("restart-status");
@@ -300,25 +345,47 @@ function finishRestart(text) {
   restartPending = null;
   clearTimeout(restartTimer);
   restartTimer = null;
-  if ($("restart")) $("restart").disabled = false;
+  if ($("restart")) $("restart").disabled = Boolean(shutdownPending);
+  if ($("shutdown")) $("shutdown").disabled = Boolean(shutdownPending);
   setRestartStatus(text);
 }
 
 async function refreshHealth() {
   try {
     const h = await api("/api/health");
-    $("health").textContent = "ok · schema " + h.schema + " · pid " + h.pid;
-    $("health").className = "pill ok";
+    lastHealthData = h;
+    $("health").textContent = shutdownRequested
+      ? t("服务已停止", "Service stopped")
+      : "ok · schema " + h.schema + " · pid " + h.pid;
+    $("health").className = shutdownRequested ? "pill bad" : "pill ok";
     $("db").textContent = h.db;
-    $("restart").disabled = Boolean(restartPending);
+    $("restart").disabled = Boolean(restartPending || shutdownPending || shutdownRequested);
+    if ($("shutdown")) $("shutdown").disabled = Boolean(restartPending || shutdownPending || shutdownRequested);
+    renderEngineLifecycle(lastStatusData, h);
     if (restartPending && h.instance_id && h.instance_id !== restartPending) {
       finishRestart(t("服务已重启", "Service restarted"));
       refresh("overview");
     }
+    // Stop feedback clears only when a genuinely new process answers health.
+    if (shutdownRequested && (shutdownInstanceId ? h.instance_id && h.instance_id !== shutdownInstanceId : sawShutdownOffline)) {
+      shutdownRequested = false;
+      shutdownInstanceId = null;
+      sawShutdownOffline = false;
+      setRestartStatus("");
+      $("health").textContent = "ok · schema " + h.schema + " · pid " + h.pid;
+      $("health").className = "pill ok";
+      if ($("shutdown")) $("shutdown").disabled = Boolean(restartPending);
+    }
   } catch {
-    $("health").textContent = t("daemon 不可达", "Service unreachable");
+    lastHealthData = null;
+    if (shutdownRequested) sawShutdownOffline = true;
+    renderEngineLifecycle(null, null);
+    $("health").textContent = shutdownRequested
+      ? t("服务已停止", "Service stopped")
+      : t("daemon 不可达", "Service unreachable");
     $("health").className = "pill bad";
     $("restart").disabled = true;
+    if ($("shutdown")) $("shutdown").disabled = true;
   }
 }
 
@@ -328,8 +395,64 @@ document.querySelector("#restart-modal").addEventListener("click", (e) => {
   if (e.target.id === "restart-modal") e.currentTarget.classList.remove("on");
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") $("restart-modal").classList.remove("on");
+  if (e.key === "Escape") {
+    $("restart-modal")?.classList.remove("on");
+    $("shutdown-modal")?.classList.remove("on");
+  }
 });
+
+if ($("shutdown")) {
+  $("shutdown").onclick = () => $("shutdown-modal")?.classList.add("on");
+}
+if ($("shutdown-cancel")) {
+  $("shutdown-cancel").onclick = () => $("shutdown-modal")?.classList.remove("on");
+}
+if ($("shutdown-modal")) {
+  $("shutdown-modal").addEventListener("click", (e) => {
+    if (e.target.id === "shutdown-modal") e.currentTarget.classList.remove("on");
+  });
+}
+if ($("shutdown-ok")) {
+  $("shutdown-ok").onclick = async () => {
+    $("shutdown-modal")?.classList.remove("on");
+    if (shutdownPending || shutdownRequested || restartPending) return;
+    shutdownPending = true;
+    if ($("shutdown")) $("shutdown").disabled = true;
+    if ($("restart")) $("restart").disabled = true;
+    setRestartStatus(t("正在请求停止服务…", "Requesting service stop…"));
+    try {
+      await api("/api/shutdown", {});
+      restartPending = null;
+      clearTimeout(restartTimer);
+      restartTimer = null;
+      shutdownRequested = true;
+      shutdownInstanceId = lastHealthData?.instance_id || null;
+      sawShutdownOffline = false;
+      if ($("health")) {
+        $("health").textContent = t("服务已停止", "Service stopped");
+        $("health").className = "pill bad";
+      }
+      const doneMsg = t(
+        "已请求停止服务：正在进行的工作会先处理完，然后退出。需要时重新打开 Agent 或启动 eventmem 即可恢复。",
+        "Stop requested: in-flight work will finish first, then the service exits. Reopen the Agent or launch eventmem when you need it again."
+      );
+      setRestartStatus(doneMsg);
+      toast(doneMsg, "ok");
+    } catch (e) {
+      shutdownRequested = false;
+      shutdownInstanceId = null;
+      sawShutdownOffline = false;
+      const detail = String(e?.message || e || "");
+      const errMsg = t("停止服务请求失败", "Stop service request failed") + (detail ? `: ${detail}` : "");
+      setRestartStatus(errMsg);
+      toast(errMsg, "err");
+    } finally {
+      shutdownPending = false;
+      if ($("shutdown")) $("shutdown").disabled = Boolean(restartPending || shutdownRequested);
+      if ($("restart")) $("restart").disabled = Boolean(restartPending || shutdownRequested);
+    }
+  };
+}
 
 $("restart-ok").onclick = async () => {
   $("restart-modal").classList.remove("on");
@@ -423,6 +546,8 @@ function setFlip(el, value) {
 async function refreshOverview() {
   const [stats, status, config, models] = await Promise.all([
     api("/api/stats"), api("/api/status"), api("/api/config"), api("/api/models").catch(() => null)]);
+  lastStatusData = status;
+  renderEngineLifecycle(status, lastHealthData);
   overviewDelay = status.live ? 1500 : 5000;
   paintPause(Boolean(status.paused));
 
@@ -626,6 +751,7 @@ function removePreference(source, note) {
 }
 
 let archiveData = null;
+let archiveLoading = false;
 let archiveError = "";
 let archiveLayer = "preferences";
 let archiveCategory = null;
@@ -739,12 +865,33 @@ function renderArchive() {
     }
   }
 
+  const projects = archiveData?.projects || [];
+  const archiveReady = Boolean(archiveData) && !archiveLoading && !archiveError;
+  const rawPrefsText = typeof prefs?.text === "string" ? prefs.text : "";
+  const showPrefsExample = onboardingOpen && onboardingStep === 1 && archiveLayer === "preferences" && archiveReady && archivePrefNotes.length === 0 && !rawPrefsText.trim();
+  const showProjectsExample = onboardingOpen && onboardingStep === 2 && archiveReady && projects.length === 0;
+  const SAMPLE_PREFS = [
+    [t("工作习惯", "Work style"), t("结论先行，回复尽量精简直接", "Lead with the conclusion; keep replies concise")],
+    [t("代码风格", "Code style"), t("脚本和工具默认优先使用 Python", "Default to Python for scripts and tooling")],
+  ];
+  const SAMPLE_PROJECTS = [
+    { name: t("笔记工具重构", "notes-app"), desc: t("整理组件拆分与深浅色主题切换规则", "Component split and light/dark theme rules"), count: 12 },
+    { name: t("自动化部署", "deploy-pipeline"), desc: t("记录服务端口、环境变量与回滚检查清单", "Service ports, env vars, and rollback checklist"), count: 8 },
+  ];
+
   const listEl = $("archive-pref-list");
   if (listEl) {
-    if (!archiveData) {
+    if (!archiveData || archiveLoading) {
       listEl.innerHTML = `<div class="sub">${esc(archiveError ? "—" : t("载入中…", "Loading…"))}</div>`;
     } else if (!visibleNotes.length) {
-      listEl.innerHTML = `<div class="sub">${esc(configured
+      // Samples never replace the real empty notice; it stays visible beside them.
+      const sample = showPrefsExample ? SAMPLE_PREFS.map(([cat, text]) => `<div class="pref-row">
+        <div class="pref-item example-item" data-tour-example="preferences" aria-hidden="true">
+          <div class="example-head"><small>${esc(cat)}</small><span class="example-badge">${esc(t("示例", "Example"))}</span></div>
+          <span>${esc(text)}</span>
+        </div>
+      </div>`).join("") : "";
+      listEl.innerHTML = sample + `<div class="sub">${esc(configured
         ? t("暂无常驻偏好，点「新增」添加一条。", "No standing preferences yet. Click Add to create one.")
         : t("未配置前置记忆目录。", "No front-memory directory configured."))}</div>`;
     } else {
@@ -797,9 +944,20 @@ function renderArchive() {
 
   const projGrid = $("archive-project-grid");
   if (projGrid) {
-    const projects = archiveData?.projects || [];
-    if (!archiveData) {
+    if (!archiveData || archiveLoading) {
       projGrid.innerHTML = `<div class="sub">${esc(archiveError ? "—" : t("载入中…", "Loading…"))}</div>`;
+    } else if (!projects.length && showProjectsExample) {
+      projGrid.innerHTML = SAMPLE_PROJECTS.map((p) => {
+        const countText = `${p.count} ${t("条", "events")}`;
+        return `<div class="project-card example-card" data-tour-example="projects" aria-hidden="true">
+          <div class="project-card-head">
+            <strong>${esc(p.name)}</strong>
+            <div class="example-head"><span class="example-badge">${esc(t("示例", "Example"))}</span><span class="pill">${esc(countText)}</span></div>
+          </div>
+          <div class="project-card-desc">${esc(p.desc)}</div>
+          <div class="sub">${esc(t("示例项目卡片", "Sample project"))}</div>
+        </div>`;
+      }).join("");
     } else if (!projects.length) {
       projGrid.innerHTML = `<div class="sub">${esc(t("暂无项目", "No projects yet"))}</div>`;
     } else {
@@ -1026,11 +1184,14 @@ function openProjectModal(project) {
 }
 
 async function refreshArchive() {
+  archiveLoading = true;
   try {
     archiveData = await api("/api/mem/archive");
     archiveError = "";
   } catch (e) {
     archiveError = String(e.message || e);
+  } finally {
+    archiveLoading = false;
   }
   renderArchive();
 }
@@ -1098,6 +1259,8 @@ const REL_COLOR = {
 
 const graphState = {
   data: null,
+  loading: false,
+  error: "",
   nodes: [],
   byId: new Map(),
   edges: [],
@@ -1317,15 +1480,50 @@ function drawGraph() {
       : `${visNodes.length} 节点 · ${visEdges.length} 边`;
   }
   const statusEl = $("graph-status");
-  if (statusEl) {
-    if (!graphState.data) {
-      statusEl.textContent = t("载入星图中…", "Loading star chart…");
-      statusEl.style.display = "";
-    } else if (!visNodes.length) {
-      statusEl.textContent = t("当前筛选条件下暂无记忆节点", "No memory nodes match the current filter");
-      statusEl.style.display = "";
-    } else {
-      statusEl.style.display = "none";
+  const wrapEl = $("graph-canvas-wrap");
+  const showTourExample = onboardingOpen && onboardingStep === 3
+    && Boolean(graphState.data) && !graphState.loading && !graphState.error && graphState.nodes.length === 0;
+  let tourOverlay = $("graph-tour-empty");
+  if (showTourExample && wrapEl) {
+    if (!tourOverlay) {
+      tourOverlay = document.createElement("div");
+      tourOverlay.id = "graph-tour-empty";
+      tourOverlay.className = "graph-tour-empty";
+      tourOverlay.setAttribute("data-tour-example", "graph");
+      tourOverlay.setAttribute("aria-hidden", "true");
+      wrapEl.appendChild(tourOverlay);
+    }
+    tourOverlay.innerHTML = `
+      <span class="example-badge">${esc(t("示例", "Example"))}</span>
+      <svg class="graph-tour-svg" viewBox="0 0 160 76" aria-hidden="true" focusable="false">
+        <line x1="24" y1="42" x2="64" y2="20" stroke="var(--line)" stroke-width="1.5"/>
+        <line x1="64" y1="20" x2="108" y2="30" stroke="var(--line)" stroke-width="1.5"/>
+        <line x1="24" y1="42" x2="68" y2="58" stroke="var(--line)" stroke-width="1.5"/>
+        <line x1="68" y1="58" x2="108" y2="30" stroke="var(--line)" stroke-width="1.5"/>
+        <line x1="108" y1="30" x2="138" y2="52" stroke="var(--line)" stroke-width="1.5"/>
+        <circle cx="24" cy="42" r="6.5" fill="var(--accent)" stroke="var(--panel)" stroke-width="1.5"/>
+        <circle cx="64" cy="20" r="5.5" fill="var(--warn)" stroke="var(--panel)" stroke-width="1.5"/>
+        <circle cx="68" cy="58" r="5.5" fill="var(--muted)" stroke="var(--panel)" stroke-width="1.5"/>
+        <circle cx="108" cy="30" r="7" fill="var(--ok)" stroke="var(--panel)" stroke-width="1.5"/>
+        <circle cx="138" cy="52" r="5.5" fill="var(--err)" stroke="var(--panel)" stroke-width="1.5"/>
+      </svg>
+      <p class="graph-tour-hint">${esc(t("暂无记忆，后续对话将在这里连成星图。", "No memories yet — future conversations will appear here as a connected star chart."))}</p>`;
+    if (statusEl) statusEl.style.display = "none";
+  } else {
+    if (tourOverlay) tourOverlay.remove();
+    if (statusEl) {
+      if (graphState.error) {
+        statusEl.textContent = graphState.error;
+        statusEl.style.display = "";
+      } else if (!graphState.data) {
+        statusEl.textContent = t("载入星图中…", "Loading star chart…");
+        statusEl.style.display = "";
+      } else if (!visNodes.length) {
+        statusEl.textContent = t("当前筛选条件下暂无记忆节点", "No memory nodes match the current filter");
+        statusEl.style.display = "";
+      } else {
+        statusEl.style.display = "none";
+      }
     }
   }
 
@@ -1599,16 +1797,18 @@ function selectGraphEdge(edge) {
 }
 
 async function refreshGraph() {
+  graphState.loading = true;
   try {
     const raw = await api("/api/mem/graph");
+    graphState.error = "";
+    graphState.loading = false;
     buildGraphModel(raw);
     renderGraphControls();
     resetGraphView();
   } catch (e) {
-    if ($("graph-status")) {
-      $("graph-status").textContent = String(e.message || e);
-      $("graph-status").style.display = "";
-    }
+    graphState.loading = false;
+    graphState.error = String(e.message || e);
+    drawGraph();
     throw e;
   }
 }
@@ -2080,7 +2280,6 @@ const DOMESTIC_SOURCE = "https://hf-mirror.com";
 let jobTimer = null;
 let lastModelsData = null;
 let lastConfigData = null;
-let lastStatusData = null;
 let mirrorCatalog = {};
 let geekSeeded = false;
 let pendingAutoActivate = "";
@@ -2133,6 +2332,7 @@ function setInstallButtonsDisabled(disabled) {
 }
 
 function renderEngineCard(m, cfg, stData) {
+  renderEngineLifecycle(stData, lastHealthData);
   const emb = m?.embedding;
   const llama = m?.llama || {};
   const chain = (cfg?.effective?.decision?.backends)
@@ -2752,6 +2952,12 @@ function applyLanguage(nextLang) {
   if ($("onboarding-dialog")) {
     $("onboarding-dialog").setAttribute("aria-label", t("eventmem 使用指南", "eventmem guide"));
   }
+  if (document.querySelector("#restart-modal .modal")) {
+    document.querySelector("#restart-modal .modal").setAttribute("aria-label", t("重启服务", "Restart service"));
+  }
+  if (document.querySelector("#shutdown-modal .modal")) {
+    document.querySelector("#shutdown-modal .modal").setAttribute("aria-label", t("停止服务", "Stop service"));
+  }
   if ($("onboarding-close")) $("onboarding-close").setAttribute("aria-label", t("关闭", "Close"));
   if ($("onboarding-skip")) $("onboarding-skip").textContent = t("跳过", "Skip");
   if ($("onboarding-prev")) $("onboarding-prev").textContent = t("上一步", "Back");
@@ -2769,6 +2975,7 @@ function applyLanguage(nextLang) {
   syncMirrors(lastModelsData?.presets?.mirrors);
   syncExternalTemplates(lastModelsData?.presets?.external_templates);
   renderQuickSetup(lastModelsData, lastConfigData, lastStatusData);
+  renderEngineLifecycle(lastStatusData, lastHealthData);
   renderChain();
   renderArchive();
   renderGraphControls();
@@ -3248,6 +3455,8 @@ function renderOnboardingStep({ switchTab = true } = {}) {
     showTab(spec.tab);
   }
   if (switchTab && step === 1 && archiveLayer !== "preferences") setArchiveLayer("preferences");
+  if (archiveData) renderArchive();
+  if (graphState.data) drawGraph();
 
   if ($("onboarding-count")) {
     $("onboarding-count").textContent = `${String(step + 1).padStart(2, "0")} / ${String(ONBOARDING_STEPS.length).padStart(2, "0")}`;
@@ -3382,6 +3591,8 @@ function closeOnboarding({ openModelsPanel = false } = {}) {
   onboardingOpen = false;
   cancelSpotlightReposition();
   unbindOnboardingListeners();
+  if (archiveData) renderArchive();
+  if (graphState.data || $("graph-tour-empty")) drawGraph();
   if (spot) spot.hidden = true;
   if (backdrop) {
     backdrop.classList.remove("on", "is-centered", "is-anchored");
@@ -3411,7 +3622,7 @@ function maybeAutoOpenOnboarding() {
   if (onboardingAutoHandled) return;
   onboardingAutoHandled = true;
   if (readOnboardingDone()) return;
-  if ($("restart-modal")?.classList.contains("on")) return;
+  if ($("restart-modal")?.classList.contains("on") || $("shutdown-modal")?.classList.contains("on")) return;
   openOnboarding(0);
 }
 

@@ -12,13 +12,23 @@ profile state at module level.
 
 from __future__ import annotations
 
+import http.client
+import ipaddress
 import json
 import logging
+import os
 import re
+import socket
+import ssl
+import subprocess
 import threading
+import time
+import urllib.error
+import urllib.request
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Optional
+from urllib.parse import urlsplit, urlunsplit
 
 from agent.memory_provider import MemoryProvider, RecallStatus
 
@@ -37,11 +47,293 @@ logger = logging.getLogger(__name__)
 __all__ = ["EventMemProvider"]
 
 PROVIDER_NAME = "eventmem"
+_IDLE_TIMEOUT_SECONDS = 600
+_KEEPALIVE_INTERVAL_SECONDS = 210.0
+_STARTUP_TIMEOUT_SECONDS = 6.0
+_STARTUP_POLL_INTERVAL_SECONDS = 0.15
+_UNSAFE_WIN_CHARS = re.compile(r'[&|<>^%!"\r\n\0]')
+_UNSAFE_POSIX_CHARS = re.compile(r'[\r\n\0]')
 
 #: 写进 ``events.agent`` 的宿主标签，也用作会话 id 的前缀。共用一个库时，这是「这条是谁记的」
 #: 的第一手答案：dsh 那边用 ``dsh``，两边会话 id 也不会撞在一起（宿主自己的 session id 是
 #: ``20261111_235957_fb7a8c`` 这种形式，不会和前缀冲突）。
 AGENT = "hermes"
+
+
+class _StartupFlight:
+    """In-process single-flight gate for serialized local daemon startup."""
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.connected = False
+
+
+_STARTUP_LOCK = threading.Lock()
+_INFLIGHT_STARTUPS: dict[tuple[str, str, int], _StartupFlight] = {}
+
+
+def _is_loopback_host(host: str) -> bool:
+    value = str(host or "").strip().strip("[]")
+    if not value:
+        return False
+    if value.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(value).is_loopback
+    except ValueError:
+        return False
+
+
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+
+
+def _local_launch_disabled() -> bool:
+    """Whether this host must never start a daemon itself.
+
+    ``EVENTMEM_DAEMON_URL`` may point at an SSH-forwarded loopback port (the usual remote
+    setup). Such a URL is indistinguishable from a local daemon, so a host that owns the
+    tunnel sets ``EVENTMEM_NO_LOCAL_LAUNCH=1``; otherwise a launch would race the tunnel
+    for the same port and could serve a different database there.
+    """
+    return os.environ.get("EVENTMEM_NO_LOCAL_LAUNCH", "").strip().lower() in _TRUE_VALUES
+
+
+def _bind_host(host: str) -> str:
+    """Bind address to hand the daemon for a loopback URL host ('' = cannot be bound).
+
+    The daemon listens on a plain IPv4 socket, so ``localhost`` becomes the numeric
+    ``127.0.0.1`` instead of leaving the family to resolver order. ``::1`` has no IPv4
+    equivalent: on-demand launch is skipped there, while an already-running daemon is
+    still used as-is.
+    """
+    value = str(host or "").strip().strip("[]").lower()
+    if value == "localhost":
+        return "127.0.0.1"
+    if value == "::1":
+        return ""
+    return value
+
+
+def _daemon_token() -> str:
+    path = os.environ.get("EVENTMEM_DAEMON_TOKEN_FILE", "").strip()
+    if path:
+        try:
+            with open(path, "r", encoding="utf-8-sig") as handle:
+                return handle.read().strip()
+        except OSError:
+            return ""
+    return os.environ.get("EVENTMEM_DAEMON_TOKEN", "").strip()
+
+
+def _daemon_endpoint() -> Optional[tuple[str, str, int, dict[str, str]]]:
+    """Return ``(health_url, host, port, headers)`` for a local loopback daemon, else None."""
+    raw_url = os.environ.get("EVENTMEM_DAEMON_URL", "").strip()
+    if raw_url:
+        try:
+            parsed = urlsplit(raw_url)
+        except ValueError:
+            return None
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return None
+        if parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
+            return None
+        host = parsed.hostname.strip("[]")
+        if not _is_loopback_host(host):
+            return None
+        try:
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        except ValueError:
+            return None
+        if not (1 <= port <= 65535):
+            return None
+        base = urlunsplit((parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", "")).rstrip("/")
+        health_url = f"{base}/api/health"
+    else:
+        raw_host = os.environ.get("EVENTMEM_DAEMON_HOST", "").strip() or "127.0.0.1"
+        host = raw_host.strip("[]")
+        if not _is_loopback_host(host):
+            return None
+        raw_port = os.environ.get("EVENTMEM_DAEMON_PORT", "").strip()
+        if raw_port:
+            if not raw_port.isascii() or not raw_port.isdecimal():
+                return None
+            port = int(raw_port)
+        else:
+            port = 9123
+        if not (1 <= port <= 65535):
+            return None
+        netloc_host = f"[{host}]" if ":" in host else host
+        health_url = f"http://{netloc_host}:{port}/api/health"
+
+    headers = {"Accept": "application/json", "User-Agent": "eventmem-hermes/1"}
+    token = _daemon_token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return health_url, host, port, headers
+
+
+def _resolve_eventmem_root(explicit_home: Optional[Path] = None,
+                           *, os_name: Optional[str] = None) -> Optional[Path]:
+    """Resolve ``EVENTMEM_ROOT``, ``<hermes_home>/eventmem``, or platform ``~/.hermes/eventmem``."""
+    explicit_root = os.environ.get("EVENTMEM_ROOT", "").strip()
+    if explicit_root:
+        if _UNSAFE_POSIX_CHARS.search(explicit_root):
+            return None
+        return Path(explicit_root).expanduser().resolve()
+
+    if explicit_home is not None:
+        return Path(explicit_home).expanduser().resolve() / "eventmem"
+
+    env_hermes = os.environ.get("HERMES_HOME", "").strip()
+    if env_hermes:
+        if _UNSAFE_POSIX_CHARS.search(env_hermes):
+            return None
+        return Path(env_hermes).expanduser().resolve() / "eventmem"
+
+    target_os = os_name or os.name
+    if target_os == "nt":
+        home = (os.environ.get("USERPROFILE", "").strip()
+                or os.environ.get("HOME", "").strip()
+                or str(Path.home()))
+    else:
+        home = os.environ.get("HOME", "").strip() or str(Path.home())
+    if not home or _UNSAFE_POSIX_CHARS.search(home):
+        return None
+    return Path(home).expanduser().resolve() / ".hermes" / "eventmem"
+
+
+def _resolve_comspec(target_os: str) -> str:
+    candidates: list[str] = []
+    raw_comspec = (os.environ.get("ComSpec") or os.environ.get("COMSPEC") or "").strip()
+    if raw_comspec:
+        candidates.append(raw_comspec)
+    sys_root = (os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows").strip()
+    if sys_root:
+        candidates.append(sys_root.rstrip("\\/") + r"\System32\cmd.exe")
+
+    for candidate in candidates:
+        if _UNSAFE_WIN_CHARS.search(candidate):
+            continue
+        if not re.match(r"^(?:[A-Za-z]:[\\/]|\\\\)", candidate):
+            continue
+        if not re.search(r"[\\/]cmd\.exe$", candidate, re.IGNORECASE):
+            continue
+        if target_os == os.name and not os.path.isfile(candidate):
+            continue
+        return candidate
+    return ""
+
+
+def _resolve_launcher_command(root: Path, host: str, port: int,
+                              *, os_name: Optional[str] = None) -> Optional[list[str]]:
+    """Resolve an explicit safe launcher command without PATH fallback or shell syntax."""
+    if not root.is_absolute():
+        return None
+    target_os = os_name or os.name
+    bind_host = _bind_host(host)
+    if not bind_host:
+        return None
+    daemon_args = ["--host", bind_host, "--port", str(port), "--idle-timeout", str(_IDLE_TIMEOUT_SECONDS)]
+
+    if target_os == "nt":
+        cmd_path = root / "daemon.cmd"
+        cmd_str = str(cmd_path)
+        if _UNSAFE_WIN_CHARS.search(cmd_str) or not cmd_path.is_file():
+            return None
+        comspec = _resolve_comspec(target_os)
+        if not comspec:
+            return None
+        return [comspec, "/d", "/c", cmd_str, *daemon_args]
+
+    sh_path = root / "daemon.sh"
+    if not _UNSAFE_POSIX_CHARS.search(str(sh_path)) and sh_path.is_file():
+        return [str(sh_path), *daemon_args]
+
+    bin_path = root / "venv" / "bin" / "eventmem-daemon"
+    if not _UNSAFE_POSIX_CHARS.search(str(bin_path)) and bin_path.is_file():
+        return [str(bin_path), *daemon_args]
+
+    return None
+
+
+def _probe_health(health_url: str, *, headers: Optional[dict[str, str]] = None,
+                  timeout: float = 2.5) -> tuple[str, Optional[dict[str, Any]]]:
+    """Probe ``/api/health`` and classify the result: ok, unavailable, http, or identity."""
+    req = urllib.request.Request(health_url, headers=headers or {}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+    except urllib.error.HTTPError:
+        return "http", None
+    except urllib.error.URLError as exc:
+        reason = exc.reason
+        if isinstance(reason, OSError) and not isinstance(reason, ssl.SSLError):
+            return "unavailable", None
+        return "identity", None
+    except (TimeoutError, socket.timeout):
+        return "unavailable", None
+    except OSError as exc:
+        if isinstance(exc, ssl.SSLError):
+            return "identity", None
+        return "unavailable", None
+    except (http.client.HTTPException, UnicodeDecodeError):
+        return "identity", None
+
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return "identity", None
+    if not isinstance(data, dict):
+        return "identity", None
+    if data.get("status") != "ok":
+        return "identity", None
+    if data.get("service") != "eventmem-daemon":
+        return "identity", None
+    if data.get("api") != 1:
+        return "identity", None
+    schema = data.get("schema")
+    if type(schema) is not int or schema < 1:
+        return "identity", None
+    return "ok", data
+
+
+def _spawn_detached(command: list[str], cwd: Path, env: dict[str, str],
+                    *, os_name: Optional[str] = None) -> subprocess.Popen:
+    target_os = os_name or os.name
+    kwargs: dict[str, Any] = {
+        "cwd": str(cwd),
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+        "shell": False,
+    }
+    if target_os == "nt":
+        kwargs["creationflags"] = (
+            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        )
+        startupinfo_cls = getattr(subprocess, "STARTUPINFO", None)
+        if startupinfo_cls is not None:
+            si = startupinfo_cls()
+            si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0x00000001)
+            si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+            kwargs["startupinfo"] = si
+    else:
+        kwargs["start_new_session"] = True
+    return subprocess.Popen(command, **kwargs)  # noqa: S603 - explicit validated target
+
+
+def _build_daemon_env(root: Path, explicit_home: Optional[Path]) -> dict[str, str]:
+    env = dict(os.environ)
+    if not env.get("EVENTMEM_ROOT", "").strip():
+        env["EVENTMEM_ROOT"] = str(root)
+    if explicit_home is not None and not env.get("HERMES_HOME", "").strip():
+        env["HERMES_HOME"] = str(explicit_home)
+    if not env.get("PYTHONIOENCODING", "").strip():
+        env["PYTHONIOENCODING"] = "utf-8"
+    return env
 
 
 class EventMemProvider(MemoryProvider):
@@ -62,6 +354,14 @@ class EventMemProvider(MemoryProvider):
         self._recall_state: Optional[Any] = None
         self._init_error = ""
         self._warm_thread: Optional[threading.Thread] = None
+        self._explicit_home: Optional[Path] = None
+        self._daemon_lock = threading.Lock()
+        self._daemon_stop: Optional[threading.Event] = None
+        self._daemon_ready: Optional[threading.Event] = None
+        self._daemon_thread: Optional[threading.Thread] = None
+        self._keepalive_interval: float = _KEEPALIVE_INTERVAL_SECONDS
+        self._startup_timeout: float = _STARTUP_TIMEOUT_SECONDS
+        self._startup_poll_interval: float = _STARTUP_POLL_INTERVAL_SECONDS
         # 本回合是否已经写过事件（on_turn_start 置 False，evt_add 成功置 True）。
         # sync_turn 在回合结束后读它，决定要不要做回合末抽取（设计 §4.5）。
         self._turn_wrote = False
@@ -98,7 +398,10 @@ class EventMemProvider(MemoryProvider):
         return ""
 
     def initialize(self, session_id: str, **kwargs) -> None:
-        self._home = Path(kwargs.get("hermes_home") or self._home)
+        self._stop_local_daemon()
+        explicit_home = kwargs.get("hermes_home")
+        self._explicit_home = Path(explicit_home) if explicit_home else None
+        self._home = Path(explicit_home or self._home)
         self._session_id = session_id or ""
         context = str(kwargs.get("agent_context") or "primary")
         self._primary = context in ("primary", "")
@@ -109,12 +412,131 @@ class EventMemProvider(MemoryProvider):
         self._initialized = True
         self._ensure_core()
         self._warm_encoder()
+        self._start_local_daemon()
 
     def shutdown(self) -> None:
+        self._stop_local_daemon()
         with self._lock:
             core, self._core = self._core, None
         if core is not None:
             core.close()
+
+    def _start_local_daemon(self) -> None:
+        endpoint = _daemon_endpoint()
+        if endpoint is None:
+            return
+        stop_event = threading.Event()
+        ready_event = threading.Event()
+
+        def worker() -> None:
+            try:
+                connected = self._ensure_local_daemon(endpoint, stop_event)
+            except Exception as exc:  # noqa: BLE001 - daemon lifecycle must never crash host
+                logger.debug("eventmem: local daemon lifecycle failed (%s)", exc)
+                connected = False
+            finally:
+                ready_event.set()
+            if not connected or stop_event.is_set():
+                return
+            health_url, _, _, headers = endpoint
+            while not stop_event.wait(self._keepalive_interval):
+                # Keep an on-demand daemon from idling out. One transient failure must not
+                # end keepalive for the rest of the host's life, and this loop never
+                # relaunches — startup happens once, in _ensure_local_daemon.
+                _probe_health(health_url, headers=headers, timeout=3.0)
+
+        try:
+            thread = spawn_context_thread(worker, name="eventmem-daemon-keepalive")
+        except Exception:  # noqa: BLE001
+            thread = threading.Thread(target=worker, name="eventmem-daemon-keepalive", daemon=True)
+        with self._daemon_lock:
+            self._daemon_stop = stop_event
+            self._daemon_ready = ready_event
+            self._daemon_thread = thread
+        thread.start()
+
+    def _stop_local_daemon(self) -> None:
+        with self._daemon_lock:
+            stop_event, self._daemon_stop = self._daemon_stop, None
+            thread, self._daemon_thread = self._daemon_thread, None
+            self._daemon_ready = None
+        if stop_event is not None:
+            stop_event.set()
+        if thread is not None and thread is not threading.current_thread() and thread.is_alive():
+            thread.join(timeout=2.0)
+
+    def _ensure_local_daemon(self, endpoint: tuple[str, str, int, dict[str, str]],
+                             stop_event: threading.Event) -> bool:
+        if stop_event.is_set():
+            return False
+        health_url, host, port, headers = endpoint
+        kind, _ = _probe_health(health_url, headers=headers, timeout=2.5)
+        if stop_event.is_set():
+            return False
+        if kind == "ok":
+            return True
+        if kind != "unavailable":
+            return False
+        if _local_launch_disabled():
+            return False
+
+        root = _resolve_eventmem_root(self._explicit_home)
+        if root is None:
+            return False
+
+        bind_host = _bind_host(host)
+        if not bind_host:
+            return False
+
+        flight_key = (str(root), bind_host, port)
+        with _STARTUP_LOCK:
+            existing = _INFLIGHT_STARTUPS.get(flight_key)
+            if existing is None:
+                flight = _StartupFlight()
+                _INFLIGHT_STARTUPS[flight_key] = flight
+                owner = True
+            else:
+                flight = existing
+                owner = False
+
+        if not owner:
+            deadline = time.monotonic() + self._startup_timeout
+            while not flight.done.is_set() and not stop_event.is_set():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                stop_event.wait(min(0.05, remaining))
+            if stop_event.is_set():
+                return False
+            recheck, _ = _probe_health(health_url, headers=headers, timeout=1.5)
+            return recheck == "ok"
+
+        try:
+            command = _resolve_launcher_command(root, bind_host, port)
+            if command is None:
+                return False
+            try:
+                _spawn_detached(command, root, _build_daemon_env(root, self._explicit_home))
+            except Exception as exc:  # noqa: BLE001 - missing/unexecutable launcher stays silent
+                logger.debug("eventmem: local daemon launch skipped (%s)", exc)
+                return False
+
+            deadline = time.monotonic() + self._startup_timeout
+            while not stop_event.is_set() and time.monotonic() < deadline:
+                if stop_event.wait(self._startup_poll_interval):
+                    return False
+                poll_kind, _ = _probe_health(health_url, headers=headers, timeout=1.2)
+                if poll_kind == "ok":
+                    flight.connected = True
+                    return True
+                if poll_kind in ("identity", "http"):
+                    return False
+            return False
+        finally:
+            flight.done.set()
+            with _STARTUP_LOCK:
+                if _INFLIGHT_STARTUPS.get(flight_key) is flight:
+                    _INFLIGHT_STARTUPS.pop(flight_key, None)
 
     def on_session_switch(self, new_session_id: str, *, parent_session_id: str = "",
                           reset: bool = False, rewound: bool = False, **kwargs: Any) -> None:

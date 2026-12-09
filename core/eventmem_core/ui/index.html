@@ -25,6 +25,7 @@
   <button class="btn ghost" id="lang-toggle" type="button" title="切换界面语言 / Switch language">EN</button>
   <button class="btn ghost" id="onboarding-open" type="button" data-ems-onboarding-open data-i18n="指南">指南</button>
   <button class="btn" id="restart" data-i18n="重启服务">重启服务</button>
+  <button class="btn danger" id="shutdown" data-i18n="停止服务">停止服务</button>
   <button class="btn danger" id="pause-toggle" data-paused="0" title="暂停后不再自动开新一轮，直到点继续">暂停全部判断</button>
 </header>
 
@@ -202,6 +203,7 @@
         <h2 style="margin:2px 0 0" data-i18n="模型与运行时">模型与运行时</h2>
       </div>
       <span class="pill" id="engine-readiness-badge">检查中…</span>
+      <span class="pill" id="engine-lifecycle-badge" hidden></span>
       <div class="spacer"></div>
       <button type="button" class="btn primary" id="engine-open-models-btn" aria-expanded="false" aria-controls="models-panel-details" data-i18n="打开模型配置">打开模型配置</button>
       <button type="button" class="btn" id="engine-open-backends-btn" data-i18n="配置后端链路">配置后端链路</button>
@@ -498,6 +500,16 @@
     <div class="acts">
       <button class="btn" id="restart-cancel" autofocus data-i18n="取消">取消</button>
       <button class="btn danger" id="restart-ok" data-i18n="重启服务">重启服务</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="shutdown-modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="停止服务">
+    <p data-i18n="停止 eventmem 服务？服务会先处理完正在进行的工作，然后退出，且不会自动重新启动。">停止 eventmem 服务？服务会先处理完正在进行的工作，然后退出，且不会自动重新启动。</p>
+    <div class="acts">
+      <button class="btn" id="shutdown-cancel" autofocus data-i18n="取消">取消</button>
+      <button class="btn danger" id="shutdown-ok" data-i18n="停止服务">停止服务</button>
     </div>
   </div>
 </div>

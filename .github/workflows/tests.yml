@@ -54,8 +54,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: adapter contract (defaults, identity, token, setup)
-        run: node --test tests/test_dsh_adapter.mjs tests/test_dsh_console.mjs tests/test_dsh_setup_ui.mjs
+      - name: adapter contract (defaults, identity, token, setup, on-demand launch)
+        run: node --test tests/test_dsh_adapter.mjs tests/test_dsh_console.mjs tests/test_dsh_daemon_launch.mjs
+      - name: install setup and console smoke test dependencies
+        run: npm ci --prefix tools/dsh-console-smoke
+      - name: adapter setup UI
+        env:
+          EVENTMEM_TEST_NODE_MODULES: ${{ github.workspace }}/tools/dsh-console-smoke/node_modules
+        run: node --test tests/test_dsh_setup_ui.mjs
       - name: adapter host integration (real HTTP stub)
         run: node tests/test_dsh_host.mjs
       - name: project routing contracts
@@ -68,12 +74,11 @@ jobs:
         env:
           EVENTMEM_TEST_NODE_MODULES: ${{ github.workspace }}/tools/dsh-console-smoke/node_modules
         run: |
-          npm ci --prefix tools/dsh-console-smoke
           node --test tests/test_archive_editor.cjs tests/test_dsh_front.mjs tests/test_budget_card.cjs tests/test_schedule_ui.cjs tests/test_schedule_modes.cjs tests/test_spaces_projection.cjs
       - name: onboarding on DSH, Hermes and standalone Web
         env:
           EVENTMEM_TEST_NODE_MODULES: ${{ github.workspace }}/tools/dsh-console-smoke/node_modules
-        run: node --test tests/test_console_onboarding.mjs tests/test_web_onboarding.mjs
+        run: node --test tests/test_console_onboarding.mjs tests/test_web_onboarding.mjs tests/test_v062_ui_contracts.cjs
       - name: graph source, generation and renderer contracts
         run: |
           node tools/build-graph.mjs --check
@@ -86,6 +91,7 @@ jobs:
           node --check adapters/dsh/lib/net.js
           node --check adapters/dsh/lib/setup.js
           node --check adapters/dsh/lib/console.js
+          node --check adapters/dsh/lib/daemon.js
       - name: syntax check tools.js
         run: node --check adapters/dsh/lib/tools.js
       - name: syntax check extract.js
@@ -108,5 +114,9 @@ jobs:
         run: python tests/test_install_contract.py
       - name: offline PowerShell bootstrap (clone, update, preserve local edits)
         run: python -c "import runpy; runpy.run_path('tests/test_service_scripts.py')['test_windows_piped_bootstrap_clones_and_fast_forwards_offline']()"
+      - name: offline PowerShell autostart lifecycle
+        run: python -c "import runpy; runpy.run_path('tests/test_service_scripts.py')['test_windows_ps5_lifecycle_modes_and_ownership_safety']()"
+      - name: daemon lifecycle (Windows lock and subprocesses)
+        run: python tests/test_lifecycle.py
       - name: adapter metadata parses as JSON
         run: python -c "import json; json.load(open('adapters/dsh/package.json', encoding='utf-8'))"

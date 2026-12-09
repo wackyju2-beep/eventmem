@@ -35,21 +35,14 @@ working and which are optional, and it can test and save the connection settings
 
    If Python is missing, the installer may install Python 3.12 with `winget`. It creates
    a virtual environment, installs core and the optional vector runtime, starts the daemon
-   at `127.0.0.1:9123`, sets up login autostart, and runs a self-check. The default data
+   at `127.0.0.1:9123`, and runs a self-check. New installs run on demand and stop after 10 idle minutes. The default data
    directory is `%USERPROFILE%\.hermes\eventmem`, or `%HERMES_HOME%\eventmem` when set.
-   Newly generated or updated launch commands explicitly bind to loopback even if
-   `EVENTMEM_DAEMON_HOST` is set; an already-running daemon may use an older command, so
-   verify its listener. If the installer warns that `daemon.cmd` needs an update, first
-   check which processes and autostart entries will be affected: `-Uninstall` forcibly
-   stops matching `python.exe` processes whose command lines contain `run.py`, `daemon`,
-   and the configured database path, including other services using that database. It also
-   deletes the `eventmem-daemon` scheduled task and Startup shortcut with that name;
-   the data is kept. After confirming it is safe, run `.\install.cmd -Uninstall` in
-   PowerShell from the repository. The script silently ignores task deletion and process-stop
-   errors, so do not rely on its success message: check that the target PIDs, fixed-name
-   scheduled task and Startup shortcut are actually gone. Then rerun `.\install.cmd` to
-   regenerate the launcher and check its actual listening address.
-   Pass `-NoPythonInstall`, `-NoVector`, or `-NoAutostart` to opt out; see the
+   The installer generates `daemon.cmd` and binds the service to loopback by default.
+   Use `-Autostart` to opt in to login startup and always-on operation. A default
+   reinstall preserves existing autostart; `-NoAutostart` explicitly removes it without
+   removing data. If the installer reports a listener it cannot identify as its own,
+   inspect that listener before retrying. Use `-NoPythonInstall` or `-NoVector` to skip
+   optional dependencies; see the
    [repository quick start](https://github.com/wackyju2-beep/eventmem/blob/main/README.md).
 2. In DSH choose **Plugins → Add plugin**, then select
    `D:\eventmem\adapters\dsh` from the clone. The mounted configuration row is `eventmem`.
@@ -139,7 +132,7 @@ active GUI session; confirm the effective configuration and connection in your o
 
 For Linux/Hermes installation and daemon startup, follow the
 [repository Linux quick start](https://github.com/wackyju2-beep/eventmem/blob/main/README.md);
-`install.sh` links the Hermes adapter but does **not** start the daemon. Run the remote
+`install.sh` installs and starts the daemon; `--links-only` links the Hermes adapter without starting it. Run the remote
 daemon against the same database used by Hermes, with one daemon per database. Remote use
 requires adapter configuration `mode: remote` plus `tunnelHost` set to a working passwordless
 SSH alias for that host; defaults are `baseUrl: http://127.0.0.1:9123` and local/remote
@@ -329,9 +322,7 @@ therefore re-injects full text once, which is the safe direction.
   and graph manual corrections remain separate paths.
 - **Recall blocks carry no source label.** `agent` is visible through `expand(#id)`; the
   rendered block format is the user's contract and is not decorated here.
-- **No second worker.** This adapter never starts a daemon and never calls
-  `POST /api/run-once`; one database keeps exactly one nightly worker
-  (`eventmem-worker` on the daemon side).
+- **One worker per database.** In local mode, the adapter reuses any reachable daemon. If the first health probe finds a loopback endpoint connection-unavailable, it starts the installed local launcher detached (`--idle-timeout 600`) and keeps that daemon alive while the plugin is loaded; one transient keepalive failure never ends that and never relaunches. SSH mode (`mode: remote` or `tunnel: true`) never launches a local daemon, and `EVENTMEM_NO_LOCAL_LAUNCH=1` suppresses launching in local mode too — set it when the loopback port belongs to a forward you run yourself (manual `ssh -L`), because such a port is indistinguishable from a genuine local daemon.
 - **Delegated child sessions are sessions too.** Each subagent gets its own
   `dsh:<id>`, its own recall, and its own turn-end extraction.
 

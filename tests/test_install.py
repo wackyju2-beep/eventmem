@@ -209,7 +209,7 @@ def test_windows_launcher_pins_loopback_host():
     env["EVENTMEM_TEST_REPO"] = str(REPO)
     prelude = (
         "$RepoRoot = $env:EVENTMEM_TEST_REPO; $HomeDir = 'C:\\home with spaces'; "
-        "$PyExe = 'C:\\home with spaces\\python.exe'; "
+        "$PyExe = 'C:\\home with spaces\\python.exe'; $PywExe = ''; "
         "$DbPath = 'C:\\home with spaces\\events.db'; "
         "$LogPath = 'C:\\home with spaces\\daemon.log'; $Port = 12345\n"
     )
@@ -217,12 +217,17 @@ def test_windows_launcher_pins_loopback_host():
                              prelude + block + "\n$cmdLines | ConvertTo-Json -Compress"],
                             capture_output=True, text=True, env=env, check=True)
     lines = json.loads(result.stdout)
+    joined = "\n".join(lines)
     run_py = REPO / "adapters" / "hermes" / "run.py"
+    check("--host 127.0.0.1" in joined, "generated command pins loopback despite inherited EVENTMEM_DAEMON_HOST")
+    check("--port 12345" in joined, "generated command includes configured port")
+    check("--idle-timeout 0" in joined, "generated command defaults idle-timeout to 0 for old launch paths")
+    check("0.0.0.0" not in joined, "generated command never contains 0.0.0.0")
     check_eq(lines[-1], '"C:\\home with spaces\\python.exe" '
              f'"{run_py}" daemon '
-             '--db "C:\\home with spaces\\events.db" --host 127.0.0.1 --port 12345 '
+             '--db "C:\\home with spaces\\events.db"%_DEF_ARGS% %* '
              '>> "C:\\home with spaces\\daemon.log" 2>&1',
-             "generated command pins loopback despite inherited EVENTMEM_DAEMON_HOST")
+             "generated command forwards args and appends log")
 
 
 # --------------------------------------------------------------------------- picking

@@ -92,6 +92,10 @@ export class Net {
     this.identityError = ''
     /** Last health failure for the console/setup view. */
     this.lastHealthError = ''
+    /** Classification of the last health failure ('', 'unavailable', 'http', 'identity', 'aborted'). */
+    this.lastHealthKind = ''
+    /** HTTP status code of the last health response, or 0 on transport failure. */
+    this.lastHealthStatus = 0
     /** The daemon says its API requires a token but this adapter has none. */
     this.lastAuthRequired = false
     this.lastHealth = null
@@ -234,15 +238,21 @@ export class Net {
       const verified = this.verifyHealth(data)
       if (!verified) {
         this.lastHealthError = this.identityError
+        this.lastHealthKind = 'identity'
+        this.lastHealthStatus = 200
         this.lastHealth = null
         return null
       }
       this.lastHealth = verified
       this.lastHealthError = ''
+      this.lastHealthKind = ''
+      this.lastHealthStatus = 200
       this.lastAuthRequired = verified.auth === 'token'
       return verified
     } catch (error) {
       this.lastHealthError = error && error.message ? error.message : describe(error)
+      this.lastHealthKind = error instanceof MemError ? error.kind : 'unavailable'
+      this.lastHealthStatus = error instanceof MemError ? (error.status || 0) : 0
       this.lastHealth = null
       return null
     }

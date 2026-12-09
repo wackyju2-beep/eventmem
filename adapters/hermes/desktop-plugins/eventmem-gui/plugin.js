@@ -303,6 +303,11 @@ const eventmemTheme = (() => {
     .ems-segments > button:active {transform:scale(.985)}
     .ems-health-pop {position:absolute; top:calc(100% + 8px); left:0; width:min(330px,100%); padding:14px; display:grid; gap:8px; justify-items:start; border:1px solid var(--em-border-hover); border-radius:16px; background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-appear 220ms var(--ems-ease) both}
     .ems-health-pop code {overflow-wrap:anywhere; font:12px var(--em-mono)}
+    .ems-health-actions {display:flex; gap:6px; flex-wrap:wrap}
+    .ems-lifecycle {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary)}
+    .ems-example {border:1px dashed var(--em-border-hover); background:color-mix(in srgb,var(--em-accent) 4%,var(--em-surface)); pointer-events:none; user-select:none; cursor:default; box-shadow:none}
+    .ems-example-head {display:flex; align-items:center; justify-content:space-between; gap:6px}
+    .ems-example-badge {flex:none; border:1px dashed var(--em-border-hover); background:var(--em-panel); color:var(--em-text-secondary); border-radius:999px; padding:1px 6px; font:600 10px/1.4 var(--em-mono); letter-spacing:.04em}
     .ems-restart {margin:7px 0 0; text-align:center; color:var(--em-text-secondary); font:11px var(--em-mono)}
     /* Overlap as normal grid items, not positioned containers: drawers must remain
        anchored to the workspace, above the command bar, even during a transition. */
@@ -361,6 +366,7 @@ const eventmemTheme = (() => {
     .ems-tile:hover {border-color:var(--em-border-hover); box-shadow:0 5px 10px var(--em-border)}
     .ems-project:hover,.ems-brick:hover {transform:translateY(-1.5px)}
     .ems-project:active,.ems-brick:active {transform:scale(.985)}
+    .ems-tile.ems-example:hover,.ems-tile.ems-example:active {transform:none; border-color:var(--em-border-hover); box-shadow:none}
     .ems-pref {display:grid; gap:4px}
     .ems-pref small,.ems-project small,.ems-brick small {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary); overflow-wrap:anywhere}
     .ems-pref > span,.ems-project .ems-dim {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere}
@@ -516,7 +522,19 @@ const eventmemTheme = (() => {
       '回合记忆抽取失败':'Memory extraction failures', '这些回合未写入记忆。修好抽取模型后可以清除记录。':'These turns were not saved to memory. Clear the notices after fixing extraction.',
       '输出无法解析':'Invalid response', '调用失败':'Request failed', 清除:'Clear', 刷新:'Refresh', 重试:'Retry', 载入中:'Loading', '暂无日志':'No logs', '没有匹配的日志':'No matching logs',
       '搜索日志':'Search logs', 跟随最新:'Follow tail', 日志级别:'Log level', '连接中…':'Connecting…', 'daemon 不可达':'Daemon unavailable',
-      重启服务:'Restart service', '应用切换并排队重算':'Apply switch & queue recalculation', '已应用切换：下一轮将按新链路运行。':'Switch applied: the next pass uses the updated chain.',
+      重启服务:'Restart service', 停止服务:'Stop service',
+      '停止 eventmem 服务？服务会先处理完正在进行的工作，然后退出，且不会自动重新启动。':'Stop the eventmem service? In-flight work will finish first, then the service exits and will not restart automatically.',
+      '服务已停止':'Service stopped',
+      '正在请求停止服务…':'Requesting service stop…',
+      '已请求停止服务：正在进行的工作会先处理完，然后退出。需要时重新打开 Agent 或启动 eventmem 即可恢复。':'Stop requested: in-flight work will finish first, then the service exits. Reopen the Agent or launch eventmem when you need it again.',
+      停止服务请求失败:'Stop service request failed',
+      示例:'Example', 工作习惯:'Work style', 代码风格:'Code style',
+      '结论先行，回复尽量精简直接':'Lead with the conclusion; keep replies concise',
+      '脚本和工具默认优先使用 Python':'Default to Python for scripts and tooling',
+      笔记工具重构:'notes-app', '整理组件拆分与深浅色主题切换规则':'Component split and light/dark theme rules',
+      自动化部署:'deploy-pipeline', '记录服务端口、环境变量与回滚检查清单':'Service ports, env vars, and rollback checklist',
+      '暂无记忆，后续对话将在这里连成星图。':'No memories yet — future conversations will appear here as a connected star chart.',
+      '应用切换并排队重算':'Apply switch & queue recalculation', '已应用切换：下一轮将按新链路运行。':'Switch applied: the next pass uses the updated chain.',
       跟随宿主:'Follow host', 浅色:'Light', 暗黑:'Dark', 服务状态:'Service status', 日志:'Logs', '全部关闭':'Close all', 立即处理:'Immediate', 固定间隔:'Interval', 每天:'Daily', 每周:'Weekly',
       编辑:'Edit', 保存:'Save', 取消:'Cancel', 保存中:'Saving…', 已保存:'Saved', '放弃修改':'Discard changes', '有未保存的修改，确定放弃吗？':'You have unsaved changes. Discard them?',
       '偏好与项目基本信息不涉及向量；保存简介后会重算简介向量，不重算事件向量。':'Preferences and project context have no vectors. Saving a changed summary recalculates its vector; event vectors are unchanged.',
@@ -661,6 +679,32 @@ const eventmemTheme = (() => {
       return entries.map(item => ({ ...item, ratio: total ? item.count / total : 0 }))
     }
 
+    function formatLifecycle(lifecycle, en) {
+      if (!lifecycle || typeof lifecycle !== 'object') return ''
+      const mode = lifecycle.mode
+      if (mode === 'persistent' || mode === 'always-on') return en ? 'Always-on' : '常驻运行'
+      if (mode === 'on-demand') {
+        const secs = Number(lifecycle.idle_timeout ?? lifecycle.idleTimeout)
+        if (!Number.isFinite(secs) || secs <= 0) return en ? 'On-demand' : '按需运行'
+        const rounded = Math.round(secs)
+        if (rounded % 60 === 0) {
+          const mins = rounded / 60
+          return en ? `On-demand (sleeps after ${mins} min idle)` : `按需运行（空闲 ${mins} 分钟后自动休眠）`
+        }
+        return en ? `On-demand (sleeps after ${rounded} sec idle)` : `按需运行（空闲 ${rounded} 秒后自动休眠）`
+      }
+      return ''
+    }
+
+    const SAMPLE_PREFS = [
+      ['工作习惯', '结论先行，回复尽量精简直接'],
+      ['代码风格', '脚本和工具默认优先使用 Python'],
+    ]
+    const SAMPLE_PROJECTS = [
+      ['笔记工具重构', '整理组件拆分与深浅色主题切换规则', 12],
+      ['自动化部署', '记录服务端口、环境变量与回滚检查清单', 8],
+    ]
+
     const ONBOARDING_KEY = 'eventmem.onboarding.v1'
     const TOUR = [
       { title:'欢迎来到记忆后台', cards:[
@@ -735,16 +779,17 @@ const eventmemTheme = (() => {
         return new Intl.RelativeTimeFormat(loc, { numeric:'auto' }).format(Math.trunc(delta / seconds), unit)
       }
       function useResource(api, path, version = '', interval = 0) {
-        const [view, setView] = useState({ data:null, error:'' })
+        const [view, setView] = useState({ data:null, error:'', loading:true })
         const [revision, setRevision] = useState(0)
         const reload = useCallback(() => setRevision(n => n + 1), [])
         useEffect(() => {
           let live = true, timer
           const load = async () => {
+            if (live) setView(previous => previous.loading ? previous : { ...previous, loading:true })
             try {
               const data = await api(path)
-              if (live) setView({ data, error:'' })
-            } catch (error) { if (live) setView(previous => ({ ...previous, error:String(error.message || error) })) }
+              if (live) setView({ data, error:'', loading:false })
+            } catch (error) { if (live) setView(previous => ({ ...previous, error:String(error.message || error), loading:false })) }
             if (live && interval) timer = setTimeout(load, interval)
           }
           load()
@@ -1077,7 +1122,12 @@ const eventmemTheme = (() => {
         const projects = data?.projects || []
         const max = Math.max(1, ...projects.map(p => p.events || 0))
         const preferences = data?.preferences
+        const rawPrefsText = typeof preferences?.text === 'string' ? preferences.text : ''
         const notes = useMemo(() => preferenceNotes(preferences?.text), [preferences?.text])
+        const archiveReady = Boolean(data) && !archive.loading && !archive.error
+        // Samples stand in for an empty archive, never for real content the parser could not read.
+        const showPrefsExample = tourStep === 2 && layer === 'preferences' && archiveReady && notes.length === 0 && !rawPrefsText.trim()
+        const showProjectsExample = tourStep === 3 && archiveReady && projects.length === 0
         const cats = [...new Set(notes.map(note => note.category))]
         const visibleNotes = notes.filter(note => category === null || !cats.includes(category) || note.category === category)
         const original = preferences?.text ?? ''
@@ -1126,7 +1176,13 @@ const eventmemTheme = (() => {
                   }, h('small', null, note.category || t('未分类')), h('span', null, note.text)),
                   selecting ? h('input', { type:'checkbox', className:'ems-pref-check', checked:selection.ids.includes(note.id),
                     'aria-label':`${t('勾选要删除的偏好')} · ${note.text.slice(0, 60)}`, onChange:() => toggleNote(note.id) }) : null))
-                  : dim(data ? t(preferences?.configured ? '暂无可读取的常驻偏好。' : '未配置前置记忆目录。') : archive.error ? '—' : t('载入中'))))
+                  : h(React.Fragment, null,
+                    showPrefsExample ? SAMPLE_PREFS.map(([cat, text], idx) => h('div', {
+                      key:`example-pref-${idx}`, className:'ems-tile ems-pref ems-example', 'data-tour-example':'preferences', 'aria-hidden':true,
+                    }, h('div', { className:'ems-example-head' }, h('small', null, t(cat)), h('span', { className:'ems-example-badge' }, t('示例'))), h('span', null, t(text)))) : null,
+                    // The empty notice stays visible beside the example so the real state is never hidden.
+                    data ? dim(t(preferences?.configured ? '暂无可读取的常驻偏好。' : '未配置前置记忆目录。'), { className:'ems-dim ems-example-note' })
+                      : dim(archive.error ? '—' : t('载入中')))))
               : h(React.Fragment, null, dim(t('按事件聚合的会话时间范围，并非会话摘要。')),
                 h('div', { className:'ems-note-stack', tabIndex:data?.sessions?.length ? 0 : undefined, 'aria-label':t('会话记录') }, data?.sessions?.length ? data.sessions.map(session => h('div', { className:'ems-session', key:session.id },
                   h('strong', { title:session.id }, session.id), h('span', null, `${number(session.count, locale)} ${t('事件')}`), dim(`${guardDate(session.first, locale)} → ${guardDate(session.last, locale)}`))) : dim(t('暂无会话活动'))))),
@@ -1135,6 +1191,10 @@ const eventmemTheme = (() => {
               key:project.id, className:'ems-tile ems-project', type:'button', style:{ '--ems-heat':Math.sqrt(project.events / max || 0) }, onClick:() => { setSavedMessage(''); setDetail({project}) },
             }, h('span', { className:'ems-project-title' }, h('strong', null, project.name), h('b', { title:t('事件') }, number(project.events, locale))),
               dim(project.description || t('暂无项目简介')), h('small', { title:`${t('最近活跃')} · ${guardDate(project.last, locale)}` }, guardDate(project.created_ts, locale, false), ' · ', relative(project.last, locale, t)))))
+              : showProjectsExample ? h('div', { className:'ems-project-grid' }, SAMPLE_PROJECTS.map(([name, desc, count], idx) => h('div', {
+                key:`example-proj-${idx}`, className:'ems-tile ems-project ems-example', 'data-tour-example':'projects', 'aria-hidden':true,
+              }, h('span', { className:'ems-project-title' }, h('strong', null, t(name)), h('span', { className:'ems-example-head' }, h('span', { className:'ems-example-badge' }, t('示例')), h('b', { title:t('事件') }, number(count, locale)))),
+                dim(t(desc)), h('small', null, `${number(count, locale)} ${t('事件')}`))))
               : dim(data ? t('暂无项目') : archive.error ? '—' : t('载入中'))),
           h(Pulse, { stats:stats.data, t, locale, jump }))),
           detail && !removing ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), eyebrow:p ? '02 / PROJECTS' : '01 / PREFERENCES', closeLabel:t('关闭'), close, busy:editor.busy }, dismiss =>
@@ -1241,6 +1301,8 @@ const eventmemTheme = (() => {
         const packs = status?.backends || []
         const runs = status?.runs || []
         const live = status?.live, schedule = status?.schedule
+        const lifecycle = status?.lifecycle || health?.lifecycle
+        const lifecycleLabel = formatLifecycle(lifecycle, locale === 'en')
         const last = [...runs].reverse().find(run => run.backend)
         const active = live?.backend || last?.backend
         const failures = stats.data?.failures
@@ -1254,7 +1316,7 @@ const eventmemTheme = (() => {
           h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
         return h(React.Fragment, null, h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-engine-grid' },
           h(Card, { label:'01 / SCHEDULER', title:t('调度脉冲'), className:'ems-runtime', action:button(t('配置与历史重算'), { onClick:() => setDrawer({id:'schedule',title:t('配置与历史重算')}) }) },
-            h('div', { className:'ems-engine-state' }, statusDot(Boolean(status) && !status.paused, Boolean(live)), t(!status ? '未连接' : status.paused ? '已暂停' : status.busy ? '运行中' : '空闲'), active ? h('code', null, active) : null, active ? dim(t(live ? '当前轮' : '上次使用')) : null),
+            h('div', { className:'ems-engine-state' }, statusDot(Boolean(status) && !status.paused, Boolean(live)), t(!status ? '未连接' : status.paused ? '已暂停' : status.busy ? '运行中' : '空闲'), active ? h('code', null, active) : null, active ? dim(t(live ? '当前轮' : '上次使用')) : null, lifecycleLabel ? h('span', { className:'ems-dim ems-lifecycle', 'data-lifecycle':lifecycle.mode }, lifecycleLabel) : null),
             h('div', { className:'ems-metrics' },
               h('div', null, h('strong', null, number(status?.cursor?.events, locale)), dim(t('待判事件'))),
               h('div', null, h('strong', null, live ? typeof live.pairs_planned === 'number' ? number(Math.max(0, live.pairs_planned - (live.pairs || 0)), locale) : '…' : '—'), dim(t('待判对数'))),
@@ -1467,7 +1529,7 @@ const eventmemTheme = (() => {
                 last ? action('engine', connected ? '立即打开模型配置' : '先连接记忆服务', openModels, { className:'ems-button strong' })
                   : action('next', '下一步', () => move(1), { className:'ems-button strong' })))))
       }
-      function ConsoleSpaces({ api, t:translate, language, host, mode, cycleTheme, health, offline, status, restart, restartPending, restartState, notify, renderControl, renderGraph, setupNeeded, configVersion, onboardingReady = false }) {
+      function ConsoleSpaces({ api, t:translate, language, host, mode, cycleTheme, health, offline, status, restart, restartPending, restartState, shutdown, shutdownPending, shutdownState, shutdownRequested = false, notify, renderControl, renderGraph, setupNeeded, configVersion, onboardingReady = false }) {
         const locale = (language ? /^en/i.test(language) : translate('档案') === EN.档案) ? 'en' : 'zh-CN'
         const t = key => locale === 'en' ? EN[key] || translate(key) : translate(key)
         const [space, setSpace] = useState('archive')
@@ -1478,6 +1540,9 @@ const eventmemTheme = (() => {
         const [requested, setRequested] = useState(null)
         const [popped, setPopped] = useState(false)
         const [confirmRestart, setConfirmRestart] = useState(false)
+        const [confirmShutdown, setConfirmShutdown] = useState(false)
+        const [localShutdownPending, setLocalShutdownPending] = useState(false)
+        const [localShutdownState, setLocalShutdownState] = useState('')
         const [applied, setApplied] = useState(0)
         const [queueBusy, setQueueBusy] = useState(false)
         const [tourStep, setTourStep] = useState(0)
@@ -1488,8 +1553,34 @@ const eventmemTheme = (() => {
         const navigation = useRef(null)
         const serial = useRef(0)
         const runtime = offline ? null : status
+        const liveHealth = offline ? null : health
+        const lifecycle = runtime?.lifecycle || liveHealth?.lifecycle
+        const lifecycleLabel = formatLifecycle(lifecycle, locale === 'en')
+        const effectiveShutdownPending = Boolean(shutdownPending ?? localShutdownPending)
+        // Once a stop was accepted the service must stay stopped until a genuinely new
+        // process answers health; until then every control and the auto-Setup drawer wait.
+        const stopping = effectiveShutdownPending || Boolean(shutdownRequested)
+        const effectiveServiceState = shutdownState || localShutdownState || restartState
+        const runShutdown = shutdown || (async () => {
+          if (localShutdownPending || restartPending || offline || !health) return
+          setLocalShutdownPending(true)
+          setLocalShutdownState(t('正在请求停止服务…'))
+          try {
+            await api('shutdown', {})
+            const doneMsg = t('已请求停止服务：正在进行的工作会先处理完，然后退出。需要时重新打开 Agent 或启动 eventmem 即可恢复。')
+            setLocalShutdownState(doneMsg)
+            notify?.(doneMsg)
+          } catch (error) {
+            const detail = String(error?.message || error || '')
+            const errMsg = `${t('停止服务请求失败')}${detail ? `：${detail}` : ''}`
+            setLocalShutdownState(errMsg)
+            notify?.(errMsg, 'err')
+          } finally {
+            setLocalShutdownPending(false)
+          }
+        })
         const queued = Boolean(runtime?.schedule?.forced_run)
-        const healthLabel = offline ? t('daemon 不可达') : health ? `ok${health.schema == null ? '' : ` · schema ${health.schema}`}` : t('连接中…')
+        const healthLabel = shutdownRequested ? t('服务已停止') : offline ? t('daemon 不可达') : health ? `ok${health.schema == null ? '' : ` · schema ${health.schema}`}` : t('连接中…')
         const queuePending = configVersion > applied
         useEffect(() => {
           if (!onboardingReady || confirmRestart || tourHandled.current) return
@@ -1506,11 +1597,11 @@ const eventmemTheme = (() => {
           setTourStep(0)
         }
         useEffect(() => {
-          if (!setupNeeded || autoSetup.current) return
+          if (!setupNeeded || autoSetup.current || stopping) return
           autoSetup.current = true
           setSpace('engine')
           setRequested({ id:'connection', title:t('服务连接') })
-        }, [setupNeeded])
+        }, [setupNeeded, stopping])
         useEffect(() => {
           if (!popped) return undefined
           const outside = event => { if (!popref.current?.contains(event.target)) setPopped(false) }
@@ -1533,7 +1624,7 @@ const eventmemTheme = (() => {
         const goToTourStep = step => {
           const destination = TOUR[step - 1]?.space
           if (destination) choose(destination, false)
-          if (destination === 'graph') setIntent({ tour:true, seq:++serial.current })
+          if (destination === 'graph') setIntent({ tour:true, locale, seq:++serial.current })
           else setIntent(current => current?.tour ? null : current)
           if (destination === 'engine') setRequested({ id:null })
           setTourStep(step)
@@ -1580,22 +1671,30 @@ const eventmemTheme = (() => {
           h('header', { className:'ems-command' },
             h('div', { className:'ems-identity', ref:popref }, h('b', { className:'ems-brand' }, 'EVENTMEM'),
               button(h(React.Fragment, null, statusDot(!offline && Boolean(health), !offline && Boolean(health)), h('span', { role:'status' }, healthLabel)), { ref:statusButton, onClick:() => setPopped(!popped), 'aria-expanded':popped, 'aria-label':`${t('服务状态')} · ${healthLabel}` }),
-              popped ? h('section', { className:'ems-health-pop', 'aria-label':t('服务状态') }, h('div', { className:'ems-kicker' }, 'SERVICE / STATUS'), h('code', null, health?.db || '—'), dim(`PID · ${health?.pid ?? '—'}`), button(t('重启服务'), { onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmRestart(true) }, disabled:offline || !health?.instance_id || restartPending })) : null),
+              popped ? h('section', { className:'ems-health-pop', 'aria-label':t('服务状态') }, h('div', { className:'ems-kicker' }, 'SERVICE / STATUS'), h('code', null, health?.db || '—'), dim(`PID · ${health?.pid ?? '—'}`),
+                lifecycleLabel ? dim(lifecycleLabel, { 'data-lifecycle':lifecycle.mode }) : null,
+                h('div', { className:'ems-health-actions' },
+                  button(t('重启服务'), { onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmRestart(true) }, disabled:offline || !health?.instance_id || restartPending || stopping }),
+                  button(t('停止服务'), { className:'ems-button ems-pref-danger', onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmShutdown(true) }, disabled:offline || !health || restartPending || stopping }))) : null),
             h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['engine',t('引擎')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation, controls:true }),
             h('div', { className:'ems-command-actions' },
               queuePending || queued ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { className:'ems-button strong ems-queue', disabled:queueBusy || queued || offline, onClick:queue }) : null,
               button(t('指南'), { 'data-ems-onboarding-open':'', onClick:openGuide }),
               button(h(React.Fragment, null, h('span', { 'aria-hidden':true }, mode === 'paper' ? '☀' : mode === 'obsidian' ? '☾' : '◐'), h('span', { className:'ems-theme-label' }, appearance)), { onClick:cycleTheme, title:appearance, 'aria-label':appearance }))),
-          restartState ? h('div', { className:'ems-restart', role:'status' }, restartState) : null,
+          effectiveServiceState ? h('div', { className:'ems-restart', role:'status' }, effectiveServiceState) : null,
           confirmRestart ? h(Dialog, { title:t('重启服务'), center:true, eyebrow:'SERVICE / RESTART', closeLabel:t('关闭'), close:() => setConfirmRestart(false) }, dismiss => h(React.Fragment, null,
             h('p', null, t('重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。')),
             h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => dismiss() }),
               button(t('重启服务'), { className:'ems-button strong', onClick:() => dismiss(() => { setConfirmRestart(false); restart() }) })))) : null,
+          confirmShutdown ? h(Dialog, { title:t('停止服务'), center:true, eyebrow:'SERVICE / SHUTDOWN', closeLabel:t('关闭'), close:() => setConfirmShutdown(false) }, dismiss => h(React.Fragment, null,
+            h('p', null, t('停止 eventmem 服务？服务会先处理完正在进行的工作，然后退出，且不会自动重新启动。')),
+            h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => dismiss() }),
+              button(t('停止服务'), { className:'ems-button strong ems-pref-danger', disabled:stopping, onClick:() => dismiss(() => { setConfirmShutdown(false); runShutdown() }) })))) : null,
           tourStep ? h(Onboarding, { step:tourStep, setStep:goToTourStep, close:closeGuide, openModels:configureFromGuide, connected:onboardingReady, root:projection.root, locale, t }) : null,
           h('main', { className:'ems-stage' },
             space === 'archive' || transition?.from === 'archive' ? h('div', { ...pageProps('archive'), className:'ems-space-page' },
               h(Archive, { api, t, locale, version:health?.instance_id, jump, tourStep })) : null,
-            graphSeen ? h('div', { ...pageProps('graph'), className:'ems-space-page ems-atlas' }, renderGraph(intent)) : null,
+            graphSeen ? h('div', { ...pageProps('graph'), className:'ems-space-page ems-atlas' }, renderGraph(intent?.tour ? { ...intent, locale } : intent)) : null,
             space === 'engine' || transition?.from === 'engine' ? h('div', { ...pageProps('engine'), className:'ems-space-page' },
               h(Engine, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested })) : null))
       }
@@ -1628,7 +1727,7 @@ const eventmemTheme = (() => {
       return { ConsoleSpaces, Dialog, Select }
     }
 
-    module.exports = { createSpaces, preferenceNotes, replacePreference, insertPreference, removePreference, kindShares, translations: EN }
+    module.exports = { createSpaces, preferenceNotes, replacePreference, insertPreference, removePreference, kindShares, formatLifecycle, translations: EN }
     return module.exports
   })()
   return modules
@@ -3592,7 +3691,12 @@ function Console({ ctx }) {
   const noteTimer = useRef(0)
   const [restartState, setRestartState] = useState('')
   const [restartPending, setRestartPending] = useState(false)
+  const [shutdownState, setShutdownState] = useState('')
+  const [shutdownPending, setShutdownPending] = useState(false)
+  const [shutdownRequested, setShutdownRequested] = useState(false)
   const restartRef = useRef(null)
+  // Stop accepted: clear the feedback only when a genuinely new instance answers health.
+  const stopRef = useRef(null)
 
   // Module-level on purpose (see the i18n block): every child render happens after this
   // line, and `t()` is also called from module-scope tables. One assignment is enough.
@@ -3625,12 +3729,26 @@ function Console({ ctx }) {
     setRestartState(t('服务已重启'))
   }, [health.data && health.data.instance_id])
 
-  useEffect(() => () => { restartRef.current = null }, [])
+  useEffect(() => () => { restartRef.current = null; stopRef.current = null }, [])
+
+  useEffect(() => {
+    const stop = stopRef.current
+    if (!stop) return
+    if (health.error) { stop.sawOffline = true; return }
+    const instance = health.data && health.data.instance_id
+    if (!instance) return
+    if (stop.instanceId ? instance !== stop.instanceId : stop.sawOffline) {
+      stopRef.current = null
+      setShutdownRequested(false)
+      setShutdownState('')
+    }
+  }, [health.data && health.data.instance_id, health.error])
 
   const requestRestart = async () => {
-    if (restartPending || !health.data || !health.data.instance_id) return
+    if (restartPending || shutdownPending || !health.data || !health.data.instance_id) return
     const pending = { instanceId: health.data.instance_id }
     restartRef.current = pending
+    setShutdownState('')
     setRestartPending(true)
     setRestartState(t('正在请求重启…'))
     try {
@@ -3658,6 +3776,34 @@ function Console({ ctx }) {
     }, 120000)
   }
 
+  const requestShutdown = async () => {
+    if (shutdownPending || shutdownRequested || restartPending || !health.data) return
+    setShutdownPending(true)
+    setRestartState('')
+    setShutdownState(LANG === 'en' ? 'Requesting service stop…' : '正在请求停止服务…')
+    try {
+      await ctx.rest('/api/shutdown', { method: 'POST', body: {} })
+      restartRef.current = null
+      setRestartPending(false)
+      stopRef.current = { instanceId: health.data && health.data.instance_id || null, sawOffline:false }
+      setShutdownRequested(true)
+      const doneMsg = LANG === 'en'
+        ? 'Stop requested: in-flight work will finish first, then the service exits. Reopen the Agent or launch eventmem when you need it again.'
+        : '已请求停止服务：正在进行的工作会先处理完，然后退出。需要时重新打开 Agent 或启动 eventmem 即可恢复。'
+      setShutdownState(doneMsg)
+      notify(doneMsg, 'ok')
+    } catch (error) {
+      stopRef.current = null
+      setShutdownRequested(false)
+      const detail = msg(error)
+      const errMsg = (LANG === 'en' ? 'Stop service request failed' : '停止服务请求失败') + (detail ? `: ${detail}` : '')
+      setShutdownState(errMsg)
+      notify(errMsg, 'err')
+    } finally {
+      setShutdownPending(false)
+    }
+  }
+
   const refreshAll = useCallback(() => {
     health.reload()
     status.reload()
@@ -3674,7 +3820,7 @@ function Console({ ctx }) {
     className: 'emg em-console', ref: rootRef,
     children: [
       jsx(ConsoleSpaces, { api, t, language:LANG, host:'hermes', mode, cycleTheme, health:health.data, status:status.data,
-        offline:Boolean(health.error), restart:requestRestart, restartPending, restartState, notify, configVersion, renderControl,
+        offline:Boolean(health.error), restart:requestRestart, restartPending, restartState, shutdown:requestShutdown, shutdownPending, shutdownState, shutdownRequested, notify, configVersion, renderControl,
         onboardingReady:Boolean(health.data && !health.error && (i18n.data || i18n.error)),
         renderGraph:intent => jsx(GraphTab, { notify, themeMode:mode, intent }) }),
       note.text ? jsx('aside', { className:'emg-toast', role:'status', children:jsx(Note, { text:note.text, kind:note.kind }) }) : null,

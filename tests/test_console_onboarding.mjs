@@ -21,21 +21,46 @@ const KEY = 'eventmem.onboarding.v1'
 const GUIDE = '[data-ems-onboarding-open]'
 const BACKDROP = '[data-ems-onboarding-backdrop]'
 
-function runConsole(t, { host = 'dsh', lang = 'zh', connected = true, seen = false, denyStorage = false } = {}) {
+// Each console drives the shipped module against its own jsdom window. React DOM
+// reads the globals (window/document/act flag) of whichever console is active,
+// and a test may mount several consoles at once, so binding and restoring them
+// blindly would leave later unmounts pointing at a deleted global. Track the
+// mounted consoles and always re-activate the right window around unmount.
+const GLOBAL_KEYS = ['window', 'document', 'navigator', 'IS_REACT_ACT_ENVIRONMENT', 'localStorage', 'fetch']
+const liveConsoles = []
+let baseGlobals = null
+
+function captureGlobals() {
+  return GLOBAL_KEYS.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])
+}
+
+function restoreGlobals(snapshot) {
+  for (const [key, descriptor] of snapshot) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+    else delete globalThis[key]
+  }
+}
+
+function activateConsole(entry) {
+  const { window } = entry
+  for (const [key, value] of Object.entries({ window, document:window.document, navigator:window.navigator, IS_REACT_ACT_ENVIRONMENT:true, fetch:entry.fetch })) {
+    Object.defineProperty(globalThis, key, { configurable:true, writable:true, value })
+  }
+  Object.defineProperty(globalThis, 'localStorage', { configurable:true, get:() => window.localStorage })
+}
+
+function runConsole(t, {
+  host = 'dsh', lang = 'zh', connected = true, seen = false, denyStorage = false,
+  statusData, healthExtra, archiveData, graphData, onShutdown,
+} = {}) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url:'http://example.test/', pretendToBeVisual:true })
   const { window } = dom
   const { document } = window
   const container = document.querySelector('#root')
-  const restore = []
-  function bindGlobal(key, descriptor) {
-    const before = Object.getOwnPropertyDescriptor(globalThis, key)
-    Object.defineProperty(globalThis, key, { configurable:true, ...descriptor })
-    restore.push(() => before ? Object.defineProperty(globalThis, key, before) : delete globalThis[key])
-  }
-  for (const [key, value] of Object.entries({ window, document, navigator:window.navigator, IS_REACT_ACT_ENVIRONMENT:true })) {
-    bindGlobal(key, { value })
-  }
-  bindGlobal('localStorage', { get:() => window.localStorage })
+  const entry = { window, fetch:undefined }
+  if (!baseGlobals) baseGlobals = captureGlobals()
+  liveConsoles.push(entry)
+  activateConsole(entry)
   // jsdom does not lay out boxes. Give the real shipped elements measurable
   // geometry, including a full-size canvas and a compact card with room below.
   const rect = (left, top, right, bottom) => ({ left, top, right, bottom, width:right-left, height:bottom-top })
@@ -55,28 +80,48 @@ function runConsole(t, { host = 'dsh', lang = 'zh', connected = true, seen = fal
     get() { throw new window.DOMException('Storage disabled', 'SecurityError') },
   })
 
-  const fixtureState = { connected, lang, calls:[] }
+  const fixtureState = {
+    connected, lang, calls:[], requests:[],
+    statusData: statusData ?? { ok:true, backends:[], runs:[] },
+    healthExtra: healthExtra ?? {},
+    archiveData: archiveData ?? { preferences:{ text:'' }, projects:[], sessions:[] },
+    graphData: graphData ?? { events:[], edges:[], positions:[], projects:[] },
+    onShutdown: onShutdown ?? (() => ({ ok:true, stopping:true })),
+  }
   const hostCleanup = []
   let root = createRoot(container)
   t.after(async () => {
+    // Unmount against this console's own window even when another console in the
+    // same test was mounted later and currently owns the globals.
+    activateConsole(entry)
     try {
       await act(async () => root.unmount())
       for (const dispose of hostCleanup.reverse()) if (typeof dispose === 'function') dispose()
     } finally {
-      for (const fn of restore.reverse()) fn()
+      const index = liveConsoles.indexOf(entry)
+      if (index !== -1) liveConsoles.splice(index, 1)
+      const remaining = liveConsoles[liveConsoles.length - 1]
+      if (remaining) activateConsole(remaining)
+      else restoreGlobals(baseGlobals)
       window.close()
     }
   })
 
   const baseUrl = 'http://127.0.0.1:9123'
-  const daemon = { ok:true, status:'ok', schema:12, db:'fixture.db', dbId:'0000000000000000', instanceId:'fixture', instance_id:'fixture' }
+  const daemonBase = { ok:true, status:'ok', schema:12, db:'fixture.db', dbId:'0000000000000000', instanceId:'fixture', instance_id:'fixture' }
   const windows = 'irm https://example.test/install.ps1 | iex'
-  function payload(route) {
+  function resolveDynamic(val, ...args) {
+    if (typeof val === 'function') return val(...args)
+    if (val instanceof Error) throw val
+    return val
+  }
+  function payload(route, method = 'GET', body = null) {
     fixtureState.calls.push(route)
+    fixtureState.requests.push({ route, method, body })
     if (route === 'setup') return {
       adapter:{ loaded:true, version:'test' },
       config:{ mode:'local', baseUrl, tunnel:false, tunnelHost:'', expectDbId:'', tokenFile:'', hasToken:false },
-      daemon:fixtureState.connected ? daemon : null,
+      daemon:fixtureState.connected ? { ...daemonBase, ...fixtureState.healthExtra } : null,
       checks:[{ id:'daemon', label:'记忆服务', state:fixtureState.connected ? 'ok' : 'bad' }],
       installHints:fixtureState.connected ? null : {
         consoleUrl:baseUrl, commands:[{ id:'windows', label:'Windows (PowerShell)', command:windows }],
@@ -85,11 +130,12 @@ function runConsole(t, { host = 'dsh', lang = 'zh', connected = true, seen = fal
     if (route === 'i18n') return { lang:fixtureState.lang, map:{} }
     if (!fixtureState.connected) throw new Error('daemon unreachable')
     switch (route) {
-      case 'health': return daemon
-      case 'status': return { ok:true, backends:[], runs:[] }
+      case 'health': return { ...daemonBase, ...fixtureState.healthExtra }
+      case 'status': return resolveDynamic(fixtureState.statusData)
+      case 'shutdown': return resolveDynamic(fixtureState.onShutdown, { route, method, body })
       case 'stats': return { events:0, edges:0, kinds:{}, projects:[] }
-      case 'mem/archive': return { preferences:{ text:'' }, projects:[], sessions:[] }
-      case 'graph': case 'mem/graph': return { events:[], edges:[], positions:[], projects:[] }
+      case 'mem/archive': return resolveDynamic(fixtureState.archiveData)
+      case 'graph': case 'mem/graph': return resolveDynamic(fixtureState.graphData)
       case 'models': return { llama:{}, models:[], backends:[], embedding:{ ready:false }, presets:{
         embedding:{ 'qwen3-embedding-0.6b':{ label:'Qwen3-Embedding-0.6B ONNX' } },
         decision:{ lev:{ label:'Lev', repo:'ggml-org/lev-GGUF', quant:'Q4_K_M' } },
@@ -101,15 +147,17 @@ function runConsole(t, { host = 'dsh', lang = 'zh', connected = true, seen = fal
   }
   let render
   if (host === 'dsh') {
-    const fetch = async url => {
+    const fetch = async (url, opts = {}) => {
       try {
-        const data = payload(new URL(url, window.location.href).searchParams.get('path'))
+        const body = opts.body ? JSON.parse(opts.body) : null
+        const data = await payload(new URL(url, window.location.href).searchParams.get('path'), opts.method || 'GET', body)
         return { ok:true, status:200, json:async () => data }
       } catch (error) {
-        return { ok:false, status:502, json:async () => ({ error:error.message }) }
+        return { ok:false, status:error?.status || 502, json:async () => ({ error:error.message }) }
       }
     }
-    bindGlobal('fetch', { value:fetch })
+    entry.fetch = fetch
+    if (liveConsoles[liveConsoles.length - 1] === entry) activateConsole(entry)
     window.fetch = fetch
     let definition, Component
     window.__ModuleLoader__ = { load:result => { definition = result } }
@@ -132,10 +180,10 @@ function runConsole(t, { host = 'dsh', lang = 'zh', connected = true, seen = fal
     const factory = new Function('React', 'jsx', 'jsxs', 'ROUTES_AREA', 'STATUSBAR_AREAS', 'Tip', 'haptic', 'host',
       HERMES.replace(/^import .+$/gm, '').replace('export default {', 'return {'))
     const graph = new Function('React', HERMES_GRAPH.replace(/^import .+$/gm, '').replace('export default {', 'return {'))(React)
-    graph.register({ rest:async route => payload(route.slice(1)), onDispose:fn => hostCleanup.push(fn) })
+    graph.register({ rest:async (route, opts = {}) => payload(route.slice(1), opts?.method || 'GET', opts?.body ?? null), onDispose:fn => hostCleanup.push(fn) })
     let page
     factory(React, jsx, jsxs, 'routes', { right:'right' }, 'span', () => {}, {}).register({
-      rest:async route => payload(route.slice(5)),
+      rest:async (route, opts = {}) => payload(route.slice(5), opts?.method || 'GET', opts?.body ?? null),
       onDispose:fn => hostCleanup.push(fn),
       register:entry => { if (entry.area === 'routes') page = entry },
     })
@@ -336,4 +384,230 @@ test('DSH Guide remains usable when localStorage access throws', async t => {
   assert.equal(ui.dialog(), null, 'no re-open during the same mount')
   await ui.click(GUIDE)
   assertStep(ui, 1)
+})
+
+const byText = (root, selector, text) => [...root.querySelectorAll(selector)].find(el => el.textContent.trim() === text)
+
+for (const host of ['dsh', 'hermes']) {
+  for (const lang of ['zh', 'en']) {
+    test(`${host} (${lang}): Engine lifecycle labels accurate for default/custom/persistent and silent for older service`, async t => {
+      const ui = runConsole(t, { host, lang, seen:true, statusData:{ ok:true, backends:[], runs:[], lifecycle:{ mode:'on-demand', idle_timeout:600 } } })
+      // The live status poll runs every 5s; a fresh mount is the deterministic
+      // way to read a changed lifecycle without sleeping through the interval.
+      const openEngineWith = async statusData => {
+        ui.fixtureState.statusData = statusData
+        await ui.remount()
+        await ui.click('.ems-command [data-segment="engine"]')
+      }
+      await ui.mount()
+      await ui.click('.ems-command [data-segment="engine"]')
+      const expected10 = lang === 'en' ? 'On-demand (sleeps after 10 min idle)' : '按需运行（空闲 10 分钟后自动休眠）'
+      await ui.waitFor(() => ui.find('[data-lifecycle]')?.textContent === expected10, '10 min lifecycle renders')
+
+      await openEngineWith({ ok:true, backends:[], runs:[], lifecycle:{ mode:'on-demand', idle_timeout:300 } })
+      const expected5 = lang === 'en' ? 'On-demand (sleeps after 5 min idle)' : '按需运行（空闲 5 分钟后自动休眠）'
+      await ui.waitFor(() => ui.find('[data-lifecycle]')?.textContent === expected5, 'custom 5 min lifecycle renders')
+
+      await openEngineWith({ ok:true, backends:[], runs:[], lifecycle:{ mode:'on-demand', idle_timeout:45 } })
+      const expected45s = lang === 'en' ? 'On-demand (sleeps after 45 sec idle)' : '按需运行（空闲 45 秒后自动休眠）'
+      await ui.waitFor(() => ui.find('[data-lifecycle]')?.textContent === expected45s, 'custom 45 sec lifecycle renders')
+
+      await openEngineWith({ ok:true, backends:[], runs:[], lifecycle:{ mode:'persistent', idle_timeout:0 } })
+      const expectedAlways = lang === 'en' ? 'Always-on' : '常驻运行'
+      await ui.waitFor(() => ui.find('[data-lifecycle]')?.textContent === expectedAlways, 'Always-on lifecycle renders')
+
+      // Older service without lifecycle makes no claims
+      await openEngineWith({ ok:true, backends:[], runs:[] })
+      await ui.waitFor(() => !ui.find('[data-lifecycle]'), 'older service lacks lifecycle')
+      assert.doesNotMatch(ui.document.body.textContent, /Always-on|On-demand|常驻运行|按需运行/)
+    })
+
+    test(`${host} (${lang}): Stop service confirmation cancel, success without relaunch, and error feedback`, async t => {
+      const stopLabel = lang === 'en' ? 'Stop service' : '停止服务'
+      const cancelLabel = lang === 'en' ? 'Cancel' : '取消'
+      const ui = runConsole(t, { host, lang, seen:true })
+      await ui.mount()
+      await ui.waitFor(() => ui.find('.ems-identity .ems-button'), 'status button mounts')
+
+      // Cancel path: no shutdown or restart call
+      await ui.click('.ems-identity .ems-button')
+      await act(async () => { byText(ui.document, '.ems-health-pop button', stopLabel).click() })
+      await ui.waitFor(() => ui.find('.ems-veil.center [role="dialog"]'), 'stop confirm dialog opens')
+      await act(async () => { byText(ui.document, '.ems-veil.center .ems-dialog-actions button', cancelLabel).click() })
+      await ui.waitFor(() => !ui.find('.ems-veil.center'), 'cancel closes dialog')
+      assert.equal(ui.fixtureState.requests.some(r => r.route === 'shutdown'), false)
+      assert.equal(ui.fixtureState.requests.some(r => r.route === 'restart'), false)
+
+      // Error feedback path
+      ui.fixtureState.onShutdown = () => { const err = new Error('shutdown refused'); err.status = 409; throw err }
+      await ui.click('.ems-identity .ems-button')
+      await act(async () => { byText(ui.document, '.ems-health-pop button', stopLabel).click() })
+      await act(async () => { byText(ui.document, '.ems-veil.center .ems-dialog-actions button', stopLabel).click() })
+      await ui.waitFor(() => /shutdown refused/.test(ui.document.body.textContent), 'error feedback shown')
+      assert.equal(ui.fixtureState.requests.some(r => r.route === 'restart'), false)
+
+      // Confirm success path: POST shutdown with {}, never relaunch
+      ui.fixtureState.requests.length = 0
+      ui.fixtureState.onShutdown = () => ({ ok:true, stopping:true })
+      await ui.click('.ems-identity .ems-button')
+      await act(async () => { byText(ui.document, '.ems-health-pop button', stopLabel).click() })
+      const confirm = ui.find('.ems-veil.center [role="dialog"]')
+      assert.match(confirm?.textContent || '', lang === 'en' ? /In-flight work will finish first/ : /正在进行的工作/, 'confirm says in-flight work finishes')
+      await act(async () => { byText(ui.document, '.ems-veil.center .ems-dialog-actions button', stopLabel).click() })
+      await ui.waitFor(() => ui.fixtureState.requests.some(r => r.route === 'shutdown' && r.method === 'POST'), 'POST shutdown sent')
+      const req = ui.fixtureState.requests.find(r => r.route === 'shutdown')
+      assert.deepEqual(req.body, {})
+      assert.equal(ui.fixtureState.requests.some(r => r.route === 'restart'), false, 'never relaunches')
+      const expectedBanner = lang === 'en' ? /Stop requested.*Reopen the Agent or launch eventmem/ : /已请求停止服务.*重新打开 Agent 或启动 eventmem/
+      assert.match(ui.find('.ems-restart')?.textContent || '', expectedBanner, 'neutral stopped notice with recovery')
+      // The service stays stopped until a new instance answers health: controls stay locked.
+      await ui.click('.ems-identity .ems-button')
+      const stopButton = byText(ui.document, '.ems-health-pop button', stopLabel)
+      assert.equal(stopButton.disabled, true, 'stop stays disabled while stopped')
+    })
+
+    test(`${host} (${lang}): Spotlight examples render only on matching empty steps and remove on leave/close/data`, async t => {
+      const ui = runConsole(t, { host, lang })
+      await ui.mount()
+      await ui.waitFor(ui.dialog, 'tour opens')
+      assert.equal(ui.find('[data-tour-example]'), null, 'Step 1 has no examples')
+
+      // Step 2: two read-only sample prefs (concise first, default Python)
+      await ui.step(2)
+      await ui.waitFor(() => ui.document.querySelectorAll('[data-tour-example="preferences"]').length === 2, 'Step 2 shows 2 sample prefs')
+      const prefs = [...ui.document.querySelectorAll('[data-tour-example="preferences"]')]
+      for (const el of prefs) {
+        assert.equal(el.tagName, 'DIV', 'decorative noninteractive div')
+        assert.ok(el.classList.contains('ems-example'))
+        assert.match(el.textContent, lang === 'en' ? /Example/ : /示例/)
+      }
+      const prefText = prefs.map(el => el.textContent).join('\n')
+      assert.match(prefText, lang === 'en' ? /concise/i : /精简/)
+      assert.match(prefText, /Python/)
+      prefs[0].click()
+      assert.equal(ui.fixtureState.requests.some(r => r.route === 'mem/front/preferences' && r.method === 'POST'), false, 'no write on example click')
+
+      // Step 3: Step 2 examples gone, two sample project cards appear
+      await ui.step(3)
+      assert.equal(ui.find('[data-tour-example="preferences"]'), null, 'Step 2 examples removed immediately')
+      await ui.waitFor(() => ui.document.querySelectorAll('[data-tour-example="projects"]').length === 2, 'Step 3 shows 2 sample project cards')
+      const projs = [...ui.document.querySelectorAll('[data-tour-example="projects"]')]
+      for (const el of projs) {
+        assert.equal(el.tagName, 'DIV')
+        assert.ok(el.classList.contains('ems-example'))
+        assert.match(el.textContent, lang === 'en' ? /Example/ : /示例/)
+        assert.match(el.textContent, /\d+/)
+      }
+
+      // Step 4: Step 3 examples gone, real empty canvas overlay with themed SVG and localized hint
+      await ui.step(4)
+      assert.equal(ui.find('[data-tour-example="projects"]'), null, 'Step 3 examples removed immediately')
+      await ui.waitFor(() => ui.find('[data-tour-example="graph"]'), 'Step 4 empty canvas overlay appears')
+      const overlay = ui.find('[data-tour-example="graph"]')
+      assert.match(overlay.textContent, lang === 'en' ? /Example/ : /示例/)
+      assert.match(overlay.textContent, lang === 'en' ? /No memories yet/ : /暂无记忆/)
+      const circles = overlay.querySelectorAll('svg circle')
+      const lines = overlay.querySelectorAll('svg line')
+      assert.ok(circles.length >= 4 && circles.length <= 5, '4-5 themed SVG nodes')
+      assert.ok(lines.length >= 4, 'themed SVG edges')
+      assert.match(circles[0].getAttribute('fill'), /var\(--em-kind-/)
+
+      // Closing tour removes overlay immediately
+      await ui.action('close')
+      assert.equal(ui.find('[data-tour-example]'), null, 'closing guide removes all examples')
+    })
+
+    test(`${host} (${lang}): unconfigured empty prefs keep the real notice beside the samples`, async t => {
+      const ui = runConsole(t, {
+        host, lang,
+        archiveData: { preferences:{ configured:false, text:'' }, projects:[], sessions:[] },
+      })
+      await ui.mount()
+      await ui.waitFor(ui.dialog, 'tour opens')
+      await ui.step(2)
+      await ui.waitFor(() => ui.document.querySelectorAll('[data-tour-example="preferences"]').length === 2, 'both samples visible')
+      const notice = ui.find('.ems-example-note')
+      assert.ok(notice, 'real empty notice stays visible beside the examples')
+      assert.match(notice.textContent, lang === 'en' ? /No front-memory directory is configured/ : /未配置前置记忆目录/)
+      assert.equal(ui.fixtureState.requests.some(r => r.route === 'mem/front/preferences' && r.method === 'POST'), false, 'samples never write')
+    })
+
+    test(`${host} (${lang}): Spotlight examples stay hidden when loading, errored, or merely filtered`, async t => {
+      // Loading (pending archive & graph promises) -> no examples
+      let resolveArchive, resolveGraph
+      const loadingUi = runConsole(t, {
+        host, lang,
+        archiveData: () => new Promise(r => { resolveArchive = r }),
+        graphData: () => new Promise(r => { resolveGraph = r }),
+      })
+      await loadingUi.mount()
+      await loadingUi.waitFor(loadingUi.dialog, 'tour opens')
+      await loadingUi.step(2)
+      assert.equal(loadingUi.find('[data-tour-example="preferences"]'), null, 'no pref example while loading')
+      await loadingUi.step(3)
+      assert.equal(loadingUi.find('[data-tour-example="projects"]'), null, 'no project example while loading')
+      await loadingUi.step(4)
+      assert.equal(loadingUi.find('[data-tour-example="graph"]'), null, 'no graph example while loading')
+      // Resolve with real data -> still no examples
+      await act(async () => {
+        resolveArchive({ preferences:{ text:'- real pref\n' }, projects:[{ id:1, name:'real-proj', events:1, last:1700000000, created_ts:1700000000 }], sessions:[] })
+        resolveGraph({ events:[{ id:1, ts:100, kind:'决定', text:'real atom', project:'real-proj', project_id:1, session:'s1' }], edges:[], positions:[], projects:[{ id:1, name:'real-proj', status:'active' }] })
+      })
+      assert.equal(loadingUi.find('[data-tour-example]'), null, 'no examples when real data arrives')
+
+      // Error -> no examples
+      const errUi = runConsole(t, { host, lang, archiveData: new Error('archive err'), graphData: new Error('graph err') })
+      await errUi.mount()
+      await errUi.waitFor(errUi.dialog, 'tour opens')
+      await errUi.step(2)
+      await errUi.waitFor(() => /archive err/.test(errUi.document.body.textContent), 'archive error rendered')
+      assert.equal(errUi.find('[data-tour-example]'), null, 'no example on archive error')
+      await errUi.step(4)
+      await errUi.waitFor(() => /graph err/.test(errUi.document.body.textContent), 'graph error rendered')
+      assert.equal(errUi.find('[data-tour-example]'), null, 'no example on graph error')
+
+      // Real graph events filtered to 0 visible nodes -> NO Step 4 example
+      const filteredUi = runConsole(t, {
+        host, lang, seen:true,
+        graphData: { events:[{ id:1, ts:100, kind:'决定', text:'real atom', project:'alpha', project_id:1, session:'s1' }], edges:[], positions:[], projects:[{ id:1, name:'alpha', status:'active' }] },
+      })
+      await filteredUi.mount()
+      await filteredUi.click('.ems-command [data-segment="graph"]')
+      await filteredUi.waitFor(() => filteredUi.find('.em-atlas-card[data-active="true"]'), 'graph entry loads')
+      await filteredUi.click('.em-atlas-day:not([disabled])')
+      await filteredUi.waitFor(() => filteredUi.find('canvas[data-tour="graph-canvas"]'), 'enters graph canvas')
+      // Filter out the only kind ('决定') so visible atoms = 0 while real events = 1
+      await act(async () => {
+        filteredUi.find('.em-atlas-kinds button')?.click()
+      })
+      await filteredUi.waitFor(() => filteredUi.find('.em-atlas-empty'), 'filtered empty state appears')
+      await filteredUi.click(GUIDE)
+      await filteredUi.step(4)
+      assert.equal(filteredUi.find('[data-tour-example="graph"]'), null, 'filtered empty graph must NOT show example overlay')
+    })
+  }
+}
+
+test('dsh (zh): stop feedback clears only when a new instance answers health', async t => {
+  const ui = runConsole(t, {
+    host:'dsh', lang:'zh', connected:true,
+    statusData:{ ok:true, live:true, backends:[], runs:[] },
+  })
+  await ui.mount()
+  await ui.waitFor(() => ui.find('.ems-identity .ems-button'), 'console ready')
+  await ui.click('.ems-identity .ems-button')
+  await act(async () => { byText(ui.document, '.ems-health-pop button', '停止服务').click() })
+  await act(async () => { byText(ui.document, '.ems-veil.center .ems-dialog-actions button', '停止服务').click() })
+  await ui.waitFor(() => ui.fixtureState.requests.some(r => r.route === 'shutdown'), 'stop sent')
+  await ui.click('.ems-identity .ems-button')
+  assert.equal(byText(ui.document, '.ems-health-pop button', '停止服务').disabled, true)
+  // Same instance keeps answering: the stopped notice must survive the poll.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 1700)) })
+  assert.match(ui.find('.ems-restart')?.textContent || '', /已请求停止服务/, 'feedback survives old-instance replies')
+  assert.equal(byText(ui.document, '.ems-health-pop button', '停止服务').disabled, true, 'still locked')
+  // A genuinely new instance ends the stopped state.
+  ui.fixtureState.healthExtra = { instance_id:'fixture-next' }
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 1800)) })
+  assert.equal(ui.find('.ems-restart'), null, 'feedback clears on new instance')
+  assert.equal(byText(ui.document, '.ems-health-pop button', '停止服务').disabled, false, 'controls unlocked')
 })

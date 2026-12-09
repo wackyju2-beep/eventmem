@@ -3693,7 +3693,48 @@ const { createGraphPage } = (() => {
       const svg = (name, size = 16) => h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
         stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: 'false' },
       h('path', { d: ICON_PATH[name] }))
-      const contents = [ATLAS_CSS, LAYOUT_CSS, INSPECTOR_CSS].join('\n')
+      const EMPTY_OVERLAY_CSS = `
+    .em-atlas-tour-empty {
+      position: absolute;
+      inset-block-start: 50%;
+      inset-inline-start: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 2;
+      display: grid;
+      justify-items: center;
+      gap: 8px;
+      max-inline-size: min(320px, calc(100% - 24px));
+      padding: 14px 16px;
+      border: 1px dashed var(--em-border-hover);
+      border-radius: var(--em-radius-card);
+      background: var(--em-glass-bg);
+      color: var(--em-text-secondary);
+      text-align: center;
+      pointer-events: none;
+      user-select: none;
+      backdrop-filter: blur(var(--em-blur));
+    }
+    .em-atlas-tour-badge {
+      border: 1px dashed var(--em-border-hover);
+      background: var(--em-surface);
+      color: var(--em-text-secondary);
+      border-radius: 999px;
+      padding: 1px 7px;
+      font: 600 10px/1.4 var(--em-mono);
+    }
+    .em-atlas-tour-svg {
+      display: block;
+      width: 156px;
+      height: 76px;
+      overflow: visible;
+    }
+    .em-atlas-tour-hint {
+      margin: 0;
+      font-size: .78rem;
+      line-height: 1.45;
+      color: var(--em-text-secondary);
+    }`
+      const contents = [ATLAS_CSS, LAYOUT_CSS, INSPECTOR_CSS, EMPTY_OVERLAY_CSS].join('\n')
 
       function Pop({ label, children, side = 'down', className = '', disabled = false, title, active, fit = false }) {
         const [open, setOpen] = useState(false)
@@ -4121,12 +4162,31 @@ const { createGraphPage } = (() => {
           return () => clearTimeout(timer)
         }, [inspectorOpen])
 
+        const showTourExample = Boolean(intent?.tour) && showStage && Boolean(data) && !loading && !loadError && graph.events.length === 0
+        const tourExampleEn = intent?.locale === 'en' || t('示例') === 'Example'
         return h('div', { className: 'em-atlas', ref: rootRef, 'data-em-host': host, 'data-view': showStage ? 'chart' : 'entry', 'aria-label': t('记忆图谱'),
           onKeyDown: (event) => { if (event.key === 'Escape' && selection) { event.stopPropagation(); clearSelection() } } },
           h('style', null, contents),
           h('div', { className: 'em-atlas-stage', 'aria-hidden': !showStage, ref: (el) => el?.toggleAttribute('inert', !showStage) },
             h('canvas', { ref: canvasRef, tabIndex: 0, 'data-tour': showStage ? 'graph-canvas' : undefined, 'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
-            showStage && !focusStats?.atoms && h('p', { className: 'em-atlas-status em-atlas-empty' }, t('这个星系没有符合当前筛选的原子。'))),
+            showTourExample
+              ? h('div', { className: 'em-atlas-tour-empty', 'data-tour-example': 'graph', 'aria-hidden': true },
+                  h('span', { className: 'em-atlas-tour-badge' }, tourExampleEn ? 'Example' : '示例'),
+                  h('svg', { className: 'em-atlas-tour-svg', viewBox: '0 0 160 76', 'aria-hidden': true, focusable: 'false' },
+                    h('line', { x1: 24, y1: 42, x2: 64, y2: 20, stroke: 'var(--em-border-hover)', strokeWidth: 1.5 }),
+                    h('line', { x1: 64, y1: 20, x2: 108, y2: 30, stroke: 'var(--em-border-hover)', strokeWidth: 1.5 }),
+                    h('line', { x1: 24, y1: 42, x2: 68, y2: 58, stroke: 'var(--em-border-hover)', strokeWidth: 1.5 }),
+                    h('line', { x1: 68, y1: 58, x2: 108, y2: 30, stroke: 'var(--em-border-hover)', strokeWidth: 1.5 }),
+                    h('line', { x1: 108, y1: 30, x2: 138, y2: 52, stroke: 'var(--em-border-hover)', strokeWidth: 1.5 }),
+                    h('circle', { cx: 24, cy: 42, r: 6.5, fill: 'var(--em-kind-decision)', stroke: 'var(--em-surface)', strokeWidth: 1.5 }),
+                    h('circle', { cx: 64, cy: 20, r: 5.5, fill: 'var(--em-kind-attempt)', stroke: 'var(--em-surface)', strokeWidth: 1.5 }),
+                    h('circle', { cx: 68, cy: 58, r: 5.5, fill: 'var(--em-kind-change)', stroke: 'var(--em-surface)', strokeWidth: 1.5 }),
+                    h('circle', { cx: 108, cy: 30, r: 7, fill: 'var(--em-kind-result)', stroke: 'var(--em-surface)', strokeWidth: 1.5 }),
+                    h('circle', { cx: 138, cy: 52, r: 5.5, fill: 'var(--em-kind-lesson)', stroke: 'var(--em-surface)', strokeWidth: 1.5 })),
+                  h('p', { className: 'em-atlas-tour-hint' }, tourExampleEn
+                    ? 'No memories yet — future conversations will appear here as a connected star chart.'
+                    : '暂无记忆，后续对话将在这里连成星图。'))
+              : showStage && !focusStats?.atoms && h('p', { className: 'em-atlas-status em-atlas-empty' }, t('这个星系没有符合当前筛选的原子。'))),
           h(Entrance, { t, ready: Boolean(data), active: Boolean(data) && !showStage, dimension, setDimension, month, setMonth, dateGroups, projectGroups, facets: filtered.facets, enter }),
           icon('back', '返回入口', () => back(), { hidden: !showStage, ref: exitRef, className: 'em-atlas-icon em-atlas-back' }),
           h('div', { className: 'em-atlas-context' },
