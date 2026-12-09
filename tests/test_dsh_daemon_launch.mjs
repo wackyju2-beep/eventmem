@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { test } from 'node:test'
 
 import { apply } from '../adapters/dsh/index.js'
@@ -140,38 +140,48 @@ test('resolveEventmemRoot and resolveLauncherTarget handle EVENTMEM_ROOT, USERPR
   assert.equal(binTarget.command, '/opt/em/venv/bin/eventmem-daemon')
 
   // Windows uses daemon.cmd via explicit ComSpec (never bare PATH cmd.exe, no venv/bin fallback).
-  const winCmd = join('/win/em', 'daemon.cmd')
+  const winRoot = 'C:\\win\\em'
+  const winCmd = win32.join(winRoot, 'daemon.cmd')
+  const comspec = 'C:\\Windows\\System32\\cmd.exe'
+  const winOptions = { platform: 'win32', isFile: (p) => p === winCmd }
   const winTarget = resolveLauncherTarget({
-    env: { EVENTMEM_ROOT: '/win/em', ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
-    platform: 'win32',
-    isFile: (p) => p === winCmd,
+    ...winOptions,
+    env: { EVENTMEM_ROOT: winRoot, ComSpec: comspec },
+    isComspecFile: (p) => p === comspec,
   })
   assert.equal(winTarget.kind, 'cmd')
-  assert.equal(winTarget.command, 'C:\\Windows\\System32\\cmd.exe')
+  assert.equal(winTarget.command, comspec)
   assert.deepEqual(winTarget.prefixArgs, ['/d', '/c', winCmd])
 
   // Bare ComSpec without full path falls back to SystemRoot\System32\cmd.exe, never 'cmd.exe'.
+  const fallbackOptions = {
+    ...winOptions,
+    env: { EVENTMEM_ROOT: winRoot, ComSpec: 'cmd.exe', SystemRoot: 'D:\\Win' },
+  }
+  const fallbackComspecPath = 'D:\\Win\\System32\\cmd.exe'
   const winFallbackComspec = resolveLauncherTarget({
-    env: { EVENTMEM_ROOT: '/win/em', ComSpec: 'cmd.exe', SystemRoot: 'D:\\Win' },
-    platform: 'win32',
-    isFile: (p) => p === winCmd,
+    ...fallbackOptions,
+    isComspecFile: (p) => p === fallbackComspecPath,
   })
-  assert.equal(winFallbackComspec.command, 'D:\\Win\\System32\\cmd.exe')
+  assert.equal(winFallbackComspec.command, fallbackComspecPath)
+  assert.equal(resolveLauncherTarget({ ...fallbackOptions, isComspecFile: () => false }), null)
 
   // Windows rejects POSIX venv/bin fallback and shell injection metacharacters.
   assert.equal(
     resolveLauncherTarget({
-      env: { EVENTMEM_ROOT: '/win/em' },
+      env: { EVENTMEM_ROOT: winRoot },
       platform: 'win32',
-      isFile: (p) => p === '/win/em/venv/bin/eventmem-daemon',
+      isFile: (p) => p === win32.join(winRoot, 'venv', 'bin', 'eventmem-daemon'),
+      isComspecFile: () => true,
     }),
     null,
   )
   assert.equal(
     resolveLauncherTarget({
-      env: { EVENTMEM_ROOT: '/win/bad&calc' },
+      env: { EVENTMEM_ROOT: 'C:\\win\\bad&calc' },
       platform: 'win32',
       isFile: () => true,
+      isComspecFile: () => true,
     }),
     null,
   )
@@ -299,14 +309,17 @@ test('Windows detached spawn passes safe args and hides console without shell', 
   const spawns = []
   let unreffed = false
   let delayedServer = null
-  const cmdPath = join('/win/root', 'daemon.cmd')
+  const winRoot = 'C:\\win\\root'
+  const cmdPath = win32.join(winRoot, 'daemon.cmd')
+  const comspec = 'C:\\Windows\\System32\\cmd.exe'
 
   const mgr = new LocalDaemonManager({
     cfg: resolveConfig({ mode: 'local', baseUrl }),
     net: new Net({ baseUrl }),
-    env: { EVENTMEM_ROOT: '/win/root', ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+    env: { EVENTMEM_ROOT: winRoot, ComSpec: comspec },
     platform: 'win32',
     isFile: (p) => p === cmdPath,
+    isComspecFile: (p) => p === comspec,
     pollIntervalMs: 25,
     startupTimeoutMs: 2000,
     spawn: (cmd, argv, opts) => {
@@ -324,7 +337,7 @@ test('Windows detached spawn passes safe args and hides console without shell', 
     const health = await mgr.start()
     assert.ok(health)
     assert.equal(spawns.length, 1)
-    assert.equal(spawns[0].cmd, 'C:\\Windows\\System32\\cmd.exe')
+    assert.equal(spawns[0].cmd, comspec)
     assert.deepEqual(spawns[0].argv, [
       '/d', '/c', cmdPath,
       '--host', '127.0.0.1',

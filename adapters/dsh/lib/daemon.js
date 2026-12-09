@@ -128,7 +128,9 @@ export function resolveEventmemRoot(options = {}) {
   return p.join(p.resolve(home), '.hermes', 'eventmem')
 }
 
-function resolveComspec(env, platform) {
+function resolveComspec(env, platform, isComspecFile) {
+  // Keep the native filesystem check by default; simulated targets can supply their own.
+  const checkFile = isComspecFile ?? (platform === process.platform ? defaultIsFile : null)
   const candidates = []
   const rawComspec = String(env.ComSpec || env.COMSPEC || '').trim()
   if (rawComspec) candidates.push(rawComspec)
@@ -139,7 +141,7 @@ function resolveComspec(env, platform) {
     if (UNSAFE_WIN_CHARS.test(candidate)) continue
     if (!/^(?:[A-Za-z]:[\\/]|\\\\)/.test(candidate)) continue
     if (!/[\\/]cmd\.exe$/i.test(candidate)) continue
-    if (platform === process.platform && !defaultIsFile(candidate)) continue
+    if (checkFile && !checkFile(candidate)) continue
     return candidate
   }
   return ''
@@ -160,7 +162,7 @@ export function resolveLauncherTarget(options = {}) {
   if (platform === 'win32') {
     const cmdPath = p.join(root, 'daemon.cmd')
     if (UNSAFE_WIN_CHARS.test(cmdPath) || !isFile(cmdPath)) return null
-    const comspec = resolveComspec(env, platform)
+    const comspec = resolveComspec(env, platform, options.isComspecFile)
     if (!comspec) return null
     return {
       kind: 'cmd',
@@ -222,6 +224,7 @@ export class LocalDaemonManager {
    *   platform?: string,
    *   homedir?: () => string,
    *   isFile?: (path: string) => boolean,
+   *   isComspecFile?: (path: string) => boolean,
    *   spawn?: typeof nodeSpawn,
    *   keepaliveMs?: number,
    *   startupTimeoutMs?: number,
@@ -237,6 +240,7 @@ export class LocalDaemonManager {
     this.platform = options.platform || process.platform
     this.homedir = options.homedir || nodeHomedir
     this.isFile = options.isFile || defaultIsFile
+    this.isComspecFile = options.isComspecFile
     this.spawn = options.spawn || nodeSpawn
     this.keepaliveMs = Number(options.keepaliveMs) > 0 ? Number(options.keepaliveMs) : KEEPALIVE_INTERVAL_MS
     this.startupTimeoutMs = Number(options.startupTimeoutMs) > 0 ? Number(options.startupTimeoutMs) : STARTUP_TIMEOUT_MS
@@ -399,6 +403,7 @@ export class LocalDaemonManager {
       platform: this.platform,
       homedir: this.homedir,
       isFile: this.isFile,
+      isComspecFile: this.isComspecFile,
     })
     if (!launcher) return null
     const bindHost = bindHostFor(endpoint.host)
