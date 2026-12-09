@@ -51,10 +51,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: adapter contract (defaults, identity, token, setup)
         run: node tests/test_dsh_adapter.mjs
       - name: adapter host integration (real HTTP stub)
         run: node tests/test_dsh_host.mjs
+      - name: project routing contracts
+        run: node tests/test_dsh_project_routing.mjs
+      - name: daemon project routing integration
+        env:
+          PYTHON: python
+        run: node tests/test_dsh_daemon_project_routing.mjs
       - name: preferences and resident memory contracts
         env:
           EVENTMEM_TEST_NODE_MODULES: ${{ github.workspace }}/tools/dsh-console-smoke/node_modules
@@ -73,6 +82,14 @@ jobs:
           node --check adapters/dsh/lib/net.js
           node --check adapters/dsh/lib/setup.js
           node --check adapters/dsh/lib/console.js
+      - name: syntax check tools.js
+        run: node --check adapters/dsh/lib/tools.js
+      - name: syntax check extract.js
+        run: node --check adapters/dsh/lib/extract.js
+      - name: syntax check state.js
+        run: node --check adapters/dsh/lib/state.js
+      - name: syntax check text.js
+        run: node --check adapters/dsh/lib/text.js
 
   # Windows-only packaging guard: the installer must keep the daemon on loopback, carry a
   # token when asked, and still tell the user that the DSH bundle is a separate install.

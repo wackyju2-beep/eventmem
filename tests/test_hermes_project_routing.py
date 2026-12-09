@@ -247,6 +247,24 @@ class ProviderSyncTurnRoutingTests(unittest.TestCase):
         ev = list(store.events.values())[0]
         self.assertEqual(ev["project"], "项目B")
 
+    def test_archived_session_project_is_rerouted(self):
+        for source in ("memory", "store"):
+            with self.subTest(source=source):
+                provider, store, core = make_provider()
+                if source == "memory":
+                    provider._session_project = "旧项目"
+                else:
+                    store.session_projects["hermes:sess-1"] = "旧项目"
+                rank_calls = []
+                core.rank_projects = lambda *a, **kw: rank_calls.append((a, kw)) or [{"name": "小主机", "summary": "home"}]
+                with aux_env('{"project":"小主机","events":[{"kind":"结果","text":"rerouted"}]}') as env:
+                    provider.sync_turn("问题", "回答", session_id="sess-1")
+                self.assertEqual(len(rank_calls), 1)
+                self.assertIn("小主机：home", env.calls[0][1]["content"])
+                self.assertEqual([event["project"] for event in store.events.values()], ["小主机"])
+                self.assertEqual(provider._session_project, "小主机")
+                self.assertEqual(store.session_projects["hermes:sess-1"], "小主机")
+
     def test_unbound_ranks_validates_and_binds_single_chosen_project(self):
         provider, store, core = make_provider()
         rank_calls = []

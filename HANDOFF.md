@@ -52,7 +52,7 @@ for t in store recall nightly worker i18n plugin settings hermes_settings packs;
 done
 # 宿主加载路径（真 Hermes）
 ~/.hermes/installs/*/environments/*/venv/bin/python - <<'PY'
-import sys; sys.path.insert(0, "/home/wacky_ju2/.hermes/hermes-agent")
+import sys; sys.path.insert(0, "/home/<user>/.hermes/hermes-agent")
 from plugins import memory
 p = memory.load_memory_provider("eventmem", register_skills=False)
 print(p.name, p.is_available(), len(p.get_tool_schemas()))
@@ -156,7 +156,7 @@ daemon 里 `_abort`（停本轮）与 `_stop`（关进程）是两个不同事�
 
 | # | pack | 在哪 | 形态 | 说明 |
 |---|---|---|---|---|
-| 1 | `win-autothink` | Windows `10.42.0.51:1234`（LM Studio 0.4.28，模型 `vllm-d3-mini`，`type: decision`） | external + `check_model: true` | 首选；实测 **189 对 / 331 边 / 101 s ≈ 0.53 s/对**（Mint 约 4–5 s/对） |
+| 1 | `win-autothink` | Windows `<windows-host>:1234`（LM Studio 0.4.28，模型 `vllm-d3-mini`，`type: decision`） | external + `check_model: true` | 首选；实测 **189 对 / 331 边 / 101 s ≈ 0.53 s/对**（Mint 约 4–5 s/对） |
 | 2 | `startlux` | Mint `127.0.0.1:18090`（`startlux.service`） | external | StartLux-Decision-**v1.1**-4B-Instant |
 
 一轮 pass 只探活一次，**第一个活着的负责整轮**；中途失败中止本轮、游标不推进（不丢数据）。

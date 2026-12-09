@@ -59,7 +59,7 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 PROVIDER_NAME = "eventmem"
-PLUGIN_VERSION = "0.5.0"
+PLUGIN_VERSION = "0.6.0"
 
 
 def __getattr__(name: str):

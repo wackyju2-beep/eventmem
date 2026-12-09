@@ -283,7 +283,8 @@ class EventMemProvider(MemoryProvider):
 
         sid = self._sid(session_id)
         bound = (self._session_project or core.session_project(sid or "") or "").strip()
-        if bound in (UNFILED, "未归类"):
+        known = set(core.project_names() or ())
+        if bound in (UNFILED, "未归类") or bound not in known:
             bound = ""
 
         limit = int(self._settings.max_events_per_call)
@@ -325,7 +326,6 @@ class EventMemProvider(MemoryProvider):
             core.note_extract_failure("call_failed", "redactor unavailable", session=session_id or self._session_id or None)
             return
 
-        known = set(core.project_names() or ()) if not bound else set()
         written_projects: list[Optional[str]] = []
         for item in events[:limit]:
             text = str(item.get("text") or "").strip()
