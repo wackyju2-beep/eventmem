@@ -38,3 +38,7 @@ tools/dsh-graph-bench/*.png
 tools/dsh-graph-bench/*-report.json
 tools/dsh-graph-bench/.chrome-profile/
 tools/plugin-smoke/bench/graph.json
+
+# pytest cache (pytest writes its own .gitignore inside, but GitHub Desktop ignores it)
+.pytest_cache/
+
