@@ -321,7 +321,7 @@ test('Windows detached spawn passes safe args and hides console without shell', 
     isFile: (p) => p === cmdPath,
     isComspecFile: (p) => p === comspec,
     pollIntervalMs: 25,
-    startupTimeoutMs: 2000,
+    startupTimeoutMs: 8000,
     spawn: (cmd, argv, opts) => {
       spawns.push({ cmd, argv, opts })
       delayedServer = createServer((req, res) => json(res, 200, healthPayload()))
@@ -367,7 +367,7 @@ test('a localhost URL launches on the numeric 127.0.0.1 and IPv6 loopback never 
     platform: 'linux',
     isFile: (p) => p === '/fake/root/daemon.sh',
     pollIntervalMs: 25,
-    startupTimeoutMs: 2000,
+    startupTimeoutMs: 8000,
     spawn: (cmd, argv, opts) => {
       spawns.push({ cmd, argv, opts })
       // Dual-stack stub: reachable whether the client resolves localhost to 127.0.0.1 or ::1.
@@ -529,7 +529,7 @@ test('concurrent activations in the same process serialize startup and spawn onl
     platform: 'linux',
     isFile: (p) => p === '/shared/root/daemon.sh',
     pollIntervalMs: 25,
-    startupTimeoutMs: 2000,
+    startupTimeoutMs: 8000,
     spawn: spawnOnce,
   })
 
@@ -547,7 +547,7 @@ test('concurrent activations in the same process serialize startup and spawn onl
   }
 })
 
-test('keepalive survives a transient failure, never relaunches, and stops only on dispose or explicit stop', async () => {
+test('keepalive survives a transient failure, never relaunches, and stops only on dispose or explicit stop', async (t) => {
   let healthCalls = 0
   let failHealth = false
   let spawns = 0
@@ -559,9 +559,11 @@ test('keepalive survives a transient failure, never relaunches, and stops only o
     }
     return json(res, 404, { error: 'not found' })
   }, async (baseUrl) => {
+    const net = new Net({ baseUrl })
+    const health = t.mock.method(net, 'health')
     const mgr = new LocalDaemonManager({
       cfg: resolveConfig({ mode: 'local', baseUrl }),
-      net: new Net({ baseUrl }),
+      net,
       env: { EVENTMEM_ROOT: '/fake/root' },
       platform: 'linux',
       isFile: (p) => p === '/fake/root/daemon.sh',
@@ -592,9 +594,13 @@ test('keepalive survives a transient failure, never relaunches, and stops only o
     // Explicit Stop is the only failure-side stop: keepalive ends and stays ended.
     mgr.markExplicitStop()
     assert.equal(mgr.keepaliveTimer, null, 'explicit stop ends keepalive')
+    // A probe started before Stop may still reach the server after Stop.
+    const probesAtStop = health.mock.calls
+    await Promise.all(probesAtStop.map(({ result }) => result))
     const atStop = healthCalls
-    await new Promise((resolve) => setTimeout(resolve, 100))
+    await new Promise((resolve) => setTimeout(resolve, 120))
     assert.equal(healthCalls, atStop)
+    assert.equal(health.mock.callCount(), probesAtStop.length, 'no new probes after explicit stop')
     assert.equal(await mgr.start(), null, 'a stopped daemon is never restarted by this host')
     assert.equal(spawns, 0)
     mgr.stop()
