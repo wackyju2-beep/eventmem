@@ -187,6 +187,8 @@ function loadClientPlugin({ lang = 'zh', fetchHandler, clipboardWrites }) {
   }
   const fakeWindow = {
     document: fakeDoc,
+    // Test the existing Setup flow for a user who has already read the guide.
+    localStorage: { getItem: () => 'done' },
     matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
     __ModuleLoader__: null,
   }

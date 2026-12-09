@@ -28,6 +28,8 @@ const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></
   pretendToBeVisual: true,
 })
 const { window } = dom
+// This smoke follows an existing user's flows; the onboarding suite starts with fresh storage.
+window.localStorage.setItem('eventmem.onboarding.v1', 'done')
 globalThis.window = window
 globalThis.document = window.document
 Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true })

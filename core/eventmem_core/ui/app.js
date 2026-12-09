@@ -1276,6 +1276,307 @@ async function refreshLogs() {
 
 $("log-refresh").onclick = () => refreshLogs().catch((e) => toast(e.message, "err"));
 
+/* ------------------------------------------------------------------ onboarding */
+
+const ONBOARDING_KEY = "eventmem.onboarding.v1";
+
+const ONBOARDING_STEPS = [
+  {
+    title: "记忆架构",
+    lead: "原子事件 → 项目与偏好 → 关系图谱",
+    render: () => `
+      <div class="onboarding-flow">
+        <div class="onboarding-step-card">
+          <span class="onboarding-num">01</span>
+          <div>
+            <h3>原子事件流（Append-only）</h3>
+            <p>随时间只追加记录原子事件，保留完整演进轨迹，不覆写原始事实。</p>
+          </div>
+        </div>
+        <div class="onboarding-step-card">
+          <span class="onboarding-num">02</span>
+          <div>
+            <h3>项目分组与常驻偏好分离</h3>
+            <p>自动按项目归组记忆，同时维护跨项目的常驻用户偏好，两者清晰隔离。</p>
+          </div>
+        </div>
+        <div class="onboarding-step-card">
+          <span class="onboarding-num">03</span>
+          <div>
+            <h3>异步语义关系图谱与混合召回</h3>
+            <p>后台异步建立因果、演化与更新边；召回结合 FTS5 全文、向量检索与图谱扩展。</p>
+          </div>
+        </div>
+      </div>`,
+  },
+  {
+    title: "档案",
+    lead: "该视图位于 DSH / Hermes 宿主控制台；当前独立 Web 在「概览」页展示事件与项目计数。",
+    render: () => `
+      <div class="onboarding-flow">
+        <div class="onboarding-step-card">
+          <span class="onboarding-num">01</span>
+          <div>
+            <h3>常驻偏好与画像</h3>
+            <p>用分区标签筛选，或手动新增、删除偏好。「会话活动」汇总近期会话的时间范围和事件数。</p>
+          </div>
+        </div>
+        <div class="onboarding-step-card">
+          <span class="onboarding-num">02</span>
+          <div>
+            <h3>项目档案</h3>
+            <p>点开项目卡片查看简介和事件统计，也可编辑简介；用「在星图中探索 →」聚焦项目事件。</p>
+          </div>
+        </div>
+        <div class="onboarding-step-card">
+          <span class="onboarding-num">03</span>
+          <div>
+            <h3>记忆脉搏</h3>
+            <p>集中查看原子事件、有效关系边与已判事件对；独立 Web 可在「概览」页实时查看对应统计。</p>
+          </div>
+        </div>
+      </div>`,
+  },
+  {
+    title: "星图",
+    lead: "位于 DSH / Hermes 宿主控制台，以项目聚类与语义轨道呈现记忆网络（独立 Web 不含此面板）。",
+    render: () => `
+      <div class="onboarding-kbd-list">
+        <div class="onboarding-kbd-row"><kbd>左键拖动空白处</kbd><span>平移星图画布</span></div>
+        <div class="onboarding-kbd-row"><kbd>滚轮</kbd><span>缩放查看项目聚落与语义轨道</span></div>
+        <div class="onboarding-kbd-row"><kbd>Shift</kbd> + <kbd>拖动空白处</kbd><span>框选多个星体</span></div>
+        <div class="onboarding-kbd-row"><kbd>点击星体 / 边</kbd><span>在侧栏查看正文与关联边，并可删除误判边</span></div>
+      </div>
+      <div class="onboarding-note">支持按「项目」与「关系类型」筛选节点与连边，快速聚焦特定上下文。</div>`,
+  },
+  {
+    title: "引擎",
+    lead: "独立 Web 将这些操作放在「模型」「后端」「调度」「日志」页。",
+    render: () => `
+      <div class="onboarding-two-cards">
+        <div class="card">
+          <h3>新手快速配置（模型页）</h3>
+          <p>在「模型」页选择下载镜像（国内可选 hf-mirror.com），点击「推荐安装」自动配置 Qwen3-0.6B 向量模型与 Lev 决策模型并激活，无需重启；低配主机也可选仅安装向量模型。</p>
+        </div>
+        <div class="card">
+          <h3>进阶配置与日志（模型 / 后端 / 日志）</h3>
+          <p>「模型」页可自定义 Hugging Face GGUF 仓库与量化；「后端」页可用模板接入 LM Studio、本地服务或远程 API，并调整回退顺序；在「调度」设置判边频率，在「日志」查看实时运行。</p>
+        </div>
+      </div>`,
+  },
+];
+
+let onboardingOpen = false;
+let onboardingStep = 0;
+let onboardingAutoHandled = false;
+let onboardingPrevFocus = null;
+
+function readOnboardingDone() {
+  try {
+    return window.localStorage.getItem(ONBOARDING_KEY) === "done";
+  } catch {
+    return false;
+  }
+}
+
+function markOnboardingDone() {
+  try {
+    window.localStorage.setItem(ONBOARDING_KEY, "done");
+  } catch {
+    /* blocked localStorage / private mode */
+  }
+}
+
+function getOnboardingFocusable() {
+  const dialog = $("onboarding-dialog");
+  if (!dialog) return [];
+  return [...dialog.querySelectorAll(
+    'button:not([disabled]):not([hidden]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  )].filter((el) => !el.hidden && el.style.display !== "none" && !el.closest("[hidden]"));
+}
+
+function renderOnboardingStep() {
+  const step = Math.max(0, Math.min(ONBOARDING_STEPS.length - 1, onboardingStep));
+  onboardingStep = step;
+  const spec = ONBOARDING_STEPS[step];
+  const previous = document.activeElement;
+  const isFirst = step === 0;
+  const isLast = step === ONBOARDING_STEPS.length - 1;
+
+  if ($("onboarding-count")) {
+    $("onboarding-count").textContent = `${String(step + 1).padStart(2, "0")} / ${String(ONBOARDING_STEPS.length).padStart(2, "0")}`;
+  }
+  if ($("onboarding-bar")) {
+    $("onboarding-bar").style.width = `${((step + 1) / ONBOARDING_STEPS.length) * 100}%`;
+  }
+  if ($("onboarding-title")) $("onboarding-title").textContent = spec.title;
+  if ($("onboarding-lead")) $("onboarding-lead").textContent = spec.lead;
+  const body = $("onboarding-body");
+  if (body) {
+    body.innerHTML = spec.render();
+    body.scrollTop = 0;
+  }
+
+  document.querySelectorAll("[data-ems-onboarding-step]").forEach((dot) => {
+    const active = Number(dot.dataset.emsOnboardingStep) === step + 1;
+    dot.classList.toggle("on", active);
+    if (active) dot.setAttribute("aria-current", "step");
+    else dot.removeAttribute("aria-current");
+  });
+
+  const prevBtn = $("onboarding-prev");
+  const nextBtn = $("onboarding-next");
+  const engineBtn = $("onboarding-engine");
+  const finishBtn = $("onboarding-finish");
+
+  if (prevBtn) prevBtn.disabled = isFirst;
+  if (nextBtn) nextBtn.hidden = isLast;
+  if (engineBtn) engineBtn.hidden = !isLast;
+  if (finishBtn) finishBtn.hidden = !isLast;
+
+  const dialog = $("onboarding-dialog");
+  if (onboardingOpen && dialog?.contains(previous)) {
+    if (previous !== dialog && (previous.hidden || previous.disabled)) {
+      const target = isLast ? finishBtn : nextBtn;
+      if (target && !target.hidden && !target.disabled) target.focus();
+      else dialog.focus();
+    }
+  }
+}
+
+function setOnboardingStep(nextStep) {
+  onboardingStep = Math.max(0, Math.min(ONBOARDING_STEPS.length - 1, nextStep));
+  renderOnboardingStep();
+}
+
+function handleOnboardingKeydown(e) {
+  if (!onboardingOpen) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    dismissOnboarding();
+    return;
+  }
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === "ArrowLeft") {
+    e.preventDefault();
+    if (onboardingStep > 0) setOnboardingStep(onboardingStep - 1);
+    return;
+  }
+  if (e.key === "ArrowRight") {
+    e.preventDefault();
+    if (onboardingStep < ONBOARDING_STEPS.length - 1) setOnboardingStep(onboardingStep + 1);
+    return;
+  }
+  if (e.key === "Tab") {
+    const focusables = getOnboardingFocusable();
+    const dialog = $("onboarding-dialog");
+    if (!focusables.length) {
+      e.preventDefault();
+      if (dialog) dialog.focus();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey) {
+      if (active === first || active === dialog || !dialog?.contains(active)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || active === dialog || !dialog?.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+}
+
+function openOnboarding(step = 0) {
+  const backdrop = $("onboarding-modal");
+  const dialog = $("onboarding-dialog");
+  if (!backdrop || !dialog) return;
+  if (!onboardingOpen) {
+    onboardingPrevFocus = document.activeElement && !backdrop.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    document.addEventListener("keydown", handleOnboardingKeydown);
+  }
+  onboardingOpen = true;
+  onboardingStep = Math.max(0, Math.min(ONBOARDING_STEPS.length - 1, step));
+  renderOnboardingStep();
+  backdrop.hidden = false;
+  backdrop.removeAttribute("aria-hidden");
+  backdrop.classList.add("on");
+  dialog.focus();
+}
+
+function closeOnboarding({ goModels = false } = {}) {
+  const backdrop = $("onboarding-modal");
+  const dialog = $("onboarding-dialog");
+  onboardingOpen = false;
+  document.removeEventListener("keydown", handleOnboardingKeydown);
+  if (backdrop) {
+    backdrop.classList.remove("on");
+    backdrop.hidden = true;
+    backdrop.setAttribute("aria-hidden", "true");
+  }
+  const prev = onboardingPrevFocus;
+  onboardingPrevFocus = null;
+  if (goModels) {
+    showTab("models");
+    const modelFocus = document.querySelector('nav button[data-tab="models"]');
+    if (modelFocus && typeof modelFocus.focus === "function") modelFocus.focus();
+    return;
+  }
+  if (prev && prev !== document.body && prev.isConnected && !backdrop?.contains(prev) && typeof prev.focus === "function") {
+    prev.focus();
+  } else if (dialog && (backdrop?.contains(document.activeElement) || document.activeElement === dialog)) {
+    if (typeof document.activeElement.blur === "function") document.activeElement.blur();
+  }
+}
+
+function dismissOnboarding(opts = {}) {
+  markOnboardingDone();
+  closeOnboarding(opts);
+}
+
+function maybeAutoOpenOnboarding() {
+  if (onboardingAutoHandled) return;
+  onboardingAutoHandled = true;
+  if (readOnboardingDone()) return;
+  if ($("restart-modal")?.classList.contains("on")) return;
+  openOnboarding(0);
+}
+
+if ($("onboarding-open")) {
+  $("onboarding-open").onclick = () => openOnboarding(0);
+}
+if ($("onboarding-modal")) {
+  $("onboarding-modal").addEventListener("click", (e) => {
+    if (!onboardingOpen) return;
+    if (e.target === e.currentTarget) dismissOnboarding();
+  });
+}
+if ($("onboarding-close")) $("onboarding-close").onclick = () => { if (onboardingOpen) dismissOnboarding(); };
+if ($("onboarding-skip")) $("onboarding-skip").onclick = () => { if (onboardingOpen) dismissOnboarding(); };
+if ($("onboarding-prev")) {
+  $("onboarding-prev").onclick = () => { if (onboardingOpen && onboardingStep > 0) setOnboardingStep(onboardingStep - 1); };
+}
+if ($("onboarding-next")) {
+  $("onboarding-next").onclick = () => {
+    if (onboardingOpen && onboardingStep < ONBOARDING_STEPS.length - 1) setOnboardingStep(onboardingStep + 1);
+  };
+}
+if ($("onboarding-finish")) $("onboarding-finish").onclick = () => { if (onboardingOpen) dismissOnboarding(); };
+if ($("onboarding-engine")) {
+  $("onboarding-engine").onclick = () => { if (onboardingOpen) dismissOnboarding({ goModels: true }); };
+}
+document.querySelectorAll("[data-ems-onboarding-step]").forEach((dot) => {
+  dot.onclick = () => {
+    if (!onboardingOpen) return;
+    setOnboardingStep(Number(dot.dataset.emsOnboardingStep) - 1);
+  };
+});
+
 /* ------------------------------------------------------------------ loop */
 
 async function tick() {
@@ -1290,3 +1591,4 @@ tick();
 
 refreshHealth();
 showTab(location.hash.replace("#", "") || "overview");
+maybeAutoOpenOnboarding();

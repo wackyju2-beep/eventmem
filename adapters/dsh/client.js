@@ -416,6 +416,17 @@ const eventmemTheme = (() => {
     .ems-drawer.wide {width:min(100%,760px)}
     .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px}
     .ems-veil.center > .ems-drawer {flex:none; height:auto; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
+    .ems-veil.center.ems-onboarding-backdrop {z-index:13}
+    .ems-onboarding-dialog {width:min(100%,42rem); max-height:calc(100dvh - 24px); display:flex; flex-direction:column; gap:12px}
+    .ems-onboarding-top {display:flex; align-items:center; flex-wrap:wrap; gap:8px; justify-content:space-between}
+    .ems-onboarding-dots {display:flex; gap:5px; margin-inline-end:auto}
+    .ems-onboarding-dots .ems-button {min-width:27px; padding:4px 6px}
+    .ems-onboarding-dots .ems-button[aria-current='step'] {background:var(--em-primary-bg); color:var(--em-primary-fg)}
+    .ems-onboarding-body {min-height:0; overflow:auto; overscroll-behavior:contain; display:grid; gap:8px; padding:1px}
+    .ems-onboarding-item {display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px; align-items:start; padding:9px 11px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-surface)}
+    .ems-onboarding-item kbd {font:inherit; padding:2px 6px; border:1px solid var(--em-border-hover); border-radius:6px; background:var(--em-panel)}
+    .ems-onboarding-actions,.ems-onboarding-actions > div {display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px}
+    @media (min-width:640px) {.ems-onboarding-body[data-onboarding-step='4'] {grid-template-columns:repeat(2,minmax(0,1fr))}}
     .ems-dialog-actions {display:flex; justify-content:flex-end; gap:7px}
     /* Exit mirrors the entrance; the dialog defers its close callback until this
        animation's animationend, so the panel is never torn down mid-flight. */
@@ -518,6 +529,25 @@ const eventmemTheme = (() => {
       '预算必须是 ≥100 的整数。':'Token budgets must be integers of at least 100.',
       '有未保存的预算改动':'Unsaved budget changes', '预算与生效值一致':'Budgets match the effective values',
       '已保存，但宿主覆盖了这些预算：':'Saved, but the host overrode these budgets:',
+      指南:'Guide', 'eventmem 使用指南':'eventmem guide', 引导步骤:'Guide steps', 跳过引导:'Skip', 上一步:'Back', 下一步:'Next', 开始使用:'Start using',
+      去引擎页配模型:'Configure models', '第 {step} 步：{title}':'Step {step}: {title}', 记忆架构:'Memory architecture',
+      '原子事件 → 项目与偏好 → 关系图谱':'Events → Projects & preferences → Edges & recall',
+      原子事件:'Atomic events', '按时间追加对话中的事实与决策，不覆写原有记录。':'Append facts and decisions in order without overwriting earlier records.',
+      项目与偏好:'Projects & preferences', '自动按项目归类；常驻偏好跨项目生效，项目细节各自保留。':'Events are grouped automatically; standing preferences apply across projects while project details stay separate.',
+      关系图谱:'Edges & recall', '后台异步建立因果、演进与更新等语义边；召回融合 FTS5 全文、向量语义与图谱展开。':'The engine links causes, changes, and updates in the background. Recall combines FTS5, vector search, and graph expansion.',
+      '管理偏好，查看项目与记忆统计。':'Manage preferences and review projects and memory metrics.',
+      '用分区标签筛选，或手动新增、删除偏好。「会话活动」汇总近期会话的时间范围和事件数。':'Filter by section, add or remove preferences, and find recent session ranges and event counts under Session activity.',
+      '点开项目卡片查看或编辑简介；点「在星图中探索 →」聚焦该项目的事件与关系。':'Open a project card to view or edit its description. Use Explore in star chart → to see its events and relationships.',
+      '实时查看原子总数、有效关系边数和后台已判对数。':'See live counts of atoms, active edges, and judged pairs.',
+      '按项目探索时，星体按主项目聚成星团，语义边连成星轨。可按项目和关系类型筛选。':'In project view, stars cluster by primary project and semantic edges connect them. Filter by project or relationship type.',
+      左键拖动空白处:'Left-drag empty space', 平移画布:'Pan the chart', 滚轮:'Scroll wheel', 缩放视图:'Zoom the chart', 'Shift + 拖动空白处':'Shift + drag empty space', 框选多个星体:'Box-select stars',
+      '点击星体 / 边':'Click a star / edge', '在侧栏查看事件原文和上下游关系，或删除误判边。':'Inspect event text and incoming or outgoing edges in the sidebar, or remove incorrect edges.',
+      '一键配置本地模型，或接入自己的服务。':'Set up local models in one click or connect your own services.',
+      一键推荐配置:'Recommended setup', '在「引擎 → 模型与运行时」选下载源（国内推荐 hf-mirror.com）。推荐安装 Qwen3-0.6B 向量与 lev 判别模型，自动激活，无需重启；也可只装向量。':'In Engine → Models & runtime, choose a source (try hf-mirror.com in China). Install Qwen3-0.6B embeddings and the lev judge with automatic activation and no restart, or install embeddings only.',
+      '如服务未连接，先打开服务连接再配置模型。':'Connect to the daemon before configuring models.',
+      '在独立 Web 控制台（默认 127.0.0.1:9123）的「模型」页选择下载源，国内推荐 hf-mirror.com。推荐安装 Qwen3-0.6B 向量与 lev 判别模型，自动激活、无需重启；也可只装向量。':'Open Models in the standalone Web console (default: 127.0.0.1:9123) and pick a source; try hf-mirror.com in China. Install Qwen3-0.6B embeddings and the lev judge with automatic activation and no restart, or install embeddings only.',
+      '在「引擎」安装自定义 Hugging Face GGUF，或在「后端链路」用 YAML 模板添加 LM Studio、本地服务及远程 API，调整回退顺序，并在「实时日志」观察判边与召回。':'In Engine, install custom Hugging Face GGUF weights or use YAML templates under Backend chain for LM Studio, a local service, or a remote API. Set fallback order and monitor edge judging and recall in Live logs.',
+      自定义后端与日志:'Custom backends & logs', '自定义 Hugging Face GGUF，或用模板接入 LM Studio、本地服务及远程 API。可编排后端回退顺序，在「实时日志」观察判边与召回。':'Use custom Hugging Face GGUF weights or templates for LM Studio, a local service, or a remote API. Set fallback order and monitor edge judging and recall in Live logs.',
     }
     const KIND_NAMES = { decision:'决定', attempt:'尝试', result:'结果', change:'变更', lesson:'教训' }
     const LOG_LEVELS = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
@@ -609,6 +639,33 @@ const eventmemTheme = (() => {
       const total = entries.reduce((sum, item) => sum + item.count, 0)
       return entries.map(item => ({ ...item, ratio: total ? item.count / total : 0 }))
     }
+
+    const ONBOARDING_KEY = 'eventmem.onboarding.v1'
+    const TOUR = [
+      ['记忆架构', '原子事件 → 项目与偏好 → 关系图谱', [
+        ['原子事件', '按时间追加对话中的事实与决策，不覆写原有记录。'],
+        ['项目与偏好', '自动按项目归类；常驻偏好跨项目生效，项目细节各自保留。'],
+        ['关系图谱', '后台异步建立因果、演进与更新等语义边；召回融合 FTS5 全文、向量语义与图谱展开。'],
+      ]],
+      ['档案', '管理偏好，查看项目与记忆统计。', [
+        ['常驻用户偏好与画像', '用分区标签筛选，或手动新增、删除偏好。「会话活动」汇总近期会话的时间范围和事件数。'],
+        ['项目档案', '点开项目卡片查看或编辑简介；点「在星图中探索 →」聚焦该项目的事件与关系。'],
+        ['记忆脉搏', '实时查看原子总数、有效关系边数和后台已判对数。'],
+      ]],
+      ['星图', '按项目探索时，星体按主项目聚成星团，语义边连成星轨。可按项目和关系类型筛选。', [
+        ['左键拖动空白处', '平移画布'], ['滚轮', '缩放视图'], ['Shift + 拖动空白处', '框选多个星体'],
+        ['点击星体 / 边', '在侧栏查看事件原文和上下游关系，或删除误判边。'],
+      ]],
+      ['引擎', '一键配置本地模型，或接入自己的服务。', [
+        ['一键推荐配置', '在「引擎 → 模型与运行时」选下载源（国内推荐 hf-mirror.com）。推荐安装 Qwen3-0.6B 向量与 lev 判别模型，自动激活，无需重启；也可只装向量。'],
+        ['自定义后端与日志', '自定义 Hugging Face GGUF，或用模板接入 LM Studio、本地服务及远程 API。可编排后端回退顺序，在「实时日志」观察判边与召回。'],
+      ]],
+    ]
+
+    const DSH_MODEL_GUIDE = [
+      '在独立 Web 控制台（默认 127.0.0.1:9123）的「模型」页选择下载源，国内推荐 hf-mirror.com。推荐安装 Qwen3-0.6B 向量与 lev 判别模型，自动激活、无需重启；也可只装向量。',
+      '在「引擎」安装自定义 Hugging Face GGUF，或在「后端链路」用 YAML 模板添加 LM Studio、本地服务及远程 API，调整回退顺序，并在「实时日志」观察判边与召回。',
+    ]
 
     function createSpaces(React) {
       const { createElement: h, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } = React
@@ -1117,7 +1174,7 @@ const eventmemTheme = (() => {
       function Engine({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, openFirst, requestView }) {
         const [sub, setSub] = useState('control')
         const [drawer, setDrawer] = useState(openFirst || null)
-        useEffect(() => { if (requestView) { setSub('control'); setDrawer(requestView) } }, [requestView])
+        useEffect(() => { if (requestView) { setSub('control'); setDrawer(requestView.id ? requestView : null) } }, [requestView])
         return h('div', { className:`ems-engine${sub === 'logs' ? ' logs' : ''}` },
           h('div', { className:'ems-engine-switch' }, h(Segments, { entries:[['control',t('运行控制')],['logs',t('实时日志')]], value:sub, change:setSub, label:t('引擎') })),
           sub === 'logs' ? h(Logs, { api, locale, t }) : h(EngineControls, { api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer }))
@@ -1209,7 +1266,75 @@ const eventmemTheme = (() => {
         }
         return { root, move, clear }
       }
-      function ConsoleSpaces({ api, t:translate, language, host, mode, cycleTheme, health, offline, status, restart, restartPending, restartState, notify, renderControl, renderGraph, setupNeeded, configVersion }) {
+      function Onboarding({ step, setStep, close, openModels, connected, host, t }) {
+        const panel = useRef(null)
+        const closeRef = useRef(close)
+        closeRef.current = close
+        const action = (id, label, onClick, props) => button(t(label), { key:id, 'data-ems-onboarding-action':id, onClick, ...props })
+        const move = delta => setStep(n => Math.max(1, Math.min(TOUR.length, n + delta)))
+        useEffect(() => {
+          const node = panel.current
+          if (!node) return undefined
+          const doc = node.ownerDocument
+          const previous = doc.activeElement
+          node.focus()
+          const keys = event => {
+            if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeRef.current(); return }
+            if (!event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowLeft','ArrowRight'].includes(event.key)) {
+              event.preventDefault(); event.stopPropagation(); move(event.key === 'ArrowLeft' ? -1 : 1); return
+            }
+            if (event.key !== 'Tab') return
+            const buttons = node.querySelectorAll('button:not(:disabled)')
+            const first = buttons[0], last = buttons[buttons.length - 1]
+            const active = doc.activeElement
+            if (active === node || !node.contains(active) || active === (event.shiftKey ? first : last)) {
+              event.preventDefault()
+              const target = event.shiftKey ? last : first
+              target?.focus()
+            }
+          }
+          doc.addEventListener('keydown', keys, true)
+          return () => {
+            doc.removeEventListener('keydown', keys, true)
+            if (previous?.isConnected && previous !== doc.body) previous.focus()
+          }
+        }, [])
+        useEffect(() => {
+          const node = panel.current
+          if (!node) return
+          const body = node.querySelector('.ems-onboarding-body')
+          if (body) body.scrollTop = 0
+          const active = node.ownerDocument.activeElement
+          if (!node.contains(active) || active.disabled) {
+            const primary = node.querySelector('[data-ems-onboarding-action="finish"], [data-ems-onboarding-action="next"]')
+            ;(primary || node).focus()
+          }
+        }, [step])
+        const [title, lead, rows] = TOUR[step - 1]
+        const last = step === TOUR.length
+        return h('div', { className:'ems-veil center ems-onboarding-backdrop', 'data-ems-onboarding-backdrop':'',
+          onClick:event => { if (event.target === event.currentTarget) close() } },
+          h('section', { ref:panel, className:'ems-card ems-onboarding-dialog', role:'dialog', 'aria-modal':true, 'aria-label':t('eventmem 使用指南'), tabIndex:-1 },
+            h('header', null,
+              h('div', { className:'ems-onboarding-top' },
+                h('span', { className:'ems-mono ems-dim' }, `0${step} / 0${TOUR.length}`),
+                h('div', { className:'ems-onboarding-dots', role:'group', 'aria-label':t('引导步骤') }, TOUR.map(([label], i) => {
+                  const n = i + 1
+                  return button(n, { key:n, 'data-ems-onboarding-step':String(n), 'aria-current':step === n ? 'step' : undefined,
+                    'aria-label':t('第 {step} 步：{title}').replace('{step}', n).replace('{title}', t(label)), onClick:() => setStep(n) })
+                })),
+                button('×', { 'aria-label':t('关闭'), 'data-ems-onboarding-action':'close', onClick:close })),
+              h('h2', { 'aria-live':'polite', 'aria-atomic':true }, t(title)), dim(t(lead))),
+            h('div', { className:'ems-onboarding-body', 'data-onboarding-step':step }, rows.map(([label, description], i) =>
+              h('div', { key:label, className:'ems-onboarding-item' }, step === 3 ? h('kbd', null, t(label)) : h('span', { className:'ems-mono ems-dim', 'aria-hidden':true }, `0${i + 1}`),
+                h('div', null, step !== 3 ? h('strong', null, t(label)) : null, dim(t(step === 4 && host === 'dsh' ? DSH_MODEL_GUIDE[i] : description)))))),
+            h('footer', { className:'ems-onboarding-actions' },
+              action('skip', '跳过引导', close),
+              h('div', null, action('prev', '上一步', () => move(-1), { disabled:step === 1 }),
+                last ? [action('engine', '去引擎页配模型', openModels, { title:connected ? undefined : t('如服务未连接，先打开服务连接再配置模型。') }), action('finish', '开始使用', close, { className:'ems-button strong' })]
+                  : action('next', '下一步', () => move(1), { className:'ems-button strong' })))))
+      }
+      function ConsoleSpaces({ api, t:translate, language, host, mode, cycleTheme, health, offline, status, restart, restartPending, restartState, notify, renderControl, renderGraph, setupNeeded, configVersion, onboardingReady = false }) {
         const locale = (language ? /^en/i.test(language) : translate('档案') === EN.档案) ? 'en' : 'zh-CN'
         const t = key => locale === 'en' ? EN[key] || translate(key) : translate(key)
         const [space, setSpace] = useState('archive')
@@ -1222,6 +1347,8 @@ const eventmemTheme = (() => {
         const [confirmRestart, setConfirmRestart] = useState(false)
         const [applied, setApplied] = useState(0)
         const [queueBusy, setQueueBusy] = useState(false)
+        const [tourStep, setTourStep] = useState(0)
+        const tourHandled = useRef(false)
         const autoSetup = useRef(false)
         const popref = useRef(null)
         const statusButton = useRef(null)
@@ -1231,6 +1358,19 @@ const eventmemTheme = (() => {
         const queued = Boolean(runtime?.schedule?.forced_run)
         const healthLabel = offline ? t('daemon 不可达') : health ? `ok${health.schema == null ? '' : ` · schema ${health.schema}`}` : t('连接中…')
         const queuePending = configVersion > applied
+        useEffect(() => {
+          if (!onboardingReady || confirmRestart || tourHandled.current) return
+          tourHandled.current = true
+          try { if (window.localStorage.getItem(ONBOARDING_KEY) === 'done') return } catch { /* storage can be disabled */ }
+          // After a successful reconnect, leave the automatic Setup drawer before showing the guide.
+          if (autoSetup.current) setRequested(current => current?.id === 'connection' ? { id:null } : current)
+          setTourStep(1)
+        }, [onboardingReady, confirmRestart])
+        const openGuide = () => { tourHandled.current = true; setTourStep(1) }
+        const closeGuide = () => {
+          try { window.localStorage.setItem(ONBOARDING_KEY, 'done') } catch { /* storage can be disabled */ }
+          setTourStep(0)
+        }
         useEffect(() => {
           if (!setupNeeded || autoSetup.current) return
           autoSetup.current = true
@@ -1255,6 +1395,11 @@ const eventmemTheme = (() => {
           }
           if (key === 'graph') setGraphSeen(true)
           if (key !== 'engine') setRequested(null)
+        }
+        const configureFromGuide = () => {
+          closeGuide()
+          choose('engine')
+          setRequested(onboardingReady ? { id:'models', title:t('模型与运行时') } : { id:'connection', title:t('服务连接') })
         }
         const finishMotion = (key, event) => {
           // In archive/engine the scroll surfaces, not the dialog ancestor, animate.
@@ -1297,12 +1442,14 @@ const eventmemTheme = (() => {
             h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['engine',t('引擎')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation, controls:true }),
             h('div', { className:'ems-command-actions' },
               queuePending || queued ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { className:'ems-button strong ems-queue', disabled:queueBusy || queued || offline, onClick:queue }) : null,
+              button(t('指南'), { 'data-ems-onboarding-open':'', onClick:openGuide }),
               button(h(React.Fragment, null, h('span', { 'aria-hidden':true }, mode === 'paper' ? '☀' : mode === 'obsidian' ? '☾' : '◐'), h('span', { className:'ems-theme-label' }, appearance)), { onClick:cycleTheme, title:appearance, 'aria-label':appearance }))),
           restartState ? h('div', { className:'ems-restart', role:'status' }, restartState) : null,
           confirmRestart ? h(Dialog, { title:t('重启服务'), center:true, eyebrow:'SERVICE / RESTART', closeLabel:t('关闭'), close:() => setConfirmRestart(false) }, dismiss => h(React.Fragment, null,
             h('p', null, t('重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。')),
             h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => dismiss() }),
               button(t('重启服务'), { className:'ems-button strong', onClick:() => dismiss(() => { setConfirmRestart(false); restart() }) })))) : null,
+          tourStep ? h(Onboarding, { step:tourStep, setStep:setTourStep, close:closeGuide, openModels:configureFromGuide, connected:onboardingReady, host, t }) : null,
           h('main', { className:'ems-stage' },
             space === 'archive' || transition?.from === 'archive' ? h('div', { ...pageProps('archive'), className:'ems-space-page' },
               h(Archive, { api, t, locale, version:health?.instance_id, jump })) : null,
@@ -7480,9 +7627,11 @@ window.__ModuleLoader__.load({
         return GraphBoundary ? h(GraphBoundary, { t }, graph) : graph
       }
       const setupNeeded = offline || setup?.checks?.some(item => item.state === 'bad')
+      // Wait for both the connection probe and Setup to settle; don't cover installation instructions.
+      const onboardingReady = Boolean(health && health.ok !== false && (health.status === undefined || health.status === 'ok') && setup && !setupNeeded)
       return h('div', { className: 'emc em-console', ref: rootRef },
         h('style', null, CONSOLE_THEME_CSS + CSS + eventmemTheme['./spaces-css']),
-        h(ConsoleSpaces, { api, t, host:'dsh', mode, cycleTheme, health, status, offline, restart:requestRestart, restartPending, restartState, notify, setupNeeded, configVersion, renderControl, renderGraph }),
+        h(ConsoleSpaces, { api, t, host:'dsh', mode, cycleTheme, health, status, offline, restart:requestRestart, restartPending, restartState, notify, setupNeeded, configVersion, renderControl, renderGraph, onboardingReady }),
         toast ? h('div', { className: 'emc-toast' + (toast.kind === 'err' ? ' err' : ''), role: 'status', 'aria-live': 'polite' }, toast.text) : null)
     }
 

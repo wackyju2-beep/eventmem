@@ -20,6 +20,7 @@
   <div class="spacer"></div>
   <span class="pill" id="health">连接中…</span>
   <span class="hint" style="margin:0;display:none" id="restart-status" role="status" aria-live="polite"></span>
+  <button class="btn ghost" id="onboarding-open" type="button" data-ems-onboarding-open>使用指南</button>
   <button class="btn" id="restart">重启服务</button>
   <button class="btn danger" id="pause-toggle" data-paused="0" title="暂停后不再自动开新一轮，直到点继续">暂停全部判断</button>
 </header>
@@ -349,6 +350,38 @@
     <div class="acts">
       <button class="btn" id="restart-cancel" autofocus>取消</button>
       <button class="btn danger" id="restart-ok">重启服务</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="onboarding-modal" data-ems-onboarding-backdrop hidden aria-hidden="true">
+  <div class="modal modal-onboarding" id="onboarding-dialog" role="dialog" aria-modal="true" aria-label="eventmem 使用指南" tabindex="-1">
+    <div class="onboarding-progress">
+      <span class="pill onboarding-count" id="onboarding-count">01 / 04</span>
+      <div class="onboarding-dots" role="group" aria-label="指南步骤">
+        <button type="button" class="onboarding-dot on" data-ems-onboarding-step="1" aria-label="第 1 步：记忆架构" aria-current="step">1</button>
+        <button type="button" class="onboarding-dot" data-ems-onboarding-step="2" aria-label="第 2 步：档案">2</button>
+        <button type="button" class="onboarding-dot" data-ems-onboarding-step="3" aria-label="第 3 步：星图">3</button>
+        <button type="button" class="onboarding-dot" data-ems-onboarding-step="4" aria-label="第 4 步：引擎">4</button>
+      </div>
+      <div class="bar onboarding-bar" aria-hidden="true"><i id="onboarding-bar" style="width:25%"></i></div>
+      <button type="button" class="btn ghost onboarding-close" id="onboarding-close" data-ems-onboarding-action="close" aria-label="关闭">✕</button>
+    </div>
+    <div class="onboarding-head">
+      <h2 id="onboarding-title" aria-live="polite" aria-atomic="true">记忆架构</h2>
+      <p class="sub" id="onboarding-lead"></p>
+    </div>
+    <div class="onboarding-body" id="onboarding-body"></div>
+    <div class="acts onboarding-acts">
+      <div class="row">
+        <button type="button" class="btn ghost" id="onboarding-skip" data-ems-onboarding-action="skip">跳过</button>
+        <button type="button" class="btn" id="onboarding-prev" data-ems-onboarding-action="prev">上一步</button>
+      </div>
+      <div class="row">
+        <button type="button" class="btn primary" id="onboarding-next" data-ems-onboarding-action="next">下一步</button>
+        <button type="button" class="btn" id="onboarding-engine" data-ems-onboarding-action="engine" hidden>去引擎页配模型</button>
+        <button type="button" class="btn primary" id="onboarding-finish" data-ems-onboarding-action="finish" hidden>开始使用</button>
+      </div>
     </div>
   </div>
 </div>
