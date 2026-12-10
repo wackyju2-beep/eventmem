@@ -24,10 +24,11 @@ import os
 import threading
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from .settings import EmbeddingPolicy
+from .settings import EmbeddingPolicy, validate_openai_endpoint
 
 try:  # numpy 不是硬依赖：没有它时真实 ONNX 编码器禁用、假编码器与 HTTP 编码器可走纯 Python
     import numpy as _np
@@ -539,28 +540,37 @@ class OpenAIEmbeddingEncoder:
     """OpenAI-compatible / llama.cpp HTTP embedding encoder (pure stdlib)."""
 
     def __init__(self, policy: EmbeddingPolicy) -> None:
-        self._policy = policy
-        self._base_url = str(policy.base_url or "").strip().rstrip("/")
-        path = str(policy.endpoint_path or "/v1/embeddings").strip() or "/v1/embeddings"
-        self._endpoint_path = path if path.startswith("/") else "/" + path
+        self._base_url = ""
+        self._endpoint_path = ""
+        self._validation_error = ""
+        try:
+            self._base_url, self._endpoint_path = validate_openai_endpoint(
+                policy.base_url, policy.endpoint_path
+            )
+            self._policy = replace(policy, base_url=self._base_url, endpoint_path=self._endpoint_path)
+        except ValueError as exc:
+            self._base_url = ""
+            self._endpoint_path = ""
+            self._validation_error = str(exc) or "invalid embedding endpoint"
+            self._policy = replace(policy, base_url="", endpoint_path="")
         self._model = str(policy.model or "").strip()
         self._dim = max(0, int(policy.dim))
         self._query_prefix = policy.query_prefix
         self._doc_prefix = policy.doc_prefix
         self._normalize = bool(policy.normalize)
-        self._api_key = str(policy.api_key or "")
-        self._api_key_env = str(policy.api_key_env or "").strip()
-        self._timeout = float(policy.timeout) if policy.timeout and policy.timeout > 0 else 30.0
+        self._timeout = (
+            float(policy.timeout)
+            if policy.timeout and math.isfinite(policy.timeout) and policy.timeout > 0
+            else 30.0
+        )
         self._send_dimensions = bool(policy.send_dimensions)
-        self._error = ""
+        self._error = self._validation_error
         self._actual_dim = 0
 
     def _key(self) -> str:
-        if self._api_key_env:
-            val = os.environ.get(self._api_key_env, "")
-            if val:
-                return val
-        return self._api_key
+        from agent.secret_scope import get_secret
+        raw = get_secret("EVENTMEM_EMBEDDING_API_KEY")
+        return raw.strip() if isinstance(raw, str) else ""
 
     def _effective_query_prefix(self) -> str:
         if self._query_prefix == "auto":
@@ -571,6 +581,9 @@ class OpenAIEmbeddingEncoder:
         return self._doc_prefix
 
     def available(self) -> bool:
+        if self._validation_error:
+            self._error = self._validation_error
+            return False
         if not self._base_url:
             self._error = "base_url is empty"
             return False
@@ -586,7 +599,7 @@ class OpenAIEmbeddingEncoder:
         return self.available()
 
     def reset(self) -> None:
-        self._error = ""
+        self._error = self._validation_error
         self._actual_dim = 0
 
     @property
@@ -650,7 +663,12 @@ class OpenAIEmbeddingEncoder:
             if self._send_dimensions and self._dim > 0:
                 body["dimensions"] = self._dim
             headers = {"Content-Type": "application/json", "Accept": "application/json"}
-            key = self._key()
+            try:
+                key = self._key()
+            except Exception as exc:  # noqa: BLE001 - fail closed on secret-scope errors
+                self._error = f"secret scope unavailable ({type(exc).__name__})"
+                logger.warning("eventmem: HTTP embedding failed: %s", self._error)
+                return None
             if key:
                 headers["Authorization"] = f"Bearer {key}"
             req = urllib.request.Request(
@@ -676,11 +694,11 @@ class OpenAIEmbeddingEncoder:
             self._error = ""
             return result
         except urllib.error.HTTPError as exc:
-            self._error = f"HTTP {exc.code}"
+            self._error = f"HTTP {int(exc.code)}" if isinstance(exc.code, int) else "HTTPError"
             logger.warning("eventmem: HTTP embedding failed: %s", self._error)
             return None
         except Exception as exc:  # noqa: BLE001
-            self._error = f"{type(exc).__name__}: {exc}"
+            self._error = type(exc).__name__
             logger.warning("eventmem: HTTP embedding failed: %s", self._error)
             return None
 

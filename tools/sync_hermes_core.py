@@ -21,6 +21,14 @@ CORE_FILES = ("__init__.py", "core.py", "embed.py", "front_memory.py", "graph_me
               "providers.py", "recall.py", "schema.py", "settings.py", "store.py", "wakeup.py")
 
 
+def _replace_exact(text: str, replacements: tuple[tuple[str, str], ...], *, context: str) -> str:
+    for old, new in replacements:
+        if text.count(old) != 1:
+            raise ValueError(f"{context} no longer matches expected source")
+        text = text.replace(old, new)
+    return text
+
+
 def _adapter_content(name: str) -> bytes:
     text = (ADAPTER / name).read_text(encoding="utf-8")
     if name == "__init__.py":
@@ -74,14 +82,123 @@ def _adapter_content(name: str) -> bytes:
                 '            return language()\n\n'
                 '    set_language_provider(provider)\n' + text[end:])
     if name == "provider.py":
-        old = '            core.note_extract_failure(exc.reason, exc.detail,\n'
-        if text.count(old) != 1:
-            raise ValueError("provider extraction failure no longer matches expected source")
-        text = text.replace(old, '            core.note_extract_failure(exc.reason, "",\n')
-        old = 'logger.warning("eventmem: auto-record failed (%s)", exc)'
-        if text.count(old) != 1:
-            raise ValueError("provider write failure no longer matches expected source")
-        text = text.replace(old, 'logger.warning("eventmem: auto-record failed")')
+        replacements = (
+            (
+                '            core.note_extract_failure(exc.reason, exc.detail,\n',
+                '            core.note_extract_failure(exc.reason, "",\n',
+            ),
+            (
+                'logger.warning("eventmem: auto-record failed (%s)", exc)',
+                'logger.warning("eventmem: auto-record failed")',
+            ),
+            (
+                'def _daemon_token() -> str:\n'
+                '    path = os.environ.get("EVENTMEM_DAEMON_TOKEN_FILE", "").strip()\n'
+                '    if path:\n'
+                '        try:\n'
+                '            with open(path, "r", encoding="utf-8-sig") as handle:\n'
+                '                return handle.read().strip()\n'
+                '        except OSError:\n'
+                '            return ""\n'
+                '    return os.environ.get("EVENTMEM_DAEMON_TOKEN", "").strip()\n',
+                'def _daemon_token() -> str:\n'
+                '    from agent.secret_scope import get_secret\n'
+                '    raw = get_secret("EVENTMEM_DAEMON_TOKEN")\n'
+                '    return raw.strip() if isinstance(raw, str) else ""\n',
+            ),
+            (
+                '    headers = {"Accept": "application/json", "User-Agent": "eventmem-hermes/1"}\n'
+                '    token = _daemon_token()\n'
+                '    if token:\n'
+                '        headers["Authorization"] = f"Bearer {token}"\n'
+                '    return health_url, host, port, headers\n',
+                '    headers = {"Accept": "application/json", "User-Agent": "eventmem-hermes/1"}\n'
+                '    try:\n'
+                '        token = _daemon_token()\n'
+                '    except Exception as exc:  # noqa: BLE001 - fail closed on secret-scope errors\n'
+                '        logger.debug("eventmem: daemon secret scope unavailable (%s)", type(exc).__name__)\n'
+                '        return None\n'
+                '    if token:\n'
+                '        headers["Authorization"] = f"Bearer {token}"\n'
+                '    return health_url, host, port, headers\n',
+            ),
+            (
+                'def _build_daemon_env(root: Path, explicit_home: Optional[Path]) -> dict[str, str]:\n'
+                '    env = dict(os.environ)\n'
+                '    if not env.get("EVENTMEM_ROOT", "").strip():\n'
+                '        env["EVENTMEM_ROOT"] = str(root)\n'
+                '    if explicit_home is not None and not env.get("HERMES_HOME", "").strip():\n'
+                '        env["HERMES_HOME"] = str(explicit_home)\n'
+                '    if not env.get("PYTHONIOENCODING", "").strip():\n'
+                '        env["PYTHONIOENCODING"] = "utf-8"\n'
+                '    return env\n',
+                '_DAEMON_ENV_ALLOWLIST = frozenset({\n'
+                '    "PATH",\n'
+                '    "HOME",\n'
+                '    "USER",\n'
+                '    "LOGNAME",\n'
+                '    "SHELL",\n'
+                '    "TZ",\n'
+                '    "LANG",\n'
+                '    "LC_ALL",\n'
+                '    "LC_CTYPE",\n'
+                '    "LC_MESSAGES",\n'
+                '    "LANGUAGE",\n'
+                '    "TMPDIR",\n'
+                '    "TEMP",\n'
+                '    "TMP",\n'
+                '    "XDG_CONFIG_HOME",\n'
+                '    "XDG_DATA_HOME",\n'
+                '    "XDG_CACHE_HOME",\n'
+                '    "XDG_RUNTIME_DIR",\n'
+                '    "PYTHONIOENCODING",\n'
+                '    "PYTHONUTF8",\n'
+                '    "SSL_CERT_FILE",\n'
+                '    "SSL_CERT_DIR",\n'
+                '    "REQUESTS_CA_BUNDLE",\n'
+                '    "SYSTEMROOT",\n'
+                '    "WINDIR",\n'
+                '    "COMSPEC",\n'
+                '    "PATHEXT",\n'
+                '    "USERPROFILE",\n'
+                '    "HOMEDRIVE",\n'
+                '    "HOMEPATH",\n'
+                '    "APPDATA",\n'
+                '    "LOCALAPPDATA",\n'
+                '    "PROGRAMDATA",\n'
+                '    "PROGRAMFILES",\n'
+                '    "PROGRAMFILES(X86)",\n'
+                '    "PROGRAMW6432",\n'
+                '    "COMMONPROGRAMFILES",\n'
+                '    "COMMONPROGRAMFILES(X86)",\n'
+                '    "COMMONPROGRAMW6432",\n'
+                '    "NUMBER_OF_PROCESSORS",\n'
+                '    "PROCESSOR_ARCHITECTURE",\n'
+                '    "OS",\n'
+                '    "SYSTEMDRIVE",\n'
+                '})\n'
+                '\n'
+                '\n'
+                'def _build_daemon_env(root: Path, explicit_home: Optional[Path]) -> dict[str, str]:\n'
+                '    env = {k: os.environ[k] for k in os.environ if k.upper() in _DAEMON_ENV_ALLOWLIST}\n'
+                '    env["EVENTMEM_ROOT"] = str(root)\n'
+                '    raw_home = (\n'
+                '        str(explicit_home).strip()\n'
+                '        if explicit_home is not None\n'
+                '        else os.environ.get("HERMES_HOME", "").strip()\n'
+                '    )\n'
+                '    if raw_home and not _UNSAFE_POSIX_CHARS.search(raw_home):\n'
+                '        env["HERMES_HOME"] = str(Path(raw_home).expanduser().resolve())\n'
+                '    if not any(k.upper() == "PYTHONIOENCODING" and v.strip() for k, v in env.items()):\n'
+                '        env["PYTHONIOENCODING"] = "utf-8"\n'
+                '    return env\n',
+            ),
+        )
+        text = _replace_exact(text, replacements, context="provider security boundary")
+        if "EVENTMEM_DAEMON_TOKEN_FILE" in text or "dict(os.environ)" in text:
+            raise ValueError("provider security boundary still contains unsafe env/token fallback")
+        if text.count('get_secret("EVENTMEM_DAEMON_TOKEN")') != 1:
+            raise ValueError("provider security boundary missing secret_scope token lookup")
     if name == "extract.py":
         replacements = (
             ('logger.warning("eventmem: extraction call failed (%s)", exc)',
@@ -107,9 +224,313 @@ def _adapter_content(name: str) -> bytes:
     return text.encode("utf-8")
 
 
+def _core_content(name: str) -> bytes:
+    path = CORE / name
+    if name not in ("settings.py", "embed.py"):
+        return path.read_bytes()
+    text = path.read_text(encoding="utf-8")
+    if name == "settings.py":
+        replacements = (
+            (
+                'from dataclasses import dataclass, field, fields, is_dataclass\n'
+                'import math\n'
+                'from typing import Any, Mapping, Optional\n\n'
+                '__all__ = [\n'
+                '    "KINDS",\n'
+                '    "RELS",\n'
+                '    "EdgePolicy",\n'
+                '    "DecisionPolicy",\n'
+                '    "RecallPolicy",\n'
+                '    "EmbeddingPolicy",\n'
+                '    "CoreSettings",\n'
+                '    "DEFAULT_SETTINGS",\n'
+                '    "apply",\n'
+                '    "coerce",\n'
+                ']\n',
+                'from dataclasses import dataclass, field, fields, is_dataclass\n'
+                'import math\n'
+                'import re\n'
+                'from typing import Any, Mapping, Optional\n'
+                'from urllib.parse import urlsplit, urlunsplit\n\n'
+                '__all__ = [\n'
+                '    "KINDS",\n'
+                '    "RELS",\n'
+                '    "EdgePolicy",\n'
+                '    "DecisionPolicy",\n'
+                '    "RecallPolicy",\n'
+                '    "EmbeddingPolicy",\n'
+                '    "CoreSettings",\n'
+                '    "DEFAULT_SETTINGS",\n'
+                '    "apply",\n'
+                '    "coerce",\n'
+                '    "validate_openai_endpoint",\n'
+                ']\n',
+            ),
+            (
+                '    # HTTP-only fields (used when backend == "openai")\n'
+                '    base_url: str = ""\n'
+                '    endpoint_path: str = "/v1/embeddings"\n'
+                '    api_key: str = ""\n'
+                '    api_key_env: str = ""\n'
+                '    timeout: float = 30.0\n'
+                '    send_dimensions: bool = False\n',
+                '    # HTTP-only fields (used when backend == "openai")\n'
+                '    base_url: str = ""\n'
+                '    endpoint_path: str = "/v1/embeddings"\n'
+                '    timeout: float = 30.0\n'
+                '    send_dimensions: bool = False\n',
+            ),
+            (
+                '# --------------------------------------------------------------------------- validation\n\n'
+                'def _validate(policy: Any, name: str, warn) -> None:\n',
+                '# --------------------------------------------------------------------------- validation\n\n'
+                '_CONTROL_CHARS_RE = re.compile(r"[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]")\n\n\n'
+                'def validate_openai_endpoint(base_url: Any, endpoint_path: Any = "/v1/embeddings") -> tuple[str, str]:\n'
+                '    """Validate and normalize OpenAI HTTP embedding endpoint fields without echoing secrets."""\n'
+                '    if not isinstance(base_url, str):\n'
+                '        raise ValueError("base_url must be a string")\n'
+                '    if _CONTROL_CHARS_RE.search(base_url):\n'
+                '        raise ValueError("base_url contains control characters")\n'
+                '    cleaned_base = base_url.strip()\n'
+                '    if not cleaned_base:\n'
+                '        raise ValueError("base_url is empty")\n'
+                '    if any(ch.isspace() for ch in cleaned_base):\n'
+                '        raise ValueError("base_url contains whitespace")\n'
+                '    if "?" in cleaned_base or "#" in cleaned_base:\n'
+                '        raise ValueError("base_url must not contain query or fragment")\n'
+                '    try:\n'
+                '        parsed_base = urlsplit(cleaned_base)\n'
+                '    except ValueError:\n'
+                '        raise ValueError("base_url is invalid") from None\n'
+                '    if parsed_base.scheme not in ("http", "https"):\n'
+                '        raise ValueError("base_url must use http or https")\n'
+                '    if parsed_base.username is not None or parsed_base.password is not None or "@" in parsed_base.netloc:\n'
+                '        raise ValueError("base_url must not contain userinfo")\n'
+                '    if not parsed_base.hostname:\n'
+                '        raise ValueError("base_url must include a hostname")\n'
+                '    if parsed_base.netloc.endswith(":"):\n'
+                '        raise ValueError("base_url has an invalid port")\n'
+                '    try:\n'
+                '        port = parsed_base.port\n'
+                '    except ValueError:\n'
+                '        raise ValueError("base_url has an invalid port") from None\n'
+                '    if port is not None and not (1 <= port <= 65535):\n'
+                '        raise ValueError("base_url has an invalid port")\n'
+                '    if parsed_base.query or parsed_base.fragment:\n'
+                '        raise ValueError("base_url must not contain query or fragment")\n'
+                '    normalized_base = urlunsplit(\n'
+                '        (parsed_base.scheme, parsed_base.netloc, parsed_base.path.rstrip("/"), "", "")\n'
+                '    )\n\n'
+                '    if not isinstance(endpoint_path, str):\n'
+                '        raise ValueError("endpoint_path must be a string")\n'
+                '    if _CONTROL_CHARS_RE.search(endpoint_path):\n'
+                '        raise ValueError("endpoint_path contains control characters")\n'
+                '    cleaned_path = endpoint_path.strip()\n'
+                '    if not cleaned_path:\n'
+                '        raise ValueError("endpoint_path is empty")\n'
+                '    if any(ch.isspace() for ch in cleaned_path):\n'
+                '        raise ValueError("endpoint_path contains whitespace")\n'
+                '    if "?" in cleaned_path or "#" in cleaned_path:\n'
+                '        raise ValueError("endpoint_path must not contain query or fragment")\n'
+                '    if cleaned_path.startswith("//"):\n'
+                '        raise ValueError("endpoint_path must not contain scheme or netloc")\n'
+                '    try:\n'
+                '        parsed_path = urlsplit(cleaned_path)\n'
+                '    except ValueError:\n'
+                '        raise ValueError("endpoint_path is invalid") from None\n'
+                '    if parsed_path.scheme or parsed_path.netloc:\n'
+                '        raise ValueError("endpoint_path must not contain scheme or netloc")\n'
+                '    if parsed_path.query or parsed_path.fragment:\n'
+                '        raise ValueError("endpoint_path must not contain query or fragment")\n'
+                '    normalized_path = cleaned_path if cleaned_path.startswith("/") else "/" + cleaned_path\n'
+                '    try:\n'
+                '        recheck_path = urlsplit(normalized_path)\n'
+                '    except ValueError:\n'
+                '        raise ValueError("endpoint_path is invalid") from None\n'
+                '    if recheck_path.scheme or recheck_path.netloc or recheck_path.query or recheck_path.fragment:\n'
+                '        raise ValueError("endpoint_path is invalid")\n'
+                '    return normalized_base, normalized_path\n\n\n'
+                'def _validate(policy: Any, name: str, warn) -> None:\n',
+            ),
+            (
+                '        if policy.backend == "openai":\n'
+                '            if not str(policy.base_url).strip():\n'
+                '                warn(f"{name}.base_url 在 backend=openai 时不能为空；用默认值")\n'
+                '                return False\n'
+                '            if not str(policy.endpoint_path).strip():\n'
+                '                warn(f"{name}.endpoint_path 在 backend=openai 时不能为空；用默认值")\n'
+                '                return False\n',
+                '        if policy.backend == "openai":\n'
+                '            try:\n'
+                '                validate_openai_endpoint(policy.base_url, policy.endpoint_path)\n'
+                '            except ValueError as exc:\n'
+                '                warn(f"{name} HTTP 配置无效（{exc}）；用默认值")\n'
+                '                return False\n',
+            ),
+        )
+        text = _replace_exact(text, replacements, context="core settings security boundary")
+        if "api_key" in text:
+            raise ValueError("core settings security boundary still references api_key")
+        if "validate_openai_endpoint" not in text:
+            raise ValueError("core settings security boundary missing validate_openai_endpoint")
+    if name == "embed.py":
+        replacements = (
+            (
+                'from pathlib import Path\n'
+                'from typing import Any\n\n'
+                'from .settings import EmbeddingPolicy\n',
+                'from dataclasses import replace\n'
+                'from pathlib import Path\n'
+                'from typing import Any\n\n'
+                'from .settings import EmbeddingPolicy, validate_openai_endpoint\n',
+            ),
+            (
+                '    def __init__(self, policy: EmbeddingPolicy) -> None:\n'
+                '        self._policy = policy\n'
+                '        self._base_url = str(policy.base_url or "").strip().rstrip("/")\n'
+                '        path = str(policy.endpoint_path or "/v1/embeddings").strip() or "/v1/embeddings"\n'
+                '        self._endpoint_path = path if path.startswith("/") else "/" + path\n'
+                '        self._model = str(policy.model or "").strip()\n'
+                '        self._dim = max(0, int(policy.dim))\n'
+                '        self._query_prefix = policy.query_prefix\n'
+                '        self._doc_prefix = policy.doc_prefix\n'
+                '        self._normalize = bool(policy.normalize)\n'
+                '        self._api_key = str(policy.api_key or "")\n'
+                '        self._api_key_env = str(policy.api_key_env or "").strip()\n'
+                '        self._timeout = float(policy.timeout) if policy.timeout and policy.timeout > 0 else 30.0\n'
+                '        self._send_dimensions = bool(policy.send_dimensions)\n'
+                '        self._error = ""\n'
+                '        self._actual_dim = 0\n\n'
+                '    def _key(self) -> str:\n'
+                '        if self._api_key_env:\n'
+                '            val = os.environ.get(self._api_key_env, "")\n'
+                '            if val:\n'
+                '                return val\n'
+                '        return self._api_key\n\n'
+                '    def _effective_query_prefix(self) -> str:\n'
+                '        if self._query_prefix == "auto":\n'
+                '            return ""\n'
+                '        return self._query_prefix\n\n'
+                '    def _effective_doc_prefix(self) -> str:\n'
+                '        return self._doc_prefix\n\n'
+                '    def available(self) -> bool:\n'
+                '        if not self._base_url:\n'
+                '            self._error = "base_url is empty"\n'
+                '            return False\n'
+                '        self._error = ""\n'
+                '        return True\n\n'
+                '    def reason(self) -> str:\n'
+                '        if self.available():\n'
+                '            return ""\n'
+                '        return self._error or "encoder unavailable"\n\n'
+                '    def load(self) -> bool:\n'
+                '        return self.available()\n\n'
+                '    def reset(self) -> None:\n'
+                '        self._error = ""\n'
+                '        self._actual_dim = 0\n',
+                '    def __init__(self, policy: EmbeddingPolicy) -> None:\n'
+                '        self._base_url = ""\n'
+                '        self._endpoint_path = ""\n'
+                '        self._validation_error = ""\n'
+                '        try:\n'
+                '            self._base_url, self._endpoint_path = validate_openai_endpoint(\n'
+                '                policy.base_url, policy.endpoint_path\n'
+                '            )\n'
+                '            self._policy = replace(policy, base_url=self._base_url, endpoint_path=self._endpoint_path)\n'
+                '        except ValueError as exc:\n'
+                '            self._base_url = ""\n'
+                '            self._endpoint_path = ""\n'
+                '            self._validation_error = str(exc) or "invalid embedding endpoint"\n'
+                '            self._policy = replace(policy, base_url="", endpoint_path="")\n'
+                '        self._model = str(policy.model or "").strip()\n'
+                '        self._dim = max(0, int(policy.dim))\n'
+                '        self._query_prefix = policy.query_prefix\n'
+                '        self._doc_prefix = policy.doc_prefix\n'
+                '        self._normalize = bool(policy.normalize)\n'
+                '        self._timeout = (\n'
+                '            float(policy.timeout)\n'
+                '            if policy.timeout and math.isfinite(policy.timeout) and policy.timeout > 0\n'
+                '            else 30.0\n'
+                '        )\n'
+                '        self._send_dimensions = bool(policy.send_dimensions)\n'
+                '        self._error = self._validation_error\n'
+                '        self._actual_dim = 0\n\n'
+                '    def _key(self) -> str:\n'
+                '        from agent.secret_scope import get_secret\n'
+                '        raw = get_secret("EVENTMEM_EMBEDDING_API_KEY")\n'
+                '        return raw.strip() if isinstance(raw, str) else ""\n\n'
+                '    def _effective_query_prefix(self) -> str:\n'
+                '        if self._query_prefix == "auto":\n'
+                '            return ""\n'
+                '        return self._query_prefix\n\n'
+                '    def _effective_doc_prefix(self) -> str:\n'
+                '        return self._doc_prefix\n\n'
+                '    def available(self) -> bool:\n'
+                '        if self._validation_error:\n'
+                '            self._error = self._validation_error\n'
+                '            return False\n'
+                '        if not self._base_url:\n'
+                '            self._error = "base_url is empty"\n'
+                '            return False\n'
+                '        self._error = ""\n'
+                '        return True\n\n'
+                '    def reason(self) -> str:\n'
+                '        if self.available():\n'
+                '            return ""\n'
+                '        return self._error or "encoder unavailable"\n\n'
+                '    def load(self) -> bool:\n'
+                '        return self.available()\n\n'
+                '    def reset(self) -> None:\n'
+                '        self._error = self._validation_error\n'
+                '        self._actual_dim = 0\n',
+            ),
+            (
+                '            headers = {"Content-Type": "application/json", "Accept": "application/json"}\n'
+                '            key = self._key()\n'
+                '            if key:\n'
+                '                headers["Authorization"] = f"Bearer {key}"\n',
+                '            headers = {"Content-Type": "application/json", "Accept": "application/json"}\n'
+                '            try:\n'
+                '                key = self._key()\n'
+                '            except Exception as exc:  # noqa: BLE001 - fail closed on secret-scope errors\n'
+                '                self._error = f"secret scope unavailable ({type(exc).__name__})"\n'
+                '                logger.warning("eventmem: HTTP embedding failed: %s", self._error)\n'
+                '                return None\n'
+                '            if key:\n'
+                '                headers["Authorization"] = f"Bearer {key}"\n',
+            ),
+            (
+                '        except urllib.error.HTTPError as exc:\n'
+                '            self._error = f"HTTP {exc.code}"\n'
+                '            logger.warning("eventmem: HTTP embedding failed: %s", self._error)\n'
+                '            return None\n'
+                '        except Exception as exc:  # noqa: BLE001\n'
+                '            self._error = f"{type(exc).__name__}: {exc}"\n'
+                '            logger.warning("eventmem: HTTP embedding failed: %s", self._error)\n'
+                '            return None\n',
+                '        except urllib.error.HTTPError as exc:\n'
+                '            self._error = f"HTTP {int(exc.code)}" if isinstance(exc.code, int) else "HTTPError"\n'
+                '            logger.warning("eventmem: HTTP embedding failed: %s", self._error)\n'
+                '            return None\n'
+                '        except Exception as exc:  # noqa: BLE001\n'
+                '            self._error = type(exc).__name__\n'
+                '            logger.warning("eventmem: HTTP embedding failed: %s", self._error)\n'
+                '            return None\n',
+            ),
+        )
+        text = _replace_exact(text, replacements, context="core embed security boundary")
+        if "api_key" in text:
+            raise ValueError("core embed security boundary still references api_key")
+        if text.count('get_secret("EVENTMEM_EMBEDDING_API_KEY")') != 1:
+            raise ValueError("core embed security boundary missing secret_scope key lookup")
+        if text.count("validate_openai_endpoint(") != 1:
+            raise ValueError("core embed security boundary missing validate_openai_endpoint")
+    return text.encode("utf-8")
+
+
 def expected_files() -> dict[Path, bytes]:
     result = {Path(name): _adapter_content(name) for name in ADAPTER_FILES}
-    result.update({Path("eventmem_core") / name: (CORE / name).read_bytes() for name in CORE_FILES})
+    result.update({Path("eventmem_core") / name: _core_content(name) for name in CORE_FILES})
     return result
 
 

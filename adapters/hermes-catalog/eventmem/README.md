@@ -2,16 +2,24 @@
 
 An event-shaped local memory provider for Hermes. It stores decisions, results,
 changes, attempts and lessons in SQLite, and can recall literal matches with
-FTS5 or combine them with optional local ONNX embeddings. Stored kinds and
-relation names are Chinese. Memory is selective and recall is not guaranteed.
+FTS5 or combine them with optional local ONNX or HTTP embeddings. Stored kinds
+and relation names are Chinese. Memory is selective and recall is not guaranteed.
 
 ## Scope and setup
 
-This catalog package contains the **memory provider only**. It does not install
-or start the separately distributed eventmem daemon, relation worker, graph,
-management console or desktop/dashboard plugins. To use those components, see
-the [full project installation guide](https://github.com/wackyju2-beep/eventmem#readme).
-The provider itself does not need a daemon for local writes and recall.
+This catalog package contains the **memory provider only**; it does not install
+the separately distributed eventmem daemon, relation worker, graph, management
+console or desktop/dashboard plugins. To use those components, see the
+[full project installation guide](https://github.com/wackyju2-beep/eventmem#readme).
+Local writes and recall do not require the daemon.
+
+When a provider session starts, it probes the local daemon on loopback (by default
+`127.0.0.1:9123`). If the service is unavailable and a separately installed local
+launcher exists, the provider may start it in the background with a 600-second
+idle timeout; while the session is active it sends a health probe every 210
+seconds. Set `EVENTMEM_NO_LOCAL_LAUNCH=1` to disable launching; a running local
+service may still be probed. No daemon binary or model is downloaded by this
+catalog package.
 
 After installing this package, select it with Hermes' memory setup or set the
 active profile's `config.yaml`:
@@ -42,10 +50,11 @@ can set `auxiliary.eventmem_extract` manually in `config.yaml`; the extractor
 passes a 60-second timeout explicitly. Relations are stored and recalled if present, but automatic relation building
 requires the separately installed worker and configured decision backend.
 
-For semantic recall, install the declared vector dependencies and provide the
-compatible Qwen3-Embedding-0.6B ONNX model files separately; this package does
-not download model weights. Without an available encoder, recall falls back to
-literal search. See the [model configuration guide](https://github.com/wackyju2-beep/eventmem/blob/main/docs/backends.md).
+For semantic recall, provide a compatible local ONNX embedding model, or
+configure an OpenAI-compatible HTTP embedding endpoint. This package does not
+download model weights. Without an available encoder, recall falls back to
+literal search. See the [model configuration guide](https://github.com/wackyju2-beep/eventmem/blob/main/docs/backends.md),
+noting the catalog-specific credential rules below.
 
 ## Privacy and security
 
@@ -60,9 +69,26 @@ literal search. See the [model configuration guide](https://github.com/wackyju2-
   or suffixes. A remote model receives the redacted excerpts, which can still
   contain sensitive information and incur costs.
   Extraction can fail without writing a memory. No separate telemetry is sent.
-- The optional encoder loads files from local model directories. The core includes
-  an HTTP decision-model client used by relation-building code; this catalog
-  package does not start a worker, daemon or server automatically.
+- Local ONNX embeddings load model files from local directories. If explicitly
+  configured to use an HTTP embedding endpoint, event and query text are sent to
+  that endpoint; queries can contain sensitive, unredacted user input. A remote
+  provider may retain the text or charge for requests. The endpoint and transport
+  are user-configured; use HTTPS for an untrusted network. Catalog embedding URLs
+  must use HTTP(S) without embedded credentials, query strings or fragments; use
+  the profile-scoped key below instead of placing a key in a URL.
+- This catalog provider obtains optional credentials through Hermes' active
+  profile secret scope: `EVENTMEM_DAEMON_TOKEN` for a local daemon probe and
+  `EVENTMEM_EMBEDDING_API_KEY` for HTTP embeddings. Set these through Hermes'
+  secret configuration, not eventmem settings. The catalog version does not
+  read `EVENTMEM_DAEMON_TOKEN_FILE` and does not accept `embedding.api_key` or
+  arbitrary `embedding.api_key_env` settings. If the secret scope is unavailable,
+  the provider does not contact the daemon or HTTP embedding service; local FTS
+  recall remains available. An available scope with no key still permits an
+  explicitly configured anonymous service. The standalone distribution's
+  credential configuration is separate.
+- The core includes an HTTP decision-model client used by relation-building code;
+  this package does not install or start a relation worker. The separately
+  installed daemon may be probed, started and kept alive as described above.
 - The separately installed daemon and console bind loopback by default and can
   require a bearer token (`--token` or `--token-file`); with a token set, every
   route except the minimal health probe needs it, and a non-loopback bind without

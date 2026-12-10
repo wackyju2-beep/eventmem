@@ -115,14 +115,9 @@ def _bind_host(host: str) -> str:
 
 
 def _daemon_token() -> str:
-    path = os.environ.get("EVENTMEM_DAEMON_TOKEN_FILE", "").strip()
-    if path:
-        try:
-            with open(path, "r", encoding="utf-8-sig") as handle:
-                return handle.read().strip()
-        except OSError:
-            return ""
-    return os.environ.get("EVENTMEM_DAEMON_TOKEN", "").strip()
+    from agent.secret_scope import get_secret
+    raw = get_secret("EVENTMEM_DAEMON_TOKEN")
+    return raw.strip() if isinstance(raw, str) else ""
 
 
 def _daemon_endpoint() -> Optional[tuple[str, str, int, dict[str, str]]]:
@@ -166,7 +161,11 @@ def _daemon_endpoint() -> Optional[tuple[str, str, int, dict[str, str]]]:
         health_url = f"http://{netloc_host}:{port}/api/health"
 
     headers = {"Accept": "application/json", "User-Agent": "eventmem-hermes/1"}
-    token = _daemon_token()
+    try:
+        token = _daemon_token()
+    except Exception as exc:  # noqa: BLE001 - fail closed on secret-scope errors
+        logger.debug("eventmem: daemon secret scope unavailable (%s)", type(exc).__name__)
+        return None
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return health_url, host, port, headers
@@ -325,13 +324,64 @@ def _spawn_detached(command: list[str], cwd: Path, env: dict[str, str],
     return subprocess.Popen(command, **kwargs)  # noqa: S603 - explicit validated target
 
 
+_DAEMON_ENV_ALLOWLIST = frozenset({
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TZ",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_MESSAGES",
+    "LANGUAGE",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR",
+    "PYTHONIOENCODING",
+    "PYTHONUTF8",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "COMMONPROGRAMFILES",
+    "COMMONPROGRAMFILES(X86)",
+    "COMMONPROGRAMW6432",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "OS",
+    "SYSTEMDRIVE",
+})
+
+
 def _build_daemon_env(root: Path, explicit_home: Optional[Path]) -> dict[str, str]:
-    env = dict(os.environ)
-    if not env.get("EVENTMEM_ROOT", "").strip():
-        env["EVENTMEM_ROOT"] = str(root)
-    if explicit_home is not None and not env.get("HERMES_HOME", "").strip():
-        env["HERMES_HOME"] = str(explicit_home)
-    if not env.get("PYTHONIOENCODING", "").strip():
+    env = {k: os.environ[k] for k in os.environ if k.upper() in _DAEMON_ENV_ALLOWLIST}
+    env["EVENTMEM_ROOT"] = str(root)
+    raw_home = (
+        str(explicit_home).strip()
+        if explicit_home is not None
+        else os.environ.get("HERMES_HOME", "").strip()
+    )
+    if raw_home and not _UNSAFE_POSIX_CHARS.search(raw_home):
+        env["HERMES_HOME"] = str(Path(raw_home).expanduser().resolve())
+    if not any(k.upper() == "PYTHONIOENCODING" and v.strip() for k, v in env.items()):
         env["PYTHONIOENCODING"] = "utf-8"
     return env
 

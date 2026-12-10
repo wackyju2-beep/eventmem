@@ -17,7 +17,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, fields, is_dataclass
 import math
+import re
 from typing import Any, Mapping, Optional
+from urllib.parse import urlsplit, urlunsplit
 
 __all__ = [
     "KINDS",
@@ -30,6 +32,7 @@ __all__ = [
     "DEFAULT_SETTINGS",
     "apply",
     "coerce",
+    "validate_openai_endpoint",
 ]
 
 #: Stored values.  Never translated, never configurable: they are the schema.
@@ -151,8 +154,6 @@ class EmbeddingPolicy:
     # HTTP-only fields (used when backend == "openai")
     base_url: str = ""
     endpoint_path: str = "/v1/embeddings"
-    api_key: str = ""
-    api_key_env: str = ""
     timeout: float = 30.0
     send_dimensions: bool = False
 
@@ -255,6 +256,77 @@ def coerce(target: Any, value: Any) -> Any:
 
 # --------------------------------------------------------------------------- validation
 
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def validate_openai_endpoint(base_url: Any, endpoint_path: Any = "/v1/embeddings") -> tuple[str, str]:
+    """Validate and normalize OpenAI HTTP embedding endpoint fields without echoing secrets."""
+    if not isinstance(base_url, str):
+        raise ValueError("base_url must be a string")
+    if _CONTROL_CHARS_RE.search(base_url):
+        raise ValueError("base_url contains control characters")
+    cleaned_base = base_url.strip()
+    if not cleaned_base:
+        raise ValueError("base_url is empty")
+    if any(ch.isspace() for ch in cleaned_base):
+        raise ValueError("base_url contains whitespace")
+    if "?" in cleaned_base or "#" in cleaned_base:
+        raise ValueError("base_url must not contain query or fragment")
+    try:
+        parsed_base = urlsplit(cleaned_base)
+    except ValueError:
+        raise ValueError("base_url is invalid") from None
+    if parsed_base.scheme not in ("http", "https"):
+        raise ValueError("base_url must use http or https")
+    if parsed_base.username is not None or parsed_base.password is not None or "@" in parsed_base.netloc:
+        raise ValueError("base_url must not contain userinfo")
+    if not parsed_base.hostname:
+        raise ValueError("base_url must include a hostname")
+    if parsed_base.netloc.endswith(":"):
+        raise ValueError("base_url has an invalid port")
+    try:
+        port = parsed_base.port
+    except ValueError:
+        raise ValueError("base_url has an invalid port") from None
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError("base_url has an invalid port")
+    if parsed_base.query or parsed_base.fragment:
+        raise ValueError("base_url must not contain query or fragment")
+    normalized_base = urlunsplit(
+        (parsed_base.scheme, parsed_base.netloc, parsed_base.path.rstrip("/"), "", "")
+    )
+
+    if not isinstance(endpoint_path, str):
+        raise ValueError("endpoint_path must be a string")
+    if _CONTROL_CHARS_RE.search(endpoint_path):
+        raise ValueError("endpoint_path contains control characters")
+    cleaned_path = endpoint_path.strip()
+    if not cleaned_path:
+        raise ValueError("endpoint_path is empty")
+    if any(ch.isspace() for ch in cleaned_path):
+        raise ValueError("endpoint_path contains whitespace")
+    if "?" in cleaned_path or "#" in cleaned_path:
+        raise ValueError("endpoint_path must not contain query or fragment")
+    if cleaned_path.startswith("//"):
+        raise ValueError("endpoint_path must not contain scheme or netloc")
+    try:
+        parsed_path = urlsplit(cleaned_path)
+    except ValueError:
+        raise ValueError("endpoint_path is invalid") from None
+    if parsed_path.scheme or parsed_path.netloc:
+        raise ValueError("endpoint_path must not contain scheme or netloc")
+    if parsed_path.query or parsed_path.fragment:
+        raise ValueError("endpoint_path must not contain query or fragment")
+    normalized_path = cleaned_path if cleaned_path.startswith("/") else "/" + cleaned_path
+    try:
+        recheck_path = urlsplit(normalized_path)
+    except ValueError:
+        raise ValueError("endpoint_path is invalid") from None
+    if recheck_path.scheme or recheck_path.netloc or recheck_path.query or recheck_path.fragment:
+        raise ValueError("endpoint_path is invalid")
+    return normalized_base, normalized_path
+
+
 def _validate(policy: Any, name: str, warn) -> None:
     """Range checks that catch typos, not taste.  A bad value falls back to the default."""
     if isinstance(policy, EdgePolicy):
@@ -341,11 +413,10 @@ def _validate(policy: Any, name: str, warn) -> None:
             warn(f"{name}.normalize 必须是布尔值；用默认值")
             return False
         if policy.backend == "openai":
-            if not str(policy.base_url).strip():
-                warn(f"{name}.base_url 在 backend=openai 时不能为空；用默认值")
-                return False
-            if not str(policy.endpoint_path).strip():
-                warn(f"{name}.endpoint_path 在 backend=openai 时不能为空；用默认值")
+            try:
+                validate_openai_endpoint(policy.base_url, policy.endpoint_path)
+            except ValueError as exc:
+                warn(f"{name} HTTP 配置无效（{exc}）；用默认值")
                 return False
     return True
 

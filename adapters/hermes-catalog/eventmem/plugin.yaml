@@ -1,9 +1,19 @@
 name: eventmem
-version: "0.6.2"
+version: "0.6.3"
 requires_hermes: ">=0.23.1"
 description: >-
-  Local event-shaped memory for Hermes, with SQLite/FTS recall and optional
-  embeddings. Turn-end extraction uses the configured Hermes auxiliary model.
+  Local event-shaped memory for Hermes with SQLite/FTS recall and optional local
+  or HTTP embeddings. Turn-end extraction uses the configured Hermes auxiliary
+  model. A separately installed local eventmem daemon may start on demand.
+optional_env:
+  - name: EVENTMEM_DAEMON_TOKEN
+    description: "Optional token for the local eventmem daemon health probe."
+    prompt: "Local eventmem daemon token (optional)"
+    password: true
+  - name: EVENTMEM_EMBEDDING_API_KEY
+    description: "Optional API key for the configured HTTP embedding service."
+    prompt: "HTTP embedding API key (optional)"
+    password: true
 python_dependencies:
   - "onnxruntime>=1.20,<2; sys_platform != 'android'"
   - "tokenizers>=0.20,<1; sys_platform != 'android'"
