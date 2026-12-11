@@ -38,3 +38,8 @@ python benchmarks/run.py --out report.json
 The fixtures are small on purpose: they are the fixed ruler, not a quality claim. A change that
 moves these numbers should be explained, and a larger human-labelled set is still needed for
 real accuracy claims.
+
+`benchmarks/run.py` remains the CI smoke test: no model, no network, and only the small frozen
+fixtures above. For semantic recall and edge-aware ablations built on LoCoMo's atomic
+observations, with the local 0.6B encoder and an optional 4B judge, see
+[`locomo/README.md`](locomo/README.md).

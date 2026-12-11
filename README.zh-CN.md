@@ -121,13 +121,32 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9124:127.0.0.1:9123 my-server
 
 1. **记录。** Agent 主动写事件，或适配器在回合结束时请宿主辅助模型抽取。日志等较长的材料可以作为 artifact 附在事件上。
 2. **连边。** worker 选出候选事件对。每轮开始时，daemon 按顺序探测决策链路，整轮使用第一个可用后端。链路可组合 daemon 自管的本地模型、外部运行的服务和远端接口。判定失败的一轮不推进游标，也不会在轮中换模型；下一轮会重新探测。
-3. **召回。** FTS5 和可选的本地向量检索找出相关事件，已有关系可以带出纠正记录和邻近上下文。Agent 可用 `mem_recall`、`mem_neighbors` 和 `expand` 搜索、追踪关系及查看原文。常驻偏好和项目笔记是独立于 SQLite 事件表的 Markdown；宿主可将偏好作为稳定的系统上下文、将项目笔记按回合注入。
+3. **召回。** FTS5 和可选的本地向量检索找出相关事件，按加权 RRF 融合（默认向量 `1.0` : FTS `0.30`）：语义排序为主，精确字面命中仍参与排序。项目骨架优先选取未失效事件。命中已失效事件时，先把它解析出的 `[当前]` 末端提升到该命中的原 RRF 顺位，再对失效直命中本身软降权（顺位后移 6 位），既保留相关演变前史，也避免低相关过时事实挤占 12 条召回预算。已有关系可以带出纠正记录和邻近上下文。Agent 可用 `mem_recall`、`mem_neighbors` 和 `expand` 搜索、追踪关系及查看原文。常驻偏好和项目笔记是独立于 SQLite 事件表的 Markdown；宿主可将偏好作为稳定的系统上下文、将项目笔记按回合注入。
 
 Core（`eventmem_core`）负责存储、召回和判边逻辑。Hermes 在本机调用 core；DSH 通过 daemon 的 HTTP 数据面（`/api/mem/*`）访问，不直接打开 SQLite。宿主界面由 `shared/graph` 和 `shared/theme` 的共享源码生成。在 Hermes 中，档案和引擎通过 dashboard 代理访问 daemon；星图则用自己的 dashboard API 访问当前 profile 的数据库。改了 daemon 的目标库不会自动切换 Hermes 星图，应确认两边指向同一个库。
 
 界面和面向模型的文案可以本地化，数据库和 API 的取值仍为中文：类型是 `决定/尝试/结果/变更/教训`（decision、attempt、result、change、lesson）；关系是 `改变/否定/重复/因为/细化`（change、negate、repeat、because、refine）。
 
 **安全边界。** SQLite 和 WAL 留在数据库主机的本地磁盘，不要放网络共享目录。每个数据库只运行一个 daemon。daemon 默认绑定回环地址；非回环绑定未配置 Bearer Token（`--token` 或 `--token-file`）会被拒绝。配置 token 后，除只返回最少信息的 `/api/health` 外，API 请求都要鉴权；静态页面资源可直接访问。带外站 `Origin` 的 POST 会被拒绝，不带 `Origin` 的服务端调用仍可访问。共享机器应启用 token，把服务留在可信回环上，跨机用 SSH，而不是暴露在不可信网络中。本地存储不代表模型调用也在本地：远程抽取模型和决策后端会收到需要处理的文本。
+
+## 实测与召回调优
+
+这里的测量只覆盖离线检索召回和带边演进效果，不代表端到端 LLM 问答准确率，也不代表自动事件抽取质量。数据集与模型权重不随仓库分发。
+
+在 LoCoMo 官方 `observation` 原子事实（10 段完整对话，1,982 题计分，已排除 C5 对抗题；Reachable 口径 `N=1,296`）上，使用本地 `Qwen3-Embedding-0.6B` ONNX 编码器与 FTS5：
+
+| 配置 | Fuse@10 | InBlock-Hit / Full | AvgTok |
+| --- | ---: | ---: | ---: |
+| `fts_only` | 71.0% | 72.8% / 62.2% | 389 |
+| `vec_only` | 86.5% | 88.1% / 76.5% | 394 |
+| `hybrid_default`（`1.0 : 0.30`，600 tok / 12 items） | 85.8% | 87.6% / 75.8% | 392 |
+| `hybrid_wide`（2,000 tok / 24 items） | 85.8% | 92.4% / 82.2% | 734 |
+
+默认 `rrf_fts_weight` 从 `1.0` 下调至 `0.30`（向量权重保持 `1.0`，即从 `1.0 : 1.0` 变为 `1.0 : 0.30`），Fuse@10 总体 +1.3 pp（C1 +3.7 pp、C3 +6.3 pp），InBlock-Full +1.2 pp；`top_k=20` 与 600 token / 12 items 预算保持默认（放宽 `top_k` 到 40 反而拉低 Fuse@10），`hybrid_wide` 则展示更大预算的收益，平均 token 接近翻倍。
+
+在 `conv-26` 上由本地 4B 真实跑完 1,550 对判边后，`margin=0.15` 以下的 5 条改变/否定边界样本多数是细化或并行事件，因此 `margin` 保持 `0.15` 不变。引入 `STALE_RANK_PENALTY = 6` 后，带边召回仍为 InBlock-Hit 86.78% / InBlock-Full 76.03%，同时 `[当前]` 解析命中从 20 题升至 35 题，冗余失效命中从 40 题降至 13 题。
+
+复现方式与分类明细见 [`benchmarks/locomo/README.md`](benchmarks/locomo/README.md)。
 
 ## 文档导航
 
@@ -141,7 +160,7 @@ Core（`eventmem_core`）负责存储、召回和判边逻辑。Hermes 在本机
 | 配置优先级、调度与召回预算 | [设置](docs/settings.md) |
 | HTTP 数据面、身份与鉴权 | [API](docs/api.md) |
 | 宿主集成 | [DSH 适配器](adapters/dsh/README.md) · [Hermes 目录版 provider](adapters/hermes-catalog/eventmem/README.md) · [早期适配器交接（历史资料）](docs/ADAPTER-BRIEF.md) |
-| 可复现实验和测量范围 | [基准测试](benchmarks/README.md) |
+| 可复现实验和测量范围 | [基准测试](benchmarks/README.md) · [LoCoMo 离线评测](benchmarks/locomo/README.md) |
 
 <a id="limitations"></a>
 
@@ -160,4 +179,4 @@ Core（`eventmem_core`）负责存储、召回和判边逻辑。Hermes 在本机
 
 [CI 配置](.github/workflows/tests.yml)在 Ubuntu 上用 Python 3.11 和 3.12 运行 `tests/test_*.py`，检查 Hermes 目录版副本并跑基准冒烟。在 Ubuntu 和 Windows 上用 Node 22 跑 DSH 适配器和宿主契约，以及工作流显式列出的 `tests/test_*.cjs` 和 `tests/test_dsh_front.mjs` 前端回归：档案／偏好、预算、调度、工作空间布局，以及星图的画布、几何、筛选、选区、飞行和主题。CI 还检查星图生成物和适配器语法；另有 Windows 安装契约与 DSH 包元数据解析检查。
 
-`python benchmarks/run.py` 测的是字面召回排序和词法关系基线，不代表语义召回或判边模型准确率。项目按 MIT 许可发布，见 [LICENSE](LICENSE)。第三方模型权重不随仓库分发，其许可另行规定。
+`python benchmarks/run.py` 是无模型、无网络的 CI 冒烟，只测字面召回排序和词法关系基线，不代表语义召回或判边模型准确率。如需用本地 0.6B 编码器和 4B 判边模型做语义召回与带边消融，见 [`benchmarks/locomo/`](benchmarks/locomo/README.md)。项目按 MIT 许可发布，见 [LICENSE](LICENSE)。第三方模型权重不随仓库分发，其许可另行规定。

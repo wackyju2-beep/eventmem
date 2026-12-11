@@ -121,13 +121,32 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9124:127.0.0.1:9123 my-server
 
 1. **Record.** An agent writes an event, or the adapter asks the host's auxiliary model to extract events at turn end. Long material such as logs can be attached as an artifact.
 2. **Relate.** The worker selects candidate pairs. The daemon probes the ordered decision chain at the start of a pass, chooses the first available backend, and uses it for the whole pass. Managed local models, externally run services and remote endpoints can be combined. A failed pass does not advance the cursor or switch models midway; the next pass probes again.
-3. **Recall.** FTS5 and optional local embeddings find relevant events. Existing links can surface corrections and nearby context; `mem_recall`, `mem_neighbors` and `expand` let an agent search, follow links and read the source. Standing preferences and project notes are stored as Markdown, separate from the event rows in SQLite. The host can inject preferences as stable system context and project notes as turn-specific context.
+3. **Recall.** FTS5 and optional local embeddings find relevant events, fused with weighted RRF (default `1.0` vector to `0.30` FTS): semantic ranking leads, while exact literal hits still count. Project skeletons prefer events that have not been superseded. When a hit is stale, recall resolves its `[current]` head to the hit's original RRF position and applies a soft penalty to the stale hit itself (six ranks back), so relevant history stays visible without low-relevance stale facts crowding the 12-item budget. Existing links can surface corrections and nearby context; `mem_recall`, `mem_neighbors` and `expand` let an agent search, follow links and read the source. Standing preferences and project notes are stored as Markdown, separate from the event rows in SQLite. The host can inject preferences as stable system context and project notes as turn-specific context.
 
 Core (`eventmem_core`) owns storage, recall and relation logic. Hermes calls it locally; DSH uses the daemon's HTTP data plane (`/api/mem/*`), without opening SQLite. `shared/graph` and `shared/theme` supply the generated host console UI. In Hermes, Archive and Engine reach the daemon through the dashboard proxy, while the Star chart uses the current profile's database via its own dashboard API. A custom daemon target does not redirect the Hermes Star chart: keep them pointed at the same database.
 
 The UI and model-facing strings can be localized. The stored/API values stay Chinese in both languages: kinds are `决定/尝试/结果/变更/教训` (decision, attempt, result, change, lesson); relations are `改变/否定/重复/因为/细化` (change, negate, repeat, because, refine).
 
 **Security boundary.** Keep SQLite and its WAL on the database host's local disk, never on a network share. Run only one daemon per database. The daemon binds to loopback by default and refuses a non-loopback bind without a bearer token (`--token` or `--token-file`). With a token configured, API calls require it except for a minimal `/api/health` response; static console assets are public. POSTs with a foreign `Origin` are rejected; server-to-server calls without `Origin` are allowed. Enable a token on shared machines, keep the service on trusted loopback, and use SSH rather than exposing it on an untrusted network. Local storage does not mean all model calls are local: remote extraction and decision backends receive the text they are asked to process.
+
+## Evaluation and recall tuning
+
+These measurements cover offline retrieval and edge-aware evolution only. They do not measure end-to-end LLM answer accuracy or automatic event extraction quality. The dataset and model weights are not distributed with this repository.
+
+On LoCoMo's official `observation` atomic facts (10 conversations, 1,982 scored questions after dropping the C5 adversarial questions; Reachable subset `N=1,296`), using the local `Qwen3-Embedding-0.6B` ONNX encoder and FTS5:
+
+| Setting | Fuse@10 | InBlock-Hit / Full | AvgTok |
+| --- | ---: | ---: | ---: |
+| `fts_only` | 71.0% | 72.8% / 62.2% | 389 |
+| `vec_only` | 86.5% | 88.1% / 76.5% | 394 |
+| `hybrid_default` (`1.0 : 0.30`, 600 tok / 12 items) | 85.8% | 87.6% / 75.8% | 392 |
+| `hybrid_wide` (2,000 tok / 24 items) | 85.8% | 92.4% / 82.2% | 734 |
+
+Default `rrf_fts_weight` moved from `1.0` to `0.30` (vector weight stays `1.0`, so the ratio goes from `1.0 : 1.0` to `1.0 : 0.30`), lifting Fuse@10 by 1.3 pp overall (C1 +3.7 pp, C3 +6.3 pp) and InBlock-Full by 1.2 pp; `top_k=20` and the 600-token / 12-item budget stay (widening `top_k` to 40 lowered Fuse@10), while `hybrid_wide` shows the larger-budget gain at nearly twice the tokens.
+
+On `conv-26`, after 1,550 judged pairs from the local 4B model, most of the five borderline change/negate samples below `margin=0.15` were refinements or parallel events, so the margin remains `0.15`. With `STALE_RANK_PENALTY = 6`, the edge-aware run stays at InBlock-Hit 86.78% / InBlock-Full 76.03%; resolved `[current]` hits rise from 20 to 35 questions while redundant stale hits fall from 40 to 13.
+
+Reproduction and per-category tables: [`benchmarks/locomo/README.md`](benchmarks/locomo/README.md).
 
 ## Documentation
 
@@ -141,7 +160,7 @@ The UI and model-facing strings can be localized. The stored/API values stay Chi
 | Configuration layers, schedule and recall budgets | [Settings](docs/settings.md) |
 | HTTP data plane, identity and authentication | [API](docs/api.md) |
 | Host integration | [DSH adapter](adapters/dsh/README.md) · [Hermes catalog provider](adapters/hermes-catalog/eventmem/README.md) · [Original adapter handoff (historical)](docs/ADAPTER-BRIEF.md) |
-| Reproducible fixtures and what they measure | [Benchmarks](benchmarks/README.md) |
+| Reproducible fixtures and what they measure | [Benchmarks](benchmarks/README.md) · [LoCoMo evaluation](benchmarks/locomo/README.md) |
 
 <a id="limitations"></a>
 
@@ -160,4 +179,4 @@ I built eventmem for my own agent on a mini PC without a GPU. Chunked recall kep
 
 The [CI workflow](.github/workflows/tests.yml) runs `tests/test_*.py` with Python 3.11 and 3.12 on Ubuntu, checks the Hermes catalog copy, and runs a benchmark smoke test. On Ubuntu and Windows, Node 22 runs the DSH adapter and host contracts, plus selected front-end regressions in `tests/test_*.cjs` and `tests/test_dsh_front.mjs`: Archive/preferences, budgets, scheduling, workspace layout, and the Star chart's canvas, geometry, filters, selection, flight and themes. It also checks generated graph assets and adapter syntax. A Windows job checks the installer contract and parses the DSH package metadata.
 
-`python benchmarks/run.py` measures literal recall ranking and a lexical relation baseline, not semantic recall or decision-model accuracy. MIT; see [LICENSE](LICENSE). Third-party model weights are not bundled and have their own licenses.
+`python benchmarks/run.py` is a model-free, network-free CI smoke test for literal recall ranking and a lexical relation baseline, not semantic recall or decision-model accuracy. For semantic recall and edge-aware ablations with the local 0.6B encoder and 4B decision model, see [`benchmarks/locomo/`](benchmarks/locomo/README.md). MIT; see [LICENSE](LICENSE). Third-party model weights are not bundled and have their own licenses.
