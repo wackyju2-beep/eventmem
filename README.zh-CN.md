@@ -133,7 +133,7 @@ Core（`eventmem_core`）负责存储、召回和判边逻辑。Hermes 在本机
 
 这里的测量只覆盖离线检索召回和带边演进效果，不代表端到端 LLM 问答准确率，也不代表自动事件抽取质量。数据集与模型权重不随仓库分发。
 
-在 LoCoMo 官方 `observation` 原子事实（10 段完整对话，1,982 题计分，已排除 C5 对抗题；Reachable 口径 `N=1,296`）上，使用本地 `Qwen3-Embedding-0.6B` ONNX 编码器与 FTS5：
+在 LoCoMo 官方 `observation` 原子事实（10 段完整对话，1,982 题计分；Reachable 口径 `N=1,296`，已排除 C5 对抗题）上，使用本地 `Qwen3-Embedding-0.6B` ONNX 编码器与 FTS5：
 
 | 配置 | Fuse@10 | InBlock-Hit / Full | AvgTok |
 | --- | ---: | ---: | ---: |

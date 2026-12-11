@@ -133,7 +133,7 @@ The UI and model-facing strings can be localized. The stored/API values stay Chi
 
 These measurements cover offline retrieval and edge-aware evolution only. They do not measure end-to-end LLM answer accuracy or automatic event extraction quality. The dataset and model weights are not distributed with this repository.
 
-On LoCoMo's official `observation` atomic facts (10 conversations, 1,982 scored questions after dropping the C5 adversarial questions; Reachable subset `N=1,296`), using the local `Qwen3-Embedding-0.6B` ONNX encoder and FTS5:
+On LoCoMo's official `observation` atomic facts (10 conversations, 1,982 scored questions; Reachable subset `N=1,296` excluding C5 adversarial questions), using the local `Qwen3-Embedding-0.6B` ONNX encoder and FTS5:
 
 | Setting | Fuse@10 | InBlock-Hit / Full | AvgTok |
 | --- | ---: | ---: | ---: |

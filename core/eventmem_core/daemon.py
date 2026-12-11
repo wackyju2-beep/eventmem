@@ -1861,6 +1861,8 @@ class Daemon:
         """
         vec = mem.encode("[%s] %s %s" % (event.get("project") or "未归类", event["kind"], event["text"]))
         if not vec:
+            # 正文已经改了，旧向量对应的是改前文本；继续留着会让旧语义阴魂不散。
+            mem.store.update_vec(int(event["id"]), None)
             return "skipped", 0, "Embedding 编码器不可用（模型文件或运行时缺失）"
         mem.store.update_vec(int(event["id"]), vec)
         return "updated", len(vec) // 4, ""

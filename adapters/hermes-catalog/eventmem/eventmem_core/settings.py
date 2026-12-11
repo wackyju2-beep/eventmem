@@ -379,6 +379,9 @@ def _validate(policy: Any, name: str, warn) -> None:
         if not 0.0 <= policy.rrf_fts_weight <= 1.0:
             warn(f"{name}.rrf_fts_weight 必须在 0–1；用默认值")
             return False
+        if policy.rrf_vec_weight == 0 and policy.rrf_fts_weight == 0:
+            warn(f"{name}: rrf_vec_weight 与 rrf_fts_weight 不能同时为 0；用默认值")
+            return False
         bad = [r for r in policy.neighbour_rels if r not in RELS]
         if bad:
             warn(f"{name}.neighbour_rels 含非法 rel {bad}；用默认值")

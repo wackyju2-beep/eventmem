@@ -192,7 +192,8 @@ def test_rrf_weights_apply_and_validate() -> None:
 
     for bad in ({"rrf_vec_weight": -0.01}, {"rrf_vec_weight": 1.01},
                 {"rrf_fts_weight": -0.1}, {"rrf_fts_weight": 1.2},
-                {"rrf_fts_weight": float("nan")}):
+                {"rrf_fts_weight": float("nan")},
+                {"rrf_vec_weight": 0, "rrf_fts_weight": 0}):
         warnings: list[str] = []
         fallback = apply(CoreSettings(), {"recall": bad}, warn=warnings.append)
         check_eq(fallback.recall, RecallPolicy(), f"invalid {bad!r} falls back")

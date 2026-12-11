@@ -145,6 +145,7 @@ class EventMem:
         self._explicit_encoder = encoder is not None
         self._encoder_dead = False
         self._vec_dim_warned = False
+        self._vec_sig_warned = False
         self.front = FrontMemory(settings.front_memory_root, settings.recall)
         self._ensure_front_projects()
         # 这个实例代表哪个宿主（adapter 声明一次，所有写入自动带标签）。共用一个库时，
@@ -356,6 +357,20 @@ class EventMem:
         """
         if vec is None:
             vec = self.encode(self._event_embed_text(kind, text, project))
+        enc_sig = ""
+        enc = None
+        try:
+            enc = self.encoder()
+        except Exception:  # noqa: BLE001 - signature is an optional guard
+            enc = None
+        if enc is not None:
+            enc_sig = str(getattr(enc, "signature", "") or "")
+        getter = getattr(self.store, "get_meta", None)
+        try:
+            lib_sig = str(getter("embed_signature") or "") if callable(getter) else ""
+        except Exception:  # noqa: BLE001
+            lib_sig = ""
+        new_dim = 0
         if vec is not None:
             raw_bytes = vec if isinstance(vec, (bytes, bytearray, memoryview)) else _vector_bytes(vec)
             new_dim = (len(raw_bytes) // 4) if (raw_bytes and len(raw_bytes) % 4 == 0) else 0
@@ -371,11 +386,31 @@ class EventMem:
                             "eventmem: skipping vector (%d-d) that differs from existing library %s; run reembed",
                             new_dim, sorted(dims),
                         )
-        return self.store.add_event(kind, text, ts=ts, project=project, session=session,
-                                    art_id=art_id, art_path=art_path,
-                                    extra_projects=extra_projects,
-                                    agent=self.agent if agent is None else agent, vec=vec,
-                                    **({"reseat": True} if reseat else {}))
+            if vec is not None and lib_sig and enc_sig and lib_sig != enc_sig:
+                vec = None
+                if not self._vec_sig_warned:
+                    self._vec_sig_warned = True
+                    logger.warning(
+                        "eventmem: skipping vector with embedding signature %s "
+                        "that differs from existing library %s; run reembed",
+                        enc_sig, lib_sig,
+                    )
+        event_id = self.store.add_event(
+            kind, text, ts=ts, project=project, session=session,
+            art_id=art_id, art_path=art_path, extra_projects=extra_projects,
+            agent=self.agent if agent is None else agent, vec=vec,
+            **({"reseat": True} if reseat else {}),
+        )
+        # First vector written into a library with no signature: record what produced it.
+        if vec is not None and new_dim > 0 and enc_sig and not lib_sig:
+            setter = getattr(self.store, "set_meta", None)
+            if callable(setter):
+                try:
+                    setter("embed_signature", enc_sig)
+                    setter("embed_dim", str(new_dim))
+                except Exception as exc:  # noqa: BLE001 - metadata is best-effort
+                    logger.warning("eventmem: could not record embedding signature (%s)", exc)
+        return event_id
 
     def _warm_project_summaries(self, encoder: Any, dim: int) -> None:
         if not self.front.enabled or encoder is None or dim <= 0:
@@ -470,31 +505,52 @@ class EventMem:
                 updates.append((int(ev["id"]), vec))
             else:
                 skipped += 1
+                emit(idx, len(updates), skipped)
+                break               # 一条失败即整体中止，不提交任何部分更新
             emit(idx, len(updates), skipped)
 
         if stopped:
             return {"ok": False, "error": "stopped", "total": total,
                     "updated": 0, "skipped": skipped, "stopped": True}
-
-        batch_fn = getattr(self.store, "update_vecs", None)
-        if callable(batch_fn):
-            batch_fn(updates)
-        else:
-            for eid, vec in updates:
-                self.store.update_vec(eid, vec)
+        if skipped:
+            return {"ok": False,
+                    "error": f"{skipped} event(s) failed to encode; no vectors changed",
+                    "total": total, "updated": 0, "skipped": skipped, "stopped": False}
 
         actual_dim = len(first_vec) // 4
         sig = str(getattr(enc, "signature", "") or "")
-        setter = getattr(self.store, "set_meta", None)
-        if callable(setter):
-            if sig:
-                setter("embed_signature", sig)
-            if actual_dim > 0:
-                setter("embed_dim", str(actual_dim))
+        meta: dict[str, str] = {}
+        if sig:
+            meta["embed_signature"] = sig
+        if actual_dim > 0:
+            meta["embed_dim"] = str(actual_dim)
+        batch_fn = getattr(self.store, "update_vecs", None)
+        if callable(batch_fn):
+            try:
+                params = inspect.signature(batch_fn).parameters
+                accepts_meta = "meta" in params
+            except (TypeError, ValueError):
+                accepts_meta = False
+            if accepts_meta:
+                batch_fn(updates, meta=meta)
+            else:                   # 自定义 store：退化为非原子写入（真实 Store 走原子路径）
+                batch_fn(updates)
+                setter = getattr(self.store, "set_meta", None)
+                if callable(setter):
+                    for key, value in meta.items():
+                        setter(key, value)
+        else:
+            for eid, vec in updates:
+                self.store.update_vec(eid, vec)
+            setter = getattr(self.store, "set_meta", None)
+            if callable(setter):
+                for key, value in meta.items():
+                    setter(key, value)
 
         R.clear_vector_caches()
         self._warm_project_summaries(enc, actual_dim)
         self._vec_dim_warned = False
+        self._vec_sig_warned = False
         return {"ok": True, "total": total, "updated": len(updates),
                 "skipped": skipped, "stopped": False, "dim": actual_dim, "signature": sig}
 

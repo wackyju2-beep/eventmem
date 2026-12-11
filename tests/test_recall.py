@@ -611,6 +611,20 @@ def test_rrf_weights_prefer_vector_over_fts_at_equal_rank():
 
 
 @test
+def test_rrf_zero_weight_channels_are_skipped():
+    """权重为 0 的通道不进入融合；两路都为 0 时没有候选。"""
+    store = FakeStore(fts_override={"q": [(1, 9.0)]})
+    store.add(1, ts(2026, 10, 2), "结果", "记录", project="Qwen训练",
+              vec=struct.pack("<2f", 1.0, 0.0))
+
+    assert recall_mod._fuse(store, None, "q", 10, qvec=[1.0, 0.0],
+                            vec_weight=0.0, fts_weight=0.0) == []
+    ids = [eid for eid, _score in recall_mod._fuse(
+        store, None, "q", 10, qvec=[1.0, 0.0], vec_weight=0.0, fts_weight=1.0)]
+    assert ids == [1], ids
+
+
+@test
 def test_rrf_pure_fts_order_is_unchanged_by_weight():
     """没有向量时只有 FTS 一路；权重只是统一缩放，排序必须原样保留。"""
     store = FakeStore(fts_override={"q": [(3, 9.0), (1, 5.0), (2, 1.0)]})
@@ -1468,6 +1482,64 @@ def test_rank_projects_activity_count_is_not_capped_by_centroid_window():
             store.add_event("结果", f"b{idx}", project="B", ts=float(idx), vec=struct.pack("<2f", 1, 0))
         ranked = recall_mod.rank_projects(store, None, "no match", policy=RecallPolicy(project_centroid_recent=2))
         assert [(p["name"], p["count"], p["score"]) for p in ranked] == [("B", 4, -2.0), ("A", 3, -2.0)]
+
+
+@test
+def test_same_timestamp_id_order_marks_superseded_and_skips_skeleton():
+    """同 ts 下 #2 改变 #1：必须按 (ts,id) 把 #1 标失效，并从骨架跳过。"""
+    store = FakeStore()
+    project = "P"
+    t = ts(2026, 9, 1)
+    store.add(1, t, "结果", "同刻但旧的 #1", project=project)
+    store.add(2, t, "变更", "同刻但新的 #2", project=project)
+    store.add(3, t - 1, "结果", "更早的活跃结果", project=project)
+    store.add_edge(2, 1, "改变")
+
+    marks: dict[int, str] = {}
+    recall_mod._mark_superseded(store, store.chain(1), marks)
+    assert 1 in marks, "同 ts、更大 id 的改变边必须把 #1 标失效: %r" % marks
+    assert "已失效" in marks[1], marks
+
+    skeleton = recall_mod._skeleton(store, store.projects[project], [])
+    ids = [e["id"] for e in skeleton]
+    assert 1 not in ids, "失效的 #1 不该进骨架: %r" % ids
+    assert 3 in ids, "应回退到更早的活跃结果 #3: %r" % ids
+
+    store.fts_override["q"] = [(1, 9.0)]
+    out = recall(store, None, "q", budget_tokens=600)
+    line1 = next(line for line in out.split("\n") if line.startswith("#1 ") or "] #1 " in line)
+    assert "已失效" in line1, line1
+
+
+@test
+def test_skeleton_budget_trimmed_candidate_can_enter_hit_segment():
+    """骨架候选被 skeleton_budget 裁掉后，若命中 RRF，仍必须进命中段。"""
+    store = FakeStore(fts_override={"q": [(1, 9.0), (2, 8.0)]})
+    project = "P"
+    store.add(1, ts(2026, 9, 1), "决定", "why " * 80, project=project)
+    store.add(2, ts(2026, 9, 2), "结果", "active result", project=project)
+    out = recall(store, None, "q", budget_tokens=600, skeleton_budget=40, max_items=10)
+    body = body_lines(out)
+    assert any("#1 " in line for line in body), \
+        "被骨架预算裁掉的 #1 没有进入命中段:\n" + out
+    assert any("#2 " in line for line in body), out
+
+
+@test
+def test_resolve_current_does_not_overwrite_a_stale_mark():
+    """FakeStore 的 resolve_head 不查否定；recall 的防御必须拦住已失效的 B。"""
+    store = FakeStore()
+    project = "P"
+    store.add(1, ts(2026, 9, 1), "决定", "A", project=project)
+    store.add(2, ts(2026, 9, 2), "变更", "B", project=project)
+    store.add(3, ts(2026, 9, 3), "结果", "C 否定 B", project=project)
+    store.add_edge(2, 1, "改变")
+    store.add_edge(3, 2, "否定")
+    store.fts_override["q"] = [(1, 9.0)]
+    out = recall(store, None, "q", budget_tokens=600)
+    assert "当前" not in out, "[当前] 不能盖到被否定的 B 上:\n" + out
+    line2 = next(line for line in out.split("\n") if line.startswith("#2 ") or "] #2 " in line)
+    assert "已失效" in line2, line2
 
 
 def main() -> int:

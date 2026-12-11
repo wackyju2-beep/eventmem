@@ -61,7 +61,7 @@ RESULTS = HERE / "results"
 DEFAULT_OUT = RESULTS / "report.json"
 MISSES_OUT = RESULTS / "misses.json"
 
-LINE_ID = re.compile(r"#(\d+)")
+LINE_ID = re.compile(r"(?:^|\] )#(\d+)", re.MULTILINE)
 DIA_RE = re.compile(r"D(\d+):(\d+)")
 SESSION_OBS_RE = re.compile(r"session_(\d+)_observation\Z")
 SESSION_DATE_RE = re.compile(r"session_(\d+)_date_time\Z")
@@ -231,13 +231,21 @@ def _read_meta(meta_path: Path) -> Optional[dict]:
         return None
 
 
-def cache_is_valid(sample: dict, db_path: Path, meta_path: Path, source_hash: str) -> bool:
+def cache_is_valid(sample: dict, db_path: Path, meta_path: Path, source_hash: str,
+                   embed_signature: str = "", embed_dim: int = 0) -> bool:
     if not db_path.is_file() or not meta_path.is_file():
         return False
     meta = _read_meta(meta_path)
     if not meta or meta.get("sample_id") != sample.get("sample_id"):
         return False
     if meta.get("source_sha256") != source_hash:
+        return False
+    if str(meta.get("embed_signature") or "") != str(embed_signature or ""):
+        return False
+    try:
+        if int(meta.get("embed_dim") or 0) != int(embed_dim or 0):
+            return False
+    except (TypeError, ValueError):
         return False
     events = meta.get("events")
     if not isinstance(events, dict) or not events:
@@ -274,6 +282,8 @@ def ingest_sample(
     encoder: Any,
     source: Path,
     source_hash: str,
+    embed_signature: str,
+    embed_dim: int,
     rebuild: bool,
 ) -> tuple[dict, bool, float]:
     """Build (or reuse) one sample cache.  Returns (meta, reused, seconds)."""
@@ -282,7 +292,8 @@ def ingest_sample(
         raise SystemExit("sample without sample_id")
     db_path, meta_path = cache_paths(sample_id)
 
-    if not rebuild and cache_is_valid(sample, db_path, meta_path, source_hash):
+    if not rebuild and cache_is_valid(sample, db_path, meta_path, source_hash,
+                                      embed_signature, embed_dim):
         return _read_meta(meta_path) or {}, True, 0.0
 
     started = time.perf_counter()
@@ -326,6 +337,8 @@ def ingest_sample(
         "sample_id": sample_id,
         "source": str(source),
         "source_sha256": source_hash,
+        "embed_signature": str(embed_signature or ""),
+        "embed_dim": int(embed_dim or 0),
         "built_at": datetime.now().isoformat(timespec="seconds"),
         "event_count": len(events),
         "events": events,
@@ -630,6 +643,8 @@ def fusion_snapshot(
     top_k: int,
     min_score: float,
     rrf_k: int,
+    vec_weight: float,
+    fts_weight: float,
 ) -> dict:
     """One raw ``_fuse()`` view, shared by the two arms that need attribution."""
     if qvec is None:
@@ -637,6 +652,7 @@ def fusion_snapshot(
     fused = R._fuse(
         store, encoder, question, top_k,
         min_score=min_score, qvec=qvec, rrf_k=rrf_k,
+        vec_weight=vec_weight, fts_weight=fts_weight,
     )
     return {
         "fused_rank": {int(eid): rank for rank, (eid, _score) in enumerate(fused)},
@@ -930,6 +946,8 @@ def evaluate(
                                 top_k=arm["policy"].top_k,
                                 min_score=arm["policy"].min_score,
                                 rrf_k=arm["policy"].rrf_k,
+                                vec_weight=arm["policy"].rrf_vec_weight,
+                                fts_weight=arm["policy"].rrf_fts_weight,
                             )
                         attributed = attribute_question(
                             arm_name=name,
@@ -1277,6 +1295,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     source_hash = sha256_file(data_path)
 
     encoder = encoder_or_die(base_settings)
+    embed_signature = str(getattr(encoder, "signature", "") or "")
+    embed_dim = int(getattr(encoder, "dim", 0) or getattr(encoder, "actual_dim", 0) or 0)
     print(
         f"dataset={data_path} samples={len(samples)} "
         f"models_root={base_settings.models_root} interpreter={sys.executable}"
@@ -1291,6 +1311,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             encoder=encoder,
             source=data_path,
             source_hash=source_hash,
+            embed_signature=embed_signature,
+            embed_dim=embed_dim,
             rebuild=args.rebuild,
         )
         metas[sample_id] = meta

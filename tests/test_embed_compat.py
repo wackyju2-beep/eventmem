@@ -418,13 +418,15 @@ def test_openai_embedding_encoder_http_and_failures():
 # --------------------------------------------------------------------------- Guard, cache, reembed
 
 class _SigEncoder:
-    def __init__(self, dim: int, sig: str, *, fail_first: bool = False, fail_all: bool = False):
+    def __init__(self, dim: int, sig: str, *, fail_first: bool = False,
+                 fail_all: bool = False, fail_at: int | None = None):
         self._dim = dim
         self._sig = sig
         self.fail_first = fail_first
         self.fail_all = fail_all
+        self.fail_at = fail_at
         self.calls: list[tuple[str, bool]] = []
-        self.error = "stub error" if (fail_first or fail_all) else ""
+        self.error = "stub error" if (fail_first or fail_all or fail_at) else ""
 
     @property
     def dim(self):
@@ -443,7 +445,8 @@ class _SigEncoder:
 
     def encode(self, text: str, is_query: bool = False):
         self.calls.append((text, is_query))
-        if self.fail_all or (self.fail_first and len(self.calls) == 1):
+        if (self.fail_all or (self.fail_first and len(self.calls) == 1)
+                or (self.fail_at is not None and len(self.calls) == self.fail_at)):
             return None
         # Deterministic vector tied to signature so two encoders with same dim produce different vecs
         val = 1.0 if "A" in self._sig else -1.0
@@ -483,6 +486,8 @@ def test_vector_guard_and_reembed_all():
 
         e1 = mem.add_event("决定", "first decision", project="alpha")
         e2 = mem.add_event("结果", "unfiled outcome")
+        check_eq(mem.store.get_meta("embed_signature"), "sig-A", "first vector records signature")
+        check_eq(mem.store.get_meta("embed_dim"), "8", "first vector records dimension")
 
         # Legacy DB compatibility: vectors present, no embed_signature -> OK if single dim == encoder dim, writes embed_dim
         compat = check_vector_compat(mem.store, enc_old, write_meta=True)
@@ -545,9 +550,31 @@ def test_vector_guard_and_reembed_all():
         check_eq(check_vector_compat(mem2.store, enc_same_dim_diff_sig)["status"], "mismatch",
                  "different signature with same dim is mismatch")
 
+        # Same dim, different signature: add_event keeps the text but drops the vector.
+        enc_same_dim_diff_sig_2 = _SigEncoder(16, "sig-D")
+        mem_sig = EventMem(settings, encoder=enc_same_dim_diff_sig_2)
+        e_sig = mem_sig.add_event("结果", "signature differs", project="alpha")
+        check_eq(mem_sig.get_event(e_sig)["vec"], None, "same-dim signature mismatch drops vec")
+        check_eq(mem_sig.get_event(e_sig)["text"], "signature differs", "event itself is still written")
+        check_eq(mem_sig.store.get_meta("embed_signature"), "sig-B", "library signature not overwritten")
+
+        # A later encode failure aborts the whole pass: no partial updates and no meta rewrite.
+        before = {e: mem_sig.get_event(e)["vec"] for e in (e1, e2, e3, e4)}
+        enc_partial = _SigEncoder(16, "sig-partial", fail_at=2)
+        mem_partial = EventMem(settings, encoder=enc_partial)
+        partial = mem_partial.reembed_all()
+        check_eq(partial["ok"], False, "second-event encode failure aborts")
+        check_eq(partial["skipped"], 1, "one skipped event")
+        check_eq({e: mem_partial.get_event(e)["vec"] for e in (e1, e2, e3, e4)}, before,
+                 "no partial vector updates after abort")
+        check_eq(mem_partial.store.get_meta("embed_signature"), "sig-B",
+                 "embed_signature untouched after abort")
+
         mem.close()
         mem2.close()
         mem_fail.close()
+        mem_sig.close()
+        mem_partial.close()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

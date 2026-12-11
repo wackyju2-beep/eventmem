@@ -216,6 +216,30 @@ def test_edit_stamps_edited_ts_and_reports_the_vector():
 
 
 @case
+def test_edit_without_encoder_clears_the_stale_vector():
+    db = fresh_db()
+    try:
+        daemon = daemon_mod.Daemon(settings_for(db))
+        with running_server(daemon) as api:
+            eid = seed(daemon, "决定", "旧正文")
+            daemon.mem().store.update_vec(eid, vec(1.0, 0.0))
+            mem = daemon.mem()
+            mem._encoder = None
+            mem._encoder_dead = True
+
+            status, body = api.request("/api/mem/graph/event", method="POST",
+                                       body={"id": eid, "text": "新正文"})
+            check_eq(status, 200, "edit still lands")
+            check_eq(body["vector"], "skipped", "no encoder means skipped")
+            check_eq(body["dim"], 0, "no dimension produced")
+            row = daemon.mem().store._db.execute(
+                "SELECT vec FROM events WHERE id = ?", (eid,)).fetchone()
+            check(row["vec"] is None, "the pre-edit vector must be cleared")
+    finally:
+        finish(daemon, db)
+
+
+@case
 def test_moving_a_project_moves_membership_and_cross_flags():
     db = fresh_db()
     try:

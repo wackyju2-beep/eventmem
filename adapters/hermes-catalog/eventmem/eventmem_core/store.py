@@ -36,7 +36,7 @@ import re
 import sqlite3
 import threading
 import time
-from typing import Any, Callable, Iterable, Optional, Sequence
+from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 
 try:  # imported as ``eventmem.store`` (package) …
     from .schema import ensure_schema
@@ -453,14 +453,29 @@ class Store:
             self._db.execute("UPDATE events SET vec = ? WHERE id = ?", (_as_bytes(vec), eid))
             self._db.commit()
 
-    def update_vecs(self, pairs: Sequence[tuple[int, Optional[bytes]]]) -> int:
-        """Batch-update embeddings in one transaction."""
+    def update_vecs(self, pairs: Sequence[tuple[int, Optional[bytes]]],
+                    *, meta: Optional[Mapping[str, str]] = None) -> int:
+        """Batch-update embeddings (and optional meta keys) in one transaction.
+
+        ``meta`` is written in the same SQLite transaction as the vector updates so a
+        re-embed pass can commit its signature/dimension atomically with the vectors.
+        """
         rows = [(_as_bytes(vec), int(eid)) for eid, vec in pairs]
         if not rows:
             return 0
         with self._lock:
-            self._db.executemany("UPDATE events SET vec = ? WHERE id = ?", rows)
-            self._db.commit()
+            try:
+                self._db.executemany("UPDATE events SET vec = ? WHERE id = ?", rows)
+                if meta:
+                    self._db.executemany(
+                        "INSERT INTO meta(key, value) VALUES(?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        [(str(k), str(v)) for k, v in meta.items()],
+                    )
+                self._db.commit()
+            except Exception:
+                self._db.rollback()
+                raise
         return len(rows)
 
     def iter_events(self) -> list[dict]:
@@ -850,11 +865,21 @@ class Store:
                     break
                 cand_vec = _unit_vector(cand.get("vec"))
                 if min_cos and cur_vec and cand_vec and _cosine(cur_vec, cand_vec) < float(min_cos):
-                    break                  # 换了别的东西，不是同一个取值 → 停在这里
+                    return None            # 换了别的东西：中间态不是当前值
                 cur, cur_vec = cand, cand_vec
                 seen.add(int(cand["id"]))
                 hops += 1
             if hops == 0:
+                return None
+            # 被否定的末端没有「当前值」可宣称：A ←B(改变)←C(否定) 时 B 已失效。
+            negated = self._db.execute(
+                "SELECT 1 FROM edges g JOIN events s ON s.id = g.src "
+                "JOIN events d ON d.id = g.dst "
+                "WHERE g.dst = ? AND g.rel = ? "
+                "AND (s.ts > d.ts OR (s.ts = d.ts AND s.id > d.id)) LIMIT 1",
+                (int(cur["id"]), REL_DENY),
+            ).fetchone()
+            if negated is not None:
                 return None
             return {"event": cur, "hops": hops}
 

@@ -242,6 +242,15 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
     #    （命中旧值→拖出新值，命中新值→拖出被取代的旧值）。骨架段已给的 id 不重复。
     #    装填优先级用 (tier, effective_rank, seq) 表达，而不是把失效命中硬踢到队尾：
     #    高相关旧值仍可能进块，弱相关旧值自然会落到活跃命中之后被预算淘汰。
+    # 骨架候选与实际渲染是两回事：预算/``max_items`` 可能把候选裁掉。命中段只应
+    # 跳过真正已经给出正文的 id，否则被裁掉的骨架候选会永久丢失。
+    skel_result = RenderResult()
+    if skeleton:
+        skel_result = _render(skeleton, marks, {}, budget_tokens=skeleton_budget,
+                              max_items=max_items, shown=shown, sort_rows=False,
+                              single=False, header=False, repeat_max=pol.repeat_max)
+    skeleton_rendered_ids = skel_result.new_ids | skel_result.repeat_ids
+
     priority: dict[int, tuple[tuple[int, float, int], dict]] = {}
     seq = 0
 
@@ -254,7 +263,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
             eid = int(ev["id"])
         except (TypeError, ValueError):
             return False
-        if eid in skeleton_ids:
+        if eid in skeleton_rendered_ids:
             return False
         seq += 1
         key = (int(tier), float(effective_rank), seq)
@@ -264,7 +273,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         priority[eid] = (key, ev)
         return True
 
-    new_hits = [eid for eid in order if eid not in shown and eid not in skeleton_ids]
+    new_hits = [eid for eid in order if eid not in shown and eid not in skeleton_rendered_ids]
     resolved: set[int] = set()
 
     def resolve_current(seed_ev: dict, rank: int) -> "dict | None":
@@ -297,8 +306,14 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
             hid = int(head["id"])
         except (TypeError, ValueError):
             return None
-        if hid == seed or hid in skeleton_ids:
+        if hid == seed or hid in skeleton_rendered_ids:
             return None
+        existing = marks.get(hid)
+        if existing is not None and existing != current_mark():
+            return None                # 防御：已判失效的末端不许被覆盖成「当前」
+        if _event_superseded(store, head, events):
+            _mark_superseded(store, [head], marks)
+            return None                # 末端自身还有更新的否定/改变入边
         marks[hid] = current_mark()
         existed = hid in priority
         push(head, 0, float(rank))
@@ -317,7 +332,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         ev = events[eid]
         members = pull_chain(eid)              # 先算失效标记，再决定入队顺序
         stale = bool(marks.get(eid))
-        if eid in skeleton_ids:
+        if eid in skeleton_rendered_ids:
             # 骨架已经给过这条正文；它若已失效，仍要把「当前值」带进命中段。
             # eid 自己不重复进 basket，避免骨架/命中段同 id 双份。
             if stale and eid not in shown:
@@ -363,14 +378,9 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
 
     body = [ev for _key, ev in sorted(priority.values(), key=lambda item: item[0])]
     body_result = RenderResult()
-    skel_result = RenderResult()
-    if not skeleton and not body:
+    if not skeleton_rendered_ids and not body:
         return ""
     # 先按「多项目」成本装填（行首带 [项目] 是上界），渲染后再按真正留下的项目决定表头。
-    if skeleton:
-        skel_result = _render(skeleton, marks, {}, budget_tokens=skeleton_budget,
-                              max_items=max_items, shown=shown, sort_rows=False,
-                              single=False, header=False, repeat_max=pol.repeat_max)
     if body:
         body_result = _render(body, marks, dict(hits),
                               budget_tokens=budget_tokens, max_items=max_items,
@@ -415,17 +425,20 @@ def _fuse(store, encoder, query: str, top_k: int,
     """向量 top-k + FTS top-k → 加权 RRF（k=60）。任一路为空也能工作。
 
     默认向量权重 1.0、FTS 权重 0.30：字面命中只作补充，避免 short query 被
-    FTS 的精确词面压过语义召回。权重为 0 时该路仍有排名，但贡献为 0。
+    FTS 的精确词面压过语义召回。权重 ``<= 0`` 的通道被完全跳过（不 encode、不查库）；
+    两个通道都为 0 时返回空列表，由 settings 在加载期拒绝这种配置。
 
     ``qvec`` 是调用方已经算好的 query 向量（prefetch 一次编码、recall 与 project_hint 共用）：
     一次 encode 实测 25–30 ms，是这条热路径上最贵的一步。
     """
     rankings: list[tuple[list[tuple[int, float]], float]] = []
-    if qvec is None:
-        qvec = _encode_query(encoder, query)
-    if qvec is not None:
-        rankings.append((_vector_search(store, qvec, top_k, min_score), float(vec_weight)))
-    rankings.append((_fts_search(store, query, top_k), float(fts_weight)))
+    if float(vec_weight) > 0:
+        if qvec is None:
+            qvec = _encode_query(encoder, query)
+        if qvec is not None:
+            rankings.append((_vector_search(store, qvec, top_k, min_score), float(vec_weight)))
+    if float(fts_weight) > 0:
+        rankings.append((_fts_search(store, query, top_k), float(fts_weight)))
 
     fused: dict[int, float] = {}
     for ranking, weight in rankings:
@@ -679,6 +692,25 @@ def _focus_projects(events: dict[int, dict], order: list[int]) -> list[tuple[str
     return focus
 
 
+def _source_is_newer(ts: float, eid: int, src_ts: Any, src_id: Any) -> bool:
+    """True when ``(src_ts, src_id)`` is newer than ``(ts, eid)``.
+
+    Falls back to the timestamp-only rule when the source entry has no id (older
+    ``superseded_by`` payloads, or a store implementation that does not expose it).
+    """
+    try:
+        src_ts = float(src_ts)
+    except (TypeError, ValueError):
+        return False
+    if src_id is None:
+        return src_ts > ts
+    try:
+        src_id = int(src_id)
+    except (TypeError, ValueError):
+        return src_ts > ts
+    return (src_ts, src_id) > (float(ts), int(eid))
+
+
 def _event_superseded(store, ev: dict, by_id: dict[int, dict]) -> bool:
     """True when a later 改变/否定 edge points at ``ev``.
 
@@ -689,6 +721,7 @@ def _event_superseded(store, ev: dict, by_id: dict[int, dict]) -> bool:
     """
     try:
         ts = float(ev.get("ts") or 0.0)
+        eid = int(ev.get("id"))
     except (TypeError, ValueError):
         return False
     embedded = ev.get("superseded_by")
@@ -698,11 +731,7 @@ def _event_superseded(store, ev: dict, by_id: dict[int, dict]) -> bool:
                 continue
             if item.get("rel") not in CHAIN_RELS:
                 continue
-            try:
-                src_ts = float(item.get("ts"))
-            except (TypeError, ValueError):
-                continue
-            if src_ts > ts:
+            if _source_is_newer(ts, eid, item.get("ts"), item.get("id")):
                 return True
         return False
     for edge in _edges_into(store, ev.get("id")):
@@ -714,16 +743,23 @@ def _event_superseded(store, ev: dict, by_id: dict[int, dict]) -> bool:
             continue
         source = by_id.get(src)
         if source is not None:
-            try:
-                src_ts = float(source.get("ts") or 0.0)
-            except (TypeError, ValueError):
-                continue
+            src_ts = source.get("ts")
+            src_id = source.get("id")
         else:
-            try:
-                src_ts = float(edge.get("src_ts"))
-            except (TypeError, ValueError):
-                continue
-        if src_ts > ts:
+            src_ts = edge.get("src_ts")
+            src_id = src
+            if src_ts is None:
+                # 自定义 store 的 edges_into 可能不带 src_ts；补一次按 id 取事件。
+                getter = getattr(store, "get_event", None)
+                if callable(getter):
+                    try:
+                        source = getter(src)
+                    except Exception:  # noqa: BLE001
+                        source = None
+                    if isinstance(source, dict):
+                        src_ts = source.get("ts")
+                        src_id = source.get("id", src)
+        if _source_is_newer(ts, eid, src_ts, src_id):
             return True
     return False
 
@@ -906,9 +942,14 @@ def _mark_superseded(store, chain: list[dict], marks: dict[int, str]) -> None:
                     src_ts = float(item.get("ts"))
                 except (TypeError, ValueError):
                     continue
-                if src_ts <= ts:
+                src_id = item.get("id")
+                if not _source_is_newer(ts, eid, src_ts, src_id):
                     continue
-                rank = (src_ts, 0 if rel == "改变" else 1)
+                try:
+                    src_id = int(src_id) if src_id is not None else 0
+                except (TypeError, ValueError):
+                    src_id = 0
+                rank = (src_ts, src_id, 0 if rel == "改变" else 1)
                 if best is None or rank > best[0]:
                     best = (rank, str(rel), src_ts)
         else:
@@ -921,12 +962,26 @@ def _mark_superseded(store, chain: list[dict], marks: dict[int, str]) -> None:
                 except (TypeError, ValueError):
                     continue
                 source = by_id.get(src)
-                if source is None:
+                if source is not None:
+                    src_ts = float(source.get("ts") or 0.0)
+                    src_id = int(source.get("id") or src)
+                else:
+                    src_ts = edge.get("src_ts")
+                    src_id = src
+                    if src_ts is None:
+                        getter = getattr(store, "get_event", None)
+                        if callable(getter):
+                            try:
+                                source = getter(src)
+                            except Exception:  # noqa: BLE001
+                                source = None
+                            if isinstance(source, dict):
+                                src_ts = source.get("ts")
+                                src_id = source.get("id", src)
+                    src_ts = float(src_ts or 0.0)
+                if not _source_is_newer(ts, eid, src_ts, src_id):
                     continue
-                src_ts = float(source.get("ts") or 0.0)
-                if src_ts <= ts:
-                    continue
-                rank = (src_ts, 0 if rel == "改变" else 1)
+                rank = (src_ts, src_id, 0 if rel == "改变" else 1)
                 if best is None or rank > best[0]:
                     best = (rank, str(rel), src_ts)
 

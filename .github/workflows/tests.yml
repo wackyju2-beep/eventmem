@@ -3,6 +3,7 @@ name: tests
 on:
   push:
   pull_request:
+  workflow_call:
 
 jobs:
   tests:
@@ -80,9 +81,11 @@ jobs:
           EVENTMEM_TEST_NODE_MODULES: ${{ github.workspace }}/tools/dsh-console-smoke/node_modules
         run: node --test tests/test_console_onboarding.mjs tests/test_web_onboarding.mjs tests/test_v062_ui_contracts.cjs
       - name: graph source, generation and renderer contracts
+        env:
+          EVENTMEM_TEST_NODE_MODULES: ${{ github.workspace }}/tools/dsh-console-smoke/node_modules
         run: |
           node tools/build-graph.mjs --check
-          node --test tests/test_graph_canvas.cjs tests/test_graph_geometry.cjs tests/test_graph_filters.cjs tests/test_graph_lasso.cjs tests/test_graph_flight.cjs tests/test_graph_focus_contract.cjs tests/test_graph_page.cjs tests/test_graph_theme.cjs tests/test_projection_css_regression.cjs
+          node --test tests/test_graph_canvas.cjs tests/test_graph_geometry.cjs tests/test_graph_filters.cjs tests/test_graph_lasso.cjs tests/test_graph_flight.cjs tests/test_graph_focus_contract.cjs tests/test_graph_page.cjs tests/test_graph_theme.cjs tests/test_projection_css_regression.cjs tests/test_graph_inspector.cjs tests/test_spaces_motion.cjs
       - name: syntax check
         run: |
           node --check adapters/dsh/index.js

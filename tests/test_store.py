@@ -750,9 +750,8 @@ def test_resolve_head_walks_only_unambiguous_improvements(store: Store) -> None:
     store._db.commit()
     e = store.add_event("变更", "把 cron pause 了", ts=400.0, project="小主机", vec=vec(0, 1, 0))
     store.add_edge(e, c, "改变", 0.9, "jev")
-    got = store.resolve_head(a, max_hops=3, min_cos=0.9)
-    assert got and got["hops"] == 2 and got["event"]["id"] == c, \
-        "低 cos 的后继不该被当成当前值: %r" % (got,)
+    assert store.resolve_head(a, max_hops=3, min_cos=0.9) is None, \
+        "低 cos 的中间态不能作为当前值返回"
     assert store.resolve_head(a, max_hops=2, min_cos=0.9) is None, \
         "还有后继但没额度时不能把中间态宣称成当前值"
 
@@ -760,6 +759,35 @@ def test_resolve_head_walks_only_unambiguous_improvements(store: Store) -> None:
     f = store.add_event("结果", "不再用系统盘方案", ts=500.0, project="小主机", vec=vec(0.9, 0, 0))
     store.add_edge(f, e, "否定", 0.9, "jev")
     assert store.resolve_head(e, max_hops=3, min_cos=0.0) is None, "否定不该被追成新值"
+
+
+@case
+def test_resolve_head_refuses_a_negated_head(store: Store) -> None:
+    """A ←改变— B ←否定— C：B 已失效，不能把 B 当当前值。"""
+    store.add_project("p")
+    a = store.add_event("决定", "A", ts=100.0, project="p")
+    b = store.add_event("变更", "B", ts=100.0, project="p")   # 同刻靠 id 更新
+    c = store.add_event("结果", "C", ts=100.0, project="p")
+    store.add_edge(b, a, "改变", 0.9, "jev")
+    store.add_edge(c, b, "否定", 0.9, "jev")
+    assert store.resolve_head(a, max_hops=3, min_cos=0.0) is None, "被否定的 B 不能成为 [当前]"
+
+
+@case
+def test_resolve_head_low_cos_on_second_hop_is_not_a_current_value(store: Store) -> None:
+    """A → B → C，cos(A,B) 达标、cos(B,C) 低：B 是中间态，整体返回 None。"""
+    import struct
+
+    def vec(*values):
+        return struct.pack("<%df" % len(values), *values)
+
+    store.add_project("p")
+    a = store.add_event("决定", "A", ts=100.0, project="p", vec=vec(1, 0, 0))
+    b = store.add_event("变更", "B", ts=200.0, project="p", vec=vec(0.98, 0.1, 0))
+    c = store.add_event("变更", "C", ts=300.0, project="p", vec=vec(0, 1, 0))
+    store.add_edge(b, a, "改变", 0.9, "jev")
+    store.add_edge(c, b, "改变", 0.9, "jev")
+    assert store.resolve_head(a, max_hops=3, min_cos=0.9) is None
 
 
 @case
