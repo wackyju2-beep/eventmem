@@ -119,6 +119,9 @@ class RecallPolicy:
     max_items: int = 12
     min_score: float = 0.35
     rrf_k: int = 60
+    #: RRF 两路的相对权重（0–1）。默认向量 1.0、字面 FTS 0.30：FTS 只作补充。
+    rrf_vec_weight: float = 1.0
+    rrf_fts_weight: float = 0.30
     chain_max_depth: int = 1
     repeat_max: int = 8
     neighbour_rels: tuple[str, ...] = ("改变", "否定", "因为")
@@ -369,6 +372,12 @@ def _validate(policy: Any, name: str, warn) -> None:
             return False
         if policy.rrf_k < 1 or policy.max_items < 1 or policy.top_k < 1:
             warn(f"{name}.* 计数必须 ≥1；用默认值")
+            return False
+        if not 0.0 <= policy.rrf_vec_weight <= 1.0:
+            warn(f"{name}.rrf_vec_weight 必须在 0–1；用默认值")
+            return False
+        if not 0.0 <= policy.rrf_fts_weight <= 1.0:
+            warn(f"{name}.rrf_fts_weight 必须在 0–1；用默认值")
             return False
         bad = [r for r in policy.neighbour_rels if r not in RELS]
         if bad:

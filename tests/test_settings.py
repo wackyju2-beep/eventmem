@@ -59,6 +59,7 @@ def test_defaults_are_the_pre_split_values() -> None:
     check_eq((r.budget_tokens, r.skeleton_budget, r.skeleton_max), (600, 850, 5), "recall budgets")
     check_eq((r.top_k, r.max_items, r.min_score), (20, 12, 0.35), "recall fusion")
     check_eq((r.rrf_k, r.chain_max_depth, r.repeat_max), (60, 1, 8), "recall knobs")
+    check_eq((r.rrf_vec_weight, r.rrf_fts_weight), (1.0, 0.30), "weighted rrf")
     check_eq((r.neighbour_cap, r.neighbour_depth_max, r.project_hint_limit), (30, 3, 5), "nav")
     check_eq((r.project_suggest_min_score, r.project_suggest_margin, r.project_centroid_recent),
              (0.45, 0.06, 30), "project suggest")
@@ -179,6 +180,29 @@ def test_project_suggest_policy_apply_and_validation() -> None:
             pass
         else:
             raise AssertionError(f"strict=True must reject {bad_recall!r}")
+
+
+@case
+def test_rrf_weights_apply_and_validate() -> None:
+    good = apply(CoreSettings(), {
+        "recall": {"rrf_vec_weight": "0.85", "rrf_fts_weight": "0.15"}
+    })
+    check_eq((good.recall.rrf_vec_weight, good.recall.rrf_fts_weight), (0.85, 0.15),
+             "rrf weights coerced")
+
+    for bad in ({"rrf_vec_weight": -0.01}, {"rrf_vec_weight": 1.01},
+                {"rrf_fts_weight": -0.1}, {"rrf_fts_weight": 1.2},
+                {"rrf_fts_weight": float("nan")}):
+        warnings: list[str] = []
+        fallback = apply(CoreSettings(), {"recall": bad}, warn=warnings.append)
+        check_eq(fallback.recall, RecallPolicy(), f"invalid {bad!r} falls back")
+        check(len(warnings) == 1, f"expected warning for {bad!r}: {warnings!r}")
+        try:
+            apply(CoreSettings(), {"recall": bad}, strict=True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"strict=True must reject {bad!r}")
 
 
 @case

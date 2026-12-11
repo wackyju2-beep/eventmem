@@ -44,6 +44,11 @@ logger = logging.getLogger(__name__)
 _POLICY = RecallPolicy()
 
 RRF_K = _POLICY.rrf_k
+RRF_VEC_WEIGHT = _POLICY.rrf_vec_weight
+RRF_FTS_WEIGHT = _POLICY.rrf_fts_weight
+#: 失效直命中在装填优先级里的秩惩罚：排到约第 6 条之后，而不是无条件踢到队尾。
+#: 高相关的旧值（如「之前是 256G」）仍有机会进块，弱相关旧值则自然被活跃命中挤掉。
+STALE_RANK_PENALTY = 6
 CHAIN_RELS = ("改变", "否定")
 # 只带一跳：命中旧值→拖出新值，命中新值→拖出被取代的旧值。整链会退化成整库
 # （实测 56 条事件在一个 改变/否定 连通分量里），把预算和槽位吃光。
@@ -150,6 +155,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
            qvec: "list[float] | None" = None,
            now: float | None = None,
            min_score: "float | None" = None, max_items: "int | None" = None,
+           stale_rank_penalty: "int | None" = None,
            state: "RecallState | None" = None) -> str:
     """检索并渲染记忆块。
 
@@ -171,12 +177,14 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
     top_k = pol.top_k if top_k is None else int(top_k)
     min_score = pol.min_score if min_score is None else float(min_score)
     max_items = pol.max_items if max_items is None else int(max_items)
+    stale_penalty = STALE_RANK_PENALTY if stale_rank_penalty is None else int(stale_rank_penalty)
     q = query.strip() if isinstance(query, str) else ""
     if not q or store is None or int(top_k) <= 0:
         return ""
 
     hits = _fuse(store, encoder, q, int(top_k), float(min_score), qvec=qvec,
-                 rrf_k=pol.rrf_k)
+                 rrf_k=pol.rrf_k, vec_weight=pol.rrf_vec_weight,
+                 fts_weight=pol.rrf_fts_weight)
     if not hits:
         return ""
 
@@ -232,30 +240,39 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
 
     # ② 命中段：按 RRF 从高到低遍历，每条带出**一跳**的 改变/否定 邻居
     #    （命中旧值→拖出新值，命中新值→拖出被取代的旧值）。骨架段已给的 id 不重复。
-    basket: list[dict] = []
-    seen: set[int] = set(skeleton_ids)
+    #    装填优先级用 (tier, effective_rank, seq) 表达，而不是把失效命中硬踢到队尾：
+    #    高相关旧值仍可能进块，弱相关旧值自然会落到活跃命中之后被预算淘汰。
+    priority: dict[int, tuple[tuple[int, float, int], dict]] = {}
+    seq = 0
 
-    def want(ev: Any) -> bool:
+    def push(ev: Any, tier: int, effective_rank: float) -> bool:
+        """加入候选；同一 id 从多条路径出现时保留更优（更小）的优先级键。"""
+        nonlocal seq
         if not isinstance(ev, dict) or ev.get("id") is None:
             return False
         try:
             eid = int(ev["id"])
         except (TypeError, ValueError):
             return False
-        if eid in seen:
+        if eid in skeleton_ids:
             return False
-        seen.add(eid)
-        basket.append(ev)
+        seq += 1
+        key = (int(tier), float(effective_rank), seq)
+        old = priority.get(eid)
+        if old is not None and old[0] <= key:
+            return False
+        priority[eid] = (key, ev)
         return True
 
     new_hits = [eid for eid in order if eid not in shown and eid not in skeleton_ids]
     resolved: set[int] = set()
 
-    def resolve_current(seed_ev: dict) -> "dict | None":
+    def resolve_current(seed_ev: dict, rank: int) -> "dict | None":
         """Old hit → walk 改变 to the latest value of the same slot; add only that one.
 
         关系浏览仍然只展开一跳（``pull_chain``）；这里只回答「现在是多少」。走不动
         （分叉 / cos 太低 / 超过跳数）就返回 None，行为与加这个功能之前完全一样。
+        末端继承原命中的 RRF 顺位，保证它排在同顺位的活跃命中附近。
         """
         try:
             seed = int(seed_ev["id"])
@@ -280,10 +297,14 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
             hid = int(head["id"])
         except (TypeError, ValueError):
             return None
-        if hid == seed or hid in seen:
+        if hid == seed or hid in skeleton_ids:
             return None
         marks[hid] = current_mark()
-        return head if want(head) else None
+        existed = hid in priority
+        push(head, 0, float(rank))
+        # 末端可能已经被别的路径以更优键放进候选；这时它仍然回答「现在是多少」，
+        # 后续链成员仍应按 head 做“跳过中间跳”的裁剪。
+        return head if (existed or hid in priority) else None
 
     def newer(ev: Any, than: dict) -> bool:
         try:
@@ -292,40 +313,66 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         except (AttributeError, TypeError, ValueError):
             return False
 
-    for eid in order:
+    for rank, eid in enumerate(order):
+        ev = events[eid]
+        members = pull_chain(eid)              # 先算失效标记，再决定入队顺序
+        stale = bool(marks.get(eid))
         if eid in skeleton_ids:
+            # 骨架已经给过这条正文；它若已失效，仍要把「当前值」带进命中段。
+            # eid 自己不重复进 basket，避免骨架/命中段同 id 双份。
+            if stale and eid not in shown:
+                resolve_current(ev, rank)
             continue
-        if want(events[eid]):
-            if not new_hits:
+        head: dict | None = None
+        if stale:
+            # 失效直命中：先解析当前值（继承原 RRF 顺位），自身按秩惩罚往后放。
+            head = resolve_current(ev, rank)
+            push(ev, 0, rank + stale_penalty)
+        else:
+            push(ev, 0, float(rank))
+        # 重复命中只给指针：不在本轮展开它的链，保持跨轮语义与旧行为一致。
+        if eid not in new_hits:
+            continue
+        for member in members:
+            if not isinstance(member, dict) or member.get("id") is None:
                 continue
-            members = pull_chain(eid)          # 先算失效标记，再决定「当前值」
-            head = resolve_current(events[eid]) if marks.get(eid) else None
-            for member in members:
-                # 已经知道末端时不再把中间那一跳塞进来（256G→1T→2T 只给 256G 和 2T）。
-                if head is not None and newer(member, events[eid]):
-                    continue
-                want(member)
+            try:
+                mid = int(member["id"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            # 已经知道末端时不再把中间那一跳塞进来（256G→1T→2T 只给 256G 和 2T）。
+            if head is not None and newer(member, ev):
+                continue
+            if marks.get(mid):
+                # 非直命中的失效链成员只是被顺带拖出来的旧邻居：Tier 1，最后补。
+                push(member, 1, float(rank))
+            else:
+                # 活跃的一跳链成员：Tier 0，但排在本条直命中之后。
+                push(member, 0, rank + 0.5)
 
     # ③ 第三优先：预算还有剩，再放**新命中**事件的同会话前后各 2 条。
     #    整批命中都在之前给过时不补：那种回合的块只该剩指针，不该拿相邻事件凑数。
-    for eid in new_hits:
+    for rank, eid in enumerate(order):
+        if eid not in new_hits:
+            continue
         session = events[eid].get("session")
         if not session:
             continue
         for neighbour in _session_window(store, session, eid, 2, 2):
-            want(neighbour)
+            push(neighbour, 2, float(rank))
 
+    body = [ev for _key, ev in sorted(priority.values(), key=lambda item: item[0])]
     body_result = RenderResult()
     skel_result = RenderResult()
-    if not skeleton and not basket:
+    if not skeleton and not body:
         return ""
     # 先按「多项目」成本装填（行首带 [项目] 是上界），渲染后再按真正留下的项目决定表头。
     if skeleton:
         skel_result = _render(skeleton, marks, {}, budget_tokens=skeleton_budget,
                               max_items=max_items, shown=shown, sort_rows=False,
                               single=False, header=False, repeat_max=pol.repeat_max)
-    if basket:
-        body_result = _render(basket, marks, dict(hits),
+    if body:
+        body_result = _render(body, marks, dict(hits),
                               budget_tokens=budget_tokens, max_items=max_items,
                               shown=shown, single=False, header=False, repeat_max=pol.repeat_max)
 
@@ -334,7 +381,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         return ""
     projects = skel_result.projects | body_result.projects
     if not projects:      # 整轮只有「同上文」指针：项目从候选集合里取
-        projects = {ev.get("project") or unfiled() for ev in (skeleton + basket)}
+        projects = {ev.get("project") or unfiled() for ev in (skeleton + body)}
     if len(projects) == 1:
         name = next(iter(projects))
         prefix = "[%s] " % name
@@ -363,27 +410,31 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
 
 def _fuse(store, encoder, query: str, top_k: int,
           min_score: float = 0.35, qvec: "list[float] | None" = None,
-          rrf_k: int = RRF_K) -> list[tuple[int, float]]:
-    """向量 top-k + FTS top-k → RRF（k=60）。任一路为空也能工作。
+          rrf_k: int = RRF_K, vec_weight: float = RRF_VEC_WEIGHT,
+          fts_weight: float = RRF_FTS_WEIGHT) -> list[tuple[int, float]]:
+    """向量 top-k + FTS top-k → 加权 RRF（k=60）。任一路为空也能工作。
+
+    默认向量权重 1.0、FTS 权重 0.30：字面命中只作补充，避免 short query 被
+    FTS 的精确词面压过语义召回。权重为 0 时该路仍有排名，但贡献为 0。
 
     ``qvec`` 是调用方已经算好的 query 向量（prefetch 一次编码、recall 与 project_hint 共用）：
     一次 encode 实测 25–30 ms，是这条热路径上最贵的一步。
     """
-    rankings: list[list[tuple[int, float]]] = []
+    rankings: list[tuple[list[tuple[int, float]], float]] = []
     if qvec is None:
         qvec = _encode_query(encoder, query)
     if qvec is not None:
-        rankings.append(_vector_search(store, qvec, top_k, min_score))
-    rankings.append(_fts_search(store, query, top_k))
+        rankings.append((_vector_search(store, qvec, top_k, min_score), float(vec_weight)))
+    rankings.append((_fts_search(store, query, top_k), float(fts_weight)))
 
     fused: dict[int, float] = {}
-    for ranking in rankings:
+    for ranking, weight in rankings:
         for rank, item in enumerate(ranking):
             try:
                 eid = int(item[0])
             except (TypeError, ValueError, IndexError):
                 continue
-            fused[eid] = fused.get(eid, 0.0) + 1.0 / (rrf_k + rank + 1)
+            fused[eid] = fused.get(eid, 0.0) + weight / (rrf_k + rank + 1)
     return sorted(fused.items(), key=lambda kv: (-kv[1], kv[0]))
 
 
@@ -628,6 +679,55 @@ def _focus_projects(events: dict[int, dict], order: list[int]) -> list[tuple[str
     return focus
 
 
+def _event_superseded(store, ev: dict, by_id: dict[int, dict]) -> bool:
+    """True when a later 改变/否定 edge points at ``ev``.
+
+    ``chain()`` returns ``superseded_by`` on each event (zero extra query); project rows
+    usually do not, so only then ask ``edges_into`` for the candidate being considered.
+    The source event's ts decides "later"; this keeps an old event from being skipped just
+    because some unrelated edge happens to point at it.
+    """
+    try:
+        ts = float(ev.get("ts") or 0.0)
+    except (TypeError, ValueError):
+        return False
+    embedded = ev.get("superseded_by")
+    if isinstance(embedded, (list, tuple)):
+        for item in embedded:
+            if not isinstance(item, dict):
+                continue
+            if item.get("rel") not in CHAIN_RELS:
+                continue
+            try:
+                src_ts = float(item.get("ts"))
+            except (TypeError, ValueError):
+                continue
+            if src_ts > ts:
+                return True
+        return False
+    for edge in _edges_into(store, ev.get("id")):
+        if edge.get("rel") not in CHAIN_RELS:
+            continue
+        try:
+            src = int(edge.get("src"))
+        except (TypeError, ValueError):
+            continue
+        source = by_id.get(src)
+        if source is not None:
+            try:
+                src_ts = float(source.get("ts") or 0.0)
+            except (TypeError, ValueError):
+                continue
+        else:
+            try:
+                src_ts = float(edge.get("src_ts"))
+            except (TypeError, ValueError):
+                continue
+        if src_ts > ts:
+            return True
+    return False
+
+
 def _skeleton(store, pid: Any, fallback: list[dict], limit: int = SKELETON_MAX) -> list[dict]:
     """项目骨架：为什么干 / 现在到哪 / 卡在哪，最多 ``SKELETON_MAX`` 条（5）。
 
@@ -645,6 +745,12 @@ def _skeleton(store, pid: Any, fallback: list[dict], limit: int = SKELETON_MAX) 
 
     picked: list[dict] = []
     picked_ids: set[int] = set()
+    by_id: dict[int, dict] = {}
+    for ev in events:
+        try:
+            by_id[int(ev["id"])] = ev
+        except (KeyError, TypeError, ValueError):
+            continue
 
     def take(ev: Any) -> None:
         if not isinstance(ev, dict) or ev.get("id") is None:
@@ -661,20 +767,23 @@ def _skeleton(store, pid: Any, fallback: list[dict], limit: int = SKELETON_MAX) 
     def key(ev: dict) -> tuple[float, int]:
         return (float(ev.get("ts") or 0.0), int(ev.get("id") or 0))
 
-    decisions = [e for e in events if e.get("kind") == "决定"]
-    if decisions:
-        take(min(decisions, key=key))       # 为什么干
-        take(max(decisions, key=key))       # 现在的方向（只有一条时去重）
-    results = [e for e in events if e.get("kind") == "结果"]
-    if results:
-        take(max(results, key=key))         # 最新结果
-    changes = [e for e in events if e.get("kind") == "变更"]
-    if changes:
-        take(max(changes, key=key))         # 最新变更
-    lessons = [e for e in events if e.get("kind") == "教训"]
-    if lessons:
-        take(max(lessons, key=key))
-    else:
+    def pick(kind: str, newest: bool) -> "dict | None":
+        rows = [e for e in events if e.get("kind") == kind]
+        if not rows:
+            return None
+        ordered = sorted(rows, key=key, reverse=newest)
+        fallback = ordered[0]               # 全部失效时保留原逻辑的那一条
+        for ev in ordered:
+            if not _event_superseded(store, ev, by_id):
+                return ev
+        return fallback
+
+    take(pick("决定", newest=False))       # 为什么干（最早决定，优先活跃）
+    take(pick("决定", newest=True))        # 现在的方向（最新决定，优先活跃）
+    take(pick("结果", newest=True))        # 最新结果
+    take(pick("变更", newest=True))        # 最新变更
+    take(pick("教训", newest=True))        # 最新教训
+    if not any(e.get("kind") == "教训" for e in events):
         # 项目里没有「教训」时，退而取"最新的被否定事件"。按 ts 从新到旧扫，命中即停，
         # 免得为一个几乎不出现的骨架角把整个项目的事件都查一遍边。
         for ev in sorted(events, key=key, reverse=True):

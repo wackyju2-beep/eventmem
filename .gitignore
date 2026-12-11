@@ -42,3 +42,7 @@ tools/plugin-smoke/bench/graph.json
 # pytest cache (pytest writes its own .gitignore inside, but GitHub Desktop ignores it)
 .pytest_cache/
 
+# LoCoMo benchmark: raw dataset, per-sample SQLite caches, generated reports
+benchmarks/locomo/data/
+benchmarks/locomo/cache/
+benchmarks/locomo/results/

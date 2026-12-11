@@ -29,6 +29,7 @@ if str(CORE) not in sys.path:
 import eventmem_core.recall as recall_mod  # noqa: E402
 from eventmem_core.embed import FakeEncoder  # noqa: E402
 from eventmem_core.recall import estimate_tokens, recall  # noqa: E402
+from eventmem_core.settings import RecallPolicy  # noqa: E402
 
 
 # --------------------------------------------------------------------------- 工具
@@ -399,6 +400,124 @@ def test_current_state_resolution_stops_on_a_branch():
 
 
 @test
+def test_skeleton_skips_superseded_roles_and_falls_back():
+    """骨架角色优先选活跃事件；角色全失效时才回退到原来那条。"""
+    store = FakeStore()
+    project = "P"
+    # 两条决定都被 #3 取代/否定：最早/最新都只能回退，保证骨架不空缺。
+    store.add(1, ts(2026, 9, 1), "决定", "最早决定", project=project)
+    store.add(2, ts(2026, 9, 2), "决定", "最新决定", project=project)
+    store.add(3, ts(2026, 9, 3), "尝试", "新方案同时取代两条决定", project=project)
+    store.add_edge(3, 1, "改变")
+    store.add_edge(3, 2, "否定")
+    # 最新结果 #10 已失效；#11 更早但活跃，应跳过 #10 选 #11。
+    store.add(10, ts(2026, 10, 1), "结果", "最新结果但已被取代", project=project)
+    store.add(11, ts(2026, 9, 20), "结果", "较早但仍活跃的结果", project=project)
+    store.add(12, ts(2026, 10, 2), "尝试", "结果被新尝试取代", project=project)
+    store.add_edge(12, 10, "改变")
+
+    skeleton = recall_mod._skeleton(store, store.projects[project], [])
+    ids = [e["id"] for e in skeleton]
+    assert ids[:2] == [1, 2], "决定全失效时应回退到最早/最新两条：%r" % ids
+    assert 10 not in ids, "最新结果已失效时不该占骨架：%r" % ids
+    assert 11 in ids, "应跳过失效的 #10，选活跃的 #11：%r" % ids
+
+
+@test
+def test_skeleton_uses_embedded_superseded_by_without_edges_into():
+    """项目行自带 superseded_by 时优先用它，不再为候选查 edges_into。"""
+    store = FakeStore()
+    project = "P"
+    store.add(10, ts(2026, 10, 1), "结果", "最新结果但已失效", project=project)
+    store.add(11, ts(2026, 9, 20), "结果", "较早但仍活跃的结果", project=project)
+    store.events[10]["superseded_by"] = [{"id": 12, "ts": ts(2026, 10, 2), "rel": "改变"}]
+
+    real = store.edges_into
+
+    def guarded(eid):
+        if int(eid) == 10:
+            raise RuntimeError("embedded superseded_by 存在时不应查 edges_into")
+        return real(eid)
+
+    store.edges_into = guarded
+    skeleton = recall_mod._skeleton(store, store.projects[project], [])
+    assert [e["id"] for e in skeleton] == [11], "应使用 embedded superseded_by 跳过 #10"
+
+
+@test
+def test_stale_skeleton_hit_resolves_current_into_hit_segment():
+    """RRF 命中落在骨架且已失效时，仍要 resolve_current 把 [当前] 末端带进命中段。"""
+    store = FakeStore(fts_override={"q": [(10, 5.0), (30, 4.0), (40, 3.0)]})
+    project = "P"
+    store.add(1, ts(2026, 9, 1), "决定", "项目为什么做", project=project)
+    store.add(10, ts(2026, 10, 1), "结果", "最新结果但已失效", project=project)
+    store.add(20, ts(2026, 10, 2), "尝试", "取代旧结果的新值", project=project)
+    store.add_edge(20, 10, "改变")
+    store.add(30, ts(2026, 10, 3), "尝试", "另一个活跃命中", project=project)
+    store.add(40, ts(2026, 10, 4), "尝试", "第三个活跃命中", project=project)
+
+    out = recall(store, None, "q", budget_tokens=600, max_items=10)
+    segs = segments(out)
+    assert len(segs) == 2, "首轮应有骨架段和命中段：\n" + out
+    assert "#10" in segs[0], "失效结果应回退进骨架段：\n" + out
+    assert "#20" in segs[1], "骨架命中的失效事件没有把当前值带进命中段：\n" + out
+    line20 = next(line for line in segs[1].split("\n") if "#20" in line)
+    assert "当前" in line20, line20
+    assert "#10" not in segs[1], "骨架里的 #10 不该在命中段重复：\n" + out
+
+
+@test
+def test_high_relevance_stale_hit_survives_tight_budget():
+    """秩偏移软降权：高相关失效命中仍能压过更弱的活跃命中进块，且当前值更靠前。"""
+    store = FakeStore(fts_override={"q": [
+        (10, 10.0), (30, 9.0), (40, 8.0), (50, 7.0),
+        (60, 6.0), (70, 5.0), (80, 4.0), (90, 3.0),
+    ]})
+    project = "P"
+    store.add(1, ts(2026, 9, 1), "决定", "项目为什么做", project=project)
+    store.add(10, ts(2026, 10, 1), "尝试", "高相关但已失效的旧尝试", project=project)
+    store.add(20, ts(2026, 10, 2), "尝试", "取代旧尝试的当前值", project=project)
+    store.add_edge(20, 10, "改变")
+    for eid in (30, 40, 50, 60, 70, 80, 90):
+        store.add(eid, ts(2026, 10, eid // 10), "尝试", "活跃命中 %d" % eid, project=project)
+
+    # max_items=7：当前值 + 排名 1–5 的活跃命中 + 惩罚后的 #10；排名 6/7 的弱命中被挤出。
+    out = recall(store, None, "q", budget_tokens=600, max_items=7)
+    lines = body_lines(out)
+    ids = [int(m) for line in lines for m in re.findall(r"#(\d+)", line)]
+    assert 20 in ids and 10 in ids, "高相关失效命中应留下，当前值也应在：\n" + out
+    assert 90 not in ids and 80 not in ids, "更弱的活跃命中不该占掉高相关旧值的槽位：\n" + out
+    line20 = next(line for line in lines if "#20" in line)
+    line10 = next(line for line in lines if "#10" in line)
+    assert lines.index(line20) < lines.index(line10), "当前值应排在旧值前：\n" + out
+
+
+@test
+def test_low_relevance_stale_hit_is_squeezed_out_by_active_hits():
+    """秩偏移软降权：低相关失效命中在预算紧张时被活跃命中挤出，预算充足时仍可输出。"""
+    store = FakeStore(fts_override={"q": [
+        (30, 10.0), (40, 9.0), (50, 8.0), (60, 7.0),
+        (70, 6.0), (80, 5.0), (90, 4.0), (10, 3.0),
+    ]})
+    project = "P"
+    store.add(1, ts(2026, 9, 1), "决定", "项目为什么做", project=project)
+    store.add(10, ts(2026, 10, 1), "尝试", "低相关且已失效的旧尝试", project=project)
+    store.add(20, ts(2026, 10, 2), "尝试", "取代旧尝试的当前值", project=project)
+    store.add_edge(20, 10, "改变")
+    for eid in (30, 40, 50, 60, 70, 80, 90):
+        store.add(eid, ts(2026, 10, eid // 10), "尝试", "活跃命中 %d" % eid, project=project)
+
+    tight = recall(store, None, "q", budget_tokens=600, max_items=5)
+    tight_ids = {int(m) for line in body_lines(tight) for m in re.findall(r"#(\d+)", line)}
+    assert 10 not in tight_ids, "低相关失效命中不该占活跃命中的槽位：\n" + tight
+    assert {30, 40, 50, 60, 70}.issubset(tight_ids), "活跃命中应占满预算槽位：\n" + tight
+
+    roomy = recall(store, None, "q", budget_tokens=600, max_items=20)
+    roomy_ids = {int(m) for line in body_lines(roomy) for m in re.findall(r"#(\d+)", line)}
+    assert 10 in roomy_ids and 20 in roomy_ids, "预算充足时旧值和当前值都应输出：\n" + roomy
+
+
+@test
 def test_chain_negative_relation_marks_old_end():
     store = FakeStore()
     store.add(30, ts(2026, 10, 20), "教训", "以为 USB 盘能当训练盘", project="小主机")
@@ -472,6 +591,58 @@ def test_rrf_merges_vector_and_fts_arms():
     out = recall(store, encoder, "两条路线都撞在 0.7301", budget_tokens=400)
     assert "#1" in out, "向量臂命中丢失:\n" + out
     assert "#2" in out, "FTS 臂命中丢失:\n" + out
+
+
+@test
+def test_rrf_weights_prefer_vector_over_fts_at_equal_rank():
+    """同排名时向量权重 1.0 应压过 FTS 0.30；改成 FTS 优先后顺序反转。"""
+    store = FakeStore(fts_override={"q": [(2, 2.0), (1, 1.0)]})
+    store.add(1, ts(2026, 10, 2), "结果", "向量 rank 1", project="Qwen训练",
+              vec=struct.pack("<2f", 1.0, 0.0))
+    store.add(2, ts(2026, 10, 3), "结果", "字面 rank 1", project="Qwen训练",
+              vec=struct.pack("<2f", 0.8, 0.6))
+
+    ids = [eid for eid, _score in recall_mod._fuse(store, None, "q", 10, qvec=[1.0, 0.0])]
+    assert ids == [1, 2], ids
+
+    fts_first = [eid for eid, _score in recall_mod._fuse(
+        store, None, "q", 10, qvec=[1.0, 0.0], vec_weight=0.0, fts_weight=1.0)]
+    assert fts_first == [2, 1], fts_first
+
+
+@test
+def test_rrf_pure_fts_order_is_unchanged_by_weight():
+    """没有向量时只有 FTS 一路；权重只是统一缩放，排序必须原样保留。"""
+    store = FakeStore(fts_override={"q": [(3, 9.0), (1, 5.0), (2, 1.0)]})
+    for eid in (1, 2, 3):
+        store.add(eid, ts(2026, 10, eid), "结果", "记录 %d" % eid, project="Qwen训练")
+
+    ids = [eid for eid, _score in recall_mod._fuse(store, None, "q", 10)]
+    assert ids == [3, 1, 2], ids
+    scores = [score for _eid, score in recall_mod._fuse(store, None, "q", 10)]
+    assert scores[0] > scores[1] > scores[2], scores
+
+
+@test
+def test_recall_passes_configured_rrf_weights():
+    store = FakeStore(fts_override={"q": [(1, 1.0)]})
+    store.add(1, ts(2026, 10, 2), "结果", "记录", project="Qwen训练")
+    captured = {}
+    real = recall_mod._fuse
+
+    def spy(*args, **kwargs):
+        captured.update(kwargs)
+        return []
+
+    recall_mod._fuse = spy
+    try:
+        out = recall(store, None, "q", policy=RecallPolicy(
+            rrf_vec_weight=0.4, rrf_fts_weight=0.7))
+    finally:
+        recall_mod._fuse = real
+    assert out == "", out
+    assert captured["vec_weight"] == 0.4, captured
+    assert captured["fts_weight"] == 0.7, captured
 
 
 @test

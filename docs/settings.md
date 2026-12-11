@@ -114,6 +114,8 @@ python3 adapters/hermes/run.py models reembed
 | `max_items` | `12` | 一块最多渲染几条正文 |
 | `min_score` | `0.35` | 向量命中的余弦下限 |
 | `rrf_k` | `60` | RRF 的 k |
+| `rrf_vec_weight` | `1.0` | RRF 向量路权重（0–1） |
+| `rrf_fts_weight` | `0.30` | RRF 字面 FTS 路权重（0–1）；调低可减少精确词面对语义召回的压制 |
 | `chain_max_depth` | `1` | 命中后沿 改变/否定 链展开几跳 |
 | `repeat_max` | `8` | 同会话重复条目最多合成几个 `#id` 指针 |
 | `neighbour_rels` | `["改变","否定","因为"]` | `mem_neighbors` 默认跟哪几种关系 |
