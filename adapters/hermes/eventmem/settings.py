@@ -49,7 +49,20 @@ SETTINGS_FILE = "settings.yaml"
 
 
 def hermes_home(home: Optional[str | Path] = None) -> Path:
-    return Path(home) if home else Path(os.environ.get("HERMES_HOME") or DEFAULT_HOME)
+    if home:
+        return Path(home)
+    try:
+        from hermes_constants import get_hermes_home
+    except ImportError:
+        pass
+    else:
+        try:
+            value = get_hermes_home()
+        except Exception:  # noqa: BLE001 - worker/nightly must keep the env fallback
+            value = None
+        if value:
+            return Path(value)
+    return Path(os.environ.get("HERMES_HOME") or DEFAULT_HOME)
 
 
 def db_path(home: Optional[str | Path] = None) -> str:

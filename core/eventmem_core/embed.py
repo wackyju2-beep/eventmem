@@ -24,6 +24,7 @@ import os
 import threading
 import urllib.error
 import urllib.request
+from urllib.parse import urljoin, urlsplit
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,43 @@ except Exception:  # noqa: BLE001
     _np = None
 
 logger = logging.getLogger(__name__)
+
+
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """Return ``(scheme, host, effective_port)``; ``None`` for an unparsable URL."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    if port is None:
+        port = {"http": 80, "https": 443}.get(scheme, -1)
+    return scheme, host, port
+
+
+class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow redirects only when the origin is unchanged.
+
+    ``urllib`` keeps request headers across redirects, including ``Authorization``.
+    A 30x from an authenticated endpoint must therefore never be allowed to move the
+    request to another scheme, host, or port.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urljoin(req.full_url, newurl)
+        source_origin = _origin(req.full_url)
+        target_origin = _origin(target)
+        if source_origin is None or target_origin is None or source_origin != target_origin:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_embedding_request(req: urllib.request.Request, timeout: float):
+    opener = urllib.request.build_opener(_SameOriginRedirectHandler())
+    return opener.open(req, timeout=timeout)
+
 
 DEFAULT_DIM = 512
 THREADS = 4
@@ -659,7 +697,7 @@ class OpenAIEmbeddingEncoder:
                 headers=headers,
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+            with _open_embedding_request(req, self._timeout) as resp:
                 raw = resp.read()
             parsed = json.loads(raw.decode("utf-8"))
             vec = self._extract_vector(parsed)

@@ -354,9 +354,16 @@ class _StubServer:
                 return
             def do_GET(self):
                 outer.calls.append(("GET", self.path, {k.lower(): v for k, v in self.headers.items()}, b""))
-                status, payload = handler("GET", self.path, self.headers, b"")
+                result = handler("GET", self.path, self.headers, b"")
+                if len(result) == 3:
+                    status, payload, extra_headers = result
+                else:
+                    status, payload = result
+                    extra_headers = {}
                 raw = json.dumps(payload).encode("utf-8")
                 self.send_response(status)
+                for name, value in extra_headers.items():
+                    self.send_header(name, value)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
@@ -365,9 +372,16 @@ class _StubServer:
                 length = int(self.headers.get("Content-Length") or "0")
                 body = self.rfile.read(length) if length else b""
                 outer.calls.append(("POST", self.path, {k.lower(): v for k, v in self.headers.items()}, body))
-                status, payload = handler("POST", self.path, self.headers, body)
+                result = handler("POST", self.path, self.headers, body)
+                if len(result) == 3:
+                    status, payload, extra_headers = result
+                else:
+                    status, payload = result
+                    extra_headers = {}
                 raw = json.dumps(payload).encode("utf-8")
                 self.send_response(status)
+                for name, value in extra_headers.items():
+                    self.send_header(name, value)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
@@ -841,6 +855,41 @@ assert pathlib.Path(env_from_var["HERMES_HOME"]).is_absolute()
         rel_res = _run_isolated_catalog_script(rel_script)
         self.assertEqual(rel_res.returncode, 0, rel_res.stdout + rel_res.stderr)
 
+    def test_health_probe_refuses_cross_origin_redirect_with_bearer(self):
+        script = r'''
+with _StubServer(lambda method, path, headers, body: (200, {"status": "ok"})) as target:
+    target_url = f"http://127.0.0.1:{target.port}/api/health"
+    def redirect(method, path, headers, body):
+        return 302, {"error": "redirect"}, {"Location": target_url}
+    with _StubServer(redirect) as source:
+        kind, payload = provider_mod._probe_health(
+            f"http://127.0.0.1:{source.port}/api/health",
+            headers={"Authorization": "Bearer REDIRECT_MUST_NOT_LEAK"},
+        )
+        assert (kind, payload) == ("http", None), (kind, payload)
+        assert target.calls == [], f"target origin received {target.calls!r}"
+        assert len(source.calls) == 1, source.calls
+        assert source.calls[0][2].get("authorization") == "Bearer REDIRECT_MUST_NOT_LEAK", source.calls
+        assert all("authorization" not in call[2] for call in target.calls), target.calls
+'''
+        res = _run_isolated_catalog_script(script)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_home_prefers_host_constant_and_falls_back_to_env(self):
+        script = r'''
+os.environ["HERMES_HOME"] = str(root / "env_home")
+host_constants = types.ModuleType("hermes_constants")
+host_constants.get_hermes_home = lambda: root / "constant_home"
+sys.modules["hermes_constants"] = host_constants
+assert settings_mod.hermes_home() == (root / "constant_home"), settings_mod.hermes_home()
+assert provider_mod._resolve_eventmem_root() == (root / "constant_home" / "eventmem").resolve()
+sys.modules.pop("hermes_constants")
+assert settings_mod.hermes_home() == (root / "env_home"), settings_mod.hermes_home()
+assert provider_mod._resolve_eventmem_root() == (root / "env_home" / "eventmem").resolve()
+'''
+        res = _run_isolated_catalog_script(script)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
     def test_embedding_endpoint_validation_blocks_credentials_and_bad_urls(self):
         script = r'''
 import urllib.request
@@ -984,8 +1033,8 @@ with _CaptureLogs() as logs, \
     tok = _scope_var.set({"EVENTMEM_EMBEDDING_API_KEY": "SCOPED_HTTPS_KEY"})
     try:
         with patch.object(
-            urllib.request,
-            "urlopen",
+            embed_mod,
+            "_open_embedding_request",
             side_effect=RuntimeError("Bearer MALICIOUS_EXC_SECRET https://u:MALICIOUS_PASS@api.example.invalid/?k=1"),
         ):
             assert enc.encode("hello", is_query=True) is None
@@ -1016,7 +1065,7 @@ with _CaptureLogs() as logs, \
         return _FakeResp()
     tok2 = _scope_var.set({"EVENTMEM_EMBEDDING_API_KEY": "SCOPED_HTTPS_KEY"})
     try:
-        with patch.object(urllib.request, "urlopen", side_effect=fake_urlopen):
+        with patch.object(embed_mod, "_open_embedding_request", side_effect=fake_urlopen):
             vec = enc_https.encode("hello https")
             assert vec is not None and len(vec) == 4
             assert abs(float(vec[0]) - 0.6) < 1e-5 and abs(float(vec[1]) - 0.8) < 1e-5

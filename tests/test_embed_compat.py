@@ -415,6 +415,86 @@ def test_openai_embedding_encoder_http_and_failures():
         srv.server_close()
 
 
+class _RedirectSourceHandler(BaseHTTPRequestHandler):
+    target_url = ""
+    calls = []
+
+    def log_message(self, fmt, *args):
+        return
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(length)
+        self.__class__.calls.append({
+            "path": self.path,
+            "auth": self.headers.get("Authorization", ""),
+        })
+        self.send_response(302)
+        self.send_header("Location", self.__class__.target_url)
+        self.end_headers()
+
+
+class _RedirectTargetHandler(BaseHTTPRequestHandler):
+    calls = []
+
+    def log_message(self, fmt, *args):
+        return
+
+    def _record(self):
+        self.__class__.calls.append({
+            "method": self.command,
+            "path": self.path,
+            "auth": self.headers.get("Authorization", ""),
+        })
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"data":[{"embedding":[1,0,0,0]}]}')
+
+    def do_GET(self):
+        self._record()
+
+    def do_POST(self):
+        self._record()
+
+
+@case
+def test_openai_embedding_encoder_refuses_cross_origin_redirect():
+    _RedirectSourceHandler.calls = []
+    _RedirectTargetHandler.calls = []
+    target = ThreadingHTTPServer(("127.0.0.1", 0), _RedirectTargetHandler)
+    source = ThreadingHTTPServer(("127.0.0.1", 0), _RedirectSourceHandler)
+    target_port = target.server_address[1]
+    source_port = source.server_address[1]
+    _RedirectSourceHandler.target_url = f"http://127.0.0.1:{target_port}/v1/embeddings"
+    for srv in (target, source):
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        os.environ["EVENTMEM_TEST_EMB_KEY"] = "sk-redirect-must-not-leak"
+        try:
+            pol = EmbeddingPolicy(
+                backend="openai",
+                base_url=f"http://127.0.0.1:{source_port}",
+                model="text-emb",
+                dim=4,
+                api_key_env="EVENTMEM_TEST_EMB_KEY",
+                send_dimensions=False,
+            )
+            enc = embed_mod.OpenAIEmbeddingEncoder(pol)
+            check_eq(enc.encode("secret", is_query=True), None,
+                     "cross-origin redirect must fail closed")
+            check_eq(enc.error, "HTTP 302", "302 is reported as an HTTP failure")
+            check_eq(_RedirectTargetHandler.calls, [], "target origin must receive zero requests")
+            check(len(_RedirectSourceHandler.calls) == 1, "source must receive exactly one request")
+            check_eq(_RedirectSourceHandler.calls[0]["auth"],
+                     "Bearer sk-redirect-must-not-leak", "source still receives the bearer")
+        finally:
+            os.environ.pop("EVENTMEM_TEST_EMB_KEY", None)
+    finally:
+        for srv in (target, source):
+            srv.shutdown()
+            srv.server_close()
+
+
 # --------------------------------------------------------------------------- Guard, cache, reembed
 
 class _SigEncoder:

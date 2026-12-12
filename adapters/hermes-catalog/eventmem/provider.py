@@ -28,7 +28,7 @@ import urllib.request
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Optional
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from agent.memory_provider import MemoryProvider, RecallStatus
 
@@ -58,6 +58,50 @@ _UNSAFE_POSIX_CHARS = re.compile(r'[\r\n\0]')
 #: 的第一手答案：dsh 那边用 ``dsh``，两边会话 id 也不会撞在一起（宿主自己的 session id 是
 #: ``20261111_235957_fb7a8c`` 这种形式，不会和前缀冲突）。
 AGENT = "hermes"
+
+
+def _host_hermes_home() -> str:
+    """The active Hermes profile, then the env fallback for non-Hermes workers."""
+    try:
+        from hermes_constants import get_hermes_home
+    except ImportError:
+        return os.environ.get("HERMES_HOME", "").strip()
+    try:
+        value = str(get_hermes_home() or "").strip()
+    except Exception:  # noqa: BLE001 - a host getter failure must not break the worker
+        value = ""
+    return value or os.environ.get("HERMES_HOME", "").strip()
+
+
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """Return ``(scheme, host, effective_port)``; ``None`` for an unparsable URL."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    if port is None:
+        port = {"http": 80, "https": 443}.get(scheme, -1)
+    return scheme, host, port
+
+
+class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse to carry an authenticated request across scheme, host, or port."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urljoin(req.full_url, newurl)
+        source_origin = _origin(req.full_url)
+        target_origin = _origin(target)
+        if source_origin is None or target_origin is None or source_origin != target_origin:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_health_request(req: urllib.request.Request, timeout: float):
+    opener = urllib.request.build_opener(_SameOriginRedirectHandler())
+    return opener.open(req, timeout=timeout)
 
 
 class _StartupFlight:
@@ -183,7 +227,7 @@ def _resolve_eventmem_root(explicit_home: Optional[Path] = None,
     if explicit_home is not None:
         return Path(explicit_home).expanduser().resolve() / "eventmem"
 
-    env_hermes = os.environ.get("HERMES_HOME", "").strip()
+    env_hermes = _host_hermes_home()
     if env_hermes:
         if _UNSAFE_POSIX_CHARS.search(env_hermes):
             return None
@@ -260,7 +304,7 @@ def _probe_health(health_url: str, *, headers: Optional[dict[str, str]] = None,
     """Probe ``/api/health`` and classify the result: ok, unavailable, http, or identity."""
     req = urllib.request.Request(health_url, headers=headers or {}, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _open_health_request(req, timeout) as resp:
             raw = resp.read().decode("utf-8")
     except urllib.error.HTTPError:
         return "http", None
