@@ -399,11 +399,12 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
                 continue
             kept.append((eid, score))
         hits = kept
-    # around：相关性主导的候选池（名次超过 max(top_k, 20) 的弱相关项不再参与近邻排序，
-    # 这是「最低相关性过滤」的落点；向量一路另有 min_score 门槛）。
+    # around：先让整个放宽后的候选池参与时间近邻融合，融合完再截。截在融合之前
+    # 会把第 21–40 名里「当天且高相关」的事件挡在门外，等于白拉宽了候选池。
+    # 截在融合之后只决定最终排序结果里取前 N 条，弱相关项仍会被融合分自然甩到后面。
     if around_ts is not None and hits:
-        hits = hits[:max(int(top_k), 20)]
         hits = _rank_near(hits, events, around_ts, window_days)
+        hits = hits[:max(int(top_k), 20)]
 
     order = [eid for eid in (eid for eid, _s in hits) if eid in events]
     if not order:
@@ -423,8 +424,6 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         if state is None:
             return set()
         return {int(eid) for eid, prev in state.seen_state.items() if prev == status_of(eid)}
-
-    shown = seen_shown()
 
     def pull_chain(seed_id: int) -> list[dict]:
         if seed_id in chain_cache:
@@ -474,6 +473,9 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         pull_chain(eid)
     if chain_pool:
         _mark_superseded(store, list(chain_pool.values()), marks, status)
+    # 「同上文」视图必须在批量失效校验**之后**取：此时 status 才是真实状态。
+    # 否则首轮看过的事件被后台否定后，这一轮仍会被当成未变条目只给指针。
+    shown = seen_shown()
 
     # ② 命中段：按 RRF 从高到低遍历，每条带出**一跳**的 改变/否定 邻居
     #    （命中旧值→拖出新值，命中新值→拖出被取代的旧值）。骨架段已给的 id 不重复。
@@ -491,6 +493,26 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
     priority: dict[int, tuple[tuple[int, float, int], dict]] = {}
     seq = 0
 
+    def in_window(ev: dict) -> bool:
+        """时间查询的闭区间判定：窗外的正文一律不进候选队列。
+
+        链邻居、``resolve_current`` 追出来的新值、同会话邻居都可能落在窗外；只在
+        ``hits`` 上过滤会让它们从别的路径混进输出块，预算紧时还会挤掉窗内命中。
+        **失效标记不受影响**：标记由 ``_mark_superseded`` 用全库入边算出来，
+        窗内事件被窗外事件取代/否定时照样带 ``[已失效·被MM-DD取代/否定]``。
+        """
+        if after_ts is None and before_ts is None:
+            return True
+        try:
+            ev_ts = float(ev.get("ts") or 0.0)
+        except (TypeError, ValueError):
+            return False
+        if after_ts is not None and ev_ts < after_ts:
+            return False
+        if before_ts is not None and ev_ts > before_ts:
+            return False
+        return True
+
     def push(ev: Any, tier: int, effective_rank: float) -> bool:
         """加入候选；同一 id 从多条路径出现时保留更优（更小）的优先级键。"""
         nonlocal seq
@@ -501,6 +523,8 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         except (TypeError, ValueError):
             return False
         if eid in skeleton_rendered_ids:
+            return False
+        if not in_window(ev):
             return False
         seq += 1
         key = (int(tier), float(effective_rank), seq)
@@ -2025,7 +2049,8 @@ def rank_projects(
     ranked: list[dict] = []
     for p in projects:
         name = str(p["name"])
-        centroid, n = _project_centroid(store, p["id"], recent=recent_n, encoder=encoder)
+        centroid, n = _project_centroid(store, p["id"], recent=recent_n, encoder=encoder,
+                                        half_life_days=pol.project_centroid_half_life_days)
         summary = summaries.get(name, "")
         context = contexts.get(name, "")
         semantic = -2.0
@@ -2049,7 +2074,11 @@ def rank_projects(
                 total = sum(weight for weight, _vec in components)
                 semantic = sum(weight * _cosine(qvec, vec)
                                for weight, vec in components) / total
-        lexical = _lexical_project_score(query, name) + context_scores.get(name, 0.0)
+        # 「字面」必须只算显式项目名：context.md 的词法加分是弱信号，若并进 lexical，
+        # project_hint() 的「唯一字面命中免 min_score」特权会被 0.09 这种小分触发。
+        name_lexical = _lexical_project_score(query, name)
+        context_lexical = context_scores.get(name, 0.0)
+        lexical = name_lexical + context_lexical
         if semantic > -2.0:
             score = min(1.0, semantic + lexical)
         elif lexical > 0.0:
@@ -2061,7 +2090,8 @@ def rank_projects(
             "summary": summary,
             "score": score,
             "semantic": semantic,
-            "lexical": lexical,
+            "lexical": name_lexical,
+            "context_lexical": context_lexical,
             "count": int(p.get("event_count", n)),
         })
     ranked.sort(key=lambda item: (-item["score"], -item["count"], item["name"]))

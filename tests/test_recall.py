@@ -1350,7 +1350,8 @@ def test_rank_projects_scoring_lexical_rules_and_limit():
         )
         by_name = {item["name"]: item for item in ranked}
         assert set(by_name) == {"go", "other", "小主机", "a", "c++"}
-        assert list(by_name["go"]) == ["name", "summary", "score", "semantic", "lexical", "count"]
+        assert list(by_name["go"]) == ["name", "summary", "score", "semantic", "lexical",
+                                       "context_lexical", "count"]
         assert by_name["go"]["summary"] == "Go service"
         assert by_name["go"]["lexical"] == 0.35
         assert by_name["go"]["score"] == 1.0, "vector score must cap at 1.0"
@@ -1704,8 +1705,10 @@ def test_context_lexical_bonus_skips_generic_words_and_rewards_unique_ones():
             ranked = recall_mod.rank_projects(
                 store, None, "端口 9123 KoharuPet", front_root=str(root))
     by_name = {row["name"]: row for row in ranked}
-    assert by_name["Alpha"]["lexical"] > 0.05, by_name["Alpha"]
-    assert by_name["Beta"]["lexical"] == 0.0, by_name["Beta"]
+    # context.md 的弱词法分独立成 context_lexical，不混进「显式项目名」的 lexical。
+    assert by_name["Alpha"]["context_lexical"] > 0.05, by_name["Alpha"]
+    assert by_name["Alpha"]["lexical"] == 0.0, by_name["Alpha"]
+    assert by_name["Beta"]["context_lexical"] == 0.0, by_name["Beta"]
 
 
 @test
@@ -1835,6 +1838,125 @@ def test_context_lexical_scores_respect_ascii_word_boundaries():
     zh = recall_mod._context_lexical_scores("显存", {"甲": "显存爆了", "乙": "内存不足"})
     assert zh.get("甲", 0.0) > 0.0, zh
     assert "乙" not in zh, zh
+
+
+@test
+def test_strict_window_drops_chain_and_session_neighbours():
+    """after/before 锁死一天：窗外的取代者与会话邻居不得进块，#1 仍带失效标记。
+
+    回归点：时间窗以前只过滤 ``hits``，链邻居（``pull_chain``）和会话邻居经
+    ``push()`` 从别的路径混进输出块，预算紧时还会挤掉窗内命中。
+    """
+    from eventmem_core.store import Store
+    with tempfile.TemporaryDirectory() as tmp:
+        with Store(Path(tmp) / "events.db") as store:
+            store.add_project("P")
+            e1 = store.add_event("决定", "训练数据 kvtraindata 放 D 盘", project="P",
+                                 session="s1", ts=ts(2026, 12, 1))
+            e2 = store.add_event("变更", "训练数据 kvtraindata 改放外置 SSD", project="P",
+                                 session="s1", ts=ts(2026, 12, 2))
+            e3 = store.add_event("结果", "kvtraindata 备份完成", project="P",
+                                 session="s1", ts=ts(2026, 12, 3))
+            store.add_edge(e2, e1, "改变", 1.0, "human")
+            out = recall(store, None, "kvtraindata", budget_tokens=900,
+                         after="2026-12-01", before="2026-12-01")
+    line = _line_for(out, e1)
+    assert "已失效" in line, line
+    assert _ids_in(out) == [e1], out
+    assert "#%d " % e2 not in out and "#%d " % e3 not in out, out
+
+
+@test
+def test_cross_turn_skeleton_rerenders_after_background_negation():
+    """首轮看过 #1、后台补了否定边，次轮首次出现骨架段时 #1 必须重新展开。
+
+    回归点：``shown = seen_shown()`` 在批量失效校验之前计算，status 还全是 ACTIVE，
+    于是 #1 被当成「未变条目」只给 ``#1 同上文``，纠正被吞掉。
+    """
+    from eventmem_core.store import Store
+    with tempfile.TemporaryDirectory() as tmp:
+        with Store(Path(tmp) / "events.db") as store:
+            store.add_project("P")
+            e1 = store.add_event("决定", "训练数据 kvtraindata 放 D 盘", project="P",
+                                 ts=ts(2026, 10, 1))
+            state = recall_mod.RecallState()
+            # 首轮是时间窗查询：骨架段按设计不出现，但 #1 正文已经给过。
+            first = recall(store, None, "kvtraindata", budget_tokens=700, state=state,
+                           after="2026-10-01", before="2026-10-01")
+            assert "#%d " % e1 in first, first
+            assert "P" not in state.skeleton_projects, state.skeleton_projects
+            e2 = store.add_event("变更", "kvtraindata 方案作废", project="P",
+                                 ts=ts(2026, 10, 2))
+            store.add_edge(e2, e1, "否定", 1.0, "human")
+            # 骨架段只对「命中集中到某项目（≥3 条且占 1/3）」的项目出现。
+            store.add_event("结果", "kvtraindata 备份脚本写完", project="P",
+                            ts=ts(2026, 10, 3))
+            second = recall(store, None, "kvtraindata", budget_tokens=700, state=state)
+    line = _line_for(second, e1)
+    assert "同上文" not in line, line
+    assert "已失效" in line, line
+
+
+@test
+def test_rank_projects_passes_half_life_to_centroid():
+    """``project_centroid_half_life_days`` 必须透传到质心：1 天 vs 365 天分数不同。"""
+    recall_mod._CENTROID_VECS.clear()
+    store = FakeStore()
+    store.projects = {"P": 1}
+    store.add(1, ts(2026, 1, 1), "结果", "old", project="P", vec=[1.0, 0.0])
+    store.add(2, ts(2026, 6, 1), "结果", "new", project="P", vec=[0.0, 1.0])
+    fast = recall_mod.rank_projects(
+        store, None, "q", qvec=[1.0, 0.0],
+        policy=RecallPolicy(project_centroid_half_life_days=1.0))[0]
+    slow = recall_mod.rank_projects(
+        store, None, "q", qvec=[1.0, 0.0],
+        policy=RecallPolicy(project_centroid_half_life_days=365.0))[0]
+    assert fast["score"] < slow["score"], (fast, slow)
+    assert abs(fast["score"]) < 0.05, fast       # 1 天半衰期：旧向量权重≈0
+    assert slow["score"] > 0.5, slow             # 365 天：旧向量仍占约 3/4
+
+
+@test
+def test_around_ranks_whole_pool_before_truncating():
+    """第 21 位的当天事件要参与融合并进前排：不能在 ``_rank_near`` 之前截成 20。"""
+    store = FakeStore()
+    near_id = 21
+    far_ts = ts(2025, 1, 1)
+    fts = []
+    for eid in range(1, 41):
+        t = ts(2026, 11, 10) if eid == near_id else far_ts
+        store.add(eid, t, "结果", "q event %d" % eid)
+        fts.append((eid, float(41 - eid)))
+    store.fts_override["q"] = fts
+    out = recall(store, None, "q", budget_tokens=1200, around="2026-11-10", top_k=12)
+    _line_for(out, near_id)                       # 不在块里就直接抛 AssertionError
+    ids = _ids_in(out)
+    assert ids.index(near_id) <= 2, (ids, out)
+
+
+@test
+def test_project_hint_ignores_weak_context_lexical_hit():
+    """只命中 context.md 的弱词法（0.09）不能触发「唯一字面命中」免阈值特权。"""
+    from eventmem_core.front_memory import FrontMemory
+    from eventmem_core.store import Store
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "front"
+        front = FrontMemory(str(root))
+        with Store(Path(tmp) / "events.db") as store:
+            store.add_project("Alpha")
+            store.add_project("Beta")
+            front.write_context("Alpha", "KoharuPet 桌宠用 8123 端口")
+            front.write_context("Beta", "Grafana 面板用 9000 端口")
+            selected: list[str] = []
+            line = recall_mod.project_hint(store, None, "KoharuPet", front_root=str(root),
+                                           selected=selected)
+            ranked = recall_mod.rank_projects(store, None, "KoharuPet", front_root=str(root))
+    top = ranked[0]
+    assert top["name"] == "Alpha", ranked
+    assert 0.0 < top["context_lexical"] < 0.45, top
+    assert top["lexical"] == 0.0, top
+    assert selected == [], selected
+    assert line, "候选行仍应给出，只是不自动选定项目"
 
 
 def main() -> int:
