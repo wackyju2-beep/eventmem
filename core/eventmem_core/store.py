@@ -1436,6 +1436,48 @@ class Store:
             for r in rows
         ]
 
+    def batch_edges_into(self, eids: Iterable[int],
+                         rels: Sequence[str] = (REL_CHANGE, REL_DENY)) -> dict[int, list[dict]]:
+        """Edges pointing at any of ``eids``, grouped by dst — one query, no N+1.
+
+        Same payload as :meth:`edges_into`, but ``WHERE dst IN (...)`` in chunks of 400.
+        Recall needs the inbound 改变/否定 edges of every candidate it may render; asking
+        one row at a time was the reason a chain member whose replacement lived outside
+        the depth-limited component looked alive.
+        """
+        ids: list[int] = []
+        for raw in eids or ():
+            try:
+                ids.append(int(raw))
+            except (TypeError, ValueError):
+                continue
+        ids = sorted(set(ids))
+        out: dict[int, list[dict]] = {eid: [] for eid in ids}
+        if not ids:
+            return out
+        rels = tuple(r for r in (rels or ()) if r in RELS) or (REL_CHANGE, REL_DENY)
+        rel_ph = _placeholders(len(rels))
+        with self._lock:
+            for chunk in _chunks(ids, 400):
+                ph = _placeholders(len(chunk))
+                rows = self._db.execute(
+                    "SELECT g.src, g.dst, g.rel, g.conf, g.decided_by, g.cross, g.backend, "
+                    "       e.ts AS src_ts, e.kind AS src_kind, e.text AS src_text "
+                    "FROM edges g LEFT JOIN events e ON e.id = g.src "
+                    f"WHERE g.rel IN ({rel_ph}) AND g.dst IN ({ph}) "
+                    "ORDER BY e.ts ASC, g.src ASC",
+                    (*rels, *chunk),
+                ).fetchall()
+                for r in rows:
+                    out[int(r["dst"])].append({
+                        "src": int(r["src"]), "dst": int(r["dst"]), "rel": r["rel"],
+                        "conf": float(r["conf"]), "decided_by": r["decided_by"],
+                        "cross": int(r["cross"]), "backend": r["backend"],
+                        "src_ts": float(r["src_ts"]) if r["src_ts"] is not None else None,
+                        "src_kind": r["src_kind"], "src_text": r["src_text"],
+                    })
+        return out
+
     def edges_from(self, eid: int) -> list[dict]:
         """Edges starting at ``eid`` (it points at older events), joined with the target.
 

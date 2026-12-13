@@ -122,10 +122,12 @@ SQLite/WAL 不能放网络盘，文件锁在网络文件系统上不可靠，会
 ```
 
 - `block` 是渲染好的召回块（骨架段 + 命中段，行首 `#id`）；`hint` 是项目候选那一行，**分开放**，
-  由宿主决定拼在块尾还是别处（Hermes 是拼块尾）。候选按名称、项目简介和最近 `project_centroid_recent`
-  条历史事件向量质心的相似度分别以 10%、30%、60% 加权（不可用的分量不参与，并对剩余权重重新归一化），
-  再加上显式项目名匹配加分（`0.35`，有向量时总分上限 `1.0`；无向量但字面命中时 `score = 0.35`，
-  否则 `-2.0`）。编码器不可用且无字面命中时退回按项目活跃度排序。
+  由宿主决定拼在块尾还是别处（Hermes 是拼块尾）。候选按项目名称、项目简介 `summary.md`、
+  项目基本信息 `context.md`（整篇单向量）和最近 `project_centroid_recent` 条历史事件的
+  **指数衰减质心**的相似度分别以 12%、15%、18%、55% 加权（不可用的分量不参与，并对剩余权重
+  重新归一化），再加上显式项目名匹配加分（`0.35`，有向量时总分上限 `1.0`；无向量但字面命中时
+  `score = 0.35`，否则 `-2.0`）与 `context.md` 跨项目专有词加分（≤ `0.18`）。编码器不可用且
+  无字面命中时退回按项目活跃度排序。
 - `project_context` 是绑定项目的前置信息；若未绑定，只有首名候选满足「得分 ≥ `project_suggest_min_score`
   （默认 `0.45`）且领先有效第二名 ≥ `project_suggest_margin`（默认 `0.06`）」或「首名唯一字面命中
   （其余项目 `lexical == 0`）」时才提供其候选项目信息，按活跃度回退本身不会选定项目。
@@ -138,6 +140,15 @@ SQLite/WAL 不能放网络盘，文件锁在网络文件系统上不可靠，会
 - `session` 决定「这一轮已经给过什么」的去重状态：同一 session 第二次调用只给 `#id 同上文` 指针。
   新建会话、压缩、撤销时带 `"reset": true` 清掉它。daemon 按 LRU 保留最近 64 个会话。
 - 不传 `session` = 无状态（每次都完整给，`stateless: true`）——适合一次性脚本，不适合对话。
+- 时间查询（v0.6.5，均可选；不传 = 老行为）：`after` / `before` 是闭区间过滤，接受
+  `YYYY-MM-DD` 或 Unix 秒，日期按本地时区解释、`before` 含当天 `23:59:59`；
+  `around` 是「某天附近」的近邻检索（日期取当天 `12:00`），`window_days`（默认 `7`，必须 `> 0`）
+  是衰减尺度：先在扩大到 ≥40 条的候选池里按向量 + FTS5 相关性初筛，再用
+  `time_score = 1/(1+(Δt/τ)²)` 与相关性做归一化融合排序（相关性占主导）。
+  `include_stale: true` 跳过失效降权、也不做 `[当前]` 替换，让旧决定/历史原因按原始相关度排序
+  （失效标记仍如实标注）。
+- 时间参数非法（格式错误、`window_days ≤ 0`、`after > before`、`include_stale` 非布尔）
+  返回 `400` 与 `{"error": "…"}`，不静默忽略。
 
 ### `GET /api/mem/front/preferences` / `POST /api/mem/front/preferences`
 
@@ -174,9 +185,10 @@ POST 提交 `{ "text": "完整新原文", "expected": "此前读取的完整原�
 ```
 
 - `query` 必填（空白返回 `400`）；`limit` 默认 `5`，上限 `10`（自动钳位到 `1..10`）。
-- 仅对活跃项目排序；使用 `settings.recall` 中的 `project_centroid_recent`（默认最近 30 条向量事件）计算质心，
-  结合名称/简介向量和显式字面匹配（长度 ≥ 2，忽略大小写；非 ASCII 按子串、ASCII 按词边界）排序并返回
-  `name`、`summary`、`score`、`lexical`、`count`。
+- 仅对活跃项目排序；使用 `settings.recall` 中的 `project_centroid_recent`（默认最近 60 条向量事件）
+  与 `project_centroid_half_life_days`（默认 14 天，以项目内最新事件为原点的指数衰减）计算质心，
+  结合名称/简介/基本信息向量和显式字面匹配（长度 ≥ 2，忽略大小写；非 ASCII 按子串、ASCII 按词边界）
+  排序并返回 `name`、`summary`、`score`、`lexical`、`count`。
 
 ### `POST /api/mem/session/project` — 会话的项目粘性
 

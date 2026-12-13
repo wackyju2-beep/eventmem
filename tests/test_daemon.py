@@ -989,6 +989,37 @@ def test_recall_http_project_context_requires_unambiguous_nomination():
     remove(db)
 
 
+@case
+def recall_time_arguments_are_validated_with_400():
+    """时间查询参数非法必须 400 并带 error；合法组合必须 200。"""
+    db = fresh_db()
+    daemon = daemon_mod.Daemon(settings_for(db))
+    mem = daemon.mem()
+    try:
+        with running_server(daemon) as api:
+            bad = [
+                {"query": "x", "after": "not-a-date"},
+                {"query": "x", "before": "2026-13-45"},
+                {"query": "x", "around": "yesterday"},
+                {"query": "x", "window_days": 0},
+                {"query": "x", "window_days": "abc"},
+                {"query": "x", "include_stale": "yes"},
+                {"query": "x", "after": "2026-05-02", "before": "2026-05-01"},
+            ]
+            for body in bad:
+                status, payload = api.request("/api/mem/recall", method="POST", body=body)
+                check_eq(status, 400, f"非法参数必须 400: {body}")
+                check(isinstance(payload.get("error"), str),
+                      f"400 要带 error 文本: {body} -> {payload}")
+            status, ok = api.request("/api/mem/recall", method="POST", body={
+                "query": "x", "after": "2026-05-01", "before": "2026-05-02",
+                "window_days": 3, "include_stale": True})
+            check_eq(status, 200, f"合法时间参数必须 200: {ok}")
+    finally:
+        mem.close()
+        remove(db)
+
+
 def main() -> int:
     passed = failed = skipped = 0
     for fn in CASES:

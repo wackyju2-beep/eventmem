@@ -248,11 +248,15 @@ def schemas(settings: CoreSettings) -> list[dict[str, Any]]:
             "description": tr(
                 "按全局相似度检索事件记忆（向量 + FTS5 → RRF），返回带日期、"
                 "项目名和 #id 的渲染块。自动注入不够时用它换措辞再查；"
-                "要原文时对命中的 #id 调 expand。",
+                "要原文时对命中的 #id 调 expand。"
+                "问「某段时间/某天前后发生过什么」时传 after/before 或 around（around 按时间近邻排序）；"
+                "要旧决定、历史原因也按原相关度参与排序时传 include_stale=true。",
                 "Search event memory by global similarity (vector + FTS5 → RRF); returns a "
                 "rendered block with dates, project names and #ids. Use it when the automatic "
                 "injection was not enough — try different wording — and call expand on a hit "
-                "when you need the full text."),
+                "when you need the full text. For \"what happened around/between dates\" pass "
+                "after/before or around (around ranks by time proximity); pass include_stale=true "
+                "to keep old decisions/history at their raw relevance."),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -262,6 +266,21 @@ def schemas(settings: CoreSettings) -> list[dict[str, Any]]:
                     "budget_tokens": {"type": "integer", "minimum": 100, "maximum": 4000,
                                       "description": tr("可降低动态召回的配置预算，不能提高。",
                                                         "May lower the configured dynamic recall budget, not raise it.")},
+                    "after": {"type": ["string", "number"],
+                              "description": tr("时间下界（含）：YYYY-MM-DD 或 Unix 秒。",
+                                                "Inclusive lower bound: YYYY-MM-DD or Unix seconds.")},
+                    "before": {"type": ["string", "number"],
+                               "description": tr("时间上界（含当天）：YYYY-MM-DD 或 Unix 秒。",
+                                                 "Inclusive upper bound (whole day): YYYY-MM-DD or Unix seconds.")},
+                    "around": {"type": ["string", "number"],
+                               "description": tr("「某天/某时刻附近」的近邻检索中心。",
+                                                 "Center of a \"near this date/time\" search.")},
+                    "window_days": {"type": "number", "exclusiveMinimum": 0,
+                                    "description": tr("around 的时间衰减尺度 τ（天，默认 7）。",
+                                                      "around time-decay scale τ in days (default 7).")},
+                    "include_stale": {"type": "boolean",
+                                      "description": tr("旧决定/历史原因按原相关度排序，不因失效被降权。",
+                                                        "Rank old decisions/history at raw relevance; no stale penalty.")},
                 },
                 "required": ["query"],
             },
@@ -612,8 +631,18 @@ def _tool_recall(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         budget_tokens = max(100, min(int(budget), 4000)) if budget is not None else None
     except (TypeError, ValueError):
         budget_tokens = None
-    block = ctx.core.recall(query, budget_tokens=budget_tokens, policy=ctx.settings.recall,
-                            state=ctx.recall_state)
+    raw_stale = args.get("include_stale", False)
+    if not isinstance(raw_stale, bool):
+        return {"error": tr("include_stale 必须是布尔值", "include_stale must be a boolean")}
+    try:
+        block = ctx.core.recall(
+            query, budget_tokens=budget_tokens, policy=ctx.settings.recall,
+            state=ctx.recall_state,
+            after=args.get("after"), before=args.get("before"),
+            around=args.get("around"), window_days=args.get("window_days", 7.0),
+            include_stale=raw_stale)
+    except ValueError as exc:
+        return {"error": str(exc)}
     return {"query": query, "context": block or "", "found": bool((block or "").strip())}
 
 

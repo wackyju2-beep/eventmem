@@ -108,7 +108,7 @@ from .front_memory import (FrontConflict, FrontMemory, FrontPartialWrite,
                            FrontStorageError, PreferencesOverBudget)
 from .graph_metadata import enrich_graph_projects
 from .packs import Pack, PackError
-from .recall import _encode_doc, _summary_vector
+from .recall import _encode_doc, _summary_vector, resolve_time_window
 from .schema import SCHEMA_VERSION
 from .service_settings import SettingsFile, append_backend, default_root
 from .settings import CoreSettings, describe
@@ -1673,10 +1673,27 @@ class Daemon:
                     self._recall_states.move_to_end(session)
         budget = payload.get("budget_tokens")
         policy = self.settings.recall
+        include_stale = payload.get("include_stale")
+        if include_stale is None:
+            include_stale = False
+        elif not isinstance(include_stale, bool):
+            return 400, {"error": "include_stale must be a boolean"}
+        try:
+            _, _, _, window_days = resolve_time_window(
+                payload.get("after"), payload.get("before"),
+                payload.get("around"), payload.get("window_days", 7.0))
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
         qvec = mem.query_vector(query)
-        block = mem.recall(query, state=state, qvec=qvec,
-                           budget_tokens=max(100, int(budget)) if budget is not None else None,
-                           policy=policy) or ""
+        try:
+            block = mem.recall(query, state=state, qvec=qvec,
+                               budget_tokens=max(100, int(budget)) if budget is not None else None,
+                               policy=policy,
+                               after=payload.get("after"), before=payload.get("before"),
+                               around=payload.get("around"), window_days=window_days,
+                               include_stale=include_stale) or ""
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
         # 项目候选与召回块分开回：宿主自己决定拼成一段还是两段（Hermes 是拼在块尾）。
         selected: list[str] = []
         hint = mem.project_hint(query, qvec=qvec, selected=selected, policy=policy) or ""

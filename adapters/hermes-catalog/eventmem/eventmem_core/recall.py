@@ -94,19 +94,78 @@ def current_mark() -> str:
     return tr("当前", "current")
 
 
+#: 一个事件的「有效性状态」，用于跨轮去重比较（v0.6.5）：``(rel, 标记源 id)``。
+#: ``("active", None)`` 仍然是有效现状；``("current", None)`` 是被 ``resolve_current``
+#: 判定的最新值；``("改变", id)`` / ``("否定", id)`` 是失效标记 + 取代/否定它的那条边。
+ACTIVE_STATUS: tuple[str, "int | None"] = ("active", None)
+CURRENT_STATUS: tuple[str, "int | None"] = ("current", None)
+
+
 @dataclass
 class RecallState:
     """跨轮召回状态，每会话一份。
 
-    - ``seen_ids``：本会话已经渲染过正文的事件 id；再次命中时只输出 ``#id`` 指针。
+    - ``seen_state``：本会话「上次真正渲染该事件正文时」的有效性状态 → 再次命中时只输出
+      ``#id`` 指针，**除非状态变了**：首轮给的是活跃事实，之后后台判边写入了 ``否定``/``改变``
+      入边（或人工/重标定改了边），同一 id 必须能重新完整渲染纠正后的内容与标记。
+    - ``seen_ids``：``seen_state`` 的只读兼容视图（v0.6.4 及以前的 API 只读 ``set[int]``）：
+      迭代/包含/``len`` 照旧，``update()`` 把 id 记成活跃状态。
     - ``skeleton_projects``：本会话已经给过骨架的项目名。骨架按项目计数，长会话中途
       换项目时新焦点项目仍会拿到自己的「为什么 / 到哪了」。
 
     不传 state 的调用是无状态的（每轮都给骨架、不去重），老行为不变。
     """
 
-    seen_ids: set[int] = field(default_factory=set)
+    seen_state: dict[int, tuple[str, "int | None"]] = field(default_factory=dict)
     skeleton_projects: set[str] = field(default_factory=set)
+
+    @property
+    def seen_ids(self) -> "_SeenIdsView":
+        """``seen_state`` 的 ``set[int]`` 兼容视图（写操作记为活跃）。"""
+        return _SeenIdsView(self)
+
+
+class _SeenIdsView:
+    """``RecallState.seen_state`` 的 ``set[int]`` 兼容视图。"""
+
+    __slots__ = ("_state",)
+
+    def __init__(self, state: RecallState) -> None:
+        self._state = state
+
+    def __iter__(self):
+        return iter(self._state.seen_state)
+
+    def __len__(self) -> int:
+        return len(self._state.seen_state)
+
+    def __contains__(self, eid: Any) -> bool:
+        try:
+            return int(eid) in self._state.seen_state
+        except (TypeError, ValueError):
+            return False
+
+    def __repr__(self) -> str:
+        return "seen_ids(%s)" % sorted(self._state.seen_state)
+
+    def add(self, eid: Any) -> None:
+        try:
+            self._state.seen_state[int(eid)] = ACTIVE_STATUS
+        except (TypeError, ValueError):
+            return
+
+    def update(self, ids: Any) -> None:
+        for eid in ids or ():
+            self.add(eid)
+
+    def discard(self, eid: Any) -> None:
+        try:
+            self._state.seen_state.pop(int(eid), None)
+        except (TypeError, ValueError):
+            return
+
+    def clear(self) -> None:
+        self._state.seen_state.clear()
 
 
 @dataclass
@@ -146,6 +205,110 @@ def estimate_tokens(text: str) -> int:
     return wide + (narrow + 3) // 4
 
 
+# --------------------------------------------------------------------------- 时间过滤
+
+
+def _parse_time(value: Any, *, end_of_day: bool = False, noon: bool = False,
+                name: str = "after") -> "float | None":
+    """``after`` / ``before`` / ``around``：``YYYY-MM-DD`` 或 Unix 时间戳（秒）。
+
+    日期按**本地时区**解释：``after=2026-11-03`` 从当天 00:00:00 起（闭区间），
+    ``before=2026-11-03`` 到当天 23:59:59 止（所以「一整天」都算在闭区间里），
+    ``around=2026-11-03`` 取当天 12:00 作为「某天附近」的中心。
+    非法输入抛 :class:`ValueError`（daemon 据此回 400），绝不静默忽略。
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError("%s: bool is not a timestamp" % name)
+    if isinstance(value, (int, float)):
+        ts = float(value)
+    else:
+        text = str(value).strip()
+        if not text:
+            raise ValueError("%s is empty" % name)
+        try:
+            ts = float(text)
+        except ValueError:
+            ts = None
+        if ts is None:
+            for fmt in ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"):
+                try:
+                    parsed = time.strptime(text, fmt)
+                except ValueError:
+                    continue
+                ts = time.mktime(parsed)
+                if fmt == "%Y-%m-%d":
+                    if end_of_day:
+                        ts += 86399.0
+                    elif noon:
+                        ts += 43200.0
+                break
+            else:
+                raise ValueError(
+                    "%s=%r 不是日期（YYYY-MM-DD）也不是 Unix 时间戳" % (name, value))
+    if not math.isfinite(ts):
+        raise ValueError("%s=%r 不是有限时间戳" % (name, value))
+    return float(ts)
+
+
+#: ``around`` 模式下相关性在融合分里的权重（时间近邻占其余部分）。
+#: 相关性仍然主导：高相关但离目标日期很远的事件不会被当天的无关条目挤掉。
+NEAR_REL_WEIGHT = 0.65
+
+
+def resolve_time_window(after: Any = None, before: Any = None, around: Any = None,
+                        window_days: Any = 7.0) -> tuple["float | None", "float | None",
+                                                                "float | None", float]:
+    """校验并归一化时间查询参数；daemon 与 :func:`recall` 共用同一套规则。
+
+    返回 ``(after_ts, before_ts, around_ts, window_days)``；非法值抛 ``ValueError``，
+    HTTP 层据此回 400，绝不静默忽略。
+    """
+    try:
+        days = float(window_days)
+    except (TypeError, ValueError):
+        raise ValueError("window_days 必须是 > 0 的有限数") from None
+    if not math.isfinite(days) or days <= 0.0:
+        raise ValueError("window_days 必须是 > 0 的有限数")
+    after_ts = _parse_time(after, name="after")
+    before_ts = _parse_time(before, end_of_day=True, name="before")
+    around_ts = _parse_time(around, noon=True, name="around")
+    if after_ts is not None and before_ts is not None and after_ts > before_ts:
+        raise ValueError("after 不能晚于 before")
+    return after_ts, before_ts, around_ts, days
+
+
+def _rank_near(hits: "list[tuple[int, float]]", events: dict[int, dict],
+               center_ts: float, window_days: float) -> "list[tuple[int, float]]":
+    """``around`` 排序：相关性（RRF 名次）+ 时间近邻分做归一化加权融合。
+
+    时间近邻分 ``1 / (1 + (Δt/τ)^2)``，``Δt`` 以天计、``τ=window_days``；相关性用
+    ``1/sqrt(rank+1)`` 归一化（与 RRF 的秩衰减同形）。**不做 rank_rel + rank_time 的
+    线性相加**：两路量纲不同，直接相加会让「当天但完全无关」的条目霸榜。
+    """
+    try:
+        tau = float(window_days)
+    except (TypeError, ValueError):
+        tau = 7.0
+    if not math.isfinite(tau) or tau <= 0.0:
+        raise ValueError("window_days 必须是 > 0 的有限数")
+    fused: list[tuple[float, int, int]] = []
+    for idx, (eid, _score) in enumerate(hits):
+        ev = events.get(eid) or {}
+        try:
+            ev_ts = float(ev.get("ts") or 0.0)
+        except (TypeError, ValueError):
+            ev_ts = 0.0
+        dt_days = abs(ev_ts - float(center_ts)) / 86400.0
+        time_score = 1.0 / (1.0 + (dt_days / tau) ** 2)
+        relevance = 1.0 / math.sqrt(idx + 1.0)
+        fused.append((NEAR_REL_WEIGHT * relevance + (1.0 - NEAR_REL_WEIGHT) * time_score,
+                      idx, eid))
+    fused.sort(key=lambda row: (-row[0], row[1]))
+    return [(eid, score) for score, _idx, eid in fused]
+
+
 # --------------------------------------------------------------------------- 召回主入口
 
 
@@ -156,6 +319,11 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
            now: float | None = None,
            min_score: "float | None" = None, max_items: "int | None" = None,
            stale_rank_penalty: "int | None" = None,
+           after: "str | float | None" = None,
+           before: "str | float | None" = None,
+           around: "str | float | None" = None,
+           window_days: float = 7.0,
+           include_stale: bool = False,
            state: "RecallState | None" = None) -> str:
     """检索并渲染记忆块。
 
@@ -168,7 +336,18 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
        ``budget_tokens``（默认 600）。
 
     ``state`` 是跨轮状态（每会话一份）：骨架按项目记账；本会话已经给过正文的 id
-    再命中时只输出一行 ``#id … 同上文`` 指针。``None`` = 无状态（每轮都给骨架、不去重）。
+    再命中时只输出一行 ``#id … 同上文`` 指针——除非该事件的有效性状态变了（后台新判了
+    ``否定``/``改变`` 边），这时重新完整渲染纠正后的内容。
+
+    时间查询（v0.6.5，默认全 ``None`` = 老行为，自动预注入不变）：
+
+    - ``after`` / ``before``：闭区间时间过滤，接受 ``YYYY-MM-DD`` 或 Unix 时间戳。日期按
+      本地时区解释，``before`` 含当天 23:59:59。非法值抛 ``ValueError``。
+    - ``around``：目标日期/时间戳（日期取当天 12:00）；先在扩大后的候选池里按向量+FTS
+      相关性捞出候选，再按 ``1/(1+(Δt/τ)^2)`` 的时间近邻分与相关性融合排序。
+    - ``window_days``：``around`` 的衰减尺度 τ（天），必须 > 0。
+    - ``include_stale``：为 ``True`` 时跳过 :data:`STALE_RANK_PENALTY` 降权、也不做
+      ``[当前]`` 替换，让旧决定/历史原因按原始相关度参与排序；失效标记仍如实标注。
     """
     del now  # 显式说明：渲染只依赖事件 ts，不依赖调用时刻
     pol = policy or _POLICY
@@ -178,11 +357,18 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
     min_score = pol.min_score if min_score is None else float(min_score)
     max_items = pol.max_items if max_items is None else int(max_items)
     stale_penalty = STALE_RANK_PENALTY if stale_rank_penalty is None else int(stale_rank_penalty)
+    after_ts, before_ts, around_ts, window_days = resolve_time_window(
+        after, before, around, window_days)
+    if include_stale:
+        stale_penalty = 0
+    time_query = after_ts is not None or before_ts is not None or around_ts is not None
     q = query.strip() if isinstance(query, str) else ""
     if not q or store is None or int(top_k) <= 0:
         return ""
 
-    hits = _fuse(store, encoder, q, int(top_k), float(min_score), qvec=qvec,
+    # 时间查询先捞一个更宽的候选池：过滤/近邻排序都要有东西可挑；普通召回仍只取 top_k。
+    pool = max(int(top_k), 40) if time_query else int(top_k)
+    hits = _fuse(store, encoder, q, pool, float(min_score), qvec=qvec,
                  rrf_k=pol.rrf_k, vec_weight=pol.rrf_vec_weight,
                  fts_weight=pol.rrf_fts_weight)
     if not hits:
@@ -197,32 +383,70 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
             except (TypeError, ValueError):
                 continue
 
-    order = [eid for eid in hit_ids if eid in events]
+    # 闭区间过滤在候选阶段生效：先按时间筛，再谈排序/预算。
+    if after_ts is not None or before_ts is not None:
+        kept: list[tuple[int, float]] = []
+        for eid, score in hits:
+            try:
+                ev_ts = float(events[eid].get("ts") or 0.0)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if after_ts is not None and ev_ts < after_ts:
+                continue
+            if before_ts is not None and ev_ts > before_ts:
+                continue
+            kept.append((eid, score))
+        hits = kept
+    # around：相关性主导的候选池（名次超过 max(top_k, 20) 的弱相关项不再参与近邻排序，
+    # 这是「最低相关性过滤」的落点；向量一路另有 min_score 门槛）。
+    if around_ts is not None and hits:
+        hits = hits[:max(int(top_k), 20)]
+        hits = _rank_near(hits, events, around_ts, window_days)
+
+    order = [eid for eid in (eid for eid, _s in hits) if eid in events]
     if not order:
         return ""
 
-    # 本会话之前已经给过正文的 id（跨轮）；在 basket 里去重是另一码事。
-    shown = set(state.seen_ids) if state is not None else set()
-
+    # 本会话之前已经给过正文、且有效性状态没变的 id（跨轮）；basket 内去重是另一码事。
+    # 状态在这一轮结束时才写回，避免「本轮算完但被预算裁掉」的条目被误记为已看。
     marks: dict[int, str] = {}
+    status: dict[int, tuple[str, "int | None"]] = {}
     chain_cache: dict[int, list[dict]] = {}
+    chain_pool: dict[int, dict] = {}
+
+    def status_of(eid: int) -> tuple[str, "int | None"]:
+        return status.get(int(eid), ACTIVE_STATUS)
+
+    def seen_shown() -> set[int]:
+        if state is None:
+            return set()
+        return {int(eid) for eid, prev in state.seen_state.items() if prev == status_of(eid)}
+
+    shown = seen_shown()
 
     def pull_chain(seed_id: int) -> list[dict]:
         if seed_id in chain_cache:
             return chain_cache[seed_id]
         chain = _chain(store, seed_id, pol.chain_max_depth)
         chain_cache[seed_id] = chain
-        if chain:
-            _mark_superseded(store, chain, marks)
+        for member in chain:
+            if isinstance(member, dict) and member.get("id") is not None:
+                try:
+                    chain_pool[int(member["id"])] = member
+                except (TypeError, ValueError):
+                    continue
         return chain
 
     # ① 骨架段（独立预算）：最早决定 / 最新决定 / 最新结果 / 最新变更 / 最新教训，最多 5 条。
     #    骨架只回答「为什么 / 到哪了」，**不展开链**：成熟项目里一条骨架的 改变/否定 链
     #    等于整库，会把槽位和预算全吃光。每个项目每会话只给一次。
+    #    时间查询（after/before/around）问的是那个时间段发生了什么，骨架只讲项目最早/最新，
+    #    除了占预算没有用处，所以直接不给。
     skeleton: list[dict] = []
     skeleton_owner: dict[int, str] = {}
     skeleton_ids: set[int] = set()
-    for name, pid, _count in _focus_projects(events, order):
+    skeleton_scan = [] if time_query else _focus_projects(events, order)
+    for name, pid, _count in skeleton_scan:
         if state is not None and name in state.skeleton_projects:
             continue
         fallback = [events[eid] for eid in order if events[eid].get("project") == name]
@@ -237,6 +461,17 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
             skeleton.append(ev)
             skeleton_owner[eid] = name
             pull_chain(eid)       # 只为算失效标记，链成员不进骨架段
+
+    # ①.5 有效性校验与图展开解耦（v0.6.5）：图仍然只展开一跳，但「它现在还有没有效」
+    #     必须看**全库**入边。一条 ``WHERE dst IN (...)`` 的批量 SQL 拿外部 改变/否定 边，
+    #     与链自带的 superseded_by 取「最新者」，于是 #2 在 1 跳外被 #3 否定时也能标成
+    #     [已失效·被MM-DD否定]，不会再以「未失效普通事实」的身份裸露给主模型。
+    #     先把所有命中的链展开并池化（命中段本来也要逐条展开），再一次性批量校验，
+    #     避免「边展开边标记」变成 N+1 查询。
+    for eid in order:
+        pull_chain(eid)
+    if chain_pool:
+        _mark_superseded(store, list(chain_pool.values()), marks, status)
 
     # ② 命中段：按 RRF 从高到低遍历，每条带出**一跳**的 改变/否定 邻居
     #    （命中旧值→拖出新值，命中新值→拖出被取代的旧值）。骨架段已给的 id 不重复。
@@ -312,9 +547,10 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         if existing is not None and existing != current_mark():
             return None                # 防御：已判失效的末端不许被覆盖成「当前」
         if _event_superseded(store, head, events):
-            _mark_superseded(store, [head], marks)
+            _mark_superseded(store, [head], marks, status)
             return None                # 末端自身还有更新的否定/改变入边
         marks[hid] = current_mark()
+        status[hid] = CURRENT_STATUS
         existed = hid in priority
         push(head, 0, float(rank))
         # 末端可能已经被别的路径以更优键放进候选；这时它仍然回答「现在是多少」，
@@ -335,14 +571,18 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         if eid in skeleton_rendered_ids:
             # 骨架已经给过这条正文；它若已失效，仍要把「当前值」带进命中段。
             # eid 自己不重复进 basket，避免骨架/命中段同 id 双份。
-            if stale and eid not in shown:
+            if stale and eid not in shown and not include_stale:
                 resolve_current(ev, rank)
             continue
         head: dict | None = None
         if stale:
-            # 失效直命中：先解析当前值（继承原 RRF 顺位），自身按秩惩罚往后放。
-            head = resolve_current(ev, rank)
-            push(ev, 0, rank + stale_penalty)
+            if include_stale:
+                # 历史视角：旧决定/历史原因按原始相关度参与排序，不降权、不做 [当前] 替换。
+                push(ev, 0, float(rank))
+            else:
+                # 失效直命中：先解析当前值（继承原 RRF 顺位），自身按秩惩罚往后放。
+                head = resolve_current(ev, rank)
+                push(ev, 0, rank + stale_penalty)
         else:
             push(ev, 0, float(rank))
         # 重复命中只给指针：不在本轮展开它的链，保持跨轮语义与旧行为一致。
@@ -377,14 +617,36 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
             push(neighbour, 2, float(rank))
 
     body = [ev for _key, ev in sorted(priority.values(), key=lambda item: item[0])]
+    # ②.5 最终待渲染的候选（命中/邻居/同会话，凡是没走过链的）统一再做一次外部
+    #     改变/否定 入边校验。链覆盖过的条目复用 ①.5 的批量结果，不重复查库。
+    body_fresh = []
+    for ev in body:
+        try:
+            beid = int(ev.get("id"))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if beid not in chain_pool:
+            body_fresh.append(ev)
+    if body_fresh:
+        _mark_superseded(store, body_fresh, marks, status)
+    # 批量校验可能改了状态：重算「同上文」视图，让刚变成失效的条目重新展开正文。
+    shown = seen_shown()
     body_result = RenderResult()
     if not skeleton_rendered_ids and not body:
         return ""
     # 先按「多项目」成本装填（行首带 [项目] 是上界），渲染后再按真正留下的项目决定表头。
     if body:
-        body_result = _render(body, marks, dict(hits),
+        # around 模式的排序就是融合名次：不能被渲染阶段「组内 ts 倒序」重排掉，
+        # 否则「当天无关杂项」会盖过高相关的近邻事件。融合分当组序，行内保留 basket 顺序。
+        if around_ts is not None:
+            body_scores = {eid: 1.0 / (idx + 1.0)
+                           for idx, (eid, _score) in enumerate(hits)}
+        else:
+            body_scores = dict(hits)
+        body_result = _render(body, marks, body_scores,
                               budget_tokens=budget_tokens, max_items=max_items,
-                              shown=shown, single=False, header=False, repeat_max=pol.repeat_max)
+                              shown=shown, sort_rows=around_ts is None,
+                              single=False, header=False, repeat_max=pol.repeat_max)
 
     seg_texts = [r.text for r in (skel_result, body_result) if r.text]
     if not seg_texts:
@@ -405,8 +667,16 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         return ""
 
     if state is not None:
-        state.seen_ids.update(skel_result.new_ids)
-        state.seen_ids.update(body_result.new_ids)
+        # 只有**真的渲染进最终输出块**（正文或指针）的条目才写回状态：被预算/max_items
+        # 裁掉的条目保持旧状态，下一轮仍会尝试展开，不会被误记为「已经给过」。
+        rendered = (skel_result.new_ids | skel_result.repeat_ids
+                    | body_result.new_ids | body_result.repeat_ids)
+        for eid in rendered:
+            try:
+                key = int(eid)
+            except (TypeError, ValueError):
+                continue
+            state.seen_state[key] = status_of(key)
         # 骨架按项目记账：只有这一轮真的把它给出去了（正文或指针）才算给过。
         for eid in skel_result.new_ids | skel_result.repeat_ids:
             name = skeleton_owner.get(eid)
@@ -733,7 +1003,10 @@ def _event_superseded(store, ev: dict, by_id: dict[int, dict]) -> bool:
                 continue
             if _source_is_newer(ts, eid, item.get("ts"), item.get("id")):
                 return True
-        return False
+        if embedded:
+            return False
+        # v0.6.5：空列表 ≠ 没有入边。chain() 只看链内，1 跳外的取代者不在里面；
+        # 空列表恰恰是「链内没有」的证据，必须回查库内入边（否则中间态会被当成现状）。
     for edge in _edges_into(store, ev.get("id")):
         if edge.get("rel") not in CHAIN_RELS:
             continue
@@ -909,12 +1182,54 @@ def _session_window(store, session: str, center_id: int, before: int, after: int
 # --------------------------------------------------------------------------- 失效标记
 
 
-def _mark_superseded(store, chain: list[dict], marks: dict[int, str]) -> None:
-    """链内"新 → 旧"的 改变/否定 边把旧端标成 [已失效·被MM-DD取代]。
+def _batch_inbound_edges(store, ids: "Iterable[int]") -> "dict[int, list[dict]]":
+    """批量拿一批事件的 改变/否定 入边：真实 Store 一条 SQL，其它实现退回逐条查。
 
-    优先读 ``chain()`` 自带的 ``superseded_by``（真实 Store 会算好，零额外查询）；
-    没有这个字段的 Store 实现就逐条问 ``edges_into``。只认链内、且时间更新的来源；
-    同刻取「改变」优先。两样都拿不到就只是不标，不影响其它逻辑。
+    这就是「图只展开一跳、有效性看全库」的解耦点：为 N 条候选付一次
+    ``WHERE dst IN (...)`` 的代价，而不是 N+1 次查询。
+    """
+    wanted: list[int] = []
+    seen: set[int] = set()
+    for eid in ids:
+        try:
+            eid = int(eid)
+        except (TypeError, ValueError):
+            continue
+        if eid not in seen:
+            seen.add(eid)
+            wanted.append(eid)
+    if not wanted:
+        return {}
+    fn = getattr(store, "batch_edges_into", None)
+    if callable(fn):
+        try:
+            rows = fn(wanted, rels=CHAIN_RELS)
+        except Exception:  # noqa: BLE001 - 批量是优化，绝不拖垮召回
+            rows = None
+        if isinstance(rows, dict):
+            out: dict[int, list[dict]] = {}
+            for key, value in rows.items():
+                try:
+                    out[int(key)] = list(value or ())
+                except (TypeError, ValueError):
+                    continue
+            return out
+    return {eid: _edges_into(store, eid) for eid in wanted}
+
+
+def _mark_superseded(store, chain: list[dict], marks: dict[int, str],
+                     status: "dict[int, tuple[str, Any]] | None" = None,
+                     inbound: "dict[int, list[dict]] | None" = None) -> None:
+    """把被更新的 改变/否定 入边指向的事件标成 [已失效·被MM-DD取代/否定]。
+
+    v0.6.5 起，链自带的 ``superseded_by`` 与**库内全部** 改变/否定 入边取并集后选最新者：
+
+    - 链内命中直接零查询（真实 Store 会算好）；
+    - 空 ``superseded_by`` 不再短路，链外的取代者/否定者照样生效（任务1 的正确性 bug）；
+    - ``status`` 记录 ``(rel, 标记源 id)``，供跨轮去重判断状态是否变化；
+    - ``resolve_current`` 已判定为最新值的条目（``CURRENT_STATUS``）不被覆盖。
+
+    入边可用 ``inbound`` 传入批量结果；不传就在本函数里批量查一次（避免 N+1）。
     """
     by_id: dict[int, dict] = {}
     for ev in chain:
@@ -922,74 +1237,77 @@ def _mark_superseded(store, chain: list[dict], marks: dict[int, str]) -> None:
             by_id[int(ev["id"])] = ev
         except (KeyError, TypeError, ValueError):
             continue
+    if not by_id:
+        return
+    st = status if status is not None else {}
+    if inbound is None:
+        inbound = _batch_inbound_edges(store, list(by_id))
+
+    def consider(best, ts: float, eid: int, rel: Any, src_ts: Any, src_id: Any):
+        if rel not in CHAIN_RELS:
+            return best
+        try:
+            src_ts_f = float(src_ts)
+        except (TypeError, ValueError):
+            return best
+        if not _source_is_newer(ts, eid, src_ts_f, src_id):
+            return best
+        try:
+            sid = int(src_id) if src_id is not None else 0
+        except (TypeError, ValueError):
+            sid = 0
+        rank = (src_ts_f, sid, 0 if rel == "改变" else 1)
+        if best is None or rank > best[0]:
+            return (rank, str(rel), src_ts_f, sid)
+        return best
 
     for eid, ev in by_id.items():
-        if eid in marks:
-            continue
+        if st.get(eid) == CURRENT_STATUS:
+            continue                     # resolve_current 已经回答「现在是多少」
         ts = float(ev.get("ts") or 0.0)
-        best: tuple[tuple[float, int], str, float] | None = None
+        best = None
 
         embedded = ev.get("superseded_by")
         if isinstance(embedded, (list, tuple)):
-            # 字段存在（哪怕是空列表）就以它为准，不再回查 edges_into
             for item in embedded:
                 if not isinstance(item, dict):
                     continue
-                rel = item.get("rel")
-                if rel not in CHAIN_RELS:
-                    continue
-                try:
-                    src_ts = float(item.get("ts"))
-                except (TypeError, ValueError):
-                    continue
-                src_id = item.get("id")
-                if not _source_is_newer(ts, eid, src_ts, src_id):
-                    continue
-                try:
-                    src_id = int(src_id) if src_id is not None else 0
-                except (TypeError, ValueError):
-                    src_id = 0
-                rank = (src_ts, src_id, 0 if rel == "改变" else 1)
-                if best is None or rank > best[0]:
-                    best = (rank, str(rel), src_ts)
-        else:
-            for edge in _edges_into(store, eid):
-                rel = edge.get("rel")
-                if rel not in CHAIN_RELS:
-                    continue
-                try:
-                    src = int(edge.get("src"))
-                except (TypeError, ValueError):
-                    continue
-                source = by_id.get(src)
-                if source is not None:
-                    src_ts = float(source.get("ts") or 0.0)
-                    src_id = int(source.get("id") or src)
-                else:
-                    src_ts = edge.get("src_ts")
-                    src_id = src
-                    if src_ts is None:
-                        getter = getattr(store, "get_event", None)
-                        if callable(getter):
-                            try:
-                                source = getter(src)
-                            except Exception:  # noqa: BLE001
-                                source = None
-                            if isinstance(source, dict):
-                                src_ts = source.get("ts")
-                                src_id = source.get("id", src)
-                    src_ts = float(src_ts or 0.0)
-                if not _source_is_newer(ts, eid, src_ts, src_id):
-                    continue
-                rank = (src_ts, src_id, 0 if rel == "改变" else 1)
-                if best is None or rank > best[0]:
-                    best = (rank, str(rel), src_ts)
+                best = consider(best, ts, eid, item.get("rel"), item.get("ts"),
+                                item.get("id"))
+        for edge in (inbound or {}).get(eid, ()) or ():
+            if not isinstance(edge, dict):
+                continue
+            try:
+                src = int(edge.get("src"))
+            except (TypeError, ValueError):
+                continue
+            source = by_id.get(src)
+            if source is not None:
+                src_ts: Any = source.get("ts")
+                src_id: Any = source.get("id", src)
+            else:
+                src_ts = edge.get("src_ts")
+                src_id = src
+                if src_ts is None:
+                    getter = getattr(store, "get_event", None)
+                    if callable(getter):
+                        try:
+                            source = getter(src)
+                        except Exception:  # noqa: BLE001
+                            source = None
+                        if isinstance(source, dict):
+                            src_ts = source.get("ts")
+                            src_id = source.get("id", src)
+            best = consider(best, ts, eid, edge.get("rel"), src_ts, src_id)
 
         if best is None:
+            marks.pop(eid, None)
+            st.pop(eid, None)
             continue
-        _rank, rel, src_ts = best
+        _rank, rel, src_ts, src_id = best
         stamp = time.strftime("%m-%d", time.localtime(src_ts))
         marks[eid] = invalid_mark(stamp, rel)
+        st[eid] = (rel, src_id)
 
 
 # --------------------------------------------------------------------------- 渲染
@@ -1040,7 +1358,8 @@ def _render(basket: list[dict], marks: dict[int, str] | None = None,
     """
     marks = marks or {}
     scores = scores or {}
-    shown = set(shown or ())
+    # 保留调用方传进来的集合：``recall`` 需要在自己的去重视图里读到「本轮真的渲染了」。
+    shown = set() if shown is None else shown
     groups: list[tuple[str, float, list[dict]]] = []
     index: dict[str, int] = {}
     for ev in basket:
@@ -1312,6 +1631,8 @@ _VECTOR_CACHE_LOCK = threading.RLock()
 _CACHE_MISS = object()
 _NAME_VECS: OrderedDict[tuple, list[float]] = OrderedDict()
 _SUMMARY_VECS: OrderedDict[tuple, list[float]] = OrderedDict()
+#: 项目 `context.md` 是**整篇单向量**（不按段落切块，免得一段一个向量把路由变成碎块投票）。
+_CONTEXT_VECS: OrderedDict[tuple, list[float]] = OrderedDict()
 # Keys use (id(store), project_id, recent[, signature]), and the weak reference in each entry
 # guards against id reuse without keeping closed stores alive. Entries also carry
 # their database version.
@@ -1323,10 +1644,11 @@ def _encoder_sig(encoder) -> str:
 
 
 def clear_vector_caches() -> None:
-    """Drop all cached project name, summary, and centroid vectors."""
+    """Drop all cached project name, summary, context, and centroid vectors."""
     with _VECTOR_CACHE_LOCK:
         _NAME_VECS.clear()
         _SUMMARY_VECS.clear()
+        _CONTEXT_VECS.clear()
         _CENTROID_VECS.clear()
 
 
@@ -1347,8 +1669,17 @@ def _lru_put(cache, key, value) -> None:
 
 
 def _project_centroid(store, project_id: Any, recent: "int | None" = None,
-                      encoder: Any = None) -> tuple[list[float], int]:
-    """该项目最近 N 条向量事件的均值；无可靠版本的 store 不缓存。"""
+                      encoder: Any = None,
+                      half_life_days: "float | None" = None) -> tuple[list[float], int]:
+    """该项目最近 N 条向量事件的**指数衰减**加权均值；无可靠版本的 store 不缓存。
+
+    衰减以该项目「最新一条带向量事件」为零点，而不是 ``now`` —— 否则同一份历史
+    今天的权重明天就变了，``_CENTROID_VECS`` 的 LRU 命中率会随时间推移塌掉：
+
+        w_i = exp(-ln2 · max(0, t_max - t_i) / τ),   τ = half_life_days
+
+    没有可信 ``ts`` 的事件给等权（而不是 0 权重），保证结果不出现 NaN / 除零。
+    """
     fn = getattr(store, "project_events", None)
     if not callable(fn):
         return [], 0
@@ -1360,6 +1691,13 @@ def _project_centroid(store, project_id: Any, recent: "int | None" = None,
         recent_n = max(1, int(_POLICY.project_centroid_recent if recent is None else recent))
     except (TypeError, ValueError):
         recent_n = _POLICY.project_centroid_recent
+    try:
+        half_life = float(_POLICY.project_centroid_half_life_days
+                          if half_life_days is None else half_life_days)
+    except (TypeError, ValueError):
+        half_life = float(_POLICY.project_centroid_half_life_days)
+    if not math.isfinite(half_life) or half_life <= 0:
+        half_life = 0.0  # 关闭衰减 = 等权，等价于旧行为
     version_fn = getattr(store, "cache_version", None)
     version = None
     store_ref = None
@@ -1373,7 +1711,8 @@ def _project_centroid(store, project_id: Any, recent: "int | None" = None,
     key = (id(store), pid, recent_n, sig) if sig else (id(store), pid, recent_n)
     if store_ref is not None and version is not None:
         cached = _lru_get(_CENTROID_VECS, key)
-        if cached is not _CACHE_MISS and cached[0]() is store and cached[1] == version:
+        if (cached is not _CACHE_MISS and cached[0]() is store
+                and cached[1] == version and cached[4] == half_life):
             return cached[2], cached[3]
     try:
         rows = fn(pid) or []
@@ -1398,30 +1737,42 @@ def _project_centroid(store, project_id: Any, recent: "int | None" = None,
             ev_id = 0
         candidates.append((ev_ts, ev_id, idx, vec))
     candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+    window = candidates[-recent_n:]
+    t_max = max((item[0] for item in window if item[0] > 0), default=0.0)
+    tau = half_life * 86400.0
     acc = None
+    total_w = 0.0
     n = 0
-    for _ev_ts, _ev_id, _idx, vec in candidates[-recent_n:]:
+    for ev_ts, _ev_id, _idx, vec in window:
         if acc is None:
             acc = _np.zeros(len(vec), dtype=_np.float64) if _np is not None else [0.0] * len(vec)
         if len(vec) != len(acc):
             continue
+        if tau > 0 and t_max > 0 and ev_ts > 0:
+            weight = math.exp(-math.log(2.0) * max(0.0, t_max - ev_ts) / tau)
+            if weight <= 0.0:  # 极端跨度也不让权重下溢成 0，避免整窗全 0
+                weight = 1e-12
+        else:
+            weight = 1.0  # 无有效 ts：等权，数值稳定
         if _np is not None:
-            acc += vec
+            acc += _np.asarray(vec, dtype=_np.float64) * weight
         else:
             for i, x in enumerate(vec):
-                acc[i] += x
+                acc[i] += x * weight
+        total_w += weight
         n += 1
-    if acc is None or not n:
+    if acc is None or not n or total_w <= 0:
         result = ([], 0)
     elif _np is not None:
-        result = ((acc / n).tolist(), n)
+        result = ((acc / total_w).tolist(), n)
     else:
-        result = ([x / n for x in acc], n)
+        result = ([x / total_w for x in acc], n)
     # A concurrent write during the read/mean must not populate an obsolete entry.
     if store_ref is not None and version is not None:
         try:
             if version_fn() == version:
-                _lru_put(_CENTROID_VECS, key, (store_ref, version, result[0], result[1]))
+                _lru_put(_CENTROID_VECS, key,
+                         (store_ref, version, result[0], result[1], half_life))
         except Exception:  # noqa: BLE001
             pass
     return result
@@ -1455,6 +1806,20 @@ def _summary_vector(encoder, name: str, summary: str, dim: int) -> list[float]:
     return vec
 
 
+def _context_vector(encoder, name: str, context: str, dim: int) -> list[float]:
+    """项目 `context.md` 的**整篇单向量**（不按段落切块：碎块投票会把路由打散）。"""
+    sig = _encoder_sig(encoder)
+    key = (sig, name, context, dim) if sig else (name, context, dim)
+    cached = _lru_get(_CONTEXT_VECS, key)
+    if cached is not _CACHE_MISS:
+        return cached
+    vec = _encode_doc(encoder, context) or []
+    if len(vec) != dim:
+        return []  # 编码失败不缓存，留给下一次重试
+    _lru_put(_CONTEXT_VECS, key, vec)
+    return vec
+
+
 def _cosine(a: list[float], b: list[float]) -> float:
     if not a or not b or len(a) != len(b):
         return -2.0
@@ -1465,6 +1830,84 @@ def _cosine(a: list[float], b: list[float]) -> float:
 
 
 _LEXICAL_BONUS = 0.35
+
+#: 项目路由的四路语义权重（v0.6.5）：名称 12%、简介 15%、基本信息 18%、近期事件质心 55%。
+#: 质心占主导是因为「你在干什么」比「项目叫什么」更能定位当前上下文；
+#: 缺失分量仍按实际存在的分量重新归一化。
+PROJECT_NAME_WEIGHT = 0.12
+PROJECT_SUMMARY_WEIGHT = 0.15
+PROJECT_CONTEXT_WEIGHT = 0.18
+PROJECT_CENTROID_WEIGHT = 0.55
+
+#: `context.md` 跨项目专有词的加分上限与每词步长。上限 0.18 明显低于显式项目名匹配的
+#: 0.35，也远低于 project_suggest_min_score=0.45，避免几个泛词凑一凑就误触发项目建议。
+CONTEXT_LEXICAL_CAP = 0.18
+CONTEXT_LEXICAL_STEP = 0.09
+_CONTEXT_TOKEN_LIMIT = 256
+
+
+def _query_tokens(query: str) -> list[str]:
+    """从 query 提有效 token：英文/数字标识符（含路径片段）+ 中文 2–4 字子串。"""
+    if not query:
+        return []
+    text = str(query)
+    tokens: list[str] = []
+    seen: set[str] = set()
+
+    def push(token: str) -> None:
+        token = token.strip("._-/:")
+        if len(token) >= 2 and token not in seen:
+            seen.add(token)
+            tokens.append(token)
+
+    for match in re.finditer(r"[A-Za-z0-9][A-Za-z0-9_.\-/:]*", text):
+        push(match.group(0).casefold())
+    for match in re.finditer(r"[\u4e00-\u9fff]{2,}", text):
+        run = match.group(0)
+        grams = [run] if len(run) <= 4 else []
+        if not grams:
+            for size in (2, 3, 4):
+                grams.extend(run[i:i + size] for i in range(0, len(run) - size + 1))
+        for gram in grams:
+            push(gram)
+        if len(tokens) >= _CONTEXT_TOKEN_LIMIT:
+            break
+    return tokens[:_CONTEXT_TOKEN_LIMIT]
+
+
+def _context_lexical_scores(query: str, contexts: "dict[str, str]") -> dict[str, float]:
+    """跨项目特异性的词法加分（极简 IDF，防泛词污染）。
+
+    - ``df`` = 词在多少个活跃项目的 `context.md` 里出现；
+    - ``df > max(1, 活跃项目数 // 2)`` 直接忽略（超过半数项目共有的词没有区分度）；
+    - 只给「1–2 个项目独有」的专有词加分，每个词 ``0.09/df``，单项目封顶 0.18。
+    """
+    if not contexts:
+        return {}
+    half = max(1, len(contexts) // 2)
+    max_df = min(2, half)
+    folded = {name: str(text or "").casefold() for name, text in contexts.items()}
+    tokens = _query_tokens(query)
+    if not tokens:
+        return {}
+    df: dict[str, int] = {}
+    for token in tokens:
+        count = sum(1 for text in folded.values() if token in text)
+        if 0 < count <= max_df:
+            df[token] = count
+    if not df:
+        return {}
+    scores: dict[str, float] = {}
+    for name, text in folded.items():
+        if not text:
+            continue
+        score = 0.0
+        for token, count in df.items():
+            if token in text:
+                score += CONTEXT_LEXICAL_STEP / count
+        if score > 0.0:
+            scores[name] = min(CONTEXT_LEXICAL_CAP, score)
+    return scores
 
 
 def _lexical_project_score(query: str, name: str) -> float:
@@ -1489,7 +1932,7 @@ def rank_projects(
     policy: "RecallPolicy | None" = None,
     front_root: "str | None" = None,
 ) -> list[dict]:
-    """按语义相似度（名称 10%、简介 30%、最近 N 条事件质心 60%）与显式字面匹配对活跃项目排序。"""
+    """按语义相似度（名称 12%、简介 15%、基本信息 18%、衰减质心 55%）与字面匹配对活跃项目排序。"""
     lister = getattr(store, "list_projects", None)
     if not callable(lister):
         return []
@@ -1516,32 +1959,48 @@ def rank_projects(
     if qvec is None:
         qvec = _encode_query(encoder, query) if query else None
     front = FrontMemory(front_root) if front_root else None
+    # `context.md` 既要编码成路由分量，也要参与跨项目 IDF，因此先整体读一遍。
+    summaries: dict[str, str] = {}
+    contexts: dict[str, str] = {}
+    for p in projects:
+        name = str(p["name"])
+        try:
+            summaries[name] = front.read_summary(name) if front is not None else ""
+        except (OSError, ValueError):
+            summaries[name] = ""
+        try:
+            contexts[name] = front.read_context(name) if front is not None else ""
+        except (OSError, ValueError):
+            contexts[name] = ""
+    context_scores = _context_lexical_scores(query, contexts)
     ranked: list[dict] = []
     for p in projects:
         name = str(p["name"])
         centroid, n = _project_centroid(store, p["id"], recent=recent_n, encoder=encoder)
-        try:
-            summary = front.read_summary(name) if front is not None else ""
-        except (OSError, ValueError):
-            summary = ""
+        summary = summaries.get(name, "")
+        context = contexts.get(name, "")
         semantic = -2.0
         if qvec is not None and qvec:
             dim = len(qvec)
             components: list[tuple[float, list[float]]] = []
             name_vec = _name_vector(encoder, name, dim)
             if name_vec:
-                components.append((0.10, name_vec))
+                components.append((PROJECT_NAME_WEIGHT, name_vec))
             if summary:
                 summary_vec = _summary_vector(encoder, name, summary, dim)
                 if summary_vec:
-                    components.append((0.30, summary_vec))
+                    components.append((PROJECT_SUMMARY_WEIGHT, summary_vec))
+            if context:
+                context_vec = _context_vector(encoder, name, context, dim)
+                if context_vec:
+                    components.append((PROJECT_CONTEXT_WEIGHT, context_vec))
             if centroid and len(centroid) == dim:
-                components.append((0.60, centroid))
+                components.append((PROJECT_CENTROID_WEIGHT, centroid))
             if components:
                 total = sum(weight for weight, _vec in components)
                 semantic = sum(weight * _cosine(qvec, vec)
                                for weight, vec in components) / total
-        lexical = _lexical_project_score(query, name)
+        lexical = _lexical_project_score(query, name) + context_scores.get(name, 0.0)
         if semantic > -2.0:
             score = min(1.0, semantic + lexical)
         elif lexical > 0.0:
@@ -1568,9 +2027,10 @@ def project_hint(store, encoder, query: str, *, limit: "int | None" = None,
                  policy: "RecallPolicy | None" = None,
                  front_root: "str | None" = None,
                  selected: "list[str] | None" = None) -> str:
-    """一行项目候选，按名称/简介/历史内容的加权相似度与显式字面匹配排序。
+    """一行项目候选，按名称/简介/基本信息/历史内容的加权相似度与字面匹配排序。
 
-    三个分量的初始权重是：项目名称 10%、一句话简介 30%、最近 N 条历史事件质心 60%。
+    四个分量的初始权重是：项目名称 12%、一句话简介 15%、基本信息 context.md 18%、
+    最近 N 条历史事件的指数衰减质心 55%。
     缺少某一分量时，只对实际存在的分量重新归一化，不让新项目因为没有历史事件
     直接丢掉候选资格。编码器不可用时可退化成按显式字面匹配或活跃度列名字。
     ``qvec`` 允许调用方传入已经算好的 query 向量（prefetch 与 recall 共用一次编码）。

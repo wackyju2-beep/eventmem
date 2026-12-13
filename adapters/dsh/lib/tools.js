@@ -293,6 +293,11 @@ export function registerTools(ctx, deps) {
     properties: {
       query: { type: 'string', description: t.pQuery },
       budget_tokens: { type: 'integer', minimum: 100, maximum: 4000, description: t.pBudget },
+      after: { type: ['string', 'number'], description: t.pAfter },
+      before: { type: ['string', 'number'], description: t.pBefore },
+      around: { type: ['string', 'number'], description: t.pAround },
+      window_days: { type: 'number', exclusiveMinimum: 0, description: t.pWindowDays },
+      include_stale: { type: 'boolean', description: t.pIncludeStale },
     },
     required: ['query'],
   }, async (args, exec) => {
@@ -304,6 +309,11 @@ export function registerTools(ctx, deps) {
     const budget = asInt(args.budget_tokens)
     const body = { query, session: tag(rawSession), reset: state.resetPrefetch === true }
     if (budget !== null) body.budget_tokens = Math.max(100, Math.min(budget, 4000))
+    if (args.after !== undefined && args.after !== null) body.after = args.after
+    if (args.before !== undefined && args.before !== null) body.before = args.before
+    if (args.around !== undefined && args.around !== null) body.around = args.around
+    if (args.window_days !== undefined && args.window_days !== null) body.window_days = args.window_days
+    if (args.include_stale !== undefined && args.include_stale !== null) body.include_stale = args.include_stale
     try {
       const data = await net.post('/api/mem/recall', body, { timeoutMs: cfg.recallTimeoutMs })
       state.resetPrefetch = false

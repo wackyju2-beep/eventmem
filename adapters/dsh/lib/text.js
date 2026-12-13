@@ -49,7 +49,8 @@ ${QA_RULE.zh}
   neighbors: '按 #id 展开一条记忆在图上的邻居：谁改了/否定了它、它自己取代或解释了谁、同会话前后几条。'
     + '召回行看着不完整、或想知道「这条是怎么来的/后来怎么样了」时用它。',
   recall: '按全局相似度检索事件记忆（向量 + FTS5 → RRF），返回带日期、项目名和 #id 的渲染块。'
-    + '自动注入不够时用它换措辞再查；要原文时对命中的 #id 调 expand。',
+    + '自动注入不够时用它换措辞再查；要原文时对命中的 #id 调 expand。'
+    + '问「某段时间/某天前后发生过什么」时传 after/before 或 around；要旧决定、历史原因也按原相关度排序时传 include_stale=true。',
   projAdd: '新建一个人工命名的项目。只有跨多天或多轮会话持续推进的主题才值得用 proj_add 建项目；日常杂事或一次性任务请直接用 "unfiled"。项目名只能显式建立，evt_add 不会自动建项目；同名已存在时返回已有 id。',
   projList: '列出所有在用项目名（evt_add 的 project 只能从这里选，或写 "unfiled"）。',
   forget: '永久删除一条事件：事件行、它的边、项目关联、无人引用的 artifact。'
@@ -73,6 +74,11 @@ ${QA_RULE.zh}
   pConf: '可选，默认 1.0。',
   pQuery: '自然语言或关键词。',
   pBudget: '请求的注入预算（100–4000）；仅可降低 daemon 配置上限。',
+  pAfter: '时间下界（含）：YYYY-MM-DD 或 Unix 秒。',
+  pBefore: '时间上界（含当天）：YYYY-MM-DD 或 Unix 秒。',
+  pAround: '「某天/某时刻附近」的近邻检索中心。',
+  pWindowDays: 'around 的时间衰减尺度 τ（天，默认 7）。',
+  pIncludeStale: '旧决定/历史原因按原相关度排序，不因失效被降权。',
   pFrontTarget: 'user-preferences（全局偏好）、project-summary（项目简介）或 project-context（项目基本信息）。',
   pFrontProject: '项目名称；更新或读取项目简介、基本信息时必填。',
   pFrontContent: '整篇新内容；省略表示只读取当前全文，方便你改写。',
@@ -154,7 +160,9 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
     + 'the story around one event.',
   recall: 'Search event memory by global similarity (vector + FTS5 → RRF); returns a rendered block '
     + 'with dates, project names and #ids. Use it when the automatic injection was not enough — try '
-    + 'different wording — and call expand on a hit when you need the full text.',
+    + 'different wording — and call expand on a hit when you need the full text. For "what happened '
+    + 'around/between dates" pass after/before or around; pass include_stale=true to keep old '
+    + 'decisions/history at their raw relevance.',
   projAdd: 'Create a human-named project. Only topics ongoing across multiple days or sessions merit proj_add; '
     + 'use "unfiled" for one-off daily/misc tasks. Project names exist only because someone created them '
     + 'explicitly — evt_add never creates one; an existing name returns its id.',
@@ -182,6 +190,11 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
   pConf: 'Optional, default 1.0.',
   pQuery: 'Natural language or keywords.',
   pBudget: 'Requested injection budget (100–4000); can only lower the configured daemon limit.',
+  pAfter: 'Inclusive lower bound: YYYY-MM-DD or Unix seconds.',
+  pBefore: 'Inclusive upper bound (whole day): YYYY-MM-DD or Unix seconds.',
+  pAround: 'Center of a "near this date/time" search.',
+  pWindowDays: 'around time-decay scale τ in days (default 7).',
+  pIncludeStale: 'Rank old decisions/history at raw relevance; no stale penalty.',
   pFrontTarget: 'user-preferences, project-summary, or project-context.',
   pFrontProject: 'Project name; required for project-summary and project-context.',
   pFrontContent: 'Whole new text; omitted means read the current text for revision.',

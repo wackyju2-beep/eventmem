@@ -130,7 +130,10 @@ class RecallPolicy:
     project_hint_limit: int = 5
     project_suggest_min_score: float = 0.45
     project_suggest_margin: float = 0.06
-    project_centroid_recent: int = 30
+    project_centroid_recent: int = 60
+    #: 项目质心的指数衰减半衰期（天）：以该项目**最新**带向量事件为原点，
+    #: ``w = exp(-ln2 · Δt / τ)``。14 天意味着两周前的事件权重 0.5、四周前 0.25。
+    project_centroid_half_life_days: float = 14.0
     #: 当前状态解析：命中一条被取代的旧事件时，沿 改变 一路走到同一条取值的最新值。
     #: 只走**唯一后继**，每步要求 cos ≥ head_min_cos（同一个东西换了值），最多 head_max_hops 跳；
     #: 任何一步不满足就停在原地（行为退回「只给一跳」）。
@@ -397,6 +400,13 @@ def _validate(policy: Any, name: str, warn) -> None:
             return False
         if policy.project_centroid_recent < 1:
             warn(f"{name}.project_centroid_recent 必须 ≥1；用默认值")
+            return False
+        half_life = policy.project_centroid_half_life_days
+        if isinstance(half_life, bool) or not isinstance(half_life, (int, float)):
+            warn(f"{name}.project_centroid_half_life_days 必须是数字；用默认值")
+            return False
+        if not math.isfinite(float(half_life)) or float(half_life) <= 0:
+            warn(f"{name}.project_centroid_half_life_days 必须是 > 0 的有限数；用默认值")
             return False
     if isinstance(policy, DecisionPolicy):
         if policy.timeout <= 0 or policy.probe_timeout <= 0:

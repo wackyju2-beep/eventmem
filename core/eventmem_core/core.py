@@ -664,12 +664,19 @@ class EventMem:
         return factory() if callable(factory) else None
 
     def recall(self, query: str, *, state: Any = None, budget_tokens: Optional[int] = None,
-               qvec: Any = None, policy: Optional[RecallPolicy] = None) -> str:
+               qvec: Any = None, policy: Optional[RecallPolicy] = None,
+               after: Any = None, before: Any = None, around: Any = None,
+               window_days: float = 7.0, include_stale: bool = False) -> str:
         effective = policy or self.settings.recall
         try:
             budget = None if budget_tokens is None else min(effective.budget_tokens, budget_tokens)
             return R.recall(self.store, self.encoder(), query, policy=effective,
-                            budget_tokens=budget, qvec=qvec, state=state) or ""
+                            budget_tokens=budget, qvec=qvec, state=state,
+                            after=after, before=before, around=around,
+                            window_days=window_days, include_stale=include_stale) or ""
+        except ValueError:
+            # 时间参数非法是调用方的错，必须让 HTTP/工具层看见并回 400，不能静默吞掉。
+            raise
         except Exception:  # noqa: BLE001 - recall must never fail a turn
             return ""
 

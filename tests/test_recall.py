@@ -1134,33 +1134,37 @@ def test_centroid_cache_tracks_own_and_other_connection_writes():
             return original(pid)
 
         store.project_events = counted
-        assert recall_mod._project_centroid(store, pid_a) == ([0.5, 0.5], 2)
-        assert recall_mod._project_centroid(store, pid_a) == ([0.5, 0.5], 2)
+
+        def centroid(pid):
+            # 衰减权重是另一条测试的主题；这里固定等权，断言才能写成精确值。
+            return recall_mod._project_centroid(store, pid, half_life_days=0)
+        assert centroid(pid_a) == ([0.5, 0.5], 2)
+        assert centroid(pid_a) == ([0.5, 0.5], 2)
         assert calls == [pid_a], "unchanged project must not reload all events"
-        assert recall_mod._project_centroid(store, pid_b) == ([0.0, 1.0], 1)
+        assert centroid(pid_b) == ([0.0, 1.0], 1)
 
         # The count and max event id stay unchanged for both vector-only and GUI edits.
         store.update_vec(first, blob(0, 2))
-        assert recall_mod._project_centroid(store, pid_a) == ([0.0, 1.5], 2)
+        assert centroid(pid_a) == ([0.0, 1.5], 2)
         assert store.update_event(second, text="edited", vec=blob(4, 0))
-        assert recall_mod._project_centroid(store, pid_a) == ([2.0, 1.0], 2)
-        assert recall_mod._project_centroid(store, pid_b) == ([4.0, 0.0], 1)
+        assert centroid(pid_a) == ([2.0, 1.0], 2)
+        assert centroid(pid_b) == ([4.0, 0.0], 1)
 
         # Moving the primary project changes membership on both sides.
         assert store.update_event(first, project_id=pid_b)
-        assert recall_mod._project_centroid(store, pid_a) == ([4.0, 0.0], 1)
-        assert recall_mod._project_centroid(store, pid_b) == ([2.0, 1.0], 2)
+        assert centroid(pid_a) == ([4.0, 0.0], 1)
+        assert centroid(pid_b) == ([2.0, 1.0], 2)
 
         # Other SQLite connections (including other processes) don't increment our
         # total_changes; PRAGMA data_version must detect their commits.
         with Store(Path(tmp) / "events.db") as other:
             other.update_vec(first, blob(0, 4))
-            assert recall_mod._project_centroid(store, pid_b) == ([2.0, 2.0], 2)
+            assert centroid(pid_b) == ([2.0, 2.0], 2)
             other.forget(second)
-            assert recall_mod._project_centroid(store, pid_a) == ([], 0)
-            assert recall_mod._project_centroid(store, pid_b) == ([0.0, 4.0], 1)
+            assert centroid(pid_a) == ([], 0)
+            assert centroid(pid_b) == ([0.0, 4.0], 1)
             other.add_event("结果", "new", project="A", vec=blob(2, 0))
-            assert recall_mod._project_centroid(store, pid_a) == ([2.0, 0.0], 1)
+            assert centroid(pid_a) == ([2.0, 0.0], 1)
 
 
 @test
@@ -1232,9 +1236,9 @@ def test_centroid_numpy_and_python_match_with_mixed_dimensions():
     store.add(3, 3, "结果", "old dimension", project="A", vec=[1.0, 0.0, 0.0])
     np = recall_mod._np
     try:
-        numpy_result = recall_mod._project_centroid(store, 1)
+        numpy_result = recall_mod._project_centroid(store, 1, half_life_days=0)
         recall_mod._np = None
-        python_result = recall_mod._project_centroid(store, 1)
+        python_result = recall_mod._project_centroid(store, 1, half_life_days=0)
     finally:
         recall_mod._np = np
     assert numpy_result == python_result == ([0.5, 0.5], 2)
@@ -1287,12 +1291,12 @@ def test_project_centroid_uses_newest_n_vector_events_and_caches_per_recent():
 
         store.project_events = counted
 
-        assert recall_mod._project_centroid(store, pid, recent=2) == ([0.0, 1.0], 2)
-        assert recall_mod._project_centroid(store, pid, recent=2) == ([0.0, 1.0], 2)
+        assert recall_mod._project_centroid(store, pid, recent=2, half_life_days=0) == ([0.0, 1.0], 2)
+        assert recall_mod._project_centroid(store, pid, recent=2, half_life_days=0) == ([0.0, 1.0], 2)
         assert calls == [pid], "same recent value should hit centroid LRU cache"
 
         # Different recent value uses a distinct cache key and computes over 3 vectors.
-        vec3, count3 = recall_mod._project_centroid(store, pid, recent=3)
+        vec3, count3 = recall_mod._project_centroid(store, pid, recent=3, half_life_days=0)
         assert count3 == 3
         assert abs(vec3[0] - (1.0 / 3.0)) < 1e-6 and abs(vec3[1] - (2.0 / 3.0)) < 1e-6
         assert calls == [pid, pid]
@@ -1540,6 +1544,226 @@ def test_resolve_current_does_not_overwrite_a_stale_mark():
     assert "当前" not in out, "[当前] 不能盖到被否定的 B 上:\n" + out
     line2 = next(line for line in out.split("\n") if line.startswith("#2 ") or "] #2 " in line)
     assert "已失效" in line2, line2
+
+
+# ------------------------------------------------------------------ v0.6.5 回归
+
+
+def _line_for(out, eid):
+    """取块里带 ``#<eid> `` 的那一行（行首可能是 ``[项目]`` / ``[时间]`` 前缀）。"""
+    needle = "#%d " % eid
+    for line in out.splitlines():
+        if needle in line:
+            return line
+    raise AssertionError("块里没有 #%d:\n%s" % (eid, out))
+
+
+def _ids_in(out):
+    return [int(m) for m in re.findall(r"#(\d+) ", out)]
+
+
+@test
+def test_real_store_marks_middle_node_negated_beyond_chain_depth():
+    """#1 →#2(改变) →#3(否定)：命中 #1 时，1 跳之外的否定也必须标到 #2 上。
+
+    真 SQLite：``chain(depth=1)`` 给 #2 的 ``superseded_by`` 是空列表，有效性
+    校验必须走整库入边，不能让 #2 以「未失效普通事实」的身份露给主模型。
+    """
+    from eventmem_core.store import Store
+    with tempfile.TemporaryDirectory() as tmp:
+        with Store(Path(tmp) / "events.db") as store:
+            store.add_project("P")
+            e1 = store.add_event("决定", "系统盘 kvalpha 256G", project="P",
+                                 ts=ts(2026, 9, 1))
+            e2 = store.add_event("变更", "系统盘 kvbeta 1T NVMe", project="P",
+                                 ts=ts(2026, 10, 1))
+            e3 = store.add_event("结果", "kvgammamarker 1T 其实没装成",
+                                 project="P", ts=ts(2026, 11, 1))
+            store.add_edge(e2, e1, "改变", 1.0, "human")
+            store.add_edge(e3, e2, "否定", 1.0, "human")
+            out = recall(store, None, "kvalpha", budget_tokens=800)
+    assert "#%d " % e1 in out, out
+    line2 = _line_for(out, e2)
+    assert "已失效" in line2, "1 跳外的否定没有标到 #2 上:\n" + out
+    assert "否定" in line2, line2
+    assert "当前" not in line2, line2
+
+
+@test
+def test_cross_turn_state_rerenders_after_background_negation():
+    """首轮把 #1 当活跃事实展示，次轮后台补了「否定」边 → 必须重新展开纠正文案。"""
+    from eventmem_core.store import Store
+    with tempfile.TemporaryDirectory() as tmp:
+        with Store(Path(tmp) / "events.db") as store:
+            store.add_project("P")
+            e1 = store.add_event("决定", "训练数据 kvtraindata 放 D 盘", project="P",
+                                 ts=ts(2026, 10, 1))
+            state = recall_mod.RecallState()
+            first = recall(store, None, "kvtraindata", budget_tokens=700, state=state)
+            assert "#%d " % e1 in first, first
+            assert state.seen_state.get(e1, (None,))[0] == "active", state.seen_state
+            e2 = store.add_event("变更", "训练数据 kvtraindata 改放外置 SSD",
+                                 project="P", ts=ts(2026, 10, 2))
+            store.add_edge(e2, e1, "否定", 1.0, "human")
+            second = recall(store, None, "kvtraindata", budget_tokens=700, state=state)
+            line1 = _line_for(second, e1)
+            assert "同上文" not in line1, line1
+            assert "已失效" in line1, line1
+            assert state.seen_state.get(e1, (None,))[0] != "active", state.seen_state
+
+
+@test
+def test_cross_turn_budget_trim_does_not_mark_as_shown():
+    """预算裁掉的条目不能写进 seen_state，否则下一轮会被「同上文」吞掉。"""
+    store = FakeStore()
+    store.add(1, ts(2026, 9, 1), "结果", "one " * 60)
+    store.add(2, ts(2026, 9, 2), "结果", "two " * 60)
+    store.fts_override["q"] = [(1, 9.0), (2, 8.0)]
+    state = recall_mod.RecallState()
+    out = recall(store, None, "q", budget_tokens=700, max_items=1, state=state)
+    ids = _ids_in(out)
+    assert len(ids) == 1, out
+    assert set(state.seen_state) == set(ids), (state.seen_state, out)
+
+
+@test
+def test_project_centroid_decays_relative_to_newest_event():
+    """离最新事件越远权重越小；零点取项目内最新 ts（不是 now）。"""
+    recall_mod._CENTROID_VECS.clear()
+    store = FakeStore()
+    base = 1_700_000_000.0
+    store.add(1, base, "结果", "old", project="A", vec=[1.0, 0.0])
+    store.add(2, base + 14 * 86400.0, "结果", "new", project="A", vec=[0.0, 1.0])
+    pid = store.projects["A"]
+    centroid, n = recall_mod._project_centroid(store, pid, half_life_days=14.0)
+    assert n == 2, n
+    assert abs(centroid[0] - 1.0 / 3.0) < 1e-9, centroid
+    assert abs(centroid[1] - 2.0 / 3.0) < 1e-9, centroid
+
+
+@test
+def test_project_centroid_cache_hits_and_reacts_to_half_life():
+    """同一半衰期命中 LRU；换半衰期 = 另一套权重，必须重算。"""
+    from eventmem_core.store import Store
+    recall_mod._CENTROID_VECS.clear()
+    with tempfile.TemporaryDirectory() as tmp:
+        with Store(Path(tmp) / "events.db") as store:
+            pid = store.add_project("A")
+            store.add_event("结果", "a", project="A", ts=1000.0,
+                            vec=struct.pack("<2f", 1.0, 0.0))
+            store.add_event("结果", "b", project="A", ts=1000.0 + 86400.0,
+                            vec=struct.pack("<2f", 0.0, 1.0))
+            calls = []
+            original = store.project_events
+            store.project_events = lambda p: (calls.append(p), original(p))[1]
+            first, n1 = recall_mod._project_centroid(store, pid, half_life_days=14.0)
+            assert n1 == 2, n1
+            second, _ = recall_mod._project_centroid(store, pid, half_life_days=14.0)
+            assert first == second, (first, second)
+            assert len(calls) == 1, calls
+            recall_mod._project_centroid(store, pid, half_life_days=7.0)
+            assert len(calls) == 2, calls
+
+
+@test
+def test_rank_projects_renormalizes_without_context_md():
+    """没有 summary.md / context.md 时只对存在的分量归一化，分数不能塌到 -2。"""
+    from eventmem_core.store import Store
+    enc = FakeEncoder(4)
+    qvec = list(enc.encode("alpha"))
+    with tempfile.TemporaryDirectory() as tmp:
+        with Store(Path(tmp) / "events.db") as store:
+            pid = store.add_project("Alpha")
+            store.add_event("结果", "alpha 计划", project="Alpha", ts=1000.0,
+                            vec=vec_bytes(enc, "alpha"))
+            ranked = recall_mod.rank_projects(
+                store, enc, "alpha", qvec=qvec,
+                front_root=str(Path(tmp) / "front"))
+            row = ranked[0]
+            name_vec = recall_mod._name_vector(enc, "Alpha", len(qvec))
+            centroid, n = recall_mod._project_centroid(store, pid, encoder=enc)
+            assert n == 1, n
+            expected = (0.12 * recall_mod._cosine(qvec, name_vec)
+                        + 0.55 * recall_mod._cosine(qvec, centroid)) / 0.67
+            assert abs(row["semantic"] - expected) < 1e-9, (row, expected)
+
+
+@test
+def test_context_lexical_bonus_skips_generic_words_and_rewards_unique_ones():
+    """多项目共有的端口/泛词不加分；只有 1 个项目独有的代号才加分。"""
+    from eventmem_core.front_memory import FrontMemory
+    from eventmem_core.store import Store
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "front"
+        front = FrontMemory(str(root))
+        with Store(Path(tmp) / "events.db") as store:
+            store.add_project("Alpha")
+            store.add_project("Beta")
+            front.write_context("Alpha", "端口 9123 挂着 KoharuPet 桌宠")
+            front.write_context("Beta", "端口 9123 挂着 Grafana 面板")
+            ranked = recall_mod.rank_projects(
+                store, None, "端口 9123 KoharuPet", front_root=str(root))
+    by_name = {row["name"]: row for row in ranked}
+    assert by_name["Alpha"]["lexical"] > 0.05, by_name["Alpha"]
+    assert by_name["Beta"]["lexical"] == 0.0, by_name["Beta"]
+
+
+@test
+def test_recall_after_before_are_inclusive_and_dated():
+    """after/before 是闭区间：日期字符串按当天 00:00:00 / 23:59:59 处理。"""
+    store = FakeStore()
+    def at(*args):
+        return _dt.datetime(*args).timestamp()
+    store.add(1, at(2026, 11, 2, 23, 59, 59), "结果", "edge1")
+    store.add(2, at(2026, 11, 3, 0, 0, 0), "结果", "edge2")
+    store.add(3, at(2026, 11, 3, 23, 59, 59), "结果", "edge3")
+    store.add(4, at(2026, 11, 4, 0, 0, 0), "结果", "edge4")
+    store.fts_override["q"] = [(1, 9.0), (2, 8.0), (3, 7.0), (4, 6.0)]
+    out = recall(store, None, "q", budget_tokens=600,
+                 after="2026-11-03", before="2026-11-03")
+    assert sorted(_ids_in(out)) == [2, 3], out
+    try:
+        recall(store, None, "q", after="not-a-date")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("非法日期必须报错，不能静默忽略")
+
+
+@test
+def test_recall_around_prefers_relevant_over_same_day_noise():
+    """around 模式：2 天前的高相关事件必须压过当天完全不相关的杂项。"""
+    store = FakeStore()
+    around = ts(2026, 11, 10)
+    store.add(1, around - 2 * 86400.0, "结果", "kvdisk 扩容到 512G")
+    store.add(2, around + 0.1 * 86400.0, "结果", "lunch note 无关键")
+    store.fts_override["q"] = [(1, 9.0), (2, 8.0)]
+    out = recall(store, None, "q", budget_tokens=600,
+                 around="2026-11-10", window_days=7.0)
+    assert "#1 " in out and "#2 " in out, out
+    assert out.index("#1 ") < out.index("#2 "), out
+
+
+@test
+def test_include_stale_skips_penalty_and_current_rewrite():
+    """include_stale=True：失效项按原始相关度排序，且不再被 [当前] 改写。"""
+    store = FakeStore()
+    store.add(1, ts(2026, 9, 1), "结果", "A")
+    store.add(2, ts(2026, 9, 2), "决定", "B old")
+    store.add(3, ts(2026, 9, 3), "结果", "C")
+    store.add(4, ts(2026, 9, 4), "变更", "B new")
+    store.add_edge(4, 2, "改变")
+    store.fts_override["q"] = [(1, 9.0), (2, 8.0), (3, 7.0), (4, 6.0)]
+    default = recall(store, None, "q", budget_tokens=900, max_items=2)
+    historic = recall(store, None, "q", budget_tokens=900, max_items=2,
+                      include_stale=True)
+    assert "当前" in default, default
+    assert "当前" not in historic, historic
+    # 默认：#2 被 +6 惩罚压到队尾，2 个槽位给 #1 与解析出的当前值 #4。
+    assert "#2 " not in default, default
+    # 历史视角：不降权，#2 按原 RRF 顺位留在槽位里，并如实标注失效。
+    assert "#2 " in historic, historic
+    assert "已失效" in _line_for(historic, 2), historic
 
 
 def main() -> int:

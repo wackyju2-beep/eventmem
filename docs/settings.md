@@ -124,7 +124,8 @@ python3 adapters/hermes/run.py models reembed
 | `project_hint_limit` | `5` | 每回合最多给几个项目候选 |
 | `project_suggest_min_score` | `0.45` | 自动推荐项目上下文的最低综合得分（0–1） |
 | `project_suggest_margin` | `0.06` | 自动推荐时首名相对有效第二名的最小分差（0–1） |
-| `project_centroid_recent` | `30` | 计算项目质心时最多取最近多少条带向量事件（≥1） |
+| `project_centroid_recent` | `60` | 计算项目质心时最多取最近多少条带向量事件（≥1） |
+| `project_centroid_half_life_days` | `14.0` | 项目质心指数衰减半衰期（天，> 0）：以项目内最新事件为原点，两周前的事件权重 0.5 |
 | `head_resolve` | `true` | 命中被取代的旧事件时，是否沿 `改变` 追到同一条取值的最新值 |
 | `head_max_hops` | `3` | 追「当前值」最多几跳；还有后继就走不完 → 不宣称当前 |
 | `head_min_cos` | `0.72` | 每跳要求 cos ≥ 这个值（同一个东西换了值）；不够就停 |
