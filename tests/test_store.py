@@ -414,6 +414,54 @@ def test_artifact_text_is_searchable(store: Store) -> None:
 
 
 @case
+def test_artifact_history_survives_recent_flood(store: Store) -> None:
+    """artifact 词法臂的时间窗必须在 LIMIT 之前生效。
+
+    先取全局 Top-N 再按事件时间过滤时，一屋子近期同关键词日志会把历史窗内的附件挤出榜单，
+    严格查历史那天的附件就永远召不回来。
+    """
+    store.add_project("训练")
+    jan = time.mktime((2026, 1, 5, 9, 0, 0, 0, 0, -1))
+    dec = time.mktime((2026, 12, 10, 9, 0, 0, 0, 0, -1))
+    for i in range(40):
+        art = store.add_artifact("日志", f"kvtraindata kvtraindata kvtraindata run {i}")
+        store.add_event("结果", f"近期训练第 {i} 轮", ts=dec + i, project="训练", art_id=art)
+    # 窗内另有一条正文自带关键词的事件：让 events_fts 臂有命中，走不到 LIKE 兜底，
+    # 这样历史附件只能靠 artifacts_fts 臂（EXISTS 在 LIMIT 之前）捞回来。
+    seed = store.add_event("尝试", "小范围验证 kvtraindata 路径", ts=jan + 60, project="训练")
+    hist_art = store.add_artifact("日志", "kvtraindata 首次导入 备份失败")
+    hist = store.add_event("教训", "第一次导入就失败", ts=jan, project="训练", art_id=hist_art)
+
+    # 不带时间窗：全局 Top-5 被近期日志占满（bm25 更靠前），历史那条在榜单外
+    top = [h[0] for h in store.fts_search("kvtraindata", limit=5)]
+    assert len(top) == 5 and hist not in top, top
+
+    # 带上历史时间窗：EXISTS 在 LIMIT 之前裁掉窗外附件，历史附件必须回来
+    hits = store.fts_search("kvtraindata", limit=5,
+                            after_ts=jan - 86400, before_ts=jan + 86400)
+    assert sorted(h[0] for h in hits) == sorted([seed, hist]), hits
+
+
+@case
+def test_artifact_like_fallback_respects_window_before_limit(store: Store) -> None:
+    """LIKE 兜底臂（两个字的中文词走不到 trigram FTS）同样不能先 LIMIT 再过滤。"""
+    store.add_project("训练")
+    jan = time.mktime((2026, 1, 5, 9, 0, 0, 0, 0, -1))
+    dec = time.mktime((2026, 12, 10, 9, 0, 0, 0, 0, -1))
+    for i in range(40):
+        art = store.add_artifact("日志", f"训练日志 第{i}次迭代")
+        store.add_event("结果", f"近期第 {i} 轮", ts=dec + i, project="训练", art_id=art)
+    # 历史附件正文更长，LIKE 臂按 length 排序时天然排在 40 条近期日志之后
+    hist_art = store.add_artifact("日志", "训练日志 " + "归档明细" * 40)
+    hist = store.add_event("教训", "历史归档", ts=jan, project="训练", art_id=hist_art)
+
+    top = [h[0] for h in store.fts_search("日志", limit=5)]
+    assert len(top) == 5 and hist not in top, top
+    hits = store.fts_search("日志", limit=5, after_ts=jan - 86400, before_ts=jan + 86400)
+    assert [h[0] for h in hits] == [hist], hits
+
+
+@case
 def test_artifacts_fts_rebuilds_on_open(store: Store) -> None:
     """老库（artifacts_fts 还不存在）打开时要自己补索引，不需要重新 backfill。"""
     store.add_project("训练")

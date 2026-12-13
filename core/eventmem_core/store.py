@@ -1661,10 +1661,18 @@ class Store:
             ).fetchall()
             for r in rows:
                 keep(int(r["id"]), -1e-12)
+            # 同样的顺序问题：LIKE 兜底臂也要先按时间窗裁掉窗外附件再 LIMIT。
+            where = "text LIKE ? ESCAPE '\\'"
+            params: list[object] = [f"%{like}%"]
+            if win:
+                where += (" AND EXISTS (SELECT 1 FROM events e "
+                          f"WHERE e.art_id = artifacts.id{win})")
+                params.extend(win_params)
+            params.append(limit)
             rows = self._db.execute(
-                "SELECT id FROM artifacts WHERE text LIKE ? ESCAPE '\\' "
+                f"SELECT id FROM artifacts WHERE {where} "
                 "ORDER BY length(text) ASC, id ASC LIMIT ?",
-                (f"%{like}%", limit),
+                tuple(params),
             ).fetchall()
             aids = [int(r["id"]) for r in rows]
             if aids:
@@ -1681,10 +1689,19 @@ class Store:
                        before_ts: "float | None" = None) -> None:
         """Map an ``artifacts_fts`` MATCH onto the events that carry those artifacts."""
         win, win_params = _ts_window(after_ts, before_ts)
+        # 时间窗必须进 ``LIMIT`` 之前的 ``WHERE``：先取全局 Top-N 再按事件时间过滤，
+        # 一屋子近期同关键词附件会把历史窗内的附件挤出榜单，历史事件于是永远不出现。
+        where = "artifacts_fts MATCH ?"
+        params: list[object] = [expr]
+        if win:
+            where += (" AND EXISTS (SELECT 1 FROM events e "
+                      f"WHERE e.art_id = artifacts_fts.rowid{win})")
+            params.extend(win_params)
+        params.append(limit)
         rows = self._db.execute(
             "SELECT rowid AS aid, bm25(artifacts_fts) AS score FROM artifacts_fts "
-            "WHERE artifacts_fts MATCH ? ORDER BY score LIMIT ?",
-            (expr, limit),
+            f"WHERE {where} ORDER BY score LIMIT ?",
+            tuple(params),
         ).fetchall()
         if not rows:
             return
