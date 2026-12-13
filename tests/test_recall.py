@@ -1766,6 +1766,77 @@ def test_include_stale_skips_penalty_and_current_rewrite():
     assert "已失效" in _line_for(historic, 2), historic
 
 
+@test
+def test_recall_time_window_is_pushed_into_both_retrieval_arms():
+    """50 条「更近且更相似」的事件不能把历史时间窗挤出候选池。
+
+    没有下推时 ``recall`` 先取全局 top-40 再按 after/before 过滤：近期事件一多，
+    几个月前的窗口整段为空。真 SQLite Store 上同时验证向量路与 FTS 路。
+    """
+    from eventmem_core.store import Store
+    enc = FakeEncoder(dim=16)
+    query = "kvalpha 训练数据 归档 冷盘"
+    hist_in = ts(2025, 10, 2)
+    hist_end = ts(2025, 10, 5)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        with Store(Path(tmp) / "events.db") as store:
+            # 事件不挂项目：项目骨架按「最近决定」独立挑选，不属于时间窗候选池。
+            hist = [
+                store.add_event("结果", query + " 第 1 批", ts=hist_in,
+                                session="s", vec=vec_bytes(enc, query + " 第 1 批")),
+                store.add_event("结果", query + " 第 2 批", ts=hist_end,
+                                session="s", vec=vec_bytes(enc, query + " 第 2 批")),
+            ]
+            # 近期事件与 query 逐字相同：向量 cos=1.0，bm25 也因文档更短而更靠前。
+            recent = [
+                store.add_event("结果", query, ts=ts(2026, 11, 1 + (i % 27)),
+                                session="s", vec=vec_bytes(enc, query))
+                for i in range(50)
+            ]
+
+            # 前提：不下推时历史事件确实被挤在候选池外（否则本测试证明不了什么）。
+            now_vecs = {eid for eid, _score in store.fts_search(query, limit=40)}
+            assert not (set(hist) & now_vecs), "50 条近期事件没有挤掉历史事件，前提不成立"
+
+            # 两路下推的结果都必须正好是历史事件。
+            assert [eid for eid, _s in store.fts_search(
+                query, limit=10, after_ts=ts(2025, 10, 1), before_ts=ts(2025, 10, 6),
+            )] == sorted(hist), store.fts_search(query, limit=10)
+            assert [eid for eid, _blob in store.iter_vecs(
+                after_ts=ts(2025, 10, 1), before_ts=ts(2025, 10, 6),
+            )] == sorted(hist)
+
+            out = recall(store, enc, query, budget_tokens=900,
+                         after="2025-10-01", before="2025-10-07")
+
+    assert "#%d " % hist[0] in out, out
+    assert "#%d " % hist[1] in out, out
+    # 只约束命中段（带日期的行）：项目骨架的「到哪了」按设计给的是当前状态，不属时间窗候选。
+    for eid in recent[:5]:
+        dated = re.search(r"\[20\d\d-\d\d-\d\d\] #%d " % eid, out)
+        assert dated is None, "近期事件越过了时间窗:\n" + out
+
+
+@test
+def test_context_lexical_scores_respect_ascii_word_boundaries():
+    """ASCII token 走词边界：query 的 go/id 不该命中 good/video 的内部子串。"""
+    contexts = {
+        "Alpha": "koharupet 用 go 启动，端口 8123",   # 独立词 go
+        "Beta": "构建 good video 面板，端口 9000",   # good / video 里含 go、id
+        "Gamma": "只读 id 字段与 port",              # 独立词 id
+    }
+    scores = recall_mod._context_lexical_scores("go id", contexts)
+    assert scores.get("Alpha", 0.0) > 0.0, scores          # 词边界内的 go 正常加分
+    assert scores.get("Gamma", 0.0) > 0.0, scores          # 独立 id 正常加分
+    assert "Beta" not in scores, "go/id 误命中了 good/video:\n%s" % scores
+
+    # 中文仍走子串匹配（2 字词在 4 字词里出现算命中）。
+    zh = recall_mod._context_lexical_scores("显存", {"甲": "显存爆了", "乙": "内存不足"})
+    assert zh.get("甲", 0.0) > 0.0, zh
+    assert "乙" not in zh, zh
+
+
 def main() -> int:
     passed = 0
     failed = 0

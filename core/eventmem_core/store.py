@@ -87,6 +87,23 @@ def _placeholders(n: int) -> str:
     return ",".join("?" * n)
 
 
+def _ts_window(after_ts: "float | None", before_ts: "float | None",
+               alias: str = "e") -> tuple[str, list[float]]:
+    """闭区间时间窗的 SQL 片段 + 参数（``alias`` 是 events 表别名）。
+
+    返回 ``("", [])`` 时调用方拼出的语句与不带时间窗的版本逐字节相同，老行为不变。
+    """
+    sql = ""
+    params: list[float] = []
+    if after_ts is not None:
+        sql += f" AND {alias}.ts >= ?"
+        params.append(float(after_ts))
+    if before_ts is not None:
+        sql += f" AND {alias}.ts <= ?"
+        params.append(float(before_ts))
+    return sql, params
+
+
 def _ranked(scores: dict[int, float], limit: int) -> list[tuple[int, float]]:
     """``{id: bm25}`` → ``[(id, score)]`` best first (bm25 is negative, so ascending)."""
     return sorted(scores.items(), key=lambda kv: (kv[1], kv[0]))[:limit]
@@ -1586,7 +1603,9 @@ class Store:
 
     # ------------------------------------------------------------------- search
 
-    def fts_search(self, query: str, limit: int = 20) -> list[tuple[int, float]]:
+    def fts_search(self, query: str, limit: int = 20, *,
+                   after_ts: "float | None" = None,
+                   before_ts: "float | None" = None) -> list[tuple[int, float]]:
         """Lexical arm: ``[(event_id, bm25_score)]``, best first (score is negative).
 
         Terms are ORed: a phrase query would require the user's whole sentence to appear verbatim.
@@ -1596,6 +1615,11 @@ class Store:
 
         When the query has no trigram-matchable term (two Chinese characters, say), a LIKE scan
         returns substring hits scored ``-1e-12`` so they sort after real BM25 hits.
+
+        ``after_ts`` / ``before_ts`` are pushed into the ``WHERE`` clause (closed interval):
+        filtering **after** the global top-N would let a busy recent week evict a historical
+        window entirely. Both ``None`` (the default) keeps the SQL and the results identical
+        to the version without a time window.
         """
         q = (query or "").strip()
         limit = max(1, int(limit))
@@ -1603,6 +1627,7 @@ class Store:
             return []
 
         scores: dict[int, float] = {}
+        win, win_params = _ts_window(after_ts, before_ts)
 
         def keep(eid: int, score: float) -> None:
             prev = scores.get(eid)
@@ -1614,13 +1639,14 @@ class Store:
             try:
                 with self._lock:
                     rows = self._db.execute(
-                        "SELECT rowid AS eid, bm25(events_fts) AS score FROM events_fts "
-                        "WHERE events_fts MATCH ? ORDER BY score LIMIT ?",
-                        (expr, limit),
+                        "SELECT e.id AS eid, bm25(events_fts) AS score FROM events_fts "
+                        f"JOIN events e ON e.id = events_fts.rowid "
+                        f"WHERE events_fts MATCH ?{win} ORDER BY score LIMIT ?",
+                        (expr, *win_params, limit),
                     ).fetchall()
                     for r in rows:
                         keep(int(r["eid"]), float(r["score"]))
-                    self._artifact_hits(expr, limit, keep)
+                    self._artifact_hits(expr, limit, keep, after_ts=after_ts, before_ts=before_ts)
                 if scores:
                     return _ranked(scores, limit)
             except sqlite3.Error:
@@ -1629,9 +1655,9 @@ class Store:
         like = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         with self._lock:
             rows = self._db.execute(
-                "SELECT id FROM events WHERE text LIKE ? ESCAPE '\\' "
-                "ORDER BY length(text) ASC, id ASC LIMIT ?",
-                (f"%{like}%", limit),
+                "SELECT e.id FROM events e WHERE e.text LIKE ? ESCAPE '\\'"
+                f"{win} ORDER BY length(e.text) ASC, e.id ASC LIMIT ?",
+                (f"%{like}%", *win_params, limit),
             ).fetchall()
             for r in rows:
                 keep(int(r["id"]), -1e-12)
@@ -1644,13 +1670,17 @@ class Store:
             if aids:
                 ph = _placeholders(len(aids))
                 for ev in self._db.execute(
-                    f"SELECT id, art_id FROM events WHERE art_id IN ({ph})", tuple(aids)
+                    f"SELECT e.id, e.art_id FROM events e WHERE e.art_id IN ({ph}){win}",
+                    (*aids, *win_params),
                 ).fetchall():
                     keep(int(ev["id"]), -1e-12)
         return _ranked(scores, limit)
 
-    def _artifact_hits(self, expr: str, limit: int, keep: Callable[[int, float], None]) -> None:
+    def _artifact_hits(self, expr: str, limit: int, keep: Callable[[int, float], None], *,
+                       after_ts: "float | None" = None,
+                       before_ts: "float | None" = None) -> None:
         """Map an ``artifacts_fts`` MATCH onto the events that carry those artifacts."""
+        win, win_params = _ts_window(after_ts, before_ts)
         rows = self._db.execute(
             "SELECT rowid AS aid, bm25(artifacts_fts) AS score FROM artifacts_fts "
             "WHERE artifacts_fts MATCH ? ORDER BY score LIMIT ?",
@@ -1661,17 +1691,26 @@ class Store:
         by_aid = {int(r["aid"]): float(r["score"]) for r in rows}
         ph = _placeholders(len(by_aid))
         for ev in self._db.execute(
-            f"SELECT id, art_id FROM events WHERE art_id IN ({ph})", tuple(by_aid)
+            f"SELECT e.id, e.art_id FROM events e WHERE e.art_id IN ({ph}){win}",
+            (*by_aid, *win_params),
         ).fetchall():
             aid = ev["art_id"]
             if aid is not None:
                 keep(int(ev["id"]), by_aid[int(aid)])
 
-    def iter_vecs(self) -> list[tuple[int, bytes]]:
-        """``[(event_id, vec)]`` for events that have an embedding, id ascending."""
+    def iter_vecs(self, *, after_ts: "float | None" = None,
+                  before_ts: "float | None" = None) -> list[tuple[int, bytes]]:
+        """``[(event_id, vec)]`` for events that have an embedding, id ascending.
+
+        ``after_ts`` / ``before_ts`` push a closed time window into the query so a historical
+        ``after=``/``before=`` recall reads only that window instead of scanning every vector
+        and filtering afterwards.
+        """
+        win, win_params = _ts_window(after_ts, before_ts)
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, vec FROM events WHERE vec IS NOT NULL ORDER BY id ASC"
+                f"SELECT e.id, e.vec FROM events e WHERE e.vec IS NOT NULL{win} ORDER BY e.id ASC",
+                tuple(win_params),
             ).fetchall()
         return [(int(r["id"]), bytes(r["vec"])) for r in rows]
 

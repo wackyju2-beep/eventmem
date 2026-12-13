@@ -367,10 +367,12 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         return ""
 
     # 时间查询先捞一个更宽的候选池：过滤/近邻排序都要有东西可挑；普通召回仍只取 top_k。
+    # after/before 下发到两路检索的 SQL：否则近期事件一多，历史时间窗会被全局 top-N 挤空。
     pool = max(int(top_k), 40) if time_query else int(top_k)
     hits = _fuse(store, encoder, q, pool, float(min_score), qvec=qvec,
                  rrf_k=pol.rrf_k, vec_weight=pol.rrf_vec_weight,
-                 fts_weight=pol.rrf_fts_weight)
+                 fts_weight=pol.rrf_fts_weight,
+                 after_ts=after_ts, before_ts=before_ts)
     if not hits:
         return ""
 
@@ -691,7 +693,9 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
 def _fuse(store, encoder, query: str, top_k: int,
           min_score: float = 0.35, qvec: "list[float] | None" = None,
           rrf_k: int = RRF_K, vec_weight: float = RRF_VEC_WEIGHT,
-          fts_weight: float = RRF_FTS_WEIGHT) -> list[tuple[int, float]]:
+          fts_weight: float = RRF_FTS_WEIGHT,
+          after_ts: "float | None" = None,
+          before_ts: "float | None" = None) -> list[tuple[int, float]]:
     """向量 top-k + FTS top-k → 加权 RRF（k=60）。任一路为空也能工作。
 
     默认向量权重 1.0、FTS 权重 0.30：字面命中只作补充，避免 short query 被
@@ -700,15 +704,22 @@ def _fuse(store, encoder, query: str, top_k: int,
 
     ``qvec`` 是调用方已经算好的 query 向量（prefetch 一次编码、recall 与 project_hint 共用）：
     一次 encode 实测 25–30 ms，是这条热路径上最贵的一步。
+
+    ``after_ts`` / ``before_ts`` 下推到两路检索的 SQL 里（闭区间）：先全局取 top-k 再按时间
+    过滤时，近期事件一多就会把几个月前的历史窗口整段挤出候选。
     """
     rankings: list[tuple[list[tuple[int, float]], float]] = []
     if float(vec_weight) > 0:
         if qvec is None:
             qvec = _encode_query(encoder, query)
         if qvec is not None:
-            rankings.append((_vector_search(store, qvec, top_k, min_score), float(vec_weight)))
+            rankings.append((_vector_search(store, qvec, top_k, min_score,
+                                            after_ts=after_ts, before_ts=before_ts),
+                             float(vec_weight)))
     if float(fts_weight) > 0:
-        rankings.append((_fts_search(store, query, top_k), float(fts_weight)))
+        rankings.append((_fts_search(store, query, top_k,
+                                     after_ts=after_ts, before_ts=before_ts),
+                         float(fts_weight)))
 
     fused: dict[int, float] = {}
     for ranking, weight in rankings:
@@ -769,19 +780,35 @@ def _encode_doc(encoder, text: str):
     return values or None
 
 
-def _fts_search(store, query: str, top_k: int) -> list[tuple[int, float]]:
+def _fts_search(store, query: str, top_k: int,
+                after_ts: "float | None" = None,
+                before_ts: "float | None" = None) -> list[tuple[int, float]]:
     fn = getattr(store, "fts_search", None)
     if fn is None:
         return []
-    try:
-        rows = fn(query, limit=top_k) or []
-    except TypeError:
+    window = {}
+    if after_ts is not None:
+        window["after_ts"] = after_ts
+    if before_ts is not None:
+        window["before_ts"] = before_ts
+    rows = None
+    if window:
         try:
-            rows = fn(query, top_k) or []
+            rows = fn(query, limit=top_k, **window) or []
+        except TypeError:
+            rows = None  # 老 Store / FakeStore 不认时间窗 → 回退无参，recall 里还有后置过滤兜底
         except Exception:  # noqa: BLE001
             return []
-    except Exception:  # noqa: BLE001
-        return []
+    if rows is None:
+        try:
+            rows = fn(query, limit=top_k) or []
+        except TypeError:
+            try:
+                rows = fn(query, top_k) or []
+            except Exception:  # noqa: BLE001
+                return []
+        except Exception:  # noqa: BLE001
+            return []
     out: list[tuple[int, float]] = []
     for row in rows:
         try:
@@ -792,9 +819,17 @@ def _fts_search(store, query: str, top_k: int) -> list[tuple[int, float]]:
 
 
 def _vector_search(store, qvec: list[float], top_k: int,
-                   min_score: float = 0.35) -> list[tuple[int, float]]:
+                   min_score: float = 0.35,
+                   after_ts: "float | None" = None,
+                   before_ts: "float | None" = None) -> list[tuple[int, float]]:
     try:
-        rows = store.iter_vecs() or []
+        if after_ts is None and before_ts is None:
+            rows = store.iter_vecs() or []
+        else:
+            try:
+                rows = store.iter_vecs(after_ts=after_ts, before_ts=before_ts) or []
+            except TypeError:
+                rows = store.iter_vecs() or []  # 老 Store 不支持时间窗参数
     except Exception:  # noqa: BLE001
         return []
     if not rows:
@@ -1875,6 +1910,20 @@ def _query_tokens(query: str) -> list[str]:
     return tokens[:_CONTEXT_TOKEN_LIMIT]
 
 
+def _context_token_hit(token: str, text: str) -> bool:
+    """token 是否命中 text：ASCII 走词边界，中文等仍按子串。
+
+    裸 ``token in text`` 会让 ``id`` 命中 ``video``、``go`` 命中 ``good``：短英文词在
+    context.md 里到处是「单词内部子串」，比中文更容易误加分。
+    """
+    if not token or not text:
+        return False
+    if token.isascii():
+        pattern = r"(?<![A-Za-z0-9_])" + re.escape(token) + r"(?![A-Za-z0-9_])"
+        return bool(re.search(pattern, text))
+    return token in text
+
+
 def _context_lexical_scores(query: str, contexts: "dict[str, str]") -> dict[str, float]:
     """跨项目特异性的词法加分（极简 IDF，防泛词污染）。
 
@@ -1892,7 +1941,7 @@ def _context_lexical_scores(query: str, contexts: "dict[str, str]") -> dict[str,
         return {}
     df: dict[str, int] = {}
     for token in tokens:
-        count = sum(1 for text in folded.values() if token in text)
+        count = sum(1 for text in folded.values() if _context_token_hit(token, text))
         if 0 < count <= max_df:
             df[token] = count
     if not df:
@@ -1903,7 +1952,7 @@ def _context_lexical_scores(query: str, contexts: "dict[str, str]") -> dict[str,
             continue
         score = 0.0
         for token, count in df.items():
-            if token in text:
+            if _context_token_hit(token, text):
                 score += CONTEXT_LEXICAL_STEP / count
         if score > 0.0:
             scores[name] = min(CONTEXT_LEXICAL_CAP, score)
