@@ -70,9 +70,13 @@ async function withSessionTitles(ctx, graph) {
     if (!row) continue
     try {
       const attached = live.get(id)
-      const snapshot = attached && projections
-        ? projections.snapshot(attached, ['title'])
-        : cache?.cachedSnapshot(record.header, ['title'])
+      const snapshot = attached
+        ? typeof projections?.getProjections === 'function'
+          ? projections.getProjections(attached, ['title'])
+          : projections?.snapshot?.(attached, ['title'])
+        : typeof projections?.getProjectionsFromCache === 'function'
+          ? projections.getProjectionsFromCache(record.header, ['title'])
+          : cache?.cachedSnapshot?.(record.header, ['title'])
       const title = snapshot?.values?.title
       if (typeof title === 'string' && title.trim()) row.title = title
     } catch { /* A missing checkpoint affects this session only. */ }
