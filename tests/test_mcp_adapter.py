@@ -168,6 +168,90 @@ class ToolSurfaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(health.headers.get("authorization"))
         self.assertEqual(recall_req.headers.get("authorization"), "Bearer daemon-token")
 
+    async def test_recall_hint_is_mapped_and_read_only_drops_write_guidance(self):
+        answer = {
+            "block": (
+                "[Alpha] 需要原文用 expand(#id)\n"
+                "#1 2026-01-01 [Alpha] 决定 一\n"
+            ),
+            "hint": (
+                "[eventmem] 可用项目（按本回合相关度）：Alpha；"
+                "属于以上项目请填对应名，一次性日常/杂项填 \"unfiled\"，"
+                "仅长期持续推进的新主题才先 proj_add；需要详情用 expand(#id)；"
+                "新事件请用 evt_add 写入"
+            ),
+        }
+        for read_only in (False, True):
+            with self.subTest(read_only=read_only):
+                daemon = MockDaemon(
+                    {
+                        "/api/mem/recall": lambda request, answer=answer: httpx.Response(
+                            200, json=answer
+                        )
+                    }
+                )
+                client = make_client(daemon)
+                async with connect(
+                    Settings(transport="stdio", read_only=read_only), client
+                ) as session:
+                    is_error, text = await call_tool(
+                        session, "mem_recall", {"query": "Alpha", "limit": 1}
+                    )
+                self.assertFalse(is_error)
+                self.assertNotIn("expand", text)
+                self.assertNotIn("proj_add", text)
+                self.assertIn("mem_trace(event_id=#id)", text)
+                self.assertIn("mem_warmup(project=...)", text)
+                if read_only:
+                    self.assertNotIn("evt_add", text)
+                    self.assertNotIn("写入", text)
+                    self.assertNotIn("属于以上项目请填对应名", text)
+                else:
+                    self.assertIn("evt_add", text)
+
+    async def test_recall_without_session_is_stateless_across_calls(self):
+        full_block = (
+            "[eventmem] 共 1 条\n"
+            "#1 2026-01-01 [Alpha] 决定 一\n"
+        )
+        seen_sessions: set[str] = set()
+
+        def recall(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content)
+            session_id = body.get("session")
+            if session_id:
+                if session_id in seen_sessions:
+                    return httpx.Response(
+                        200, json={"block": "#1 同上文", "hint": ""}
+                    )
+                seen_sessions.add(session_id)
+            return httpx.Response(
+                200, json={"block": full_block, "hint": ""}
+            )
+
+        daemon = MockDaemon({"/api/mem/recall": recall})
+        client = make_client(daemon)
+        async with connect(Settings(transport="stdio"), client) as session:
+            is_error_one, first = await call_tool(
+                session, "mem_recall", {"query": "数字"}
+            )
+            is_error_two, second = await call_tool(
+                session, "mem_recall", {"query": "数字"}
+            )
+        self.assertFalse(is_error_one)
+        self.assertFalse(is_error_two)
+        self.assertEqual(first, second)
+        self.assertNotIn("同上文", second)
+        bodies = [
+            json.loads(request.content)
+            for request in daemon.requests
+            if request.url.path == "/api/mem/recall"
+        ]
+        self.assertEqual(len(bodies), 2)
+        for body in bodies:
+            self.assertNotIn("session", body)
+            self.assertNotIn("reset", body)
+
     async def test_recall_empty_result(self):
         daemon = MockDaemon(
             {

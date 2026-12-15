@@ -387,6 +387,11 @@ def test_data_plane_shares_the_database_over_http():
             status, stateless = api.request("/api/mem/recall", method="POST",
                                             body={"query": "远端宿主"})
             check_eq(stateless["stateless"], True, "标了无状态")
+            status, stateless_again = api.request(
+                "/api/mem/recall", method="POST", body={"query": "远端宿主"})
+            check_eq(stateless_again["stateless"], True, "无 session 仍标无状态")
+            check_eq(stateless_again["block"], stateless["block"],
+                     "无 session 连续调用每次都完整返回，不共享已展示状态")
 
             status, body = api.request("/api/mem/neighbors", method="POST",
                                        body={"event_id": eid})

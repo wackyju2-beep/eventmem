@@ -30,6 +30,15 @@ RELS: tuple[str, ...] = ("改变", "否定", "重复", "因为", "细化")
 
 _EVENT_REF_RE = re.compile(r"#\d+")
 _WS_RE = re.compile(r"\s+")
+_CLAUSE_SPLIT_RE = re.compile(r"([，,；;。！？!?\n])")
+_CJK_RE = re.compile(r"[\u3400-\u9fff]")
+_PROJECT_TOOL_RE = re.compile(r"\bproj_add\b", re.IGNORECASE)
+_WRITE_GUIDANCE_RE = re.compile(
+    r"evt_add|proj_add|add_event|\bwrite\b|\bsave\b|\brecord\b|\bcreat\w*\b|"
+    r"写入|写一条|记住|保存|记录一条|记录为|记录成|添加事件|新建|创建|"
+    r"填对应名|填\s*[\"']?unfiled|pick a matching name|use\s*[\"']?unfiled",
+    re.IGNORECASE,
+)
 
 _READ_ONLY_ANNOTATIONS = ToolAnnotations(
     readOnlyHint=True,
@@ -115,6 +124,87 @@ def _append_hint(text: str, hint: str) -> str:
     if not hint:
         return text
     return f"{text}\n{hint}" if text else hint
+
+
+def _replace_expand_refs(text: str) -> str:
+    """Map daemon-side ``expand`` instructions to the MCP tool that exists."""
+
+    text = re.sub(
+        r"需要原文用\s*expand\(\s*#id\s*\)",
+        "查看事件详情与关联用 mem_trace(event_id=#id)",
+        text,
+    )
+    text = re.sub(
+        r"full text:\s*expand\(\s*#id\s*\)",
+        "event details & relations: mem_trace(event_id=#id)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(
+        r"expand\(\s*#id\s*\)",
+        "mem_trace(event_id=#id)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(
+        r"expand\(\s*#(\d+)\s*\)",
+        r"mem_trace(event_id=#\1)",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
+def _project_lookup_phrase(clause: str) -> str:
+    if _CJK_RE.search(clause):
+        return "项目信息可用 mem_warmup(project=...) 查看"
+    return "project details: mem_warmup(project=...)"
+
+
+def _clean_recall_hint(hint: str, *, read_only: bool) -> str:
+    """Adapt daemon hints to the MCP surface.
+
+    Daemon hints are written for in-process hosts (Hermes/DSH) and may name
+    tools MCP does not expose or suggest writing in read-only mode.  Keep the
+    useful project guidance, map ``expand`` to ``mem_trace`` and ``proj_add``
+    to ``mem_warmup``, and drop write-only clauses when read-only.
+    """
+
+    hint = hint.strip()
+    if not hint:
+        return ""
+    cleaned_lines: list[str] = []
+    for line in hint.splitlines():
+        parts = _CLAUSE_SPLIT_RE.split(line)
+        kept: list[tuple[str, str]] = []
+        for index in range(0, len(parts), 2):
+            clause = parts[index].strip()
+            separator = parts[index + 1] if index + 1 < len(parts) else ""
+            if not clause:
+                continue
+            if _PROJECT_TOOL_RE.search(clause):
+                clause = _project_lookup_phrase(clause)
+            clause = _replace_expand_refs(clause)
+            if read_only and _WRITE_GUIDANCE_RE.search(clause):
+                continue
+            kept.append((clause, separator))
+        if not kept:
+            continue
+        rebuilt: list[str] = []
+        for index, (clause, separator) in enumerate(kept):
+            rebuilt.append(clause)
+            if index < len(kept) - 1:
+                rebuilt.append(separator or ("；" if _CJK_RE.search(clause) else "; "))
+        cleaned_lines.append("".join(rebuilt).strip())
+    return "\n".join(cleaned_lines).strip()
+
+
+def _clean_recall_block(block: str) -> str:
+    """Rewrite only the generated header; event lines are data, not hints."""
+
+    lines = block.splitlines()
+    if lines and not _EVENT_REF_RE.search(lines[0]):
+        lines[0] = _replace_expand_refs(lines[0])
+    return "\n".join(lines)
 
 
 def _project_line(project: dict[str, Any]) -> str:
@@ -219,7 +309,9 @@ def register_read_tools(mcp: FastMCP, settings: Settings, client: DaemonClient) 
 
         block = data.get("block") if isinstance(data.get("block"), str) else ""
         hint = data.get("hint") if isinstance(data.get("hint"), str) else ""
+        hint = _clean_recall_hint(hint, read_only=settings.read_only)
         trimmed, shown, total = _limit_block(block, limit)
+        trimmed = _clean_recall_block(trimmed)
         if total == 0:
             text = "[eventmem] 没有匹配的事件。"
         elif shown < total:
