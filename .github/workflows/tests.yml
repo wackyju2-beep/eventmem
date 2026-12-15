@@ -104,6 +104,28 @@ jobs:
       - name: syntax check text.js
         run: node --check adapters/dsh/lib/text.js
 
+  # The MCP adapter is a separate Python package; core CI deliberately does not
+  # install mcp/httpx, so run its protocol tests where those dependencies exist.
+  mcp-adapter:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: install MCP adapter
+        run: python3 -m pip install --disable-pip-version-check -e adapters/mcp
+      - name: MCP tool and config tests
+        run: python3 tests/test_mcp_adapter.py
+      - name: MCP streamable-http protocol tests
+        run: python3 tests/test_mcp_http.py
+      - name: MCP OAuth 2.0 flow tests
+        run: python3 tests/test_mcp_oauth.py
+
   # Windows-only packaging guard: the installer must keep the daemon on loopback, carry a
   # token when asked, and still tell the user that the DSH bundle is a separate install.
   windows-install:

@@ -1,5 +1,11 @@
 # 更新日志
 
+## [0.6.6] - 2026-12-16
+
+### 新增
+
+- 通用 MCP Adapter（`adapters/mcp/`）：通过 stdio 或 Streamable HTTP 把 Daemon 的召回、上下文热身、事件/关系轨迹和写入能力暴露给任意 MCP 客户端（`mem_recall`、`mem_warmup`、`mem_trace`，非只读模式下才注册 `evt_add`）。`--read-only` 在注册阶段不注册写入工具；HTTP 模式内建 Bearer 鉴权、`Host`/`Origin` 校验、日志脱敏，并提供单用户 OAuth 2.0（PKCE、授权码、刷新令牌轮换、scrypt 口令哈希），用于 Gemini 自定义连接器等不支持静态 Bearer 的远程客户端。
+
 ## [0.6.5] - 2026-12-14
 
 ### 新增

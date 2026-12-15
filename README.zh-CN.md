@@ -159,8 +159,10 @@ Core（`eventmem_core`）负责存储、召回和判边逻辑。Hermes 在本机
 | 决策协议、后端包与模型 | [后端](docs/backends.md) · [后端包示例](examples/backends/) |
 | 配置优先级、调度与召回预算 | [设置](docs/settings.md) |
 | HTTP 数据面、身份与鉴权 | [API](docs/api.md) |
-| 宿主集成 | [DSH 适配器](adapters/dsh/README.md) · [Hermes 目录版 provider](adapters/hermes-catalog/eventmem/README.md) · [早期适配器交接（历史资料）](docs/ADAPTER-BRIEF.md) |
+| 宿主集成 | [DSH 适配器](adapters/dsh/README.md) · [MCP 适配器](adapters/mcp/README.md) · [Hermes 目录版 provider](adapters/hermes-catalog/eventmem/README.md) · [早期适配器交接（历史资料）](docs/ADAPTER-BRIEF.md) |
 | 可复现实验和测量范围 | [基准测试](benchmarks/README.md) · [LoCoMo 离线评测](benchmarks/locomo/README.md) |
+
+[`adapters/mcp/`](adapters/mcp/README.zh-CN.md) 是通用客户端入口：以 stdio 或 Streamable HTTP 把 Cursor、Claude Desktop、Gemini 网页版等 MCP 客户端接到 Daemon 的薄壳代理。它不打开 SQLite，支持物理只读模式；安装与安全说明见 [MCP 适配器 README](adapters/mcp/README.zh-CN.md)。
 
 <a id="limitations"></a>
 
@@ -177,6 +179,6 @@ Core（`eventmem_core`）负责存储、召回和判边逻辑。Hermes 在本机
 
 ## 开发与许可
 
-[CI 配置](.github/workflows/tests.yml)在 Ubuntu 上用 Python 3.11 和 3.12 运行 `tests/test_*.py`，检查 Hermes 目录版副本并跑基准冒烟。在 Ubuntu 和 Windows 上用 Node 22 跑 DSH 适配器和宿主契约，以及工作流显式列出的 `tests/test_*.cjs` 和 `tests/test_dsh_front.mjs` 前端回归：档案／偏好、预算、调度、工作空间布局，以及星图的画布、几何、筛选、选区、飞行和主题。CI 还检查星图生成物和适配器语法；另有 Windows 安装契约与 DSH 包元数据解析检查。
+[CI 配置](.github/workflows/tests.yml)在 Ubuntu 上用 Python 3.11 和 3.12 运行 `tests/test_*.py`，检查 Hermes 目录版副本并跑基准冒烟；独立的 `mcp-adapter` 任务安装 `adapters/mcp`，在 Python 3.11 和 3.12 上运行三个 MCP 协议测试文件。在 Ubuntu 和 Windows 上用 Node 22 跑 DSH 适配器和宿主契约，以及工作流显式列出的 `tests/test_*.cjs` 和 `tests/test_dsh_front.mjs` 前端回归：档案／偏好、预算、调度、工作空间布局，以及星图的画布、几何、筛选、选区、飞行和主题。CI 还检查星图生成物和适配器语法；另有 Windows 安装契约与 DSH 包元数据解析检查。
 
 `python benchmarks/run.py` 是无模型、无网络的 CI 冒烟，只测字面召回排序和词法关系基线，不代表语义召回或判边模型准确率。如需用本地 0.6B 编码器和 4B 判边模型做语义召回与带边消融，见 [`benchmarks/locomo/`](benchmarks/locomo/README.md)。项目按 MIT 许可发布，见 [LICENSE](LICENSE)。第三方模型权重不随仓库分发，其许可另行规定。

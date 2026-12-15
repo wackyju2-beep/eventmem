@@ -159,8 +159,10 @@ Reproduction and per-category tables: [`benchmarks/locomo/README.md`](benchmarks
 | Decision protocols, backend packs and models | [Backends](docs/backends.md) · [Example packs](examples/backends/) |
 | Configuration layers, schedule and recall budgets | [Settings](docs/settings.md) |
 | HTTP data plane, identity and authentication | [API](docs/api.md) |
-| Host integration | [DSH adapter](adapters/dsh/README.md) · [Hermes catalog provider](adapters/hermes-catalog/eventmem/README.md) · [Original adapter handoff (historical)](docs/ADAPTER-BRIEF.md) |
+| Host integration | [DSH adapter](adapters/dsh/README.md) · [MCP adapter](adapters/mcp/README.md) · [Hermes catalog provider](adapters/hermes-catalog/eventmem/README.md) · [Original adapter handoff (historical)](docs/ADAPTER-BRIEF.md) |
 | Reproducible fixtures and what they measure | [Benchmarks](benchmarks/README.md) · [LoCoMo evaluation](benchmarks/locomo/README.md) |
+
+[`adapters/mcp/`](adapters/mcp/README.md) is the generic client path: a thin stdio or Streamable HTTP proxy from Cursor, Claude Desktop, Gemini web and other MCP clients to the daemon. It never opens SQLite, supports a physical read-only mode, and has its own install and security guide in the [MCP adapter README](adapters/mcp/README.md).
 
 <a id="limitations"></a>
 
@@ -177,6 +179,6 @@ I built eventmem for my own agent on a mini PC without a GPU. Chunked recall kep
 
 ## Development and license
 
-The [CI workflow](.github/workflows/tests.yml) runs `tests/test_*.py` with Python 3.11 and 3.12 on Ubuntu, checks the Hermes catalog copy, and runs a benchmark smoke test. On Ubuntu and Windows, Node 22 runs the DSH adapter and host contracts, plus selected front-end regressions in `tests/test_*.cjs` and `tests/test_dsh_front.mjs`: Archive/preferences, budgets, scheduling, workspace layout, and the Star chart's canvas, geometry, filters, selection, flight and themes. It also checks generated graph assets and adapter syntax. A Windows job checks the installer contract and parses the DSH package metadata.
+The [CI workflow](.github/workflows/tests.yml) runs `tests/test_*.py` with Python 3.11 and 3.12 on Ubuntu, checks the Hermes catalog copy, and runs a benchmark smoke test. A separate `mcp-adapter` job installs `adapters/mcp` and runs its three protocol test files on Python 3.11 and 3.12. On Ubuntu and Windows, Node 22 runs the DSH adapter and host contracts, plus selected front-end regressions in `tests/test_*.cjs` and `tests/test_dsh_front.mjs`: Archive/preferences, budgets, scheduling, workspace layout, and the Star chart's canvas, geometry, filters, selection, flight and themes. It also checks generated graph assets and adapter syntax. A Windows job checks the installer contract and parses the DSH package metadata.
 
 `python benchmarks/run.py` is a model-free, network-free CI smoke test for literal recall ranking and a lexical relation baseline, not semantic recall or decision-model accuracy. For semantic recall and edge-aware ablations with the local 0.6B encoder and 4B decision model, see [`benchmarks/locomo/`](benchmarks/locomo/README.md). MIT; see [LICENSE](LICENSE). Third-party model weights are not bundled and have their own licenses.
