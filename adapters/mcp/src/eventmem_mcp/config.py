@@ -233,6 +233,7 @@ class Settings:
     daemon_token: str | None = None
     expect_db_id: str | None = None
     timeout: float = DEFAULT_TIMEOUT
+    no_local_launch: bool = False
     agent: str = DEFAULT_AGENT
     http_host: str = DEFAULT_HTTP_HOST
     http_port: int = DEFAULT_HTTP_PORT
@@ -322,6 +323,9 @@ class Settings:
 def _build_parser() -> argparse.ArgumentParser:
     env_timeout = _env_float("EVENTMEM_MCP_TIMEOUT")
     env_port = _env_int("EVENTMEM_MCP_PORT")
+    mcp_no_local_launch = _env_bool("EVENTMEM_MCP_NO_LOCAL_LAUNCH")
+    shared_no_local_launch = _env_bool("EVENTMEM_NO_LOCAL_LAUNCH")
+    env_no_local_launch = bool(mcp_no_local_launch) or bool(shared_no_local_launch)
     parser = argparse.ArgumentParser(
         prog="eventmem-mcp",
         description="MCP adapter for eventmem (thin client of the local eventmem daemon)",
@@ -363,6 +367,15 @@ def _build_parser() -> argparse.ArgumentParser:
         type=float,
         default=env_timeout if env_timeout is not None else DEFAULT_TIMEOUT,
         help=f"per-request daemon timeout in seconds (default: {DEFAULT_TIMEOUT:g})",
+    )
+    parser.add_argument(
+        "--no-local-launch",
+        action="store_true",
+        default=bool(env_no_local_launch),
+        help=(
+            "never start a local daemon on demand "
+            "(env: EVENTMEM_MCP_NO_LOCAL_LAUNCH or EVENTMEM_NO_LOCAL_LAUNCH=1)"
+        ),
     )
     parser.add_argument(
         "--agent",
@@ -498,6 +511,7 @@ def settings_from_args(argv: list[str] | None = None) -> Settings:
         daemon_token=daemon_token,
         expect_db_id=args.expect_db_id,
         timeout=args.timeout,
+        no_local_launch=bool(args.no_local_launch),
         agent=args.agent,
         http_host=args.host,
         http_port=args.port,

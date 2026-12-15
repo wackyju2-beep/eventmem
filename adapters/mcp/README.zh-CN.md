@@ -19,8 +19,9 @@ Cursor / Claude Desktop / Gemini 网页版 / 任意 MCP 客户端
 
 ## 先读这里
 
-- **本包不安装 Daemon。** 先安装/启动 `eventmem-core`，并确认
-  `curl http://127.0.0.1:9123/api/health` 返回 `service: eventmem-daemon`。
+- **本包不安装 Daemon。** 先安装 `eventmem-core`，并确认
+  `curl http://127.0.0.1:9123/api/health` 返回 `service: eventmem-daemon`。对本地显式
+  loopback 地址，适配器可以按需拉起已有安装（见下文）。
 - **适配器使用独立虚拟环境。** 不要把 `mcp`、`uvicorn`、`starlette` 装进 core 环境，避免
   扩大 Daemon 的依赖面。
 - **远程默认不可达。** HTTP 模式只绑 `127.0.0.1`，没有凭据（静态 Bearer Token，或配置好的
@@ -58,6 +59,23 @@ curl -s http://127.0.0.1:9123/api/health
 适配器支持 `--daemon-url`、`--daemon-token` / `--daemon-token-file`，以及可选的
 `--expect-db-id`。每次数据面请求前都会校验 `/api/health`；连错服务或连错库会在任何写入之前以可读错误
 失败。
+
+### 本地 Daemon 按需拉起
+
+当 `--daemon-url` 是显式普通 `http://` loopback 地址（默认 `http://127.0.0.1:9123`），
+且 Tool 调用发现连不上时，适配器会以 detached 方式启动已有本地安装，并最多等待 6 秒让
+`/api/health` 通过身份校验（以及 `--expect-db-id`）。Windows 通过 `%ComSpec% /d /c` 执行
+`<root>\daemon.cmd`；POSIX 优先 `<root>/daemon.sh`，其次
+`<root>/venv/bin/eventmem-daemon`。`<root>` 依次取 `EVENTMEM_ROOT`、
+`HERMES_HOME/eventmem`、`~/.hermes/eventmem`（Windows 为
+`%USERPROFILE%\.hermes\eventmem`）。子进程参数为
+`--host 127.0.0.1 --port <port> --idle-timeout 600`，环境变量会去掉 MCP 侧的
+`EVENTMEM_MCP_*`，不使用 shell，也不走 `PATH` 查找。
+
+适配器不保留 keepalive 定时器：Daemon 空闲 10 分钟后可以自行退出，下一次 Tool 调用会再次唤醒。
+非 loopback 地址、IPv6 `::1`、`https://`，以及身份/鉴权/HTTP 错误都不会触发拉起。可用
+`--no-local-launch`、`EVENTMEM_MCP_NO_LOCAL_LAUNCH=1` 或共享的
+`EVENTMEM_NO_LOCAL_LAUNCH=1` 关闭该能力。
 
 ## 本地客户端（stdio）
 
@@ -248,6 +266,7 @@ eventmem-mcp \
 | `EVENTMEM_MCP_DAEMON_TOKEN_FILE` | `--daemon-token-file` | — | 从文件读 Daemon Token |
 | `EVENTMEM_MCP_EXPECT_DB_ID` | `--expect-db-id` | — | `db_id` 不一致时拒绝 |
 | `EVENTMEM_MCP_TIMEOUT` | `--timeout` | `8` | 单请求超时（秒） |
+| `EVENTMEM_MCP_NO_LOCAL_LAUNCH` | `--no-local-launch` | 关 | 禁止按需拉起本地 Daemon；共享的 `EVENTMEM_NO_LOCAL_LAUNCH=1` 同样生效 |
 | `EVENTMEM_MCP_AGENT` | `--agent` | `mcp` | 写入来源标签 |
 | `EVENTMEM_MCP_HOST` | `--host` | `127.0.0.1` | HTTP 绑定地址 |
 | `EVENTMEM_MCP_PORT` | `--port` | `9137` | HTTP 绑定端口 |

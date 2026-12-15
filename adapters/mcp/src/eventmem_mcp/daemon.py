@@ -22,6 +22,11 @@ from typing import Any
 import httpx
 
 from . import __version__
+from .launcher import (
+    LocalDaemonLauncher,
+    local_http_endpoint,
+    local_launch_disabled,
+)
 
 logger = logging.getLogger("eventmem_mcp.daemon")
 
@@ -74,6 +79,8 @@ class DaemonClient:
         transport: httpx.AsyncBaseTransport | None = None,
         health_ttl: float = 30.0,
         clock: Any = None,
+        local_launcher: Any = None,
+        no_local_launch: bool = False,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._token = token or None
@@ -86,6 +93,17 @@ class DaemonClient:
         self._health_data: dict[str, Any] | None = None
         self._client: httpx.AsyncClient | None = None
         self._client_loop: asyncio.AbstractEventLoop | None = None
+        self._no_local_launch = bool(no_local_launch)
+        self._local_launcher = (
+            local_launcher
+            if local_launcher is not None
+            else LocalDaemonLauncher(
+                self._base_url,
+                no_local_launch=self._no_local_launch,
+            )
+        )
+        self._launch_task: asyncio.Task[dict[str, Any] | None] | None = None
+        self._launch_task_loop: asyncio.AbstractEventLoop | None = None
 
     def _new_client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -152,20 +170,137 @@ class DaemonClient:
         self._health_checked_at = None
         self._health_data = None
 
+    def _cached_health(self) -> dict[str, Any] | None:
+        if (
+            self._health_data is not None
+            and self._health_checked_at is not None
+            and self._clock() - self._health_checked_at < self._health_ttl
+        ):
+            return self._health_data
+        return None
+
+    def _can_launch_local(self) -> bool:
+        if self._no_local_launch:
+            return False
+        if local_launch_disabled():
+            return False
+        return local_http_endpoint(self._base_url) is not None
+
+    async def _refresh_health_once(
+        self, *, client: httpx.AsyncClient | None = None
+    ) -> dict[str, Any]:
+        data = await self._request(
+            "GET", "/api/health", auth=False, client=client
+        )
+        self._validate_health(data)
+        self._health_checked_at = self._clock()
+        self._health_data = data
+        return data
+
+    def _forget_launch_task(
+        self, task: asyncio.Task[dict[str, Any] | None]
+    ) -> None:
+        if self._launch_task is task:
+            self._launch_task = None
+            self._launch_task_loop = None
+        if not task.cancelled():
+            # Retrieve the exception so a cancelled waiter cannot leave an
+            # unhandled-task warning when startup reports identity/HTTP errors.
+            task.exception()
+
+    async def _launch_local_daemon_once(
+        self, *, client: httpx.AsyncClient | None = None
+    ) -> dict[str, Any] | None:
+        """Spawn and poll once; result is shared by concurrent cold-start callers."""
+
+        if not self._can_launch_local():
+            return None
+        cached = self._cached_health()
+        if cached is not None:
+            return cached
+        try:
+            spawned = self._local_launcher.spawn()
+        except Exception:
+            logger.debug(
+                "local daemon launcher raised; continuing without launch",
+                exc_info=True,
+            )
+            return None
+        if not spawned:
+            return None
+
+        startup_timeout = float(
+            getattr(self._local_launcher, "startup_timeout", 6.0)
+        )
+        poll_interval = float(
+            getattr(self._local_launcher, "poll_interval", 0.15)
+        )
+        if startup_timeout <= 0:
+            return None
+        if poll_interval <= 0:
+            poll_interval = 0.15
+        deadline = time.monotonic() + startup_timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            await asyncio.sleep(min(poll_interval, remaining))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            try:
+                return await asyncio.wait_for(
+                    self._refresh_health_once(client=client),
+                    timeout=remaining,
+                )
+            except DaemonError as exc:
+                if exc.kind in ("unavailable", "timeout"):
+                    continue
+                # Wrong identity/service, HTTP error, or auth failure during
+                # startup: abort immediately and surface that specific error.
+                raise
+            except asyncio.TimeoutError:
+                return None
+
+    async def _launch_local_daemon(
+        self, *, client: httpx.AsyncClient | None = None
+    ) -> dict[str, Any] | None:
+        """Spawn a loopback daemon at most once per cold-start burst.
+
+        Called only after an explicit health probe returned ``unavailable``.
+        A missing launcher, spawn failure, identity/http error during polling,
+        or timeout returns ``None``; the caller then re-raises the original
+        readable ``DaemonError``.  Concurrent cold-start callers await one
+        shared startup task and observe the same result.
+        """
+
+        if self._local_launcher is None or not self._can_launch_local():
+            return None
+        cached = self._cached_health()
+        if cached is not None:
+            return cached
+        loop = asyncio.get_running_loop()
+        task = self._launch_task
+        if task is not None and self._launch_task_loop is loop:
+            return await asyncio.shield(task)
+        task = asyncio.create_task(self._launch_local_daemon_once(client=client))
+        self._launch_task = task
+        self._launch_task_loop = loop
+        task.add_done_callback(self._forget_launch_task)
+        return await asyncio.shield(task)
+
     async def _refresh_health(
         self, *, client: httpx.AsyncClient | None = None
     ) -> dict[str, Any]:
         try:
-            data = await self._request(
-                "GET", "/api/health", auth=False, client=client
-            )
-            self._validate_health(data)
-        except DaemonError:
+            return await self._refresh_health_once(client=client)
+        except DaemonError as exc:
             self._invalidate_health()
+            if exc.kind == "unavailable":
+                launched = await self._launch_local_daemon(client=client)
+                if launched is not None:
+                    return launched
             raise
-        self._health_checked_at = self._clock()
-        self._health_data = data
-        return data
 
     async def _ensure_health(self) -> dict[str, Any]:
         """Return the cached identity check, refreshing at most every TTL.
@@ -177,12 +312,9 @@ class DaemonClient:
         stale identity.
         """
 
-        if (
-            self._health_data is not None
-            and self._health_checked_at is not None
-            and self._clock() - self._health_checked_at < self._health_ttl
-        ):
-            return self._health_data
+        cached = self._cached_health()
+        if cached is not None:
+            return cached
         return await self._refresh_health()
 
     def _validate_health(self, data: dict[str, Any]) -> None:

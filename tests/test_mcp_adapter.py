@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import json
 import os
+import asyncio
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -31,6 +34,14 @@ else:
     HAVE_MCP = True
     from eventmem_mcp.config import ConfigError, Settings, settings_from_args
     from eventmem_mcp.daemon import DaemonClient, DaemonError
+    from eventmem_mcp.launcher import (
+        LocalDaemonLauncher,
+        build_daemon_env,
+        local_http_endpoint,
+        local_launch_disabled,
+        resolve_eventmem_root,
+        spawn_detached,
+    )
     from eventmem_mcp.log import Redactor
     from eventmem_mcp.tools import build_server
 
@@ -94,6 +105,34 @@ async def call_tool(session, name: str, arguments: dict | None = None):
         getattr(block, "text", "") for block in result.content if getattr(block, "type", "") == "text"
     )
     return result.isError, text
+
+
+@contextmanager
+def launch_env(**values):
+    """Isolate the process-wide local-launch environment switches."""
+
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"EVENTMEM_NO_LOCAL_LAUNCH", "EVENTMEM_MCP_NO_LOCAL_LAUNCH"}
+    }
+    env.update(values)
+    with patch.dict(os.environ, env, clear=True):
+        yield
+
+
+class FakeLauncher:
+    """Injected launcher that never starts an OS process."""
+
+    def __init__(self, spawn=None, *, startup_timeout=0.06, poll_interval=0.005):
+        self._spawn = spawn
+        self.startup_timeout = startup_timeout
+        self.poll_interval = poll_interval
+        self.spawn_calls = 0
+
+    def spawn(self):
+        self.spawn_calls += 1
+        return True if self._spawn is None else bool(self._spawn())
 
 
 @unittest.skipUnless(HAVE_MCP, SKIP_REASON)
@@ -572,7 +611,12 @@ class ToolSurfaceTests(unittest.IsolatedAsyncioTestCase):
 @unittest.skipUnless(HAVE_MCP, SKIP_REASON)
 class SettingsTests(unittest.TestCase):
     def _env(self, **values):
-        env = {key: value for key, value in os.environ.items() if not key.startswith("EVENTMEM_MCP_")}
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("EVENTMEM_MCP_")
+            and key != "EVENTMEM_NO_LOCAL_LAUNCH"
+        }
         env.update(values)
         return patch.dict(os.environ, env, clear=True)
 
@@ -668,6 +712,34 @@ class SettingsTests(unittest.TestCase):
         self.assertIn("[redacted]", text)
         self.assertIn("[redacted-path]", text)
 
+    def test_no_local_launch_env_and_cli_flag(self):
+        with self._env():
+            self.assertFalse(settings_from_args([]).no_local_launch)
+        with self._env(EVENTMEM_NO_LOCAL_LAUNCH="1"):
+            self.assertTrue(settings_from_args([]).no_local_launch)
+        with self._env(EVENTMEM_MCP_NO_LOCAL_LAUNCH="1"):
+            self.assertTrue(settings_from_args([]).no_local_launch)
+        with self._env():
+            self.assertTrue(
+                settings_from_args(["--no-local-launch"]).no_local_launch
+            )
+
+    def test_cli_run_passes_no_local_launch_to_daemon_client(self):
+        from eventmem_mcp import cli
+
+        class FakeServer:
+            def run(self, **kwargs):
+                return None
+
+        with patch.object(cli, "DaemonClient") as client_cls, patch.object(
+            cli, "build_server", return_value=FakeServer()
+        ), patch.object(cli, "setup_logging"):
+            self.assertEqual(
+                cli.run(Settings(no_local_launch=True, read_only=True)), 0
+            )
+        _, kwargs = client_cls.call_args
+        self.assertTrue(kwargs["no_local_launch"])
+
 
 @unittest.skipUnless(HAVE_MCP, SKIP_REASON)
 class HealthCacheTests(unittest.IsolatedAsyncioTestCase):
@@ -711,6 +783,564 @@ class HealthCacheTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(health_calls), 3)
         finally:
             await client.aclose()
+
+
+@unittest.skipUnless(HAVE_MCP, SKIP_REASON)
+class LauncherTests(unittest.TestCase):
+    def test_root_resolution_order_and_dangerous_chars(self):
+        self.assertEqual(
+            resolve_eventmem_root(
+                {"EVENTMEM_ROOT": "D:\\ev", "HERMES_HOME": "D:\\h"},
+                os_name="nt",
+            ),
+            "D:\\ev",
+        )
+        self.assertEqual(
+            resolve_eventmem_root({"HERMES_HOME": "D:\\h"}, os_name="nt"),
+            "D:\\h\\eventmem",
+        )
+        self.assertEqual(
+            resolve_eventmem_root({"USERPROFILE": "C:\\Users\\u"}, os_name="nt"),
+            "C:\\Users\\u\\.hermes\\eventmem",
+        )
+        self.assertEqual(
+            resolve_eventmem_root({"HOME": "/home/u"}, os_name="posix"),
+            "/home/u/.hermes/eventmem",
+        )
+        self.assertIsNone(
+            resolve_eventmem_root({"EVENTMEM_ROOT": "D:\\a&b"}, os_name="nt")
+        )
+        self.assertIsNone(
+            resolve_eventmem_root({"EVENTMEM_ROOT": "/tmp/a\nb"}, os_name="posix")
+        )
+
+    def test_posix_command_uses_daemon_sh_then_venv_bin(self):
+        root = "/srv/eventmem"
+        env = {"EVENTMEM_ROOT": root, "HOME": "/home/u"}
+        launcher = LocalDaemonLauncher(
+            "http://localhost:9123",
+            env=env,
+            os_name="posix",
+            is_file=lambda path: path == root + "/daemon.sh",
+            spawn_process=lambda *args, **kwargs: object(),
+        )
+        target, command, _ = launcher.build_launch_command()
+        self.assertEqual(target.executable, root + "/daemon.sh")
+        self.assertEqual(
+            command,
+            [
+                root + "/daemon.sh",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "9123",
+                "--idle-timeout",
+                "600",
+            ],
+        )
+        bin_path = root + "/venv/bin/eventmem-daemon"
+        fallback = LocalDaemonLauncher(
+            "http://localhost:9123",
+            env=env,
+            os_name="posix",
+            is_file=lambda path: path == bin_path,
+            spawn_process=lambda *args, **kwargs: object(),
+        )
+        target, command, _ = fallback.build_launch_command()
+        self.assertEqual(target.executable, bin_path)
+        self.assertEqual(command[0], bin_path)
+
+    def test_windows_command_uses_comspec_without_path_fallback(self):
+        root = "D:\\eventmem"
+        cmd_exe = "C:\\Windows\\System32\\cmd.exe"
+        env = {"EVENTMEM_ROOT": root, "SystemRoot": "C:\\Windows"}
+        files = {root + "\\daemon.cmd", cmd_exe}
+        launcher = LocalDaemonLauncher(
+            "http://127.0.0.1:9123",
+            env=env,
+            os_name="nt",
+            is_file=lambda path: path in files,
+            is_comspec_file=lambda path: path in files,
+            spawn_process=lambda *args, **kwargs: object(),
+        )
+        target, command, _ = launcher.build_launch_command()
+        self.assertEqual(target.executable, cmd_exe)
+        self.assertEqual(
+            target.prefix_args, ("/d", "/c", root + "\\daemon.cmd")
+        )
+        self.assertEqual(command[:4], [cmd_exe, "/d", "/c", root + "\\daemon.cmd"])
+        self.assertEqual(
+            command[-6:],
+            ["--host", "127.0.0.1", "--port", "9123", "--idle-timeout", "600"],
+        )
+
+        missing_comspec = LocalDaemonLauncher(
+            "http://127.0.0.1:9123",
+            env=env,
+            os_name="nt",
+            is_file=lambda path: path in files,
+            is_comspec_file=lambda path: False,
+            spawn_process=lambda *args, **kwargs: object(),
+        )
+        self.assertIsNone(missing_comspec.build_launch_command())
+
+        bad_root = LocalDaemonLauncher(
+            "http://127.0.0.1:9123",
+            env={"EVENTMEM_ROOT": "D:\\ev&il", "SystemRoot": "C:\\Windows"},
+            os_name="nt",
+            is_file=lambda path: True,
+            is_comspec_file=lambda path: True,
+            spawn_process=lambda *args, **kwargs: object(),
+        )
+        self.assertIsNone(bad_root.build_launch_command())
+
+    def test_spawn_detached_flags_posix_and_windows(self):
+        posix_calls = []
+        spawn_detached(
+            ["/bin/true"],
+            cwd="/tmp",
+            env={"A": "1"},
+            os_name="posix",
+            popen=lambda command, **kwargs: posix_calls.append((command, kwargs))
+            or object(),
+        )
+        kwargs = posix_calls[0][1]
+        self.assertFalse(kwargs["shell"])
+        self.assertTrue(kwargs["start_new_session"])
+        self.assertTrue(kwargs["close_fds"])
+        self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertNotIn("creationflags", kwargs)
+
+        class FakeStartupInfo:
+            def __init__(self):
+                self.dwFlags = 0
+                self.wShowWindow = None
+
+        win_calls = []
+        with patch.object(
+            subprocess, "STARTUPINFO", FakeStartupInfo, create=True
+        ), patch.object(
+            subprocess, "STARTF_USESHOWWINDOW", 0x00000001, create=True
+        ), patch.object(subprocess, "SW_HIDE", 0, create=True):
+            spawn_detached(
+                ["cmd.exe"],
+                cwd="D:\\",
+                env={"A": "1"},
+                os_name="nt",
+                popen=lambda command, **kwargs: win_calls.append(
+                    (command, kwargs)
+                )
+                or object(),
+            )
+        kwargs = win_calls[0][1]
+        self.assertFalse(kwargs["shell"])
+        self.assertEqual(
+            kwargs["creationflags"], 0x00000200 | 0x08000000
+        )
+        self.assertTrue(kwargs["startupinfo"].dwFlags & 0x00000001)
+        self.assertEqual(kwargs["startupinfo"].wShowWindow, 0)
+        self.assertNotIn("start_new_session", kwargs)
+
+    def test_env_strips_mcp_secrets_and_fills_defaults(self):
+        env = {
+            "EVENTMEM_ROOT": "/tmp/x",
+            "EVENTMEM_MCP_AUTH_TOKEN": "secret",
+            "EVENTMEM_MCP_NO_LOCAL_LAUNCH": "1",
+            "PATH": "/bin",
+            "PYTHONIOENCODING": "latin-1",
+        }
+        child = build_daemon_env("/root", env)
+        self.assertNotIn("EVENTMEM_MCP_AUTH_TOKEN", child)
+        self.assertNotIn("EVENTMEM_MCP_NO_LOCAL_LAUNCH", child)
+        self.assertEqual(child["EVENTMEM_ROOT"], "/tmp/x")
+        self.assertEqual(child["PYTHONIOENCODING"], "latin-1")
+        child = build_daemon_env("/root", {"PATH": "/bin"})
+        self.assertEqual(child["EVENTMEM_ROOT"], "/root")
+        self.assertEqual(child["PYTHONIOENCODING"], "utf-8")
+
+    def test_local_http_endpoint_eligibility(self):
+        self.assertEqual(
+            local_http_endpoint("http://127.0.0.1:9123"), ("127.0.0.1", 9123)
+        )
+        self.assertEqual(
+            local_http_endpoint("http://localhost:9123/"), ("localhost", 9123)
+        )
+        self.assertEqual(
+            local_http_endpoint("http://127.0.0.2:9123"), ("127.0.0.2", 9123)
+        )
+        self.assertEqual(
+            local_http_endpoint("http://127.0.0.1"), ("127.0.0.1", 80)
+        )
+        for url in (
+            "https://127.0.0.1:9123",
+            "http://192.168.1.5:9123",
+            "http://[::1]:9123",
+            "http://user:pass@127.0.0.1:9123",
+            "http://127.0.0.1:9123/path",
+            "http://127.0.0.1:9123?x=1",
+            "ftp://127.0.0.1:9123",
+            "http://127.0.0.1:99999",
+            "http://127.0.0.1:0",
+        ):
+            self.assertIsNone(local_http_endpoint(url), url)
+
+    def test_missing_launcher_and_disable_switches(self):
+        root = "/tmp/eventmem-root"
+        calls = []
+        missing = LocalDaemonLauncher(
+            "http://127.0.0.1:9123",
+            env={"EVENTMEM_ROOT": root},
+            os_name="posix",
+            is_file=lambda path: False,
+            spawn_process=lambda *args, **kwargs: calls.append((args, kwargs)),
+        )
+        self.assertFalse(missing.spawn())
+        self.assertEqual(calls, [])
+
+        disabled = LocalDaemonLauncher(
+            "http://127.0.0.1:9123",
+            env={
+                "EVENTMEM_ROOT": root,
+                "EVENTMEM_NO_LOCAL_LAUNCH": "1",
+            },
+            os_name="posix",
+            is_file=lambda path: path == root + "/daemon.sh",
+            spawn_process=lambda *args, **kwargs: calls.append((args, kwargs)),
+        )
+        self.assertFalse(disabled.spawn())
+        self.assertTrue(local_launch_disabled({"EVENTMEM_MCP_NO_LOCAL_LAUNCH": "true"}))
+        self.assertTrue(local_launch_disabled(no_local_launch=True))
+        self.assertFalse(local_launch_disabled({}))
+        self.assertEqual(calls, [])
+
+
+@unittest.skipUnless(HAVE_MCP, SKIP_REASON)
+class OnDemandLaunchTests(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def _refuse(request):
+        raise httpx.ConnectError("connection refused", request=request)
+
+    async def test_loopback_connect_error_launches_with_fixed_args_then_succeeds(self):
+        root = "/tmp/eventmem-mcp-test-root"
+        state = {"ready": False}
+        commands = []
+
+        def spawn_process(command, *, cwd, env):
+            commands.append((command, cwd, env))
+            state["ready"] = True
+            return object()
+
+        launcher = LocalDaemonLauncher(
+            "http://127.0.0.1:9123",
+            env={
+                "EVENTMEM_ROOT": root,
+                "EVENTMEM_MCP_AUTH_TOKEN": "mcp-secret",
+            },
+            os_name="posix",
+            is_file=lambda path: path == root + "/daemon.sh",
+            spawn_process=spawn_process,
+        )
+        launcher.startup_timeout = 0.2
+        launcher.poll_interval = 0.004
+
+        def health(request):
+            if not state["ready"]:
+                raise httpx.ConnectError("connection refused", request=request)
+            return httpx.Response(200, json=dict(HEALTH))
+
+        daemon = MockDaemon(
+            {
+                "/api/health": health,
+                "/api/mem/front/user": lambda request: httpx.Response(
+                    200, json={"system_prompt": "warm"}
+                ),
+            }
+        )
+        client = DaemonClient(
+            "http://127.0.0.1:9123",
+            transport=httpx.MockTransport(daemon),
+            token="daemon-token",
+            expect_db_id="test-db",
+            timeout=0.5,
+            local_launcher=launcher,
+        )
+        with launch_env():
+            try:
+                self.assertEqual(await client.front_user(), "warm")
+            finally:
+                await client.aclose()
+
+        self.assertEqual(len(commands), 1)
+        command, cwd, env = commands[0]
+        self.assertEqual(
+            command,
+            [
+                root + "/daemon.sh",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "9123",
+                "--idle-timeout",
+                "600",
+            ],
+        )
+        self.assertEqual(cwd, root)
+        self.assertNotIn("EVENTMEM_MCP_AUTH_TOKEN", env)
+
+    async def test_concurrent_cold_start_spawns_once(self):
+        state = {"ready_at": None}
+
+        def spawn():
+            state["ready_at"] = time.monotonic() + 0.04
+            return True
+
+        launcher = FakeLauncher(spawn, startup_timeout=0.3, poll_interval=0.004)
+
+        def health(request):
+            ready_at = state["ready_at"]
+            if ready_at is None or time.monotonic() < ready_at:
+                raise httpx.ConnectError("connection refused", request=request)
+            return httpx.Response(200, json=dict(HEALTH))
+
+        daemon = MockDaemon(
+            {
+                "/api/health": health,
+                "/api/mem/front/user": lambda request: httpx.Response(
+                    200, json={"system_prompt": "warm"}
+                ),
+            }
+        )
+        client = DaemonClient(
+            "http://127.0.0.1:9123",
+            transport=httpx.MockTransport(daemon),
+            token="daemon-token",
+            expect_db_id="test-db",
+            timeout=0.5,
+            local_launcher=launcher,
+        )
+        with launch_env():
+            try:
+                results = await asyncio.gather(
+                    client.front_user(), client.front_user()
+                )
+            finally:
+                await client.aclose()
+        self.assertEqual(results, ["warm", "warm"])
+        self.assertEqual(launcher.spawn_calls, 1)
+
+    async def test_daemon_sleeping_can_wake_again(self):
+        now = [100.0]
+        state = {"up": True}
+
+        def spawn():
+            state["up"] = True
+            return True
+
+        launcher = FakeLauncher(spawn)
+
+        def health(request):
+            if not state["up"]:
+                raise httpx.ConnectError("connection refused", request=request)
+            return httpx.Response(200, json=dict(HEALTH))
+
+        daemon = MockDaemon(
+            {
+                "/api/health": health,
+                "/api/mem/front/user": lambda request: httpx.Response(
+                    200, json={"system_prompt": "warm"}
+                ),
+            }
+        )
+        client = DaemonClient(
+            "http://127.0.0.1:9123",
+            transport=httpx.MockTransport(daemon),
+            token="daemon-token",
+            expect_db_id="test-db",
+            timeout=0.5,
+            health_ttl=30,
+            clock=lambda: now[0],
+            local_launcher=launcher,
+        )
+        with launch_env():
+            try:
+                self.assertEqual(await client.front_user(), "warm")
+                self.assertEqual(launcher.spawn_calls, 0)
+
+                state["up"] = False
+                now[0] += 31
+                self.assertEqual(await client.front_user(), "warm")
+                self.assertEqual(launcher.spawn_calls, 1)
+
+                state["up"] = False
+                now[0] += 31
+                self.assertEqual(await client.front_user(), "warm")
+                self.assertEqual(launcher.spawn_calls, 2)
+            finally:
+                await client.aclose()
+
+    async def test_non_loopback_ineligible_urls_never_spawn(self):
+        for url in (
+            "http://192.168.1.5:9123",
+            "https://127.0.0.1:9123",
+            "http://[::1]:9123",
+            "http://user:pass@127.0.0.1:9123",
+        ):
+            launcher = FakeLauncher()
+            daemon = MockDaemon({"/api/health": self._refuse})
+            client = DaemonClient(
+                url,
+                transport=httpx.MockTransport(daemon),
+                token="daemon-token",
+                expect_db_id="test-db",
+                timeout=0.5,
+                local_launcher=launcher,
+            )
+            with launch_env():
+                try:
+                    with self.assertRaises(DaemonError) as caught:
+                        await client.front_user()
+                finally:
+                    await client.aclose()
+            self.assertEqual(caught.exception.kind, "unavailable", url)
+            self.assertEqual(launcher.spawn_calls, 0, url)
+
+    async def test_identity_or_http_error_before_spawn_does_not_launch(self):
+        cases = (
+            (
+                lambda request: httpx.Response(
+                    200, json={**HEALTH, "db_id": "other-db"}
+                ),
+                "identity",
+            ),
+            (
+                lambda request: httpx.Response(
+                    503, json={"error": "daemon restarting"}
+                ),
+                "http",
+            ),
+        )
+        for health, kind in cases:
+            launcher = FakeLauncher()
+            daemon = MockDaemon({"/api/health": health})
+            client = DaemonClient(
+                "http://127.0.0.1:9123",
+                transport=httpx.MockTransport(daemon),
+                token="daemon-token",
+                expect_db_id="test-db",
+                timeout=0.5,
+                local_launcher=launcher,
+            )
+            with launch_env():
+                try:
+                    with self.assertRaises(DaemonError) as caught:
+                        await client.front_user()
+                finally:
+                    await client.aclose()
+            self.assertEqual(caught.exception.kind, kind)
+            self.assertEqual(launcher.spawn_calls, 0)
+
+    async def test_poll_identity_or_http_error_aborts_immediately(self):
+        cases = (
+            (
+                lambda request: httpx.Response(
+                    200, json={**HEALTH, "db_id": "other-db"}
+                ),
+                "identity",
+            ),
+            (
+                lambda request: httpx.Response(
+                    503, json={"error": "daemon restarting"}
+                ),
+                "http",
+            ),
+        )
+        for failure, kind in cases:
+            state = {"spawned": False}
+            health_calls = []
+
+            def health(request, failure=failure, state=state, calls=health_calls):
+                calls.append(1)
+                if not state["spawned"]:
+                    raise httpx.ConnectError(
+                        "connection refused", request=request
+                    )
+                return failure(request)
+
+            launcher = FakeLauncher(
+                lambda state=state: state.__setitem__("spawned", True) or True,
+                startup_timeout=1.0,
+                poll_interval=0.004,
+            )
+            daemon = MockDaemon({"/api/health": health})
+            client = DaemonClient(
+                "http://127.0.0.1:9123",
+                transport=httpx.MockTransport(daemon),
+                token="daemon-token",
+                expect_db_id="test-db",
+                timeout=0.5,
+                local_launcher=launcher,
+            )
+            with launch_env():
+                try:
+                    with self.assertRaises(DaemonError) as caught:
+                        await client.front_user()
+                finally:
+                    await client.aclose()
+            self.assertEqual(caught.exception.kind, kind)
+            self.assertEqual(launcher.spawn_calls, 1)
+            self.assertEqual(len(health_calls), 2)
+
+    async def test_failure_modes_are_readable_and_bounded(self):
+        for launcher in (
+            FakeLauncher(lambda: False),
+            FakeLauncher(lambda: (_ for _ in ()).throw(RuntimeError("boom"))),
+            FakeLauncher(startup_timeout=0.05, poll_interval=0.005),
+        ):
+            daemon = MockDaemon({"/api/health": self._refuse})
+            client = DaemonClient(
+                "http://127.0.0.1:9123",
+                transport=httpx.MockTransport(daemon),
+                token="daemon-token",
+                expect_db_id="test-db",
+                timeout=0.5,
+                local_launcher=launcher,
+            )
+            with launch_env():
+                try:
+                    with self.assertRaises(DaemonError) as caught:
+                        await client.front_user()
+                finally:
+                    await client.aclose()
+            self.assertEqual(caught.exception.kind, "unavailable")
+            self.assertNotIn("Traceback", str(caught.exception))
+            self.assertIn("cannot reach eventmem daemon", str(caught.exception))
+            self.assertEqual(launcher.spawn_calls, 1)
+
+    async def test_no_local_launch_flag_and_envs_prevent_spawn(self):
+        for flag, env in (
+            (True, {}),
+            (False, {"EVENTMEM_NO_LOCAL_LAUNCH": "1"}),
+            (False, {"EVENTMEM_MCP_NO_LOCAL_LAUNCH": "1"}),
+        ):
+            launcher = FakeLauncher()
+            daemon = MockDaemon({"/api/health": self._refuse})
+            with launch_env(**env):
+                client = DaemonClient(
+                    "http://127.0.0.1:9123",
+                    transport=httpx.MockTransport(daemon),
+                    token="daemon-token",
+                    expect_db_id="test-db",
+                    timeout=0.5,
+                    local_launcher=launcher,
+                    no_local_launch=flag,
+                )
+                try:
+                    with self.assertRaises(DaemonError) as caught:
+                        await client.front_user()
+                finally:
+                    await client.aclose()
+            self.assertEqual(caught.exception.kind, "unavailable")
+            self.assertEqual(launcher.spawn_calls, 0)
 
 
 if __name__ == "__main__":

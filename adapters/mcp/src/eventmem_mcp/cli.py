@@ -25,6 +25,7 @@ def run(settings: Settings) -> int:
         token=settings.daemon_token,
         timeout=settings.timeout,
         expect_db_id=settings.expect_db_id,
+        no_local_launch=settings.no_local_launch,
     )
     mcp = build_server(settings, client)
 

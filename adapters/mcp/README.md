@@ -20,8 +20,9 @@ the result for a language model.
 
 ## Read this first
 
-- **The daemon is not installed by this package.** Install/start `eventmem-core` first and
-  confirm `curl http://127.0.0.1:9123/api/health` reports `service: eventmem-daemon`.
+- **The daemon is not installed by this package.** Install `eventmem-core` first and confirm
+  `curl http://127.0.0.1:9123/api/health` reports `service: eventmem-daemon`. For a local
+  explicit loopback URL the adapter can start an existing installation on demand (below).
 - **The adapter should have its own virtual environment.** Installing `mcp`, `uvicorn`, and
   `starlette` into the core environment is unnecessary and makes the daemon's dependency
   surface larger.
@@ -62,6 +63,24 @@ The adapter accepts either a daemon URL (`--daemon-url`), a bearer token
 (`--daemon-token` / `--daemon-token-file`), and optionally an expected `db_id`
 (`--expect-db-id`). Before each data-plane request it validates `/api/health`, so pointing at the wrong
 service or database fails with a readable error before any write.
+
+### On-demand local daemon
+
+When `--daemon-url` is an explicit plain `http://` loopback URL (default
+`http://127.0.0.1:9123`) and a tool call finds it unreachable, the adapter starts the
+existing local installation detached and waits up to 6 s for `/api/health` identity (and
+`--expect-db-id`) validation. On Windows it runs `<root>\daemon.cmd` through
+`%ComSpec% /d /c`; on POSIX it prefers `<root>/daemon.sh`, then
+`<root>/venv/bin/eventmem-daemon`. `<root>` is resolved as `EVENTMEM_ROOT`,
+`HERMES_HOME/eventmem`, then `~/.hermes/eventmem` (`%USERPROFILE%\.hermes\eventmem` on
+Windows). The child receives `--host 127.0.0.1 --port <port> --idle-timeout 600`, gets
+MCP-side `EVENTMEM_MCP_*` variables stripped, and is never started with a shell or through
+`PATH`.
+
+There is no keepalive timer: the daemon may exit after 10 minutes idle and the next tool
+call wakes it again. Launch never happens for a non-loopback URL, IPv6 `::1`, `https://`,
+or after an identity, auth, or HTTP error. Disable it with `--no-local-launch`,
+`EVENTMEM_MCP_NO_LOCAL_LAUNCH=1`, or the shared `EVENTMEM_NO_LOCAL_LAUNCH=1`.
 
 ## Connect a local client (stdio)
 
@@ -263,6 +282,7 @@ both are present; token-file flags win over inline token flags.
 | `EVENTMEM_MCP_DAEMON_TOKEN_FILE` | `--daemon-token-file` | — | Read daemon token from a file |
 | `EVENTMEM_MCP_EXPECT_DB_ID` | `--expect-db-id` | — | Reject a daemon with another `db_id` |
 | `EVENTMEM_MCP_TIMEOUT` | `--timeout` | `8` | Per-request timeout (seconds) |
+| `EVENTMEM_MCP_NO_LOCAL_LAUNCH` | `--no-local-launch` | off | Never start the local daemon on demand; shared `EVENTMEM_NO_LOCAL_LAUNCH=1` also disables it |
 | `EVENTMEM_MCP_AGENT` | `--agent` | `mcp` | Source label for writes |
 | `EVENTMEM_MCP_HOST` | `--host` | `127.0.0.1` | HTTP bind host |
 | `EVENTMEM_MCP_PORT` | `--port` | `9137` | HTTP bind port |
