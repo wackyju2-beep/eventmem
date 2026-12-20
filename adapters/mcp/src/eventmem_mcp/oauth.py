@@ -383,6 +383,52 @@ class OAuthStateStore:
                 self._write(data)
             return record
 
+    def rotate_refresh(
+        self,
+        old_hash: str,
+        new_hash: str,
+        *,
+        client_id: str,
+        now: float,
+        default_scope: str,
+        allowed_scopes: tuple[str, ...],
+        expires_at: float,
+    ) -> dict[str, Any] | None:
+        """Atomically validate and replace one refresh token in a single write."""
+        with self._lock:
+            data = self._read()
+            tokens = data["refresh_tokens"]
+            record = tokens.get(old_hash)
+            if not isinstance(record, dict):
+                return None
+            if float(record.get("expires_at") or 0) <= now:
+                return None
+            if not _safe_eq(str(record.get("client_id") or ""), client_id):
+                return None
+            scope = str(record.get("scope") or default_scope)
+            if not set(scope.split()) <= set(allowed_scopes):
+                return None
+
+            new_record = {
+                "client_id": client_id,
+                "scope": scope,
+                "expires_at": expires_at,
+            }
+            tokens.pop(old_hash, None)
+            tokens[new_hash] = new_record
+            data["refresh_tokens"] = {
+                key: value
+                for key, value in tokens.items()
+                if isinstance(value, dict) and float(value.get("expires_at") or 0) > now
+            }
+            try:
+                self._write(data)
+            except OAuthError:
+                raise
+            except OSError as exc:
+                raise OAuthError("OAuth state file is not writable") from exc
+            return new_record
+
     def count(self) -> int:
         with self._lock:
             return len(self._read()["refresh_tokens"])
@@ -633,9 +679,15 @@ class OAuthProvider:
         self.state.add_refresh(token_hash, record, now=now)
         return token
 
-    def _token_response(self, scope: str, *, now: float) -> JSONResponse:
+    def _token_response(
+        self, scope: str, *, now: float, refresh_token: str | None = None
+    ) -> JSONResponse:
         access = self.issue_access_token(scope, now=now)
-        refresh = self._new_refresh_token(scope, now=now)
+        refresh = (
+            refresh_token
+            if refresh_token is not None
+            else self._new_refresh_token(scope, now=now)
+        )
         return JSONResponse(
             {
                 "access_token": access,
@@ -696,7 +748,7 @@ class OAuthProvider:
             requested = set(requested_scope.split())
             if not requested <= set(self.scopes):
                 return None, "请求的 scope 不受支持"
-            scope = " ".join(self.scopes)
+            scope = " ".join(s for s in self.scopes if s in requested)
         else:
             scope = self.scope
         return {
@@ -1017,23 +1069,27 @@ input[type=password] {{ font: inherit; padding: .5rem; width: 100%; box-sizing: 
             if not token.startswith(_REFRESH_PREFIX):
                 return self._token_error("invalid_grant", "刷新令牌无效")
             digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            new_refresh = _REFRESH_PREFIX + secrets.token_urlsafe(32)
+            new_digest = hashlib.sha256(new_refresh.encode("utf-8")).hexdigest()
             try:
-                record = self.state.consume_refresh(digest)
-            except OAuthError as exc:
-                logger.error("OAuth state error: %s", exc)
-                return self._token_error("server_error", "授权状态不可用", status=500)
-            if record is None or float(record.get("expires_at") or 0) <= now:
-                return self._token_error("invalid_grant", "刷新令牌无效或已过期")
-            if not _safe_eq(str(record.get("client_id") or ""), client_id):
-                return self._token_error("invalid_grant", "刷新令牌与客户端不匹配")
-            scope = str(record.get("scope") or self.scope)
-            if not set(scope.split()) <= set(self.scopes):
-                return self._token_error("invalid_grant", "刷新令牌的 scope 无效")
-            try:
-                return self._token_response(scope, now=now)
+                record = self.state.rotate_refresh(
+                    digest,
+                    new_digest,
+                    client_id=client_id,
+                    now=now,
+                    default_scope=self.scope,
+                    allowed_scopes=self.scopes,
+                    expires_at=now + self.config.refresh_ttl,
+                )
             except OAuthError as exc:
                 logger.error("OAuth token rotation failed: %s", exc)
                 return self._token_error("server_error", "无法保存刷新令牌", status=500)
+            if record is None:
+                return self._token_error("invalid_grant", "刷新令牌无效或已过期")
+            scope = str(record["scope"])
+            return self._token_response(
+                scope, now=now, refresh_token=new_refresh
+            )
 
         return self._token_error("unsupported_grant_type", "不支持的 grant_type")
 

@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -222,19 +223,24 @@ class OAuthFlowTests(unittest.TestCase):
         self.assertIsNotNone(match, "authorization page must contain a CSRF field")
         return match.group(1)
 
-    def _authorize_post(self, csrf: str, password: str = PASSWORD):
+    def _authorize_post(
+        self, csrf: str, password: str = PASSWORD, scope: str | None = None
+    ):
+        data = {
+            "csrf": csrf,
+            "response_type": "code",
+            "client_id": self.config.client_id,
+            "redirect_uri": REDIRECT,
+            "state": "state-123",
+            "code_challenge": self.challenge,
+            "code_challenge_method": "S256",
+            "password": password,
+        }
+        if scope is not None:
+            data["scope"] = scope
         return self.client.post(
             "/oauth/authorize",
-            data={
-                "csrf": csrf,
-                "response_type": "code",
-                "client_id": self.config.client_id,
-                "redirect_uri": REDIRECT,
-                "state": "state-123",
-                "code_challenge": self.challenge,
-                "code_challenge_method": "S256",
-                "password": password,
-            },
+            data=data,
             follow_redirects=False,
         )
 
@@ -477,6 +483,79 @@ class OAuthFlowTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn("access_token", response.json())
+
+    def test_refresh_rotation_writes_state_once(self):
+        first = self._token()
+        writes = []
+        original_write = self.provider.state._write
+
+        def counting_write(data):
+            writes.append(data)
+            return original_write(data)
+
+        with mock.patch.object(
+            self.provider.state, "_write", side_effect=counting_write
+        ):
+            response = self.client.post(
+                "/oauth/token",
+                data={
+                    "grant_type": "refresh_token",
+                    "refresh_token": first["refresh_token"],
+                },
+                headers={"Authorization": self._basic()},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(writes), 1)
+
+    def test_refresh_write_failure_keeps_old_token(self):
+        first = self._token()
+        refresh = first["refresh_token"]
+        old_hash = hashlib.sha256(refresh.encode("utf-8")).hexdigest()
+
+        with mock.patch(
+            "eventmem_mcp.oauth._atomic_write",
+            side_effect=OSError("disk full"),
+        ):
+            failed = self.client.post(
+                "/oauth/token",
+                data={"grant_type": "refresh_token", "refresh_token": refresh},
+                headers={"Authorization": self._basic()},
+            )
+        self.assertEqual(failed.status_code, 500)
+        self.assertEqual(failed.json()["error"], "server_error")
+        state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        self.assertIn(old_hash, state["refresh_tokens"])
+
+        retried = self.client.post(
+            "/oauth/token",
+            data={"grant_type": "refresh_token", "refresh_token": refresh},
+            headers={"Authorization": self._basic()},
+        )
+        self.assertEqual(retried.status_code, 200, retried.text)
+
+    def test_requested_read_scope_is_issued_and_preserved_on_refresh(self):
+        page = self._authorize_get(scope="eventmem:read")
+        self.assertEqual(page.status_code, 200, page.text)
+        response = self._authorize_post(
+            self._csrf(page), scope="eventmem:read"
+        )
+        self.assertEqual(response.status_code, 302)
+        code = parse_qs(urlsplit(response.headers["location"]).query)["code"][0]
+        exchanged = self._exchange(code)
+        self.assertEqual(exchanged.status_code, 200, exchanged.text)
+        token = exchanged.json()
+        self.assertEqual(token["scope"], "eventmem:read")
+
+        refreshed = self.client.post(
+            "/oauth/token",
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": token["refresh_token"],
+            },
+            headers={"Authorization": self._basic()},
+        )
+        self.assertEqual(refreshed.status_code, 200, refreshed.text)
+        self.assertEqual(refreshed.json()["scope"], "eventmem:read")
 
     def test_read_only_oauth_word_is_read_only(self):
         provider = OAuthProvider(

@@ -357,6 +357,7 @@ class DaemonClient:
         auth: bool = True,
         client: httpx.AsyncClient | None = None,
     ) -> dict[str, Any]:
+        reused_health_cache = auth and self._cached_health() is not None
         if auth:
             # Match the DSH adapter: verify the service before sending a token
             # to a potentially unrelated local port.
@@ -367,24 +368,38 @@ class DaemonClient:
             headers["Authorization"] = f"Bearer {self._token}"
 
         http_client = client if client is not None else await self._get_client()
-        try:
-            response = await http_client.request(
-                method, path, json=json_body, headers=headers
-            )
-        except httpx.TimeoutException:
-            self._invalidate_health()
-            raise DaemonError(
-                f"eventmem daemon did not respond within {self._timeout:g}s; "
-                "check that the daemon is running and responsive",
-                kind="timeout",
-            ) from None
-        except httpx.HTTPError:
-            self._invalidate_health()
-            raise DaemonError(
-                f"cannot reach eventmem daemon at {self._base_url}; "
-                "start it with `eventmem-daemon` or check EVENTMEM_MCP_DAEMON_URL",
-                kind="unavailable",
-            ) from None
+        attempts = 0
+        while True:
+            attempts += 1
+            try:
+                response = await http_client.request(
+                    method, path, json=json_body, headers=headers
+                )
+                break
+            except httpx.TimeoutException:
+                self._invalidate_health()
+                raise DaemonError(
+                    f"eventmem daemon did not respond within {self._timeout:g}s; "
+                    "check that the daemon is running and responsive",
+                    kind="timeout",
+                ) from None
+            except httpx.ConnectError:
+                self._invalidate_health()
+                if attempts == 1 and reused_health_cache and self._can_launch_local():
+                    await self._refresh_health(client=http_client)
+                    continue
+                raise DaemonError(
+                    f"cannot reach eventmem daemon at {self._base_url}; "
+                    "start it with `eventmem-daemon` or check EVENTMEM_MCP_DAEMON_URL",
+                    kind="unavailable",
+                ) from None
+            except httpx.HTTPError:
+                self._invalidate_health()
+                raise DaemonError(
+                    f"cannot reach eventmem daemon at {self._base_url}; "
+                    "start it with `eventmem-daemon` or check EVENTMEM_MCP_DAEMON_URL",
+                    kind="unavailable",
+                ) from None
 
         data = _parse_json(response)
 

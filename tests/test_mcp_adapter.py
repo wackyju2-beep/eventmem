@@ -1178,6 +1178,60 @@ class OnDemandLaunchTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await client.aclose()
 
+    async def test_cached_health_connect_error_launches_and_retries_once(self):
+        now = [100.0]
+        state = {"up": True}
+        health_calls = []
+        front_calls = []
+
+        def spawn():
+            state["up"] = True
+            return True
+
+        launcher = FakeLauncher(spawn)
+
+        def health(request):
+            health_calls.append(1)
+            if not state["up"]:
+                raise httpx.ConnectError("connection refused", request=request)
+            return httpx.Response(200, json=dict(HEALTH))
+
+        def front(request):
+            front_calls.append(1)
+            if not state["up"]:
+                raise httpx.ConnectError("connection refused", request=request)
+            return httpx.Response(200, json={"system_prompt": "warm"})
+
+        daemon = MockDaemon(
+            {
+                "/api/health": health,
+                "/api/mem/front/user": front,
+            }
+        )
+        client = DaemonClient(
+            "http://127.0.0.1:9123",
+            transport=httpx.MockTransport(daemon),
+            token="daemon-token",
+            expect_db_id="test-db",
+            timeout=0.5,
+            health_ttl=30,
+            clock=lambda: now[0],
+            local_launcher=launcher,
+        )
+        with launch_env():
+            try:
+                self.assertEqual(await client.front_user(), "warm")
+                self.assertEqual(launcher.spawn_calls, 0)
+
+                state["up"] = False
+                now[0] += 10
+                self.assertEqual(await client.front_user(), "warm")
+                self.assertEqual(launcher.spawn_calls, 1)
+                self.assertEqual(len(front_calls), 3)
+                self.assertEqual(len(health_calls), 3)
+            finally:
+                await client.aclose()
+
     async def test_non_loopback_ineligible_urls_never_spawn(self):
         for url in (
             "http://192.168.1.5:9123",
