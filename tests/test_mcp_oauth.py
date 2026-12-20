@@ -445,6 +445,21 @@ class OAuthFlowTests(unittest.TestCase):
         forged = valid[:-1] + ("A" if valid[-1] != "A" else "B")
         self.assertEqual(self._initialize(forged).status_code, 401)
 
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        last = valid[-1]
+        noncanonical = valid[:-1] + alphabet[alphabet.index(last) ^ 1]
+        self.assertNotEqual(noncanonical, valid)
+        self.assertEqual(self._initialize(noncanonical).status_code, 401)
+
+        signature_start = valid.rfind(".") + 1
+        middle = signature_start + (len(valid) - signature_start) // 2
+        tampered_middle = (
+            valid[:middle]
+            + ("A" if valid[middle] != "A" else "B")
+            + valid[middle + 1 :]
+        )
+        self.assertEqual(self._initialize(tampered_middle).status_code, 401)
+
     # -- refresh / restart -------------------------------------------------
     def test_refresh_rotation_and_restart_persistence(self):
         first = self._token()
