@@ -669,10 +669,16 @@ class Daemon:
                 return 404, {"error": "claim not found"}
             return 200, claim
         if method == "POST" and len(tail) == 3 and tail[0] == "claims" and tail[2] == "confirm":
+            version = body.get("version") if isinstance(body, dict) else None
+            if version is None and isinstance(body, dict):
+                version = body.get("base_version")
             try:
-                return 200, {"ok": True, **engine.confirm_claim(tail[1])}
+                return 200, {"ok": True, **engine.confirm_claim(tail[1], version=version)}
             except KeyError:
                 return 404, {"error": "claim not found"}
+            except DreamConflictError as exc:
+                return 409, {"error": str(exc), "latest_diff": exc.latest_diff,
+                             **({"details": exc.details} if exc.details else {})}
             except (DreamValidationError, ValueError) as exc:
                 return 400, {"error": str(exc)}
             except FrontConflict as exc:

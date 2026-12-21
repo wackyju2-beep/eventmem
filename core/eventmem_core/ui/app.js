@@ -1660,11 +1660,13 @@ function renderDreamClaims() {
           if (action === "restore" && !window.confirm(t(`恢复条目 ${claimId} 的最近确认版本？`, `Restore the latest confirmed version of ${claimId}?`))) return;
           btn.disabled = true;
           try {
-            await api(`/api/dream/claims/${encodeURIComponent(claimId)}/${action}`, {});
+            const body = action === "confirm" ? { version: claim.version } : {};
+            await api(`/api/dream/claims/${encodeURIComponent(claimId)}/${action}`, body);
             toast(action === "confirm" ? t("已确认条目", "Claim confirmed") : t("已恢复条目", "Claim restored"), "ok");
             await Promise.all([refreshDreamClaims(), refreshDreamRuns(), refreshArchiveDataOnly(), refreshDreamingOps()]);
           } catch (e) {
-            toast(String(e.message || e), "err");
+            const diff = e.data && e.data.latest_diff ? `\n${e.data.latest_diff}` : "";
+            toast(String(e.message || e) + diff, "err");
             btn.disabled = false;
           }
         };

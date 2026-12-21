@@ -282,8 +282,9 @@ Dreaming 使用独立的 `dreaming.llm` 配置；模型不可用或未启用时�
 - `GET /api/dream/claims?status=pending&project=alpha&file=context.md&limit=200` →
   `{"claims": [...]}`；支持 `status` 或 `statuses`（逗号分隔多个状态）、`scope`、`project`、`file`。
 - `GET /api/dream/claims/<id>` → 条目详情（当前文本、指纹、`versions`、`evidence`、`changes`）。
-- `POST /api/dream/claims/<id>/confirm` → 将 `pending` 置为 `human_confirmed`；`candidate` 提升为
-  `human_confirmed` 并写入 Markdown；`proposed` 仅允许无替代的 `RETIRE` 待确认提案。
+- `POST /api/dream/claims/<id>/confirm`，body `{"version": 当前版本}`（兼容 `base_version`）→ 将 `pending`
+  置为 `human_confirmed`；`candidate` 提升为 `human_confirmed` 并写入 Markdown；`proposed` 仅允许无替代的
+  `RETIRE` 待确认提案。版本已变化时返回 **409** 与最新版本/差异，不覆盖新内容。
 - `POST /api/dream/claims/<id>/restore`，body `{"version": 可选}` → 恢复指定/最近确认版本。
 
 ### Deep Dreaming

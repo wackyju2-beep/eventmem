@@ -34,7 +34,8 @@ class OpenAIChatClient:
         return os.environ.get(env, "").strip() if env else ""
 
     def complete(self, messages: list[dict[str, Any]],
-                 tools: Optional[list[dict[str, Any]]] = None) -> dict[str, Any]:
+                 tools: Optional[list[dict[str, Any]]] = None,
+                 max_output_tokens: Optional[int] = None) -> dict[str, Any]:
         if not self.available:
             raise DreamingLLMError("dreaming.llm is not configured")
         payload: dict[str, Any] = {
@@ -42,6 +43,10 @@ class OpenAIChatClient:
             "messages": messages,
             "temperature": self.config.temperature,
         }
+        max_output = int(max_output_tokens if max_output_tokens is not None
+                         else (getattr(self.config, "max_output_tokens", 0) or 0))
+        if max_output > 0:
+            payload["max_completion_tokens"] = max_output
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"

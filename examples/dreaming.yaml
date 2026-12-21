@@ -15,4 +15,5 @@ dreaming:
     max_model_calls: 10
     max_tool_calls: 30
     temperature: 0.2
-    # max_output_tokens 只用于 Deep 上下文窗口预留，不会作为 max_tokens 发送给模型 API。
+    # 单次模型输出上限：作为 max_completion_tokens 发送给 OpenAI-compatible API，
+    # 同时计入请求的上下文预算；Deep 单次运行可覆盖。

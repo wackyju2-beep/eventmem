@@ -447,7 +447,8 @@ def delete_event(eid: int) -> dict[str, Any]:
     from eventmem_core.core import EventMem
     from eventmem_core.settings import CoreSettings
 
-    with EventMem(CoreSettings(db_path=str(_db_path()))) as mem:
+    db_path = _db_path()
+    with EventMem(CoreSettings(db_path=str(db_path), front_memory_root=str(db_path.parent / "front"))) as mem:
         removed = mem.get_event(eid) is not None and mem.forget(eid)
     if not removed:
         raise HTTPException(404, "event not found")

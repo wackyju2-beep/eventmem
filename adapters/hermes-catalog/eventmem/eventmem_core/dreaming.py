@@ -38,10 +38,25 @@ _CORRECTION_CUES = (
     "纠正", "更正", "改回", "不是", "而是", "改为", "不再", "别再", "不要", "取消",
     "actually", "correction", "corrected", "instead", "no longer", "not ", "don't", "do not",
 )
+_LONG_TERM_CUES = (
+    "以后", "今后", "永远", "持续", "所有项目", "一律", "默认",
+    "from now", "always", "default", "all projects", "going forward",
+)
 
 
 class DreamingError(RuntimeError):
     """A run-level failure; the cursor must not advance."""
+
+
+class DreamConflictError(DreamingError):
+    """A stale revision / baseline conflict; the caller must re-read first."""
+
+    def __init__(self, message: str, *, latest_diff: str = "",
+                 details: Optional[Mapping[str, Any]] = None) -> None:
+        super().__init__(message)
+        self.message = str(message)
+        self.latest_diff = str(latest_diff or "")
+        self.details = dict(details or {})
 
 
 class DreamValidationError(DreamingError):
@@ -57,6 +72,21 @@ def _evidence_fp(ids: Iterable[Any]) -> str:
                                      separators=(",", ":")).encode()).hexdigest()
 
 
+def _est_tokens(text: Any) -> int:
+    raw = text if isinstance(text, str) else json.dumps(text, ensure_ascii=False, default=str)
+    return max(1, int(len(raw) / 2.5 + 0.999))
+
+
+_TOOL_OUTPUT_CHARS = 6000
+
+
+def _tool_content(result: Any) -> str:
+    content = json.dumps(result, ensure_ascii=False, default=str)
+    if len(content) > _TOOL_OUTPUT_CHARS:
+        content = content[:_TOOL_OUTPUT_CHARS] + "…[truncated]"
+    return content
+
+
 def _clean_line(text: Any) -> str:
     return " ".join(str(text or "").replace("\r\n", "\n").replace("\r", "\n").split())
 
@@ -65,6 +95,17 @@ def _has_correction(events: Iterable[Mapping[str, Any]]) -> bool:
     for ev in events:
         text = str(ev.get("text") or "").lower()
         if any(cue in text for cue in _CORRECTION_CUES):
+            return True
+    return False
+
+
+def _is_explicit_user_preference(events: Iterable[Mapping[str, Any]]) -> bool:
+    """A first-person, long-term user instruction can override a confirmed preference."""
+    for event in events:
+        if str(event.get("viewpoint") or "").strip().lower() != "user":
+            continue
+        text = str(event.get("text") or "").lower()
+        if any(cue in text for cue in _LONG_TERM_CUES):
             return True
     return False
 
@@ -381,6 +422,7 @@ class DreamingEngine:
             return self._exec_incremental_plans(
                 list(plan.get("plans") or []), str(plan.get("scope") or ""),
                 float(plan.get("now") or 0.0), plan.get("run_id"),
+                plan.get("cursor_after"),
             )
         if kind == "ops":
             return self._exec_ops(list(plan.get("ops") or []), intent_id=intent_id)
@@ -419,6 +461,7 @@ class DreamingEngine:
                     int(op["event_id"]), list(op.get("forbidden_texts") or []),
                     list(op.get("delete_claim_ids") or []), now=float(op["now"]),
                     skip_intent_id=intent_id,
+                    scrub_claim_ids=list(op.get("scrub_claim_ids") or []) or None,
                 )
             else:
                 raise DreamingError(f"unknown dreaming intent op: {kind!r}")
@@ -581,37 +624,18 @@ class DreamingEngine:
                         forbidden.append(atext)
 
             with self._locked_front():
-                # Every managed document is scanned so copied forbidden fragments cannot
-                # survive in Markdown that is unrelated to the event's own project.
-                files_to_read_extra: set[tuple[str, str]] = set()
-                try:
-                    from .front_memory import CONTEXT_FILE as _CTX, SUMMARY_FILE as _SUM, USER_FILE as _USR
-                    files_to_read_extra.add(("*", _USR))
-                    root = self.front.projects_root()
-                    if root is not None and root.is_dir():
-                        for child in root.iterdir():
-                            if child.is_dir() and not child.is_symlink():
-                                files_to_read_extra.add((child.name, _CTX))
-                                files_to_read_extra.add((child.name, _SUM))
-                except Exception:
-                    pass
                 all_claims = self.store.dream_claim_list()
                 claim_by_id = {str(c["id"]): c for c in all_claims}
                 linked = {str(r["claim_id"]) for r in self.store.dream_evidence_event(eid)
                           if str(r.get("claim_id") or "") in claim_by_id}
                 delete_ids: list[str] = []
                 for cid in linked:
-                    rows = [r for r in self.store.dream_evidence_claim(cid)
-                            if int(r.get("event_id") or 0) != eid]
                     claim = claim_by_id[cid]
-                    if not rows or any(t in str(claim.get("text") or "") for t in forbidden):
-                        delete_ids.append(cid)
-                for claim in all_claims:
-                    cid = str(claim["id"])
-                    if cid in delete_ids:
-                        continue
-                    text = str(claim.get("text") or "")
-                    if any(t in text for t in forbidden):
+                    current_version = int(claim.get("version") or 1)
+                    rows_current = [r for r in self.store.dream_evidence_claim(cid)
+                                    if int(r.get("event_id") or 0) != eid
+                                    and int(r.get("claim_version") or 0) == current_version]
+                    if not rows_current or any(t in str(claim.get("text") or "") for t in forbidden):
                         delete_ids.append(cid)
                 delete_set = set(delete_ids)
                 # Derived wording (a claim/version/proposal) can quote only a fragment
@@ -626,19 +650,15 @@ class DreamingEngine:
                         if vtext and vtext not in forbidden:
                             forbidden.append(vtext)
 
-                # Collect every managed document that may need an entry removed or a
-                # forbidden substring scrubbed.
-                files_to_read: set[tuple[str, str]] = set(files_to_read_extra)
+                # Only documents containing a deleted claim's line are touched.  Manual
+                # entries elsewhere (even in the same file) stay byte-for-byte intact.
+                files_to_read: set[tuple[str, str]] = set()
                 for claim in all_claims:
-                    files_to_read.add((str(claim["scope"]), str(claim["file"])))
+                    if str(claim["id"]) in delete_set:
+                        files_to_read.add((str(claim["scope"]), str(claim["file"])))
                 ev_project = event.get("project")
-                if ev_project:
-                    files_to_read.add((str(ev_project), CONTEXT_FILE))
-                    files_to_read.add((str(ev_project), SUMMARY_FILE))
-                if event.get("project_id") is None and not ev_project:
-                    files_to_read.add(("*", USER_FILE))
                 if not files_to_read:
-                    files_to_read.add(("*", USER_FILE))
+                    files_to_read = set()
 
                 originals: dict[tuple[str, str], str] = {}
                 working: dict[tuple[str, str], str] = {}
@@ -670,12 +690,6 @@ class DreamingEngine:
                         )
                     except FrontConflict:
                         pass
-                for key in list(working):
-                    raw = working[key]
-                    for text in forbidden:
-                        if text and text in raw:
-                            raw = raw.replace(text, "[forgotten]")
-                    working[key] = raw
                 changed_files: list[dict[str, Any]] = []
                 for key, after in working.items():
                     before = originals[key]
@@ -688,7 +702,8 @@ class DreamingEngine:
                 ops = [
                     {"op": "event_forget", "event_id": eid},
                     {"op": "forget_scrub", "event_id": eid, "forbidden_texts": list(forbidden),
-                     "delete_claim_ids": sorted(delete_set), "now": now},
+                     "delete_claim_ids": sorted(delete_set),
+                     "scrub_claim_ids": sorted(linked - delete_set), "now": now},
                 ]
                 self._execute_intent(
                     kind="forget", scope=str(ev_project or "*"), files=changed_files,
@@ -891,7 +906,7 @@ class DreamingEngine:
                 "role": "tool",
                 "tool_call_id": str(call.get("id") or ""),
                 "name": str(call.get("name") or ""),
-                "content": json.dumps(result, ensure_ascii=False, default=str),
+                "content": _tool_content(result),
             })
         return messages
 
@@ -922,8 +937,12 @@ class DreamingEngine:
     def _system_prompt(self, scope: str, changes: list[dict[str, Any]], claims: list[dict[str, Any]]) -> str:
         files = self._files(scope)
         schema = self._files(scope)
+        add_section = "preferences" if scope == "*" else "context"
+        add_file = next((f for f in files if add_section in FILE_SECTIONS[f]), files[0])
+        if add_section not in FILE_SECTIONS[add_file]:
+            add_section = FILE_SECTIONS[add_file][0]
         examples = [
-            {"operation": "ADD", "file": files[0], "section": "preferences" if scope == "*" else "context",
+            {"operation": "ADD", "file": add_file, "section": add_section,
              "text": "one-line belief", "evidence": [1], "reason": "why"},
             {"operation": "REINFORCE", "claim_id": "clm_...", "base_version": 1,
              "evidence": [2], "reason": "independent support"},
@@ -948,7 +967,8 @@ class DreamingEngine:
             "from this scope as evidence. Never invent event ids or claim ids. RETIRE is a "
             "proposed deletion and will not delete immediately. Human-confirmed preferences "
             "may only be overwritten automatically when new evidence contains an explicit "
-            "user correction; otherwise propose a refinement.\n"
+            "user correction or a first-person long-term preference; otherwise propose a "
+            "refinement.\n"
             f"Intent examples: {json.dumps(examples, ensure_ascii=False)}\n"
             f"Active/candidate claims: {json.dumps(claims, ensure_ascii=False)}\n"
             f"Unprocessed changes: {json.dumps(changes, ensure_ascii=False, default=str)}"
@@ -1095,7 +1115,8 @@ class DreamingEngine:
         return cid
 
     def _apply_intents(self, intents: list[dict[str, Any]], scope: str, now: float,
-                       run_id: int) -> dict[str, Any]:
+                       run_id: int, *, snapshots: Optional[Mapping[str, str]] = None,
+                       cursor_after: Optional[int] = None) -> dict[str, Any]:
         # Reconcile once more under the lock so external edits made while the
         # model was thinking detach stale claims and invalidate stale versions.
         self.reconcile(scope, now, run_id)
@@ -1119,8 +1140,16 @@ class DreamingEngine:
             op = item["operation"]
             if op == "ADD":
                 file = item["file"]
+                current_raw = raw_for(file)
+                if file == SUMMARY_FILE:
+                    snap = snapshots.get(file) if snapshots is not None else current_raw
+                    if snap is not None and current_raw != snap:
+                        raise FrontConflict("front memory changed while dreaming")
+                    if _summary_text(current_raw).strip():
+                        raise DreamValidationError(
+                            "summary ADD requires an empty summary; use REFINE")
                 working[file] = _add_item_line(
-                    raw_for(file), file, item["section"], item["text"])
+                    current_raw, file, item["section"], item["text"])
                 plans.append({
                     "kind": "add", "file": file, "section": item["section"],
                     "text": item["text"], "evidence": item["evidence"],
@@ -1169,9 +1198,13 @@ class DreamingEngine:
                 self.store.get_event(eid) for eid in evidence
                 if int(eid) not in existing_evidence_ids
             ]
-            new_evidence_events = [e for e in new_evidence_events if e is not None]
+            new_evidence_events = [
+                dict(e, viewpoint=self.store.dream_event_viewpoint(int(e["id"])))
+                for e in new_evidence_events if e is not None
+            ]
             restricted = claim["file"] == USER_FILE and claim["status"] == "human_confirmed"
-            if restricted and not _has_correction(new_evidence_events):
+            if restricted and not (_has_correction(new_evidence_events)
+                                   or _is_explicit_user_preference(new_evidence_events)):
                 key = (claim["file"], claim["section"], item["text"])
                 record = candidate_index.get(key)
                 if record is None:
@@ -1227,13 +1260,14 @@ class DreamingEngine:
             if new_raw != originals[file]
         ]
         plan = {"type": "incremental", "plans": plans, "scope": scope, "now": now,
-                "run_id": run_id}
+                "run_id": run_id, "cursor_after": cursor_after}
         return self._execute_intent(
             kind="incremental", scope=scope, files=files, plan=plan, now=now, run_id=run_id,
         )
 
     def _exec_incremental_plans(self, plans: list[dict[str, Any]], scope: str, now: float,
-                                run_id: Optional[int]) -> dict[str, Any]:
+                                run_id: Optional[int],
+                                cursor_after: Optional[int] = None) -> dict[str, Any]:
         def check_claim_version(claim: Mapping[str, Any]) -> None:
             current = self.store.dream_claim_get(str(claim["id"]))
             if (current is None or int(current["version"]) != int(claim["version"])
@@ -1374,6 +1408,9 @@ class DreamingEngine:
                 applied += 1
         except Exception:
             raise
+        if cursor_after is not None:
+            self.store.dream_progress_advance(scope, int(cursor_after), run_ts=now,
+                                              pending_since=None)
         return {"applied": applied, "results": results}
 
     # ---------------------------------------------------------------- run
@@ -1407,6 +1444,7 @@ class DreamingEngine:
                 self._finish_run(run_id, now, "error", cursor, error=f"reconcile failed: {exc}")
                 return {"scope": scope, "run_id": run_id, "status": "error", "error": str(exc)}
             claims = self._scope_claims(scope)
+            snapshots = {file: self._read_raw(scope, file) for file in self._files(scope)}
             messages = [
                 {"role": "system", "content": self._system_prompt(scope, changes, claims)},
                 {"role": "user", "content": "Process the unprocessed changes now. Return JSON intents."},
@@ -1417,6 +1455,10 @@ class DreamingEngine:
             final_message: Optional[dict[str, Any]] = None
             try:
                 while True:
+                    request_tokens = (_est_tokens(messages) + _est_tokens(_READ_TOOLS)
+                                      + int(self.policy.llm.max_output_tokens))
+                    if request_tokens > int(self.policy.llm.context_tokens):
+                        raise DreamingError("dreaming context budget exceeded")
                     if counter["models"] >= max_models:
                         raise DreamingError("dreaming model call budget exceeded")
                     counter["models"] += 1
@@ -1433,10 +1475,11 @@ class DreamingEngine:
                     final_message = dict(message)
                     break
                 intents = self._parse_intents(final_message.get("content") if final_message else None)
-                with self._locked_front():
-                    applied = self._apply_intents(intents, scope, now, run_id)
                 cursor_after = max_seq
-                self.store.dream_progress_advance(scope, cursor_after, run_ts=now, pending_since=None)
+                with self._locked_front():
+                    applied = self._apply_intents(
+                        intents, scope, now, run_id, snapshots=snapshots,
+                        cursor_after=cursor_after)
                 self._finish_run(
                     run_id, now, "ok", cursor_after, model_calls=counter["models"],
                     tool_calls=counter["tools"], intent_count=len(intents),
@@ -1589,13 +1632,20 @@ class DreamingEngine:
             "scopes": scopes,
         }
 
-    def confirm_claim(self, claim_id: str, *, now: Optional[float] = None) -> dict[str, Any]:
+    def confirm_claim(self, claim_id: str, *, version: Optional[int] = None,
+                      now: Optional[float] = None) -> dict[str, Any]:
         now = float(now if now is not None else time.time())
         with self._lock:
             self._recover_locked()
             claim = self.store.dream_claim_get(claim_id)
             if claim is None:
                 raise KeyError(claim_id)
+            if version is not None:
+                if isinstance(version, bool) or not isinstance(version, int):
+                    raise DreamValidationError("version must be an integer")
+                if int(version) != int(claim["version"]):
+                    raise DreamConflictError("claim version is stale",
+                                             details={"version": int(claim["version"])})
             status = claim["status"]
             scope = claim["scope"]
             if status == "pending":

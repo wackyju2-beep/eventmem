@@ -2354,7 +2354,8 @@ class Store:
 
     def dream_forget_scrub(self, event_id: int, forbidden_texts: Sequence[str],
                            delete_claim_ids: Sequence[str], *, now: float,
-                           skip_intent_id: Optional[int] = None) -> None:
+                           skip_intent_id: Optional[int] = None,
+                           scrub_claim_ids: Optional[Sequence[str]] = None) -> None:
         """Hard-isolate every dreaming artifact derived from a forgotten event.
 
         Runs inside one SQLite transaction: evidence rows are removed, claims whose
@@ -2366,6 +2367,7 @@ class Store:
         eid = int(event_id)
         texts = [str(t) for t in forbidden_texts if isinstance(t, str) and t]
         delete_ids = {str(c) for c in delete_claim_ids}
+        scrub_ids = delete_ids | {str(c) for c in (scrub_claim_ids or ())}
 
         def scrub(value: Any) -> Any:
             if isinstance(value, str):
@@ -2523,6 +2525,8 @@ class Store:
             claim_rows = self._db.execute(
                 "SELECT id, text FROM dream_claims WHERE text IS NOT NULL").fetchall()
             for row in claim_rows:
+                if str(row["id"]) not in scrub_ids:
+                    continue
                 new_text = scrub(str(row["text"]))
                 if new_text != str(row["text"]):
                     self._db.execute(
@@ -2531,8 +2535,10 @@ class Store:
                          int(row["id"])),
                     )
             ver_rows = self._db.execute(
-                "SELECT id, text, evidence FROM dream_versions").fetchall()
+                "SELECT id, claim_id, text, evidence FROM dream_versions").fetchall()
             for row in ver_rows:
+                if str(row["claim_id"]) not in scrub_ids:
+                    continue
                 old_text = row["text"]
                 new_text = scrub(old_text)
                 try:

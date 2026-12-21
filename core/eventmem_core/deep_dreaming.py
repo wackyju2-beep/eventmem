@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import inspect
 import json
 import threading
 import time
@@ -12,6 +13,7 @@ from .dream_llm import DreamingLLMError, OpenAIChatClient, message_tool_calls
 from .dreaming import (
     ACTIVE_STATUSES,
     CONTEXT_FILE,
+    DreamConflictError,
     DreamValidationError,
     DreamingEngine,
     DreamingError,
@@ -47,17 +49,6 @@ _STAGE_A_TOOL_NAMES = {
 }
 
 
-class DreamConflictError(DreamingError):
-    """A stale revision / baseline conflict; the caller must re-read first."""
-
-    def __init__(self, message: str, *, latest_diff: str = "",
-                 details: Optional[Mapping[str, Any]] = None) -> None:
-        super().__init__(message)
-        self.message = str(message)
-        self.latest_diff = str(latest_diff or "")
-        self.details = dict(details or {})
-
-
 class _BudgetExceeded(Exception):
     pass
 
@@ -73,6 +64,13 @@ def _now(value: Optional[float] = None) -> float:
 def _est_tokens(text: Any) -> int:
     raw = text if isinstance(text, str) else json.dumps(text, ensure_ascii=False, default=str)
     return max(1, int(len(raw) / 2.5 + 0.999))
+
+
+def _bounded_tool_content(result: Any) -> str:
+    content = json.dumps(result, ensure_ascii=False, default=str)
+    if len(content) > 6000:
+        content = content[:6000] + "…[truncated]"
+    return content
 
 
 def _evidence_fp(ids: list[int]) -> str:
@@ -237,6 +235,26 @@ class DeepDreamingEngine:
     def _client_available(self) -> bool:
         return self.base._client_available()
 
+    def _event_fp(self, event_id: int) -> str:
+        ev = self.store.get_event(int(event_id))
+        if ev is None:
+            return "missing"
+        payload = {
+            "id": int(ev["id"]), "text": ev.get("text"), "kind": ev.get("kind"),
+            "ts": ev.get("ts"),
+            "project": ev.get("project_name") or ev.get("project") or "*",
+            "viewpoint": self.store.dream_event_viewpoint(int(event_id)),
+        }
+        return hashlib.sha256(json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()
+
+    def _evidence_content_fp(self, ids: Any) -> str:
+        parts = [[int(i), self._event_fp(int(i))]
+                 for i in sorted({int(x) for x in (ids or [])})]
+        return hashlib.sha256(json.dumps(
+            parts, separators=(",", ":")).encode("utf-8")).hexdigest()
+
     def _last_successful_deep(self, project: str) -> Optional[dict[str, Any]]:
         for run in self.store.dream_runs(limit=1000):
             try:
@@ -305,9 +323,7 @@ class DeepDreamingEngine:
         targets_raw = body.get("modifiable_targets")
         targets: list[str] = []
         if targets_raw is None:
-            if project == "*":
-                targets = ["global"]
-            else:
+            if project != "*":
                 targets = [f"project:{project}"]
         else:
             if isinstance(targets_raw, str):
@@ -398,9 +414,10 @@ class DeepDreamingEngine:
     # ----------------------------------------------------------- permission
 
     def _event_scopes(self, scope: Mapping[str, Any]) -> list[str]:
-        if scope.get("cross_project_read"):
+        project = str(scope.get("project") or "*")
+        if project == "*" or scope.get("cross_project_read"):
             return ["*"] + [name for name in self.core.project_names() if name != "*"]
-        return [str(scope.get("project") or "*")]
+        return [project]
 
     def _global_readable(self, scope: Mapping[str, Any]) -> bool:
         return bool(scope.get("project") == "*" or scope.get("allow_global_prefs")
@@ -414,8 +431,11 @@ class DeepDreamingEngine:
 
     def _doc_scopes(self, scope: Mapping[str, Any]) -> list[str]:
         project = str(scope.get("project") or "*")
-        scopes = [project]
-        if self._global_readable(scope) and project != "*":
+        if project == "*":
+            scopes = ["*"] + [name for name in self.core.project_names() if name != "*"]
+        else:
+            scopes = [project]
+        if self._global_readable(scope) and "*" not in scopes:
             scopes.append("*")
         return scopes
 
@@ -448,17 +468,22 @@ class DeepDreamingEngine:
             )
         return ordered
 
-    def _event_payload(self, ev: Mapping[str, Any]) -> dict[str, Any]:
+    def _event_payload(self, ev: Mapping[str, Any],
+                       allowed_ids: Optional[set[int]] = None) -> dict[str, Any]:
         eid = int(ev["id"])
         relations: list[dict[str, Any]] = []
         try:
             for edge in self.store.edges_into(eid)[:4]:
+                if allowed_ids is not None and int(edge["src"]) not in allowed_ids:
+                    continue
                 relations.append({
                     "rel": edge.get("rel"), "event_id": int(edge["src"]),
                     "ts": edge.get("src_ts"),
                     "text": str(edge.get("src_text") or "")[:80],
                 })
             for edge in self.store.edges_from(eid)[:4]:
+                if allowed_ids is not None and int(edge["dst"]) not in allowed_ids:
+                    continue
                 relations.append({
                     "rel": edge.get("rel"), "event_id": int(edge["dst"]),
                     "ts": edge.get("dst_ts"),
@@ -477,8 +502,10 @@ class DeepDreamingEngine:
             "relations": relations,
         }
 
-    def _render_event_line(self, ev: Mapping[str, Any]) -> str:
-        return json.dumps(self._event_payload(ev), ensure_ascii=False, separators=(",", ":"), default=str)
+    def _render_event_line(self, ev: Mapping[str, Any],
+                           allowed_ids: Optional[set[int]] = None) -> str:
+        return json.dumps(self._event_payload(ev, allowed_ids), ensure_ascii=False,
+                          separators=(",", ":"), default=str)
 
     def _plan_batches(self, events: list[dict[str, Any]], scope: Mapping[str, Any]) -> list[list[int]]:
         tools_tokens = _est_tokens(_STAGE_A_TOOLS)
@@ -506,12 +533,13 @@ class DeepDreamingEngine:
         batches: list[list[int]] = []
         current: list[int] = []
         delta = 0
+        allowed_ids = {int(ev["id"]) for ev in events}
         for ev in events:
-            piece = json.dumps(self._event_payload(ev), ensure_ascii=False)
+            piece = json.dumps(self._event_payload(ev, allowed_ids), ensure_ascii=False)
             encoded_len = len(json.dumps(piece, ensure_ascii=False)) - 2
             add = encoded_len + (1 if current else 0)
             # Keep a small margin for batch index/total digits and serialization quirks.
-            if current and tokens_for(delta + add) + 8 > limit:
+            if current and tokens_for(delta + add) + 80 > limit:
                 batches.append(current)
                 current = []
                 delta = 0
@@ -694,7 +722,7 @@ class DeepDreamingEngine:
                 "role": "tool",
                 "tool_call_id": str(call.get("id") or ""),
                 "name": name,
-                "content": json.dumps(result, ensure_ascii=False, default=str),
+                "content": _bounded_tool_content(result),
             })
         return messages
 
@@ -720,7 +748,14 @@ class DeepDreamingEngine:
             if request_tokens > int(scope["context_tokens"]):
                 raise _BudgetExceeded("dreaming context budget exceeded")
             runtime["models"] += 1
-            message = self.client.complete(messages, tools=tools)
+            call_kwargs: dict[str, Any] = {}
+            try:
+                if "max_output_tokens" in inspect.signature(self.client.complete).parameters:
+                    call_kwargs["max_output_tokens"] = int(scope["max_output_tokens"])
+            except (TypeError, ValueError):
+                pass
+            message = self.client.complete(messages, tools=tools, **call_kwargs)
+            self._check_cancel(run_id)
             if not isinstance(message, Mapping):
                 raise DreamingError("dreaming model returned a non-object message")
             tool_calls = message_tool_calls(message)
@@ -848,6 +883,9 @@ class DeepDreamingEngine:
                     "section": str(raw_claim["section"]),
                     "project": raw_claim.get("project") or ("*" if claim_scope == "*" else claim_scope),
                     "evidence_fp": _evidence_fp([
+                        int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
+                    ]),
+                    "evidence_content_fp": self._evidence_content_fp([
                         int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
                     ]),
                 }
@@ -1059,6 +1097,15 @@ class DeepDreamingEngine:
                 raise DreamValidationError("unknown claim_id in verification")
             if not self._can_modify(scope, str(claim["scope"]), str(claim["file"])):
                 raise DreamValidationError("verification target is outside modifiable targets")
+            if outcome == "confirmed":
+                if not reason or not event_ids:
+                    outcome = "needs_more_evidence"
+                else:
+                    linked_ids = {int(row["event_id"])
+                                  for row in self.store.dream_evidence_claim(cid)}
+                    if not set(event_ids) <= linked_ids:
+                        raise DreamValidationError(
+                            "verification cites evidence not linked to the claim")
             base_claim = claim_base.get(cid)
             if base_claim is None:
                 conflicts.append({"claim_id": cid, "base_version": base_version,
@@ -1076,6 +1123,9 @@ class DeepDreamingEngine:
                     or int(claim["version"]) != int(base_claim["version"])
                     or str(claim["text_sha"]) != str(base_claim["text_sha"])
                     or base_claim.get("evidence_fp") != _evidence_fp([
+                        int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
+                    ])
+                    or base_claim.get("evidence_content_fp") != self._evidence_content_fp([
                         int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
                     ])
                     or not file_ok):
@@ -1198,6 +1248,7 @@ class DeepDreamingEngine:
                 "base_raw": str(baseline_docs.get(f"{project if file != USER_FILE else '*'}|{file}", "")),
                 "revision": revision, "reason": reason,
                 "support_ids": add_support, "oppose_ids": add_oppose,
+                "evidence_content_fp": self._evidence_content_fp(add_support + add_oppose),
                 "diff": self._diff(file, "", new_text),
                 "status": "open", "new_claim": existing_claim is None,
                 "proposal_type": kind_name,
@@ -1375,6 +1426,7 @@ class DeepDreamingEngine:
                 "base_raw": str(baseline_docs.get(f"{claim['scope']}|{claim['file']}", "")),
                 "revision": revision, "reason": reason,
                 "support_ids": support_ids, "oppose_ids": oppose_ids,
+                "evidence_content_fp": self._evidence_content_fp(support_ids + oppose_ids),
                 "diff": self._diff(str(claim["file"]), old_text, new_text),
                 "status": "open", "new_claim": False,
                 "proposal_type": proposal_type,
@@ -1445,7 +1497,8 @@ class DeepDreamingEngine:
         events = self._gather_events(scope)
         batches = self._plan_batches(events, scope)
         configured = self._client_available()
-        input_tokens = sum(_est_tokens(self._render_event_line(ev)) for ev in events)
+        allowed_ids = {int(ev["id"]) for ev in events}
+        input_tokens = sum(_est_tokens(self._render_event_line(ev, allowed_ids)) for ev in events)
         calls = 0
         if events:
             calls = len(batches) + (1 if len(batches) > 1 else 0) + 1
@@ -1538,6 +1591,13 @@ class DeepDreamingEngine:
     def _save_checkpoint(self, run_id: int, detail: dict[str, Any],
                          runtime: Mapping[str, int], *, status: Optional[str] = None,
                          finished_ts: Optional[float] = None, error: Optional[str] = None) -> None:
+        latest = self.store.dream_run_get(run_id)
+        latest_detail = (latest or {}).get("detail")
+        if isinstance(latest_detail, dict):
+            if latest_detail.get("cancel_requested"):
+                detail["cancel_requested"] = True
+            if latest_detail.get("cancelled"):
+                detail["cancelled"] = True
         detail["model_calls_total"] = int(detail.get("model_calls_total", 0))
         fields: dict[str, Any] = {
             "detail": detail,
@@ -1662,7 +1722,8 @@ class DeepDreamingEngine:
                         payload = {
                             "scope": self._public_scope(scope),
                             "batch": {"index": batch_index + 1, "total": len(batches),
-                                      "events": [self._event_payload(ev) for ev in batch_events]},
+                                      "events": [self._event_payload(ev, allowed_ids)
+                                                 for ev in batch_events]},
                             "custom_prompt": scope.get("custom_prompt") or "",
                         }
                         messages = self._stage_a_messages(scope, payload, detail)
@@ -1699,39 +1760,21 @@ class DeepDreamingEngine:
                         "open_questions": list(b.get("open_questions") or []),
                     } for b in (detail.get("batch_findings") or [])]
                     limit = int(scope["context_tokens"])
-                    while True:
-                        synth_payload = json.dumps({
-                            "scope": self._public_scope(scope),
-                            "batches": synth_batches,
-                            "custom_prompt": scope.get("custom_prompt") or "",
-                        }, ensure_ascii=False)
-                        messages = [
-                            {"role": "system", "content": STAGE_A_SYSTEM},
-                            {"role": "user", "content": "Reconcile these batch findings into the final Stage A JSON object. Preserve concrete event_ids and key traceability.\n" + synth_payload},
-                        ]
-                        total = (_est_tokens(messages) + _est_tokens(_STAGE_A_TOOLS)
-                                 + int(scope["max_output_tokens"]))
-                        if total <= limit or not any(
-                                b["findings"] or b["key_points"] or b["open_questions"]
-                                for b in synth_batches):
-                            break
-                        # Drop the oldest detail first, keeping the current/later batches traceable.
-                        trimmed = False
-                        for b in synth_batches:
-                            if b["findings"]:
-                                b["findings"].pop(0)
-                                trimmed = True
-                                break
-                            if b["key_points"]:
-                                b["key_points"].pop(0)
-                                trimmed = True
-                                break
-                            if b["open_questions"]:
-                                b["open_questions"].pop(0)
-                                trimmed = True
-                                break
-                        if not trimmed:
-                            break
+                    synth_payload = json.dumps({
+                        "scope": self._public_scope(scope),
+                        "batches": synth_batches,
+                        "custom_prompt": scope.get("custom_prompt") or "",
+                    }, ensure_ascii=False)
+                    messages = [
+                        {"role": "system", "content": STAGE_A_SYSTEM},
+                        {"role": "user", "content": "Reconcile these batch findings into the final Stage A JSON object. Preserve concrete event_ids and key traceability.\n" + synth_payload},
+                    ]
+                    total = (_est_tokens(messages) + _est_tokens(_STAGE_A_TOOLS)
+                             + int(scope["max_output_tokens"]))
+                    if total > limit:
+                        raise _BudgetExceeded(
+                            "deep synthesis context budget exceeded; "
+                            "no batch findings were dropped (raise context_tokens)")
                     data = self._complete(run_id, scope, messages, _STAGE_A_TOOLS,
                                           state, runtime, allowed_ids,
                                           allowed_names=_STAGE_A_TOOL_NAMES)
@@ -1793,6 +1836,10 @@ class DeepDreamingEngine:
                             or baseline["claims"].get(cid, {}).get("evidence_fp") != _evidence_fp([
                                 int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
                             ])
+                            or baseline["claims"].get(cid, {}).get("evidence_content_fp")
+                            != self._evidence_content_fp([
+                                int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
+                            ])
                             or self.store.dream_claim_get(cid) is None):
                         validated["conflicts"].append({
                             "claim_id": cid, "base_version": int(verification["base_version"]),
@@ -1801,8 +1848,20 @@ class DeepDreamingEngine:
                             "reason": "claim or document changed before commit",
                         })
                         continue
-                    self.store.dream_claim_update(cid, status="deep_verified", updated_ts=now,
-                                                  last_run_id=run_id)
+                    new_version = int(claim["version"]) + 1
+                    self.store.dream_claim_update(
+                        cid, status="deep_verified", version=new_version,
+                        confirmed_ts=now, updated_ts=now, last_run_id=run_id)
+                    self.store.dream_version_add(
+                        cid, new_version, str(claim["text"]), "deep_verified",
+                        created_ts=now, run_id=run_id,
+                        reason=str(verification.get("reason") or ""),
+                        base_version=int(claim["version"]),
+                        evidence=verification.get("event_ids") or [],
+                    )
+                    for eid in verification.get("event_ids") or []:
+                        self.store.dream_evidence_add(
+                            cid, new_version, int(eid), run_id=run_id, ts=now)
                     self.store.dream_change_add(
                         idempotency_key=f"deep-verify:{run_id}:{cid}:{verification['base_version']}:{revision}",
                         claim_id=cid, run_id=run_id, operation="deep_verify", status="applied",
@@ -2169,6 +2228,14 @@ class DeepDreamingEngine:
                 if d["action"] not in ("accept", "edit"):
                     continue
                 p = d["proposal"]
+                cited = list(p.get("support_ids") or []) + list(p.get("oppose_ids") or [])
+                expected_content = p.get("evidence_content_fp")
+                if (expected_content and expected_content
+                        != self._evidence_content_fp(cited)):
+                    raise DreamConflictError(
+                        "evidence changed since proposal",
+                        details={"conflict": "evidence_changed", "claim_id": p["claim_id"]},
+                    )
                 fk = f"{p['scope']}|{p['file']}"
                 files_needed.add(fk)
                 file_info[fk] = (str(p["scope"]), str(p["file"]))
@@ -2325,6 +2392,12 @@ class DeepDreamingEngine:
                     }
                     if decision["action"] == "reject":
                         rejected_ids.append(cid)
+                        if proposal.get("operation") == "add":
+                            rejected_claim = self.store.dream_claim_get(cid)
+                            if rejected_claim is not None and rejected_claim["status"] == "candidate":
+                                ops.append({"op": "claim_update", "claim_id": cid, "fields": {
+                                    "status": "detached", "detached_ts": now,
+                                    "updated_ts": now}})
                         add_change(
                             idempotency_key=f"{key}:reject:{cid}",
                             claim_id=cid, run_id=run_id, operation="deep_proposal",

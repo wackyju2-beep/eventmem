@@ -373,6 +373,10 @@ CREATE TRIGGER IF NOT EXISTS dream_ep_au AFTER UPDATE ON event_projects BEGIN
   INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
   VALUES(CAST(strftime('%s','now') AS REAL), 'project_assign', new.event_id, new.project_id,
          json_object('primary', new.is_primary));
+  INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
+  SELECT CAST(strftime('%s','now') AS REAL), 'project_assign', old.event_id, old.project_id,
+         json_object('primary', old.is_primary, 'removed', 1)
+  WHERE old.project_id IS NOT new.project_id;
 END;
 
 CREATE TRIGGER IF NOT EXISTS dream_ep_ad AFTER DELETE ON event_projects BEGIN
@@ -383,23 +387,35 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS dream_edges_ai AFTER INSERT ON edges BEGIN
   INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
-  SELECT CAST(strftime('%s','now') AS REAL), 'edge_insert', new.src, e.project_id,
+  SELECT CAST(strftime('%s','now') AS REAL), 'edge_insert', e.event_id, e.project_id,
          json_object('src', new.src, 'dst', new.dst, 'rel', new.rel, 'decided_by', new.decided_by)
-  FROM events e WHERE e.id = new.src;
+  FROM (
+    SELECT id AS event_id, project_id FROM events WHERE id IN (new.src, new.dst)
+    UNION
+    SELECT event_id, project_id FROM event_projects WHERE event_id IN (new.src, new.dst)
+  ) AS e;
 END;
 
 CREATE TRIGGER IF NOT EXISTS dream_edges_au AFTER UPDATE ON edges BEGIN
   INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
-  SELECT CAST(strftime('%s','now') AS REAL), 'edge_update', new.src, e.project_id,
+  SELECT CAST(strftime('%s','now') AS REAL), 'edge_update', e.event_id, e.project_id,
          json_object('src', new.src, 'dst', new.dst, 'rel', new.rel, 'decided_by', new.decided_by)
-  FROM events e WHERE e.id = new.src;
+  FROM (
+    SELECT id AS event_id, project_id FROM events WHERE id IN (new.src, new.dst)
+    UNION
+    SELECT event_id, project_id FROM event_projects WHERE event_id IN (new.src, new.dst)
+  ) AS e;
 END;
 
 CREATE TRIGGER IF NOT EXISTS dream_edges_ad AFTER DELETE ON edges BEGIN
   INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
-  SELECT CAST(strftime('%s','now') AS REAL), 'edge_delete', old.src, e.project_id,
+  SELECT CAST(strftime('%s','now') AS REAL), 'edge_delete', e.event_id, e.project_id,
          json_object('src', old.src, 'dst', old.dst, 'rel', old.rel)
-  FROM events e WHERE e.id = old.src;
+  FROM (
+    SELECT id AS event_id, project_id FROM events WHERE id IN (old.src, old.dst)
+    UNION
+    SELECT event_id, project_id FROM event_projects WHERE event_id IN (old.src, old.dst)
+  ) AS e;
 END;
 """
 
@@ -455,6 +471,14 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     run_cols = {row[1] for row in conn.execute("PRAGMA table_info(dream_runs)")}
     if "kind" not in run_cols:
         conn.execute("ALTER TABLE dream_runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'incremental'")
+    # Dream triggers are part of the migration unit: ``IF NOT EXISTS`` would otherwise
+    # keep an older trigger body (e.g. relation writes that only woke the source project).
+    for trigger in (
+        "dream_events_ai", "dream_events_au", "dream_events_ad",
+        "dream_ep_ai", "dream_ep_au", "dream_ep_ad",
+        "dream_edges_ai", "dream_edges_au", "dream_edges_ad",
+    ):
+        conn.execute(f"DROP TRIGGER IF EXISTS {trigger}")
     conn.executescript(DREAM_TRIGGERS)
 
     conn.execute(
