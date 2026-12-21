@@ -19,6 +19,9 @@ const GET_ROUTES = [
   /^health$/, /^status$/, /^stats$/, /^logs$/, /^config$/,
   /^packs$/, /^models$/, /^job$/,
   /^mem\/(graph|archive)$/,
+  /^mem\/events\/\d+$/,
+  /^dream\/status$/, /^dream\/claims$/, /^dream\/claims\/[A-Za-z0-9._-]+$/,
+  /^dream\/runs$/, /^dream\/runs\/\d+$/,
 ]
 
 /** POST routes the console page actually calls. */
@@ -33,6 +36,9 @@ const POST_ROUTES = [
   /^mem\/graph\/(semantic|event|events|edge|edge\/delete|positions|positions\/clear)$/,
   /^mem\/events$/, /^mem\/events\/\d+\/forget$/,
   /^mem\/front\/(preferences|project)$/,
+  /^dream\/estimate$/, /^dream\/runs$/,
+  /^dream\/runs\/\d+\/(cancel|resume|followup|apply|rollback)$/,
+  /^dream\/claims\/[A-Za-z0-9._-]+\/(confirm|restore)$/,
 ]
 
 /** Batch edits re-embed every event: the daemon needs minutes, not seconds. */
@@ -41,6 +47,10 @@ const GRAPH_TIMEOUT_MS = 180000
 /** History passes walk the whole table (1.2 k edges / 500 events) — same budget as the graph. */
 const HISTORY_TIMEOUT_MS = 180000
 const HISTORY_ROUTE = /^(recalibrate|backfill)\//
+
+/** Deep Dreaming can make several model calls and tool loops before answering. */
+const DREAM_TIMEOUT_MS = 180000
+const DREAM_ROUTE = /^dream\/runs(?:\/\d+\/(?:resume|followup))?$/
 
 const ROUTE_PATH = '/api/eventmem'
 
@@ -87,6 +97,7 @@ async function withSessionTitles(ctx, graph) {
 /** One console request, forwarded as-is. Never throws into the HTTP bridge. */
 async function forward(net, method, route, request, timeoutMs, ctx, options = {}) {
   const onShutdown = options && typeof options.onShutdown === 'function' ? options.onShutdown : null
+  const query = options && typeof options.query === 'string' && options.query ? options.query : ''
   let payload
   if (method === 'POST') {
     try {
@@ -96,7 +107,10 @@ async function forward(net, method, route, request, timeoutMs, ctx, options = {}
     }
   }
   try {
-    const data = await net.request(method, '/api/' + route, payload, { timeoutMs })
+    // Query strings are not part of the route allow-list, but the daemon's list
+    // endpoints use them (filters, pagination). Keep the original query after
+    // the route gate has accepted the path itself.
+    const data = await net.request(method, '/api/' + route + (query ? '?' + query : ''), payload, { timeoutMs })
     // Only an accepted shutdown (2xx; `net.request` throws otherwise) means the daemon is
     // stopping. A 409 "restart already in progress" is not an explicit stop and must leave
     // the keepalive running so the restarted daemon is not idle-timed-out later.
@@ -144,6 +158,7 @@ function timeoutFor(cfg, route) {
   const base = Math.max(cfg.timeoutMs || 0, 20000)
   if (route.startsWith('mem/graph') || route === 'mem/events') return Math.max(base, GRAPH_TIMEOUT_MS)
   if (HISTORY_ROUTE.test(route)) return Math.max(base, HISTORY_TIMEOUT_MS)
+  if (DREAM_ROUTE.test(route)) return Math.max(base, DREAM_TIMEOUT_MS)
   return base
 }
 
@@ -162,7 +177,10 @@ export function registerConsole(ctx, cfg, net, options = {}) {
       requestBody: 'buffered',
       fetch: async (request) => {
         const url = new URL(request.url)
-        const route = String(url.searchParams.get('path') || '').replace(/^\/+/, '')
+        const raw = String(url.searchParams.get('path') || '').replace(/^\/+/, '')
+        const separator = raw.indexOf('?')
+        const route = separator < 0 ? raw : raw.slice(0, separator)
+        const query = separator < 0 ? '' : raw.slice(separator + 1)
         // Local routes first: they are answered by the adapter and never forwarded.
         if (route === 'setup' && request.method === 'GET') {
           let health = null
@@ -191,7 +209,12 @@ export function registerConsole(ctx, cfg, net, options = {}) {
         if (!route || !allowed(request.method, route)) {
           return json(404, { error: 'not found' })
         }
-        return forward(net, request.method, route, request, timeoutFor(cfg, route), ctx, options)
+        // Only a plain query string is forwarded; fragments and a second '?'
+        // are rejected before the daemon sees them.
+        if (query && (!/^[A-Za-z0-9._~=&%+\/,-]+$/.test(query) || query.includes('#'))) {
+          return json(404, { error: 'not found' })
+        }
+        return forward(net, request.method, route, request, timeoutFor(cfg, route), ctx, { ...options, query })
       },
     }), 'eventmem: console route')
   })

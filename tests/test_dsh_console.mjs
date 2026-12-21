@@ -92,3 +92,44 @@ test('setup route returns consoleUrl and capability warnings when connected', as
   assert.equal(byId.embedding.state, 'warn')
   assert.equal(byId.decision.state, 'ok')
 })
+
+test('dreaming routes keep query strings, bodies, and deep-run timeouts', async () => {
+  let handler
+  const calls = []
+  const ctx = {
+    get: () => undefined,
+    inject: (_, fn) => fn({ effect: fn => fn(), connection: { fetch: { register: route => { handler = route.fetch } } } }),
+  }
+  registerConsole(
+    ctx,
+    { mode: 'local', baseUrl: 'http://127.0.0.1:9123', timeoutMs: 15000 },
+    { request: async (method, path, body, options) => { calls.push({ method, path, body, options }); return { ok: true } } },
+  )
+
+  const list = await handler(new Request('http://localhost/api/eventmem?path=' + encodeURIComponent('dream/claims?status=pending&limit=20')))
+  assert.equal(list.status, 200)
+  assert.equal(calls.at(-1).method, 'GET')
+  assert.equal(calls.at(-1).path, '/api/dream/claims?status=pending&limit=20')
+
+  const confirm = await handler(new Request('http://localhost/api/eventmem?path=' + encodeURIComponent('dream/claims/claim-1/confirm'), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version: 2 }),
+  }))
+  assert.equal(confirm.status, 200)
+  assert.equal(calls.at(-1).path, '/api/dream/claims/claim-1/confirm')
+  assert.deepEqual(calls.at(-1).body, { version: 2 })
+  assert.equal(calls.at(-1).options.timeoutMs, 20000)
+
+  for (const route of ['dream/runs', 'dream/runs/7/resume', 'dream/runs/7/followup']) {
+    const run = await handler(new Request('http://localhost/api/eventmem?path=' + encodeURIComponent(route), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}) ,
+    }))
+    assert.equal(run.status, 200)
+    assert.equal(calls.at(-1).path, '/api/' + route)
+    assert.equal(calls.at(-1).options.timeoutMs, 180000)
+  }
+
+  const fragment = await handler(new Request('http://localhost/api/eventmem?path=' + encodeURIComponent('dream/claims?x=1#bad')))
+  assert.equal(fragment.status, 404)
+  const unknown = await handler(new Request('http://localhost/api/eventmem?path=' + encodeURIComponent('dream/claims/x/delete')))
+  assert.equal(unknown.status, 404)
+})

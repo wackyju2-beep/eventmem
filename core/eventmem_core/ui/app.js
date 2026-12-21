@@ -4350,7 +4350,7 @@ const ONBOARDING_STEPS = [
             <span class="onboarding-num">03</span>
             <div>
               <h3>关联记忆辅助后续检索</h3>
-              <p>后台在记忆之间建立语义关系，检索时结合关键词、语义向量与关联记忆共同召回相关上下文。</p>
+              <p>后台在记忆之间建立语义关系，检索时结合关键词、语义向量与关联记忆共同召回相关上下文。Dreaming 会自动整理常驻偏好与项目上下文，新条目立即生效并等待验证，可在档案与引擎的「增量梦境」卡片回查版本或确认。</p>
             </div>
           </div>
         </div>`,
@@ -4378,7 +4378,7 @@ const ONBOARDING_STEPS = [
             <span class="onboarding-num">03</span>
             <div>
               <h3>Related memories aid retrieval</h3>
-              <p>Background links connect related notes so recall surfaces relevant context beyond exact keyword matches.</p>
+              <p>Background links connect related notes so recall surfaces relevant context beyond exact keyword matches. Dreaming organizes standing preferences and project context in the background; new claims take effect immediately and await verification, and can be reviewed in the Incremental Dreaming card in Archive or Engine.</p>
             </div>
           </div>
         </div>`,
@@ -4521,7 +4521,7 @@ const ONBOARDING_STEPS = [
             <span class="onboarding-num">02</span>
             <div>
               <h3>后端链路接入外部服务</h3>
-              <p>也可在「后端」页接入 LM Studio、本机独立服务或远程 API，并按顺序设置自动回退。</p>
+              <p>也可在「后端」页接入 LM Studio、本机独立服务或远程 API，并按顺序设置自动回退。「增量梦境」卡片可单独配置 OpenAI-compatible 模型，用于增量整理、深度整理与历史回查。</p>
             </div>
           </div>
         </div>`,
@@ -4542,7 +4542,7 @@ const ONBOARDING_STEPS = [
             <span class="onboarding-num">02</span>
             <div>
               <h3>Backend chain for external services</h3>
-              <p>Connect LM Studio, a local service, or a remote API in Backends with ordered automatic fallback.</p>
+              <p>Connect LM Studio, a local service, or a remote API in Backends with ordered automatic fallback. The Incremental Dreaming card can configure a separate OpenAI-compatible model for incremental runs, deep runs, and history review.</p>
             </div>
           </div>
         </div>`,
@@ -4567,7 +4567,7 @@ const ONBOARDING_STEPS = [
             <span class="onboarding-num">02</span>
             <div>
               <h3>随时重新打开指南</h3>
-              <p>先自己逛逛也不会迷路，随时点击顶部的「指南」即可从头查看本引导。</p>
+              <p>先自己逛逛也不会迷路，随时点击顶部的「指南」即可从头查看本引导。在「增量梦境」卡片可启动深度整理、查看待确认提案，并在运行历史中回滚已应用的改动。</p>
             </div>
           </div>
         </div>`,
@@ -4588,7 +4588,7 @@ const ONBOARDING_STEPS = [
             <span class="onboarding-num">02</span>
             <div>
               <h3>Reopen anytime</h3>
-              <p>Choose Explore on my own to close this tour; you can reopen Guide anytime from the top bar.</p>
+              <p>Choose Explore on my own to close this tour; you can reopen Guide anytime from the top bar. The Incremental Dreaming card starts deep runs, shows proposed changes awaiting confirmation, and lets you roll back applied changes from run history.</p>
             </div>
           </div>
         </div>`,

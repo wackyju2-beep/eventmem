@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from typing import Optional
@@ -37,6 +38,17 @@ PREFIX = "/api/plugins/eventmem-gui"
 #: The daemon may require a bearer token (``--token-file``). The proxy forwards the token
 #: the browser supplied, or reads the daemon's own token file/env when the page did not.
 TIMEOUT = 15.0
+
+#: Deep Dreaming runs several model calls and tool loops, so these routes get a
+#: much longer deadline; the desktop host awaits the proxy in a thread pool.
+LONG_TIMEOUT = 180.0
+_DREAM_LONG_ROUTE = re.compile(r"^dream/runs(?:/\d+/(?:resume|followup))?$")
+
+
+def _timeout_for(path: str) -> float:
+    """Per-route timeout: Dreaming run starts/resumes/follow-ups can take minutes."""
+    route = path.lstrip("/")
+    return LONG_TIMEOUT if _DREAM_LONG_ROUTE.match(route) else TIMEOUT
 
 
 def daemon_token() -> str:
@@ -114,6 +126,7 @@ try:  # the dashboard process has fastapi; tests and a bare CLI import do not ne
             body=body,
             content_type=request.headers.get("content-type", ""),
             authorization=request.headers.get("authorization", ""),
+            timeout=_timeout_for(path),
         )
         return Response(content=data, status_code=status, media_type=ctype or None)
 
