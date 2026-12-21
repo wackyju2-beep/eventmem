@@ -189,6 +189,9 @@ def _clean_line(text: Any) -> str:
 
 def _has_correction(events: Iterable[Mapping[str, Any]]) -> bool:
     for ev in events:
+        viewpoint = str(ev.get("viewpoint") or "").strip().lower()
+        if viewpoint in ("agent", "assistant", "observed"):
+            continue
         text = str(ev.get("text") or "").lower()
         if any(cue in text for cue in _CORRECTION_CUES):
             return True
@@ -324,10 +327,11 @@ def _add_item_line(raw: str, file: str, section: str, text: str) -> str:
             insert_at = i + 1
     # If the target section was implicit and the file starts with headings, an
     # empty implicit section has start == end == 0; inserting there is correct.
+    # The preceding line (and the new line at EOF) must end with a newline;
+    # otherwise joining bare lines merges two list items into one line.
+    if insert_at > 0 and not lines[insert_at - 1][1]:
+        lines[insert_at - 1] = (lines[insert_at - 1][0], newline)
     lines.insert(insert_at, (f"- {text}", newline))
-    # Ensure the new final line has a newline when appending at EOF.
-    if insert_at == len(lines) - 1 and not lines[insert_at][1]:
-        lines[insert_at] = (lines[insert_at][0], newline)
     return _join_lines(lines)
 
 
@@ -497,6 +501,12 @@ class DreamingEngine:
         with self.front.root_lock():
             yield
 
+    def _latest_diff(self, old_text: str, new_text: str) -> str:
+        return "\n".join(difflib.unified_diff(
+            old_text.splitlines(), new_text.splitlines(),
+            fromfile="a/current", tofile="b/latest", lineterm="",
+        ))
+
     def _files(self, scope: str) -> tuple[str, ...]:
         return (USER_FILE,) if scope == "*" else (SUMMARY_FILE, CONTEXT_FILE)
 
@@ -632,7 +642,8 @@ class DreamingEngine:
             with self.store.dream_transaction():
                 result = self._execute_plan(plan, intent_id=intent_id)
                 self.store.dream_intent_update(
-                    intent_id, status="committed", updated_ts=time.time(), result=result,
+                    intent_id, status="committed", updated_ts=time.time(),
+                    result=result, files=[],
                 )
         except BaseException as exc:
             for item in reversed(written):
@@ -687,7 +698,8 @@ class DreamingEngine:
                         with self.store.dream_transaction():
                             result = self._execute_plan(intent.get("plan") or {}, intent_id=iid)
                             self.store.dream_intent_update(
-                                iid, status="committed", updated_ts=time.time(), result=result,
+                                iid, status="committed", updated_ts=time.time(),
+                                result=result, files=[],
                             )
                         recovered.append({"intent_id": iid, "status": "committed",
                                   "scope": intent.get("scope")})
@@ -2104,6 +2116,8 @@ class DreamingEngine:
                                     latest_diff="- target claim missing",
                                     details={"target_claim_id": target_id})
                             old_ver = payload.get("target_version")
+                            if old_ver is None:
+                                old_ver = change.get("target_version")
                             old_text = payload.get("target_text")
                             if ((old_ver is not None and int(target["version"]) != int(old_ver))
                                     or (old_text is not None
@@ -2115,10 +2129,25 @@ class DreamingEngine:
                                     latest_diff=latest,
                                     details={"target_claim_id": target_id,
                                              "target_version": int(target["version"])})
-                    if (target is not None and target.get("file") == claim.get("file")
-                            and target.get("section") == claim.get("section")
-                            and f"- {target.get('text')}" in raw
-                            and claim["file"] != SUMMARY_FILE):
+                    if target is not None:
+                        if claim["file"] == SUMMARY_FILE:
+                            old_summary = _summary_text(raw)
+                            if old_summary != str(target.get("text") or ""):
+                                raise DreamConflictError(
+                                    "candidate target text no longer matches the document",
+                                    latest_diff=self._latest_diff(
+                                        str(target.get("text") or ""), old_summary),
+                                    details={"target_claim_id": str(target.get("id")),
+                                             "reason": "anchor_missing"})
+                        elif not (target.get("file") == claim.get("file")
+                                  and target.get("section") == claim.get("section")
+                                  and f"- {target.get('text')}" in raw):
+                            raise DreamConflictError(
+                                "candidate target text is no longer in the document",
+                                latest_diff=self._latest_diff(
+                                    str(target.get("text") or ""), raw),
+                                details={"target_claim_id": str(target.get("id")),
+                                         "reason": "anchor_missing"})
                         new_raw = _replace_item_line(
                             raw, claim["file"], claim["section"],
                             str(target["text"]), claim["text"])

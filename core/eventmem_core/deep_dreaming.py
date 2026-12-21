@@ -23,6 +23,7 @@ from .dreaming import (
     SUMMARY_FILE,
     USER_FILE,
     _READ_TOOLS,
+    _TOOL_OUTPUT_CHARS,
     _has_correction,
     _add_item_line,
     _heading_section,
@@ -478,6 +479,28 @@ class DeepDreamingEngine:
                 [int(x) for x in batch if int(x) in allowed] for batch in batches
             ]
         return allowed
+
+    def _live_findings(self, scope: Mapping[str, Any],
+                       findings: Any) -> list[dict[str, Any]]:
+        """Drop findings (or specific citations) that became unreadable/forgotten."""
+        out: list[dict[str, Any]] = []
+        for finding in findings or []:
+            if not isinstance(finding, Mapping):
+                continue
+            live = []
+            for raw_id in finding.get("event_ids") or []:
+                try:
+                    eid = int(raw_id)
+                except (TypeError, ValueError):
+                    continue
+                if self.store.get_event(eid) is not None and self._event_readable(scope, eid):
+                    live.append(eid)
+            if not live:
+                continue
+            item = dict(finding)
+            item["event_ids"] = live
+            out.append(item)
+        return out
 
     # --------------------------------------------------------------- events
 
@@ -1334,6 +1357,16 @@ class DeepDreamingEngine:
                     "latest_diff": latest, "current_text": current_raw,
                 })
                 return None
+            if file == SUMMARY_FILE:
+                # summary.md has a single paragraph: ADD must never silently
+                # replace unrelated existing summary text.
+                current_summary = _summary_text(current_raw)
+                if current_summary and current_summary != new_text:
+                    conflicts.append({
+                        "claim_id": new_cid,
+                        "reason": "summary ADD would overwrite existing summary text",
+                    })
+                    return None
             if new_cid in proposed_claims:
                 raise DreamValidationError("duplicate proposal for claim")
             proposed_claims.add(new_cid)
@@ -1595,6 +1628,10 @@ class DeepDreamingEngine:
                 reason=str(proposal.get("reason") or ""), base_version=None,
                 evidence=evidence, claim_id=cid,
             )
+            relations = {int(eid): "support" for eid in (proposal.get("support_ids") or [])}
+            relations.update({int(eid): "oppose" for eid in (proposal.get("oppose_ids") or [])})
+            if relations:
+                self.store.dream_evidence_sync(cid, 1, relations)
             proposal["new_claim"] = False
 
     # --------------------------------------------------------- estimate / run
@@ -1884,8 +1921,12 @@ class DeepDreamingEngine:
 
         def fits(part: list[dict[str, Any]], part_findings: list[dict[str, Any]]) -> bool:
             messages = self._stage_b_messages(scope, context, part, part_findings)
+            # Reserve room for one read-only tool round (assistant tool call plus
+            # a bounded tool result) so a model that asks a question can still
+            # continue within the same context budget.
+            reserve = _est_tokens("x" * _TOOL_OUTPUT_CHARS) + 200
             return self._request_tokens(messages, _READ_TOOLS,
-                                        int(scope["max_output_tokens"])) <= limit
+                                        int(scope["max_output_tokens"])) + reserve <= limit
 
         chunks: list[list[dict[str, Any]]] = []
         i = 0
@@ -1984,7 +2025,8 @@ class DeepDreamingEngine:
         return self._validate_stage_b(normalized, scope, allowed_ids, baseline, revision, now)
 
     def _batch_snapshot(self, scope: Mapping[str, Any], batch: Mapping[str, Any],
-                        context: Mapping[str, Any], baseline: Mapping[str, Any]) -> dict[str, Any]:
+                        context: Mapping[str, Any], baseline: Mapping[str, Any],
+                        data: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
         claims_by_id = {str(c.get("claim_id") or c.get("id")): c
                         for c in (context.get("claims") or [])}
         findings_by_id = {str(f.get("id")): f
@@ -2012,6 +2054,24 @@ class DeepDreamingEngine:
         for fid in [str(x) for x in (batch.get("finding_ids") or [])]:
             finding = findings_by_id.get(fid) or {}
             event_ids.update(int(x) for x in (finding.get("event_ids") or []))
+        if isinstance(data, Mapping):
+            for verification in (data.get("verifications") or []):
+                if isinstance(verification, Mapping):
+                    for raw in (verification.get("event_ids") or []):
+                        try:
+                            event_ids.add(int(raw))
+                        except (TypeError, ValueError):
+                            pass
+            for proposal in (data.get("proposals") or []):
+                if not isinstance(proposal, Mapping):
+                    continue
+                for key in ("support_ids", "oppose_ids", "support_event_ids",
+                            "oppose_event_ids", "event_ids"):
+                    for raw in (proposal.get(key) or []):
+                        try:
+                            event_ids.add(int(raw))
+                        except (TypeError, ValueError):
+                            pass
         base_event_fps = baseline.get("event_fps") or {}
         event_fps: dict[str, str] = {}
         for eid in sorted(event_ids):
@@ -2109,6 +2169,7 @@ class DeepDreamingEngine:
                                               state, runtime, allowed_ids,
                                               allowed_names=_STAGE_A_TOOL_NAMES)
                         parsed = self._parse_stage_a(data, allowed_ids)
+                        parsed["findings"] = self._live_findings(scope, parsed["findings"])
                         detail.setdefault("batch_findings", []).append({
                             "batch_index": batch_index,
                             "findings": parsed["findings"],
@@ -2133,7 +2194,7 @@ class DeepDreamingEngine:
                     self._check_cancel(run_id)
                     synth_batches = [{
                         "batch_index": b.get("batch_index"),
-                        "findings": list(b.get("findings") or []),
+                        "findings": self._live_findings(scope, b.get("findings") or []),
                         "key_points": list(b.get("key_points") or []),
                         "open_questions": list(b.get("open_questions") or []),
                     } for b in (detail.get("batch_findings") or [])]
@@ -2157,10 +2218,11 @@ class DeepDreamingEngine:
                                           state, runtime, allowed_ids,
                                           allowed_names=_STAGE_A_TOOL_NAMES)
                     final_a = self._parse_stage_a(data, allowed_ids)
+                    final_a["findings"] = self._live_findings(scope, final_a["findings"])
                 elif detail.get("batch_findings"):
                     first = detail["batch_findings"][0]
                     final_a = {
-                        "findings": first.get("findings") or [],
+                        "findings": self._live_findings(scope, first.get("findings") or []),
                         "key_points": first.get("key_points") or [],
                         "open_questions": first.get("open_questions") or [],
                     }
@@ -2233,7 +2295,7 @@ class DeepDreamingEngine:
                         "proposals": list(b_data.get("proposals") or []),
                     }
                     batch["snapshot"] = self._batch_snapshot(
-                        scope, batch, context, baseline)
+                        scope, batch, context, baseline, batch.get("data"))
                     batch["done"] = True
                 b_index += 1
                 detail["stage_b_batches"] = b_batches
@@ -2261,7 +2323,8 @@ class DeepDreamingEngine:
                     stale_batches.append(batch.get("claim_ids") or [])
             if stale_batches:
                 detail["stage_b_batches"] = b_batches
-                detail["stage_b_index"] = min(b_index, len(b_batches))
+                pending_indexes = [i for i, b in enumerate(b_batches) if not b.get("done")]
+                detail["stage_b_index"] = min(pending_indexes) if pending_indexes else len(b_batches)
                 detail["stage_b_verified"] = 0
                 detail["model_calls_total"] = base_models + runtime["models"]
                 detail["tool_calls_total"] = base_tools + runtime["tools"]
@@ -2298,13 +2361,11 @@ class DeepDreamingEngine:
                         raw_now = None
                     if (claim["status"] != "pending" or int(claim["version"]) != int(verification["base_version"])
                             or raw_now is None or _sha(raw_now) != baseline["files"].get(file_key)
-                            or baseline["claims"].get(cid, {}).get("evidence_fp") != _evidence_fp([
-                                int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
-                            ])
+                            or baseline["claims"].get(cid, {}).get("evidence_fp")
+                            != _evidence_fp(self._current_claim_evidence(scope, claim))
                             or baseline["claims"].get(cid, {}).get("evidence_content_fp")
-                            != self._evidence_content_fp([
-                                int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
-                            ])
+                            != self._evidence_content_fp(
+                                self._current_claim_evidence(scope, claim))
                             or self.store.dream_claim_get(cid) is None):
                         validated["conflicts"].append({
                             "claim_id": cid, "base_version": int(verification["base_version"]),
@@ -2317,16 +2378,18 @@ class DeepDreamingEngine:
                     self.store.dream_claim_update(
                         cid, status="deep_verified", version=new_version,
                         confirmed_ts=now, updated_ts=now, last_run_id=run_id)
+                    old_version = int(claim["version"])
+                    relations = self.base._version_evidence_relations(cid, old_version)
+                    for eid in verification.get("event_ids") or []:
+                        relations.setdefault(int(eid), "support")
                     self.store.dream_version_add(
                         cid, new_version, str(claim["text"]), "deep_verified",
                         created_ts=now, run_id=run_id,
                         reason=str(verification.get("reason") or ""),
-                        base_version=int(claim["version"]),
-                        evidence=verification.get("event_ids") or [],
+                        base_version=old_version,
+                        evidence=sorted(relations),
                     )
-                    for eid in verification.get("event_ids") or []:
-                        self.store.dream_evidence_add(
-                            cid, new_version, int(eid), run_id=run_id, ts=now)
+                    self.store.dream_evidence_sync(cid, new_version, relations)
                     self.store.dream_change_add(
                         idempotency_key=f"deep-verify:{run_id}:{cid}:{verification['base_version']}:{revision}",
                         claim_id=cid, run_id=run_id, operation="deep_verify", status="applied",
@@ -2578,7 +2641,10 @@ class DeepDreamingEngine:
             messages = self._followup_messages(scope, context, question, prior_open)
             runtime = {"models": 0, "tools": 0}
             state = self.core.new_recall_state()
-            allowed_ids = set(int(x) for x in (detail.get("event_ids") or []))
+            allowed_ids = {
+                int(x) for x in (detail.get("event_ids") or [])
+                if self._event_readable(scope, int(x))
+            }
             try:
                 data = self._complete(run_id, scope, messages, _READ_TOOLS, state, runtime, allowed_ids)
             except _BudgetExceeded as exc:
@@ -2975,7 +3041,8 @@ class DeepDreamingEngine:
                                 "status": "human_confirmed", "created_ts": now,
                                 "run_id": run_id, "reason": reason, "base_version": None,
                                 "evidence": support + oppose}})
-                            add_evidence(cid, 1, support + oppose, "support")
+                            add_evidence(cid, 1, support, "support")
+                            add_evidence(cid, 1, oppose, "oppose")
                         else:
                             old_version = int(claim["version"])
                             new_version = old_version + 1
@@ -2989,8 +3056,10 @@ class DeepDreamingEngine:
                                 "status": "human_confirmed", "created_ts": now,
                                 "run_id": run_id, "reason": reason,
                                 "base_version": old_version, "evidence": support + oppose}})
-                            add_evidence(cid, new_version, support, "support")
-                            add_evidence(cid, new_version, oppose, "oppose")
+                            relations = {int(eid): "support" for eid in support}
+                            relations.update({int(eid): "oppose" for eid in oppose})
+                            ops.append({"op": "evidence_sync", "claim_id": cid,
+                                        "version": new_version, "relations": relations})
                     else:
                         claim = self.store.dream_claim_get(cid)
                         old_version = int(claim["version"])
@@ -3236,6 +3305,16 @@ class DeepDreamingEngine:
                         text = str(before.get("text") or "")
                         status = str(before.get("status") or "pending")
                         target_version = int(before.get("version") or 0)
+                        if target_version > 0:
+                            target_row = self.store.dream_version_get(cid, target_version)
+                            target_status = str(target_row.get("status") or "") if target_row else ""
+                            if (target_row is None
+                                    or int(target_row.get("invalidated") or 0) != 0
+                                    or (int(target_row.get("ever_live") or 0) == 0
+                                        and target_status != "candidate")):
+                                raise DreamConflictError(
+                                    "rollback target version is invalidated or never live",
+                                    details={"claim_id": cid, "version": target_version})
                         relations = (self.base._version_evidence_relations(cid, target_version)
                                      if target_version > 0 else {})
                         ops.append({"op": "claim_update", "claim_id": cid, "fields": {

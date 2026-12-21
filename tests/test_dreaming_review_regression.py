@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,7 +21,7 @@ sys.path[:0] = [str(root / 'core'), str(root / 'tests')]
 import test_dreaming_m2 as fixture
 from test_dreaming_m1 import tool_call
 from eventmem_core.deep_dreaming import deep_engine, DreamConflictError
-from eventmem_core.dreaming import DreamValidationError
+from eventmem_core.dreaming import DreamingError, DreamValidationError
 from eventmem_core.daemon import Daemon
 from eventmem_core.settings import DreamingPolicy
 
@@ -1012,6 +1013,362 @@ class ThirdReview(unittest.TestCase):
         self.assertTrue(run['detail'].get('stage_b_batches'))
         self.assertEqual(run['status'], 'ok', run.get('error'))
         self.assertGreaterEqual(estimate, len(client.calls), 'No tool use or retries in this fixture')
+
+
+def verification(cid, version, ids):
+    return {"verifications": [{"claim_id": cid, "base_version": version,
+            "event_ids": ids, "status": "confirmed", "reason": "已根据本批读取的依据复核"}],
+            "proposals": []}
+
+
+def proposal(a, *, op="ADD", cid=None, text="只允许部署 A", oppose=(), summary=False):
+    p = {"operation": op, "new_text": text, "support_event_ids": [a],
+         "oppose_event_ids": list(oppose), "confidence": .94, "reason": "复核部署计划"}
+    if cid:
+        p["claim_id"] = cid
+    else:
+        p.update(file="summary.md" if summary else "context.md",
+                 section="summary" if summary else "facts", project="alpha")
+    return {"proposals": [p], "verifications": []}
+
+
+class FourthReview(unittest.TestCase):
+    def setUp(self):
+        self.h = fixture.DreamingM2Tests()
+        self.addCleanup(self.h.doCleanups)
+        self.h.setUp()
+        self.mem, self.cfg = self.h.make_mem()
+        self.mem.add_project("alpha")
+        self.store = self.mem.store
+
+    def event(self, text):
+        return self.mem.add_event("决定", text, project="alpha")
+
+    def seed(self, text="原计划采用本地部署"):
+        ids, cs = self.h.seed_claims(self.mem, "alpha", [text])
+        return ids[0], cs[0]["id"]
+
+    def seed_many(self, count):
+        for i in range(count):
+            self.h.seed_claims(self.mem, "alpha", [f"长期约束 {i} 归档需要存放在本机"],
+                               ts=1000+i*20)
+
+    def context(self):
+        return self.mem.front.read_context_raw("alpha")
+
+    def inc(self, intents, scope="alpha"):
+        return self.mem.dreaming_engine(
+            client=fixture.ScriptedClient([intents])).run_scope(scope)
+
+    def run_deep(self, client, **kwargs):
+        engine = deep_engine(self.mem, client=client)
+        run = engine.create_run({"current_project": "alpha", **kwargs})
+        return engine, run
+
+    def accept(self, engine, run):
+        self.assertEqual(run["status"], "ok", run.get("error"))
+        p = run["detail"]["proposals"][0]
+        engine.apply(run["id"], {"revision": 1, "idempotency_key": "accept-once",
+                     "decisions": [{"claim_id": p["claim_id"], "action": "accept"}]})
+        return p["claim_id"]
+
+    def approve(self, candidate):
+        d = Daemon(self.cfg, dream_client=fixture.DeepFakeClient())
+        with patch.object(d, "mem", return_value=self.mem):
+            return d.dream_route("POST", ["claims", candidate["id"], "confirm"],
+                                 {"version": candidate["version"]})[0]
+
+    def test_H01_rollback_must_not_revive_forgotten_old_version(self):
+        old, cid = self.seed("旧计划采用独立机房")
+        new = self.event("新决议仅允许部署 A")
+        d, r = self.run_deep(fixture.DeepFakeClient(
+            stage_b=[proposal(new, op="MODIFY", cid=cid)]))
+        self.accept(d, r)
+        self.assertTrue(self.mem.forget(old))
+        self.assertIsNone(self.mem.get_event(old))
+        self.assertIn("只允许部署 A", self.context())
+        version = self.store.dream_version_get(cid, 1)
+        if version is not None:
+            self.assertTrue(version["invalidated"])
+        try:
+            d.rollback(r["id"], {"idempotency_key": "undo-once"})
+        except (DreamConflictError, DreamValidationError):
+            pass
+        self.assertNotIn("旧计划采用独立机房", self.context())
+
+    def test_H02_forget_while_stage_A_is_waiting(self):
+        text = "撤回的试用计划代号红枫"
+        eid = self.event(text)
+
+        def waiting(messages, tools):
+            self.assertIn(text, messages[1]["content"])
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                self.assertTrue(executor.submit(self.mem.forget, eid).result(timeout=5))
+            return {"findings": [{"statement": text, "event_ids": [eid],
+                    "kind": "fact", "confidence": .90}]}
+
+        client = fixture.DeepFakeClient(stage_a=waiting)
+        d, r = self.run_deep(client)
+        self.assertIsNone(self.mem.get_event(eid))
+        stored = self.store.dream_run_get(r["id"])["detail"]
+        leaked = (text in json.dumps(stored, ensure_ascii=False),
+                  text in json.dumps(client.calls[1:], ensure_ascii=False))
+        self.assertEqual(leaked, (False, False), "(persisted in run, sent to later model)")
+
+    def test_H03_forget_cleans_other_transactions_snapshots(self):
+        marker = "旧归档位置浮云档案馆"
+        eid, _ = self.seed(marker)
+        self.seed("无关事项仍需保留")
+        self.assertTrue(self.mem.forget(eid))
+        self.assertNotIn(marker, self.context())
+        self.assertIn("无关事项仍需保留", self.context())
+        rows = self.store._db.execute(
+            "SELECT id,kind,status,files FROM dream_write_intents").fetchall()
+        hits = [(r["id"], r["kind"], r["status"]) for r in rows
+                if marker in json.dumps(json.loads(r["files"] or "[]"), ensure_ascii=False)]
+        self.assertEqual(hits, [], "An unrelated write still stores forgotten text")
+
+    def test_H04_followup_mem_recall_obeys_project_move(self):
+        self.mem.add_project("beta")
+        eid = self.event("alpha 发布安排")
+        moved = "更新后仅在乙项目存在的发布安排"
+
+        class Reader(fixture.DeepFakeClient):
+            asked = False
+
+            def complete(self, messages, tools=None):
+                if "isolated follow-up workspace" in messages[0]["content"] and not self.asked:
+                    self.asked = True
+                    return tool_call("mem_recall", {"query": "发布安排"})
+                return super().complete(messages, tools=tools)
+
+        client = Reader()
+        d, r = self.run_deep(client, cross_project_read=False)
+        self.assertEqual(r["status"], "ok")
+        self.store.update_event(eid, project_id=self.store.require_project("beta"), text=moved)
+        self.assertFalse(self.store.dream_event_in_project(eid, "alpha"))
+        client.calls.clear()
+        try:
+            d.followup(r["id"], {"question": "核对发布安排"})
+        except DreamingError:
+            pass
+        self.assertTrue(client.asked)
+        self.assertFalse(moved in json.dumps(client.calls, ensure_ascii=False),
+                         "mem_recall passed post-move beta text to the alpha model")
+
+    def test_H05_add_summary_cannot_hide_replacement_of_existing_text(self):
+        before = "手工摘要，必须保留交付约定"
+        self.mem.front.write_summary("alpha", before)
+        eid = self.event("新交付范围")
+        d, r = self.run_deep(fixture.DeepFakeClient(
+            stage_b=[proposal(eid, summary=True, text="仅描述新范围")]))
+        if not r["detail"].get("proposals"):
+            self.assertEqual(self.mem.front.read_summary("alpha"), before)
+            return
+        p = r["detail"]["proposals"][0]
+        try:
+            self.accept(d, r)
+        except (DreamConflictError, DreamValidationError):
+            self.assertEqual(self.mem.front.read_summary("alpha"), before)
+            return
+        if self.mem.front.read_summary("alpha") != before:
+            self.assertIn(before, p.get("diff", ""), "Summary replaced without showing removal")
+            self.assertEqual(p.get("old_text"), before)
+
+    def test_H06_deep_add_with_counterevidence(self):
+        positive = self.event("决定继续执行 A")
+        negative = self.event("取消部署 A")
+        d, r = self.run_deep(fixture.DeepFakeClient(
+            stage_b=[proposal(positive, oppose=[negative])]))
+        self.accept(d, r)
+        self.assertIn("只允许部署 A", self.context())
+        self.assertTrue(self.mem.forget(positive))
+        self.assertIsNotNone(self.mem.get_event(negative))
+        self.assertNotIn("只允许部署 A", self.context())
+
+    def test_H07_stale_batch_is_actually_rerun_before_success(self):
+        eid, cid = self.seed()
+
+        def change_during_review(messages, tools):
+            self.store.update_event(eid, text="已取消本地部署")
+            return verification(cid, 1, [eid])
+
+        client = fixture.DeepFakeClient(stage_b=[change_during_review, {"verifications": []}])
+        d, run = self.run_deep(client)
+        if "stage_b_batches" not in run["detail"]:
+            self.skipTest("No Stage B batch planner")
+        if run["status"] != "partial":
+            self.assertTrue(run["detail"].get("conflicts") or
+                            any("已取消本地部署" in m[1]["content"] for m in client.calls))
+            return
+        before = len(client.calls)
+        retry = d.resume_run(run["id"])
+        if retry["status"] == "ok":
+            self.assertGreater(len(client.calls), before, "Success without re-running stale batch")
+            self.assertTrue(all(b["done"] for b in retry["detail"]["stage_b_batches"]))
+        self.assertNotEqual(self.store.dream_claim_get(cid)["status"], "deep_verified")
+
+    def test_H08_cited_extra_tool_evidence_changes_across_resume(self):
+        self.seed_many(30)
+        extra = self.event("补充证据：确认要在本机归档")
+        seen = {}
+
+        def answer(m, tools):
+            c = fixture._payload_from_user(m[1]["content"])["claims"][0]
+            seen.update(cid=c["claim_id"], eid=c["evidence"][0])
+            self.assertIn("确认要在本机归档", m[-1]["content"])
+            return verification(seen["cid"], c["version"], [seen["eid"], extra])
+
+        class Reader(fixture.DeepFakeClient):
+            asked = False
+
+            def complete(self, messages, tools=None):
+                if "validation and proposal stage" in messages[0]["content"] and not self.asked:
+                    self.asked = True
+                    return tool_call("expand", {"event_id": extra})
+                return super().complete(messages, tools=tools)
+
+        first = self.store.dream_events(project="alpha")[0]["id"]
+        client = Reader(stage_b=[answer], stage_a={"findings": [{
+            "statement": "本地归档确认。" * 40, "confidence": 0.8,
+            "event_ids": [first], "kind": "fact"}]})
+        d, r = self.run_deep(client, max_model_calls=3)
+        if "stage_b_batches" not in r["detail"]:
+            self.skipTest("No Stage B batch planner")
+        self.assertEqual(r["status"], "partial")
+        self.assertTrue(seen and r["detail"]["stage_b_batches"][0]["done"],
+                        "Need one completed stage B batch before pausing")
+        self.assertEqual(self.store.dream_claim_get(seen["cid"])["status"], "pending")
+        self.store.update_event(extra, text="此前意见有误，禁止本地存储")
+        after = d.resume_run(r["id"], body={"max_model_calls": 100})
+        self.assertNotEqual(self.store.dream_claim_get(seen["cid"])["status"],
+                            "deep_verified", after["status"])
+
+    def test_H09_valid_current_evidence_after_incremental_replacement(self):
+        old, cid = self.seed("项目采用甲方案")
+        new = self.event("改为乙方案")
+        res = self.inc([{"operation": "SUPERSEDE", "claim_id": cid, "base_version": 1,
+                         "text": "项目采用乙方案", "evidence": [new]}])
+        self.assertEqual(res["status"], "ok")
+        d, r = self.run_deep(fixture.DeepFakeClient(stage_b=[verification(cid, 2, [new])]))
+        self.assertEqual(r["status"], "ok")
+        self.assertEqual(self.store.dream_claim_get(cid)["status"], "deep_verified",
+                         [x.get("reason") for x in r["detail"].get("conflicts", [])])
+
+    def language_default(self):
+        self.mem.front.replace_user("- 默认用中文\n", "")
+        self.mem.dreaming_engine().reconcile("*", 1000)
+        return self.store.dream_claim_list(scope="*", statuses=("human_confirmed",))[0]
+
+    def language_proposal(self, claim, trigger, viewpoint="user"):
+        eid = self.mem.add_event("结果", trigger, viewpoint=viewpoint)
+        r = self.inc([{"operation": "SUPERSEDE", "claim_id": claim["id"],
+                       "base_version": claim["version"], "text": "默认用英语",
+                       "evidence": [eid]}], "*")
+        self.assertEqual(r["status"], "ok")
+
+    def test_H10_old_candidate_after_manual_edit(self):
+        self.language_proposal(self.language_default(), "我更喜欢用英语回答问题")
+        pending = self.store.dream_claim_list(scope="*", statuses=("candidate",))[0]
+        self.mem.front.replace_user("- 默认用日语\n", "- 默认用中文\n")
+        self.mem.dreaming_engine().reconcile("*", 1002)
+        code = self.approve(pending)
+        self.assertEqual(self.mem.front.user_snapshot()["text"], "- 默认用日语\n", code)
+        self.assertEqual(code, 409)
+
+    def test_H11_agent_negation_is_not_a_user_correction(self):
+        self.language_proposal(self.language_default(),
+                               "Agent 记录：不要把英语日志翻译成中文", viewpoint="agent")
+        self.assertEqual(self.mem.front.user_snapshot()["text"], "- 默认用中文\n")
+
+    def test_H12_append_without_final_newline_then_forget(self):
+        self.mem.front.replace_project("alpha", context="## facts\n- 手写约定",
+                                       expected_context="")
+        eid, cid = self.seed("自动生成约定")
+        after_add = self.context()
+        self.assertTrue(self.mem.forget(eid))
+        self.assertNotIn("自动生成约定", self.context(), after_add)
+        self.assertIn("- 手写约定", self.context())
+        self.assertIn("- 自动生成约定", after_add.splitlines())
+
+    def test_H13_stage_B_one_read_only_call_makes_progress(self):
+        self.seed_many(29)
+
+        class ReadOne(fixture.DeepFakeClient):
+            def complete(self, messages, tools=None):
+                if "validation and proposal stage" in messages[0]["content"] and len(messages) == 2:
+                    return tool_call("list_events", {"limit": 1})
+                return super().complete(messages, tools=tools)
+
+        client = ReadOne(stage_a={"findings": []})
+        d, run = self.run_deep(client, max_model_calls=99)
+        if "stage_b_batches" not in run["detail"]:
+            self.skipTest("No Stage B batch planner")
+        if run["status"] == "partial":
+            run = d.resume_run(run["id"])
+        self.assertTrue(run["status"] == "ok" or any(
+            b.get("done") for b in run["detail"]["stage_b_batches"]),
+            (run["status"], run.get("error"), run["detail"].get("stage_b_index")))
+
+    def test_H14_control_normal_rollback_before_forget(self):
+        eid, cid = self.seed()
+        d, r = self.run_deep(fixture.DeepFakeClient(
+            stage_b=[proposal(eid, op="MODIFY", cid=cid)]))
+        self.accept(d, r)
+        d.rollback(r["id"], {"idempotency_key": "undo-once"})
+        self.assertIn("原计划采用本地部署", self.context())
+        self.assertTrue(self.mem.forget(eid))
+        self.assertNotIn("原计划采用本地部署", self.context())
+
+    def test_H15_control_verify_without_historical_evidence(self):
+        eid, cid = self.seed()
+        d, r = self.run_deep(fixture.DeepFakeClient(stage_b=[verification(cid, 1, [eid])]))
+        self.assertEqual(r["status"], "ok")
+        self.assertEqual(self.store.dream_claim_get(cid)["status"], "deep_verified")
+
+    def test_H16_deep_confirmation_preserves_independent_support(self):
+        a = self.event("运维要求把归档存在本地")
+        b = self.event("项目负责人再次确认日志不出本机")
+        text = "保留本地归档"
+        self.assertEqual(self.inc([{"operation": "ADD", "text": text,
+                         "file": "context.md", "section": "facts",
+                         "evidence": [a, b]}])["status"], "ok")
+        cid = self.store.dream_claim_list(scope="alpha")[0]["id"]
+        d, r = self.run_deep(fixture.DeepFakeClient(stage_b=[verification(cid, 1, [a])]))
+        self.assertEqual(r["status"], "ok")
+        self.assertEqual(self.store.dream_claim_get(cid)["status"], "deep_verified")
+        self.assertTrue(self.mem.forget(a))
+        self.assertIsNotNone(self.mem.get_event(b))
+        self.assertIn(text, self.context())
+        self.assertTrue(self.mem.forget(b))
+        self.assertNotIn(text, self.context())
+
+    def test_H17_upgrade_legacy_candidate_target_version(self):
+        self.mem.front.replace_user("- 默认用中文\n", "")
+        self.mem.dreaming_engine().reconcile("*", 1000)
+        current = next(c for c in self.store.dream_claim_list(
+            scope="*", statuses=("human_confirmed",)) if c["file"] == "user-preferences.md")
+        eid = self.mem.add_event("决定", "我更喜欢用英语回答问题", viewpoint="user")
+        step = [{"operation": "SUPERSEDE", "claim_id": current["id"],
+                 "base_version": current["version"], "text": "默认用英语",
+                 "evidence": [eid]}]
+        self.assertEqual(self.inc(step, "*")["status"], "ok")
+        pending = self.store.dream_claim_list(scope="*", statuses=("candidate",))[0]
+        change = self.store.dream_changes_claim(pending["id"])[0]
+        payload = json.loads(change["payload"])
+        payload.pop("target_version", None)
+        payload.pop("target_text", None)
+        self.store.dream_change_payload_update(change["id"], payload)
+        self.assertEqual(self.store.dream_change_get(change["id"])["target_version"], 1)
+        eid2 = self.mem.add_event("决定", "纠正：今后所有项目都默认用日语", viewpoint="user")
+        update = {"operation": "SUPERSEDE", "claim_id": current["id"],
+                  "base_version": current["version"], "text": "默认用日语",
+                  "evidence": [eid2]}
+        self.assertEqual(self.inc([update], "*")["status"], "ok")
+        self.assertIn("默认用日语", self.mem.front.user_snapshot()["text"])
+        code = self.approve(pending)
+        self.assertEqual(self.mem.front.user_snapshot()["text"], "- 默认用日语\n", code)
+        self.assertEqual(code, 409)
 
 
 if __name__ == '__main__':

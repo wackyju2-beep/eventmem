@@ -2368,7 +2368,7 @@ class Store:
         return out
 
     def dream_intent_update(self, intent_id: int, **fields: Any) -> bool:
-        allowed = {"status", "updated_ts", "result", "error", "scope", "run_id", "claim_id"}
+        allowed = {"status", "updated_ts", "result", "error", "scope", "run_id", "claim_id", "files"}
         sets = [f"{k} = ?" for k in fields if k in allowed]
         if not sets:
             return False
@@ -2378,6 +2378,8 @@ class Store:
                 continue
             v = fields[k]
             if k == "result" and v is not None and not isinstance(v, str):
+                v = json.dumps(v, ensure_ascii=False, sort_keys=True, default=str)
+            if k == "files" and v is not None and not isinstance(v, str):
                 v = json.dumps(v, ensure_ascii=False, sort_keys=True, default=str)
             params.append(v)
         params.append(int(intent_id))
