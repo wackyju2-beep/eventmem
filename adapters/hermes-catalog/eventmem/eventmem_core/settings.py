@@ -177,6 +177,9 @@ class DreamingLLM:
     max_model_calls: int = 10
     max_tool_calls: int = 30
     temperature: float = 0.2
+    #: Deep Dreaming 按模型实际上下文窗口扣除指令、工具和输出预留后装入事件。
+    context_tokens: int = 8192
+    max_output_tokens: int = 1200
 
 
 @dataclass(frozen=True)
@@ -188,6 +191,8 @@ class DreamingPolicy:
     idle_minutes: float = 60.0
     max_wait_hours: float = 24.0
     llm: DreamingLLM = field(default_factory=DreamingLLM)
+    #: 可选：追加到 Deep Dreaming 各阶段系统提示后的用户补充说明。
+    custom_prompt: str = ""
 
 
 @dataclass(frozen=True)
@@ -471,12 +476,18 @@ def _validate(policy: Any, name: str, warn) -> None:
         if policy.max_model_calls < 1 or policy.max_tool_calls < 0:
             warn(f"{name}: max_model_calls 必须 ≥1、max_tool_calls 必须 ≥0；用默认值")
             return False
+        if policy.context_tokens < 512 or policy.max_output_tokens < 64:
+            warn(f"{name}: context_tokens 必须 ≥512、max_output_tokens 必须 ≥64；用默认值")
+            return False
         if not math.isfinite(policy.timeout) or policy.timeout <= 0:
             warn(f"{name}.timeout 必须 > 0；用默认值")
             return False
     if isinstance(policy, DreamingPolicy):
         if policy.events_threshold < 1 or policy.idle_minutes < 0 or policy.max_wait_hours < 0:
             warn(f"{name}: 触发阈值不能为负；用默认值")
+            return False
+        if len(str(policy.custom_prompt or "")) > 8000:
+            warn(f"{name}.custom_prompt 过长（最多 8000 字符）；用默认值")
             return False
     return True
 

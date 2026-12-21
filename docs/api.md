@@ -268,6 +268,53 @@ POST 提交 `{ "text": "完整新原文", "expected": "此前读取的完整原�
 `{"saved": 1}`；`/positions/clear` → `{"cleared": 25}`。存的是「人把原子拖到了哪」，
 没有这张表图谱照样能画（回到确定性格子），有它刷新之后才不会弹回去。
 
+## Dreaming（认知整理）
+
+沿用现有鉴权（`Authorization: Bearer <token>`）和 `{"error": "..."}` 错误格式。
+Dreaming 使用独立的 `dreaming.llm` 配置；模型不可用或未启用时相关写入接口返回 400，
+增量调度安静跳过，不影响普通写入与召回。
+
+### 增量状态与认知条目
+
+- `GET /api/dream/status` → `{"enabled", "llm_configured", "scopes": [{"scope", "cursor",
+  "pending_since", "last_run_ts", "pending_changes", "oldest_change_ts", "latest_change_ts",
+  "due", "pending_claims", "candidate_claims", "proposed_claims"}]}`。
+- `GET /api/dream/claims?status=pending&project=alpha&file=context.md&limit=200` →
+  `{"claims": [...]}`；支持 `status` 或 `statuses`（逗号分隔多个状态）、`scope`、`project`、`file`。
+- `GET /api/dream/claims/<id>` → 条目详情（当前文本、指纹、`versions`、`evidence`、`changes`）。
+- `POST /api/dream/claims/<id>/confirm` → 将 `pending` 置为 `human_confirmed`；`candidate` 提升为
+  `human_confirmed` 并写入 Markdown；`proposed` 仅允许无替代的 `RETIRE` 待确认提案。
+- `POST /api/dream/claims/<id>/restore`，body `{"version": 可选}` → 恢复指定/最近确认版本。
+
+### Deep Dreaming
+
+- `POST /api/dream/estimate`（或 `GET /api/dream/estimate`）body：
+  `{"current_project", "project", "mode": "all|range|since_last", "after_ts", "before_ts",
+  "custom_prompt", "max_model_calls", "max_tool_calls", "context_tokens", "max_output_tokens",
+  "project_read", "allow_global_prefs", "cross_project_read"}` → 事件数、按项目分布、token/批次/调用估算与可用性。
+- `POST /api/dream/runs`，body 同 estimate 范围字段 → 同步执行 Deep 运行并返回最终 run（Stage A 分窗发现、
+  Stage B 核验与提案）。产物分 `findings`、`verifications`、`conflicts`、`proposals`（含 diff/基线指纹/证据）、
+  `followups`、`revision`、`baseline_fp`、`applied`/`rejected` 计数等。
+- `GET /api/dream/runs?limit=50` → `{"runs": [...]}`；`GET /api/dream/runs/<id>` → run 详情。
+- `POST /api/dream/runs/<id>/cancel` → 请求取消暂停中的运行。
+- `POST /api/dream/runs/<id>/resume`，body 可覆盖 `max_model_calls`/`max_tool_calls` →
+  从暂停处继续（已花预算按 run 累计）。
+- `POST /api/dream/runs/<id>/followup`，body `{"revision", "question"}` → 基于当前修订和文件基线生成新修订；
+  旧修订的 `open` 提案保持历史但不再可应用。
+- `POST /api/dream/runs/<id>/apply`，body
+  `{"revision", "idempotency_key", "decisions": [{"claim_id", "action": "accept|reject|edit", "text"?}]}`
+  → 批量应用/拒绝/按编辑文本应用提案，返回 `{"ok", "applied": [...], "rejected": [...], "results": [...]}`。
+  相同 `idempotency_key` 返回原结果；基线/版本/指纹冲突返回 **409**，body 含 `error`、`conflict`、
+  `claim_baseline`、`latest_diff` 等详情，且不覆盖新版本/外部编辑。
+- `POST /api/dream/runs/<id>/rollback`，body `{"idempotency_key"}` → 回滚该轮通过显式编辑/接受产生的写入。
+
+### 增量与人工确认边界
+
+- 增量只做无损整理（ADD/REINFORCE/REFINE/SUPERSEDE 等），`RETIRE` 转待确认提案，不静默删除；
+  受管 Markdown 保持纯文本，不写入内部 ID 或审核标记。
+- Deep 自动应用仅限目标范围允许、高置信且有独立核验证据的条目；修改现有已确认条目、删除、合并、拆分
+  及偏好需人工审阅的提案进入 pending review 队列，确认后才会写入 Markdown。
+
 ## 它**不**做什么
 
 - 远端 adapter 不负责启动后台连边。每个数据库只运行一个 daemon/worker；Windows 缺少 `fcntl` 时单实例锁不生效，不能依赖它阻止重复启动。

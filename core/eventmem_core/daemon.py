@@ -92,7 +92,7 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from . import install as install_mod
 from . import candidate_backfill
@@ -104,6 +104,8 @@ from .archive import read_archive
 from .core import EventMem, check_vector_compat
 from .decision import from_pack
 from .dreaming import DreamValidationError, DreamingEngine
+from .deep_dreaming import DeepDreamingEngine, DreamConflictError
+from .dream_llm import DreamingLLMError
 from .embed import build_encoder
 from .front_memory import (FrontConflict, FrontMemory, FrontPartialWrite,
                            FrontStorageError, PreferencesOverBudget)
@@ -530,6 +532,9 @@ class Daemon:
     def dream_engine(self) -> DreamingEngine:
         return DreamingEngine(self.mem(), client=self.dream_client)
 
+    def deep_dream_engine(self) -> DeepDreamingEngine:
+        return DeepDreamingEngine(self.mem(), client=self.dream_client)
+
     def dream_tick(self, now: Optional[float] = None) -> dict[str, Any]:
         if not getattr(self.settings.dreaming, "enabled", False):
             return {"skipped": "disabled", "runs": []}
@@ -543,6 +548,33 @@ class Daemon:
     def dream_route(self, method: str, tail: list[str],
                     body: Any = None) -> tuple[int, dict[str, Any]]:
         engine = self.dream_engine()
+        if method == "GET" and tail == ["claims"]:
+            statuses = None
+            scope = None
+            project = None
+            file = None
+            limit = 200
+            if isinstance(body, dict):
+                raw_statuses = body.get("statuses", body.get("status"))
+                if isinstance(raw_statuses, str) and raw_statuses.strip():
+                    statuses = [s.strip() for s in raw_statuses.split(",") if s.strip()]
+                elif isinstance(raw_statuses, list):
+                    statuses = [str(s) for s in raw_statuses if str(s).strip()]
+                if body.get("scope") is not None:
+                    scope = str(body["scope"])
+                if body.get("project") is not None:
+                    project = str(body["project"])
+                if body.get("file") is not None:
+                    file = str(body["file"])
+                if body.get("limit") is not None:
+                    try:
+                        limit = max(1, min(500, int(body["limit"])))
+                    except (TypeError, ValueError):
+                        pass
+            return 200, {"claims": engine.list_claims(
+                scope=scope, statuses=statuses, project=project, file=file, limit=limit)}
+        if method == "GET" and tail == ["status"]:
+            return 200, engine.status()
         if method == "GET" and len(tail) == 2 and tail[0] == "claims":
             claim = engine.get_claim(tail[1])
             if claim is None:
@@ -575,6 +607,44 @@ class Daemon:
                 except (TypeError, ValueError):
                     pass
             return 200, {"runs": engine.store.dream_runs(limit)}
+        def _error(exc: Exception) -> tuple[int, dict[str, Any]]:
+            message = str(exc)
+            if isinstance(exc, DreamConflictError):
+                body: dict[str, Any] = {"error": message}
+                if getattr(exc, "latest_diff", ""):
+                    body["latest_diff"] = exc.latest_diff
+                details = getattr(exc, "details", None)
+                if isinstance(details, dict):
+                    for key, value in details.items():
+                        body.setdefault(key, value)
+                return 409, body
+            if isinstance(exc, FrontConflict):
+                return 409, {"error": message}
+            if isinstance(exc, DreamingLLMError):
+                return 502, {"error": message}
+            if isinstance(exc, (DreamValidationError, ValueError)):
+                if "not found" in message:
+                    return 404, {"error": message}
+                return 400, {"error": message}
+            if isinstance(exc, KeyError):
+                return 404, {"error": "not found"}
+            return 400, {"error": message}
+
+        if method == "POST" and tail == ["estimate"]:
+            try:
+                return 200, self.deep_dream_engine().estimate(body if isinstance(body, dict) else {})
+            except Exception as exc:  # noqa: BLE001
+                return _error(exc)
+        if method == "GET" and tail == ["estimate"]:
+            try:
+                return 200, self.deep_dream_engine().estimate(body if isinstance(body, dict) else {})
+            except Exception as exc:  # noqa: BLE001
+                return _error(exc)
+        if method == "POST" and tail == ["runs"]:
+            try:
+                return 200, self.deep_dream_engine().create_run(body if isinstance(body, dict) else {})
+            except Exception as exc:  # noqa: BLE001
+                return _error(exc)
         if method == "GET" and len(tail) == 2 and tail[0] == "runs":
             try:
                 run_id = int(tail[1])
@@ -584,6 +654,28 @@ class Daemon:
             if run is None:
                 return 404, {"error": "run not found"}
             return 200, run
+        if method == "POST" and len(tail) == 3 and tail[0] == "runs":
+            run_id_raw = tail[1]
+            action = tail[2]
+            if action in ("cancel", "resume", "followup", "apply", "rollback"):
+                try:
+                    run_id = int(run_id_raw)
+                except ValueError:
+                    return 404, {"error": "run not found"}
+                deep = self.deep_dream_engine()
+                try:
+                    if action == "cancel":
+                        return 200, deep.cancel_run(run_id)
+                    if action == "resume":
+                        return 200, deep.resume_run(
+                            run_id, body=body if isinstance(body, dict) else None)
+                    if action == "followup":
+                        return 200, deep.followup(run_id, body if isinstance(body, dict) else {})
+                    if action == "rollback":
+                        return 200, deep.rollback(run_id, body if isinstance(body, dict) else {})
+                    return 200, deep.apply(run_id, body if isinstance(body, dict) else {})
+                except Exception as exc:  # noqa: BLE001
+                    return _error(exc)
         return 404, {"error": "not found"}
 
     # -------------------------------------------------------------- scheduling
@@ -2300,7 +2392,8 @@ class _Handler(BaseHTTPRequestHandler):
         return parsed.scheme in ("http", "https") and parsed.netloc.lower() == host
 
     def _dispatch(self, method: str) -> None:
-        path = urlsplit(self.path).path
+        split_url = urlsplit(self.path)
+        path = split_url.path
         if method == "GET" and not path.startswith("/api/"):
             return self._serve_static(path)
 
@@ -2320,7 +2413,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._drain_body()
             return self._send_json(401, {"error": "missing or invalid API token"})
         try:
-            body = self._read_body() if method in ("POST", "PUT") else None
+            if method in ("POST", "PUT"):
+                body = self._read_body()
+            else:
+                query = parse_qs(split_url.query)
+                body = {key: values[-1] for key, values in query.items() if values} if query else None
         except (ValueError, UnicodeDecodeError):
             return self._send_json(400, {"error": "请求体不是合法 JSON"})
 

@@ -1,0 +1,2678 @@
+"""Deep Dreaming (v0.7.0 M2): two-stage, range-based, reviewable dreaming."""
+from __future__ import annotations
+
+import difflib
+import hashlib
+import json
+import threading
+import time
+from typing import Any, Mapping, Optional
+
+from .dream_llm import DreamingLLMError, OpenAIChatClient, message_tool_calls
+from .dreaming import (
+    ACTIVE_STATUSES,
+    CONTEXT_FILE,
+    DreamValidationError,
+    DreamingEngine,
+    DreamingError,
+    FrontConflict,
+    SUMMARY_FILE,
+    USER_FILE,
+    _READ_TOOLS,
+    _has_correction,
+    _add_item_line,
+    _parse_items,
+    _remove_item_line,
+    _replace_item_line,
+    _sha,
+)
+from .front_memory import FrontConflict as _FrontConflict  # noqa: F401
+
+MAX_DEEP_EVENTS = 5000
+_SECTION_ENUM = (
+    "preferences", "communication", "workflow", "context", "facts",
+    "decisions", "constraints", "open", "other", "summary",
+)
+_STAGE_A_TOOLS = [
+    tool for tool in _READ_TOOLS
+    if str((tool.get("function") or {}).get("name") or "") not in ("read_project", "read_evidence")
+]
+_READ_TOOL_NAMES = {
+    str((tool.get("function") or {}).get("name") or "")
+    for tool in _READ_TOOLS
+}
+_STAGE_A_TOOL_NAMES = {
+    str((tool.get("function") or {}).get("name") or "")
+    for tool in _STAGE_A_TOOLS
+}
+
+
+class DreamConflictError(DreamingError):
+    """A stale revision / baseline conflict; the caller must re-read first."""
+
+    def __init__(self, message: str, *, latest_diff: str = "",
+                 details: Optional[Mapping[str, Any]] = None) -> None:
+        super().__init__(message)
+        self.message = str(message)
+        self.latest_diff = str(latest_diff or "")
+        self.details = dict(details or {})
+
+
+class _BudgetExceeded(Exception):
+    pass
+
+
+class _Cancelled(Exception):
+    pass
+
+
+def _now(value: Optional[float] = None) -> float:
+    return float(value if value is not None else time.time())
+
+
+def _est_tokens(text: Any) -> int:
+    raw = text if isinstance(text, str) else json.dumps(text, ensure_ascii=False, default=str)
+    return max(1, int(len(raw) / 2.5 + 0.999))
+
+
+def _evidence_fp(ids: list[int]) -> str:
+    return hashlib.sha256(json.dumps(sorted(set(int(x) for x in ids)),
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
+def _parse_json_object(content: Any) -> dict[str, Any]:
+    if isinstance(content, Mapping):
+        return dict(content)
+    text = str(content or "").strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    data: Any = None
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        start = text.find("{")
+        end = text.rfind("}")
+        if start >= 0 and end > start:
+            try:
+                data = json.loads(text[start:end + 1])
+            except (TypeError, ValueError) as exc:
+                raise DreamValidationError("model response is not valid JSON") from exc
+        else:
+            raise DreamValidationError("model response is not valid JSON")
+    if not isinstance(data, dict):
+        raise DreamValidationError("model response must be a JSON object")
+    return data
+
+
+def _timeline(value: Any) -> Optional[float]:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise DreamValidationError("invalid timestamp")
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip()
+    try:
+        return float(text)
+    except ValueError:
+        try:
+            import datetime as _dt
+            dt = _dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.astimezone()
+            return dt.timestamp()
+        except (TypeError, ValueError) as exc:
+            raise DreamValidationError(f"invalid timestamp: {value}") from exc
+
+
+def _int_value(value: Any, name: str, *, minimum: int = 1) -> int:
+    if isinstance(value, bool):
+        raise DreamValidationError(f"{name} must be an integer")
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as exc:
+        raise DreamValidationError(f"{name} must be an integer") from exc
+    if number < minimum:
+        raise DreamValidationError(f"{name} must be >= {minimum}")
+    return number
+
+
+def _normalize_text(file: str, new_text: str) -> str:
+    text = str(new_text)
+    if file == SUMMARY_FILE:
+        text = text.strip()
+        if "\n" in text or "\r" in text:
+            raise DreamValidationError("summary must be a single paragraph")
+        return text
+    if "\n" in text or "\r" in text:
+        raise DreamValidationError("managed list entries must be single-line")
+    text = text.strip()
+    if text.startswith("- "):
+        text = text[2:].strip()
+    return text
+
+
+STAGE_A_SYSTEM = """You are the blind discovery stage of EventMem Deep Dreaming.
+Read ONLY the raw events supplied in this request and any results returned by the read-only memory tools.
+You must NOT assume, request, or rely on existing Markdown summaries, existing claims, prior Dreaming runs, or previous conclusions; none of them are provided here. Keep an independent mind.
+Return a single JSON object (no prose, no Markdown fence) with this shape:
+{
+  "findings": [
+    {"statement": "concise evidence-based finding", "event_ids": [1, 2], "kind": "preference|fact|decision|constraint|pattern|contradiction", "confidence": 0.0}
+  ],
+  "key_points": ["short traceable point for later cross-batch synthesis"],
+  "open_questions": ["question worth checking against current memory"]
+}
+Rules:
+- Every finding MUST include at least one valid event_id from the supplied events or tool results. Never invent or cite an out-of-scope event_id.
+- Cite concrete event IDs for every claim; prefer multiple pieces of evidence when available.
+- If a batch shows only weak or no signal, return an empty findings list rather than guessing.
+- If the scope is incomplete/batched, keep key_points traceable with event IDs so later batches can be reconciled.
+"""
+
+STAGE_B_SYSTEM = """You are the validation and proposal stage of EventMem Deep Dreaming.
+You receive Stage A findings, the current managed documents, existing claim metadata (including pending items and the last confirmed baseline), and their evidence. You may use read-only memory tools to verify evidence.
+Return a single JSON object (no prose, no Markdown fence):
+{
+  "verifications": [
+    {"claim_id": "clm_...", "base_version": 3, "reason": "why the original text is still exactly correct", "event_ids": [1, 2]}
+  ],
+  "proposals": [
+    {
+      "claim_id": "clm_... or null for ADD",
+      "operation": "ADD|MODIFY|DELETE|MERGE|SPLIT|UNCERTAIN",
+      "project": "project name for ADD (not used for existing claims)",
+      "file": "summary.md|context.md|user-preferences.md",
+      "section": "one of preferences, communication, workflow, context, facts, decisions, constraints, open, other, summary",
+      "new_text": "replacement line/paragraph, or empty string for DELETE",
+      "merge_claim_ids": ["for MERGE: other existing claim_ids in the same document/section"],
+      "parts": ["for SPLIT: independent statements that should become separate entries"],
+      "reason": "why the text must change",
+      "support_event_ids": [1, 2],
+      "oppose_event_ids": [3],
+      "confidence": 0.0,
+      "requires_human_review": false
+    }
+  ]
+}
+Strict rules:
+- A verification ONLY clears a pending claim whose text needs NO change at all. Require the exact claim_id and base_version shown in the context. Never verify a non-pending claim.
+- ANY text change, even one word or whitespace, or a deletion, MUST be a proposal; never verify and propose the same claim_id in one response.
+- Respect modifiable targets in the context. Claims marked modifiable=false are read-only: never verify or propose against them. Never modify another project unless its target is explicitly modifiable.
+- All event IDs must be real IDs from the selected scope/tool results; never forge or cite out-of-scope IDs.
+- For a newly added list item use operation ADD and a valid section enum. For modifying/deleting an existing claim, use its claim_id.
+- Deletion (DELETE), merging (MERGE), splitting (SPLIT) and uncertain hypotheses (UNCERTAIN) require human review. MERGE must list the other source claim_ids in merge_claim_ids; SPLIT must list atomic statements in parts; UNCERTAIN may set claim_id null for a new candidate hypothesis.
+- For a human_confirmed user-preferences.md entry, a proposal is allowed only when the new evidence contains an explicit user correction. Pure cross-project inference must not silently overwrite it.
+- Any user-preferences.md change is reviewed by a human; set requires_human_review=true.
+- Older evidence/conflicting projects must not be promoted into a global preference unless explicitly supported by the evidence and allowed by modifiable targets.
+- Return empty arrays when nothing needs verification or change. Valid JSON only.
+"""
+
+FOLLOWUP_SYSTEM = """You are the isolated follow-up workspace of an existing EventMem Deep Dreaming run.
+You see the same scope, Stage A findings, current documents, claims, and previous proposals as that run. The user asks a follow-up question. Use read-only memory tools if needed.
+Return a single JSON object with keys "proposals" (same schema as Deep Dreaming proposals) and optionally "answer" (short explanation for the user). Never write documents, never modify files, and never include anything outside the run's permission/scope.
+Old proposal revisions are invalid; you may propose a new revision for any still-open item. All event IDs must be real and within the same selected scope; respect modifiable targets. Return valid JSON only.
+"""
+
+
+class DeepDreamingEngine:
+    def __init__(self, core: Any, *, client: Any = None):
+        self.core = core
+        self.store = core.store
+        self.front = core.front
+        self.policy = core.settings.dreaming
+        self.client = client or OpenAIChatClient(self.policy.llm)
+        self.base = DreamingEngine(core, client=self.client)
+        self._lock = threading.RLock()
+        self._cancel: set[int] = set()
+        self._active: set[int] = set()
+
+    # ------------------------------------------------------------- utilities
+
+    def _client_available(self) -> bool:
+        return self.base._client_available()
+
+    def _last_successful_deep(self, project: str) -> Optional[dict[str, Any]]:
+        for run in self.store.dream_runs(limit=1000):
+            try:
+                detail = run.get("detail") if isinstance(run.get("detail"), dict) else {}
+                scope = detail.get("scope") or {}
+            except Exception:  # noqa: BLE001
+                continue
+            if (run.get("kind") == "deep" and run.get("status") == "ok"
+                    and scope.get("project") == project and detail.get("stage_b_done")):
+                return run
+        return None
+
+    def _public_scope(self, scope: Mapping[str, Any]) -> dict[str, Any]:
+        keys = ("project", "mode", "after_ts", "before_ts", "custom_prompt",
+                "modifiable_targets", "cross_project_read", "allow_global_prefs",
+                "max_model_calls", "max_tool_calls", "context_tokens",
+                "max_output_tokens")
+        out = {k: scope.get(k) for k in keys}
+        out["has_previous"] = bool(scope.get("has_previous"))
+        if scope.get("previous_run_id") is not None:
+            out["previous_run_id"] = scope.get("previous_run_id")
+        return out
+
+    def _normalize_scope(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, Mapping):
+            raise DreamValidationError("request body must be an object")
+        project = str(body.get("current_project") or body.get("project") or "").strip() or "*"
+        mode = str(body.get("mode") or body.get("scope_mode") or "all").strip().lower()
+        if mode in ("current", "project", "current_project"):
+            mode = "all"
+        if mode not in ("all", "range", "since_last"):
+            raise DreamValidationError("mode must be all, range, or since_last")
+        after = _timeline(body.get("after_ts", body.get("after", body.get("start_ts", body.get("start")))))
+        before = _timeline(body.get("before_ts", body.get("before", body.get("end_ts", body.get("end")))))
+        if mode == "range":
+            if after is None and before is None:
+                raise DreamValidationError("range scope requires after_ts or before_ts")
+            if after is not None and before is not None and after > before:
+                raise DreamValidationError("range start must not be after its end")
+        elif mode == "all":
+            after = None
+            before = None
+        has_previous = False
+        previous_run_id = None
+        coverage_from = None
+        if mode == "since_last":
+            last = self._last_successful_deep(project)
+            if last is not None:
+                has_previous = True
+                previous_run_id = int(last["id"])
+                detail = last.get("detail") or {}
+                coverage = detail.get("coverage_to_ts")
+                if coverage is None:
+                    coverage = last.get("finished_ts") or last.get("started_ts") or 0.0
+                coverage_from = float(coverage)
+                after = coverage_from + 1e-6
+        elif body.get("after_ts") is not None or body.get("after") is not None:
+            # The raw timestamps are preserved for evaluation/estimate helpers when
+            # callers use 'all' with explicit bounds; mode == "all" ignores them.
+            pass
+        if before is None:
+            before_raw = body.get("before_ts", body.get("before", body.get("end_ts", body.get("end"))))
+            before = _timeline(before_raw)
+
+        # Modifiable targets.  Default is the current project only.
+        targets_raw = body.get("modifiable_targets")
+        targets: list[str] = []
+        if targets_raw is None:
+            if project == "*":
+                targets = ["global"]
+            else:
+                targets = [f"project:{project}"]
+        else:
+            if isinstance(targets_raw, str):
+                targets_raw = [targets_raw]
+            if not isinstance(targets_raw, (list, tuple)):
+                raise DreamValidationError("modifiable_targets must be a list")
+            for raw_target in targets_raw:
+                item = str(raw_target or "").strip()
+                if not item:
+                    continue
+                if item in ("global", "global:user-preferences", "user-preferences.md", USER_FILE):
+                    targets.append("global")
+                elif item.startswith("project:"):
+                    name = item.split(":", 1)[1].strip()
+                    if not name or name == "*":
+                        raise DreamValidationError("invalid project target")
+                    targets.append(f"project:{name}")
+                else:
+                    targets.append(f"project:{item}")
+        allow_global = bool(body.get("allow_global_prefs") or body.get("allow_global_preference_changes"))
+        if "global" in targets:
+            allow_global = True
+        elif allow_global:
+            targets.append("global")
+        if body.get("modify_current_project") is False and project != "*":
+            targets = [t for t in targets if t != f"project:{project}"]
+        if body.get("modifiable_projects"):
+            extra = body.get("modifiable_projects")
+            if not isinstance(extra, (list, tuple)):
+                raise DreamValidationError("modifiable_projects must be a list")
+            for name in extra:
+                name = str(name or "").strip()
+                if name and name != "*":
+                    targets.append(f"project:{name}")
+        if project == "*" and body.get("allow_global_prefs") is False:
+            targets = [t for t in targets if t != "global"]
+            allow_global = False
+        targets = sorted(set(targets))
+        cross_read = bool(body.get("cross_project_read") or body.get("allow_cross_project_read")
+                          or body.get("cross_read"))
+        if not cross_read:
+            for target in targets:
+                if target.startswith("project:"):
+                    name = target.split(":", 1)[1]
+                    if project == "*" or name != project:
+                        raise DreamValidationError("modifiable target is outside the read scope")
+
+        # Budgets.
+        raw_budget = body.get("budget") if isinstance(body.get("budget"), Mapping) else {}
+        def _budget(key: str, default: int) -> int:
+            value = body.get(key, raw_budget.get(key, default))
+            return _int_value(value, key, minimum=1 if key != "max_tool_calls" else 0)
+        max_model = _budget("max_model_calls", int(self.policy.llm.max_model_calls))
+        max_tool = _budget("max_tool_calls", int(self.policy.llm.max_tool_calls))
+        context_tokens = _budget("context_tokens", int(self.policy.llm.context_tokens))
+        max_output = _budget("max_output_tokens", int(self.policy.llm.max_output_tokens))
+        if context_tokens < 512:
+            raise DreamValidationError("context_tokens must be >= 512")
+        if max_output < 64 or max_output >= context_tokens:
+            raise DreamValidationError("max_output_tokens must be >= 64 and smaller than context_tokens")
+        prompt = body.get("custom_prompt", body.get(
+            "prompt", getattr(self.policy, "custom_prompt", "")))
+        custom_prompt = str(prompt or "").strip()
+        if len(custom_prompt) > 8000:
+            raise DreamValidationError("custom_prompt is too long")
+        scope: dict[str, Any] = {
+            "project": project,
+            "mode": mode,
+            "after_ts": after,
+            "before_ts": before,
+            "custom_prompt": custom_prompt,
+            "modifiable_targets": targets,
+            "cross_project_read": cross_read,
+            "allow_global_prefs": allow_global,
+            "max_model_calls": max_model,
+            "max_tool_calls": max_tool,
+            "context_tokens": context_tokens,
+            "max_output_tokens": max_output,
+            "has_previous": has_previous,
+            "previous_run_id": previous_run_id,
+        }
+        if coverage_from is not None:
+            scope["coverage_from_ts"] = coverage_from
+        if mode == "since_last" and not has_previous:
+            scope["no_previous"] = True
+        return scope
+
+    # ----------------------------------------------------------- permission
+
+    def _event_scopes(self, scope: Mapping[str, Any]) -> list[str]:
+        if scope.get("cross_project_read"):
+            return ["*"] + [name for name in self.core.project_names() if name != "*"]
+        return [str(scope.get("project") or "*")]
+
+    def _global_readable(self, scope: Mapping[str, Any]) -> bool:
+        return bool(scope.get("project") == "*" or scope.get("allow_global_prefs")
+                    or scope.get("cross_project_read"))
+
+    def _claim_scopes(self, scope: Mapping[str, Any]) -> list[str]:
+        scopes = list(self._event_scopes(scope))
+        if self._global_readable(scope) and "*" not in scopes:
+            scopes.append("*")
+        return scopes
+
+    def _doc_scopes(self, scope: Mapping[str, Any]) -> list[str]:
+        project = str(scope.get("project") or "*")
+        scopes = [project]
+        if self._global_readable(scope) and project != "*":
+            scopes.append("*")
+        return scopes
+
+    def _can_modify(self, scope: Mapping[str, Any], project: str, file: str) -> bool:
+        if file == USER_FILE:
+            return bool(scope.get("allow_global_prefs")) and "global" in (scope.get("modifiable_targets") or [])
+        return f"project:{project}" in (scope.get("modifiable_targets") or [])
+
+    # --------------------------------------------------------------- events
+
+    def _gather_events(self, scope: Mapping[str, Any]) -> list[dict[str, Any]]:
+        projects = self._event_scopes(scope)
+        found: list[dict[str, Any]] = []
+        for project in projects:
+            found.extend(self.store.dream_events(
+                project=project, after_ts=scope.get("after_ts"), before_ts=scope.get("before_ts"),
+                limit=MAX_DEEP_EVENTS + 1,
+            ))
+        seen: set[int] = set()
+        ordered: list[dict[str, Any]] = []
+        for ev in sorted(found, key=lambda item: (float(item.get("ts") or 0.0), int(item.get("id") or 0))):
+            eid = int(ev["id"])
+            if eid in seen:
+                continue
+            seen.add(eid)
+            ordered.append(ev)
+        if len(ordered) > MAX_DEEP_EVENTS:
+            raise DreamValidationError(
+                f"selected scope exceeds the maximum of {MAX_DEEP_EVENTS} events; narrow the range"
+            )
+        return ordered
+
+    def _event_payload(self, ev: Mapping[str, Any]) -> dict[str, Any]:
+        eid = int(ev["id"])
+        relations: list[dict[str, Any]] = []
+        try:
+            for edge in self.store.edges_into(eid)[:4]:
+                relations.append({
+                    "rel": edge.get("rel"), "event_id": int(edge["src"]),
+                    "ts": edge.get("src_ts"),
+                    "text": str(edge.get("src_text") or "")[:80],
+                })
+            for edge in self.store.edges_from(eid)[:4]:
+                relations.append({
+                    "rel": edge.get("rel"), "event_id": int(edge["dst"]),
+                    "ts": edge.get("dst_ts"),
+                    "text": str(edge.get("dst_text") or "")[:80],
+                })
+        except Exception:  # noqa: BLE001 - relations are optional context
+            relations = []
+        return {
+            "id": eid,
+            "ts": ev.get("ts"),
+            "project": ev.get("project_name") or ev.get("project") or "*",
+            "kind": ev.get("kind"),
+            "text": ev.get("text"),
+            "viewpoint": ev.get("viewpoint") or "unknown",
+            "valid": bool(ev.get("valid", True)),
+            "relations": relations,
+        }
+
+    def _render_event_line(self, ev: Mapping[str, Any]) -> str:
+        return json.dumps(self._event_payload(ev), ensure_ascii=False, separators=(",", ":"), default=str)
+
+    def _plan_batches(self, events: list[dict[str, Any]], scope: Mapping[str, Any]) -> list[list[int]]:
+        tools_tokens = _est_tokens(_STAGE_A_TOOLS)
+        limit = int(scope["context_tokens"])
+        max_output = int(scope["max_output_tokens"])
+        wrapper = "Read this event batch independently. Return the JSON findings object.\n"
+        empty_payload = {
+            "scope": self._public_scope(scope),
+            "batch": {"index": 1, "total": 1, "events": []},
+            "custom_prompt": scope.get("custom_prompt") or "",
+        }
+        empty_user = wrapper + json.dumps(empty_payload, ensure_ascii=False)
+        empty_messages = [
+            {"role": "system", "content": STAGE_A_SYSTEM},
+            {"role": "user", "content": empty_user},
+        ]
+        base_len = len(json.dumps(empty_messages, ensure_ascii=False))
+        fixed_tokens = (max(1, int(base_len / 2.5 + 0.999))
+                        + tools_tokens + max_output)
+
+        def tokens_for(delta: int) -> int:
+            # Outer JSON escapes quotes/backslashes inside the embedded payload.
+            return max(1, int((base_len + delta) / 2.5 + 0.999)) + tools_tokens + max_output
+
+        batches: list[list[int]] = []
+        current: list[int] = []
+        delta = 0
+        for ev in events:
+            piece = json.dumps(self._event_payload(ev), ensure_ascii=False)
+            encoded_len = len(json.dumps(piece, ensure_ascii=False)) - 2
+            add = encoded_len + (1 if current else 0)
+            # Keep a small margin for batch index/total digits and serialization quirks.
+            if current and tokens_for(delta + add) + 8 > limit:
+                batches.append(current)
+                current = []
+                delta = 0
+                add = encoded_len
+            current.append(int(ev["id"]))
+            delta += add
+        if current:
+            batches.append(current)
+        return batches
+
+    def _validate_event_ids(self, raw: Any, allowed_ids: set[int], *, required: bool = False) -> list[int]:
+        if raw is None:
+            raw = []
+        if not isinstance(raw, list):
+            raise DreamValidationError("event_ids must be a list")
+        out: list[int] = []
+        for value in raw:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise DreamValidationError("event_ids must contain integers")
+            if int(value) != value:
+                raise DreamValidationError("event_ids must contain integers")
+            eid = int(value)
+            if eid not in allowed_ids:
+                raise DreamValidationError(f"event_id {eid} is outside the selected scope")
+            if eid not in out:
+                out.append(eid)
+        if required and not out:
+            raise DreamValidationError("finding requires at least one valid event_id")
+        return out
+
+    # ------------------------------------------------------------- tools
+
+    def _filter_recall(self, text: str, allowed_ids: set[int]) -> str:
+        if not text:
+            return text
+        kept: list[str] = []
+        for line in text.splitlines(keepends=True):
+            import re
+            ids = [int(x) for x in re.findall(r"#(\d+)", line)]
+            if not ids or not all(i in allowed_ids for i in ids):
+                continue
+            kept.append(line)
+        return "".join(kept)
+
+    def _tool_dispatch(self, name: str, args: Mapping[str, Any], scope: Mapping[str, Any],
+                       state: Any, allowed_ids: set[int]) -> Any:
+        if not isinstance(args, Mapping):
+            raise DreamingError(f"tool {name} arguments must be an object")
+        project = str(scope.get("project") or "*")
+        readable = set(self.core.project_names())
+        if scope.get("cross_project_read"):
+            allowed_projects = {"*"} | readable
+        else:
+            allowed_projects = {project}
+        global_readable = self._global_readable(scope)
+        if name == "mem_recall":
+            query = str(args.get("query") or "").strip()
+            if not query:
+                raise DreamingError("mem_recall requires query")
+            budget = args.get("budget_tokens")
+            budget = int(budget) if isinstance(budget, (int, float)) and not isinstance(budget, bool) else None
+            rendered = self.core.recall(query, state=state, budget_tokens=budget,
+                                        include_stale=bool(args.get("include_stale")))
+            return self._filter_recall(rendered, allowed_ids)
+        if name in ("mem_neighbors", "neighbours"):
+            eid = args.get("event_id")
+            if isinstance(eid, bool) or not isinstance(eid, (int, float)):
+                raise DreamingError("event_id is outside the dreaming scope")
+            if int(eid) not in allowed_ids:
+                raise DreamingError("event_id is outside the dreaming scope")
+            rels = args.get("rels")
+            depth = int(args.get("depth") or 1)
+            rendered = self.core.neighbours(int(eid), rels=rels, depth=max(1, min(3, depth)))
+            return self._filter_recall(rendered or "", allowed_ids)
+        if name == "expand":
+            eid = args.get("event_id")
+            if isinstance(eid, bool) or not isinstance(eid, (int, float)) or int(eid) not in allowed_ids:
+                raise DreamingError("event_id is outside the dreaming scope")
+            return self.core.expand(int(eid))
+        if name == "proj_list":
+            return self.core.list_projects()
+        if name == "list_events":
+            wanted = args.get("project")
+            if wanted in (None, ""):
+                wanted = project
+            wanted = str(wanted)
+            if wanted not in allowed_projects:
+                raise DreamingError("project is outside the dreaming scope")
+            after = _timeline(args.get("after_ts", args.get("after")))
+            before = _timeline(args.get("before_ts", args.get("before")))
+            if scope.get("after_ts") is not None:
+                after = max(after, float(scope["after_ts"])) if after is not None else float(scope["after_ts"])
+            if scope.get("before_ts") is not None:
+                before = min(before, float(scope["before_ts"])) if before is not None else float(scope["before_ts"])
+            limit = args.get("limit")
+            limit = int(limit) if isinstance(limit, (int, float)) and not isinstance(limit, bool) else 100
+            events = self.store.dream_events(project=wanted, after_ts=after, before_ts=before,
+                                             limit=max(1, min(200, limit)))
+            return [ev for ev in events if int(ev["id"]) in allowed_ids]
+        if name == "read_project":
+            raw_project = args.get("project")
+            wanted = project if raw_project in (None, "") else str(raw_project)
+            if wanted not in allowed_projects:
+                raise DreamingError("project is outside the dreaming scope")
+            file = str(args.get("file") or (USER_FILE if wanted == "*" else CONTEXT_FILE))
+            if wanted == "*":
+                if not global_readable:
+                    raise DreamingError("global preferences are outside the dreaming scope")
+                if file not in (USER_FILE, "user-preferences"):
+                    raise DreamingError("invalid global file")
+                return {"project": "*", "file": USER_FILE, "text": self.base._read_raw("*", USER_FILE)}
+            if file in ("context", CONTEXT_FILE):
+                return {"project": wanted, "file": CONTEXT_FILE,
+                        "text": self.base._read_raw(wanted, CONTEXT_FILE)}
+            if file in ("summary", SUMMARY_FILE):
+                return {"project": wanted, "file": SUMMARY_FILE,
+                        "text": self.base._read_raw(wanted, SUMMARY_FILE)}
+            raise DreamingError("invalid project file")
+        if name == "read_evidence":
+            if args.get("event_id") is not None:
+                eid = args.get("event_id")
+                if isinstance(eid, bool) or not isinstance(eid, (int, float)) or int(eid) not in allowed_ids:
+                    raise DreamingError("event_id is outside the dreaming scope")
+                claim_scopes = set(self._claim_scopes(scope))
+                rows = []
+                for row in self.store.dream_evidence_event(int(eid)):
+                    claim = self.store.dream_claim_get(str(row.get("claim_id") or ""))
+                    if claim is not None and str(claim.get("scope")) in claim_scopes:
+                        rows.append(row)
+                return rows
+            cid = args.get("claim_id")
+            if not cid:
+                raise DreamingError("read_evidence requires claim_id or event_id")
+            claim = self.store.dream_claim_get(str(cid))
+            if claim is None or claim["scope"] not in set(self._claim_scopes(scope)):
+                raise DreamingError("claim is outside the dreaming scope")
+            evidence = [row for row in self.store.dream_evidence_claim(str(cid))
+                        if int(row.get("event_id") or 0) in allowed_ids]
+            return {"claim_id": str(cid), "evidence": evidence}
+        raise DreamingError(f"unknown dreaming tool: {name}")
+
+    def _call_tools(self, tool_calls: list[dict[str, Any]], scope: Mapping[str, Any], state: Any,
+                    runtime: dict[str, int], allowed_ids: set[int],
+                    allowed_names: Optional[set[str]] = None) -> list[dict[str, Any]]:
+        limit = int(scope["max_tool_calls"])
+        messages: list[dict[str, Any]] = []
+        for call in tool_calls:
+            if runtime["tools"] >= limit:
+                raise _BudgetExceeded("dreaming tool call budget exceeded")
+            runtime["tools"] += 1
+            name = str(call.get("name") or "")
+            if allowed_names is not None and name not in allowed_names:
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": str(call.get("id") or ""),
+                    "name": name,
+                    "content": json.dumps({"error": f"tool {name} is not available in this stage"}),
+                })
+                continue
+            raw_args = call.get("arguments")
+            try:
+                args = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+            except (TypeError, ValueError) as exc:
+                raise DreamingError("tool arguments are not valid JSON") from exc
+            if not isinstance(args, dict):
+                raise DreamingError("tool arguments must be an object")
+            try:
+                result = self._tool_dispatch(name, args, scope, state, allowed_ids)
+            except DreamingError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - tool failure aborts safely
+                raise DreamingError(f"tool {call.get('name')} failed: {type(exc).__name__}: {exc}") from exc
+            messages.append({
+                "role": "tool",
+                "tool_call_id": str(call.get("id") or ""),
+                "name": name,
+                "content": json.dumps(result, ensure_ascii=False, default=str),
+            })
+        return messages
+
+    def _check_cancel(self, run_id: int) -> None:
+        if run_id in self._cancel:
+            raise _Cancelled()
+        run = self.store.dream_run_get(run_id)
+        if run is not None:
+            detail = run.get("detail") if isinstance(run.get("detail"), dict) else {}
+            if detail.get("cancel_requested"):
+                raise _Cancelled()
+
+    def _complete(self, run_id: int, scope: Mapping[str, Any], messages: list[dict[str, Any]],
+                  tools: list[dict[str, Any]], state: Any, runtime: dict[str, int],
+                  allowed_ids: set[int],
+                  allowed_names: Optional[set[str]] = None) -> dict[str, Any]:
+        limit = int(scope["max_model_calls"])
+        while True:
+            self._check_cancel(run_id)
+            if runtime["models"] >= limit:
+                raise _BudgetExceeded("dreaming model call budget exceeded")
+            request_tokens = _est_tokens(messages) + _est_tokens(tools) + int(scope["max_output_tokens"])
+            if request_tokens > int(scope["context_tokens"]):
+                raise _BudgetExceeded("dreaming context budget exceeded")
+            runtime["models"] += 1
+            message = self.client.complete(messages, tools=tools)
+            if not isinstance(message, Mapping):
+                raise DreamingError("dreaming model returned a non-object message")
+            tool_calls = message_tool_calls(message)
+            if tool_calls:
+                tool_messages = self._call_tools(tool_calls, scope, state, runtime, allowed_ids,
+                                                 allowed_names=allowed_names)
+                messages.append({"role": "assistant", "content": message.get("content"),
+                                 "tool_calls": message.get("tool_calls")})
+                messages.extend(tool_messages)
+                continue
+            return _parse_json_object(message.get("content"))
+
+    # ------------------------------------------------------ stage A parsing
+
+    @staticmethod
+    def _string_list(value: Any, name: str) -> list[str]:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise DreamValidationError(f"{name} must be a list")
+        out = []
+        for item in value:
+            if isinstance(item, Mapping):
+                text = str(item.get("statement") or item.get("text") or item.get("question") or "").strip()
+            else:
+                text = str(item or "").strip()
+            if text:
+                out.append(text)
+        return out
+
+    def _parse_stage_a(self, data: Mapping[str, Any], allowed_ids: set[int]) -> dict[str, Any]:
+        if not isinstance(data, Mapping):
+            raise DreamValidationError("stage A response must be a JSON object")
+        raw_findings = data.get("findings", [])
+        if not isinstance(raw_findings, list):
+            raise DreamValidationError("findings must be a list")
+        findings: list[dict[str, Any]] = []
+        for raw in raw_findings:
+            if not isinstance(raw, Mapping):
+                raise DreamValidationError("each finding must be an object")
+            statement = str(raw.get("statement") or raw.get("text") or raw.get("summary")
+                            or raw.get("claim") or "").strip()
+            if not statement:
+                raise DreamValidationError("finding statement is required")
+            event_ids = self._validate_event_ids(raw.get("event_ids"), allowed_ids, required=True)
+            confidence = raw.get("confidence")
+            if not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
+                confidence = 0.5
+            findings.append({
+                "statement": statement,
+                "event_ids": event_ids,
+                "kind": str(raw.get("kind") or "finding"),
+                "confidence": float(confidence),
+            })
+        return {
+            "findings": findings,
+            "key_points": self._string_list(data.get("key_points"), "key_points"),
+            "open_questions": self._string_list(data.get("open_questions"), "open_questions"),
+        }
+
+    # -------------------------------------------------------- stage B context
+
+    def _build_stage_context(self, scope: Mapping[str, Any], detail: Mapping[str, Any],
+                             *, question: Optional[str] = None,
+                             prior_proposals: Optional[list[dict[str, Any]]] = None) -> tuple[dict[str, Any], dict[str, Any]]:
+        documents: dict[str, str] = {}
+        file_hashes: dict[str, str] = {}
+        for doc_scope in self._doc_scopes(scope):
+            for file in self.base._files(doc_scope):
+                raw = self.base._read_raw(doc_scope, file)
+                key = f"{doc_scope}|{file}"
+                documents[key] = raw
+                file_hashes[key] = _sha(raw)
+        claims_out: list[dict[str, Any]] = []
+        claim_base: dict[str, dict[str, Any]] = {}
+        for claim_scope in self._claim_scopes(scope):
+            for claim in self.base._scope_claims(claim_scope):
+                cid = str(claim["claim_id"])
+                raw_claim = self.store.dream_claim_get(cid)
+                if raw_claim is None:
+                    continue
+                file_key = f"{claim_scope}|{claim['file']}"
+                evidence_events = []
+                for eid in (claim.get("evidence") or [])[:20]:
+                    ev = self.store.get_event(int(eid))
+                    if ev is not None:
+                        evidence_events.append({
+                            "id": int(ev["id"]), "ts": ev.get("ts"),
+                            "project": ev.get("project_name") or ev.get("project") or "*",
+                            "kind": ev.get("kind"), "text": ev.get("text"),
+                        })
+                item = dict(claim)
+                item["scope"] = claim_scope
+                item["project"] = raw_claim.get("project") or ("*" if claim_scope == "*" else claim_scope)
+                item["evidence_events"] = evidence_events
+                item["modifiable"] = self._can_modify(scope, claim_scope, str(claim["file"]))
+                versions = self.store.dream_versions(cid)
+                last_confirmed = next(
+                    (ver for ver in reversed(versions)
+                     if ver.get("status") in ("human_confirmed", "deep_verified")),
+                    None,
+                )
+                if last_confirmed is not None:
+                    confirmed_evidence = [
+                        int(row["event_id"])
+                        for row in self.store.dream_evidence_claim(cid)
+                        if int(row.get("claim_version") or 0) == int(last_confirmed["version"])
+                    ]
+                    item["last_confirmed"] = {
+                        "version": int(last_confirmed["version"]),
+                        "text": str(last_confirmed.get("text") or ""),
+                        "status": str(last_confirmed.get("status") or ""),
+                        "reason": str(last_confirmed.get("reason") or ""),
+                        "evidence": confirmed_evidence,
+                    }
+                else:
+                    item.pop("last_confirmed", None)
+                claims_out.append(item)
+                claim_base[cid] = {
+                    "version": int(raw_claim["version"]),
+                    "text": str(raw_claim["text"]),
+                    "text_sha": str(raw_claim["text_sha"]),
+                    "status": str(raw_claim["status"]),
+                    "scope": claim_scope, "file": str(raw_claim["file"]),
+                    "section": str(raw_claim["section"]),
+                    "project": raw_claim.get("project") or ("*" if claim_scope == "*" else claim_scope),
+                    "evidence_fp": _evidence_fp([
+                        int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
+                    ]),
+                }
+        context: dict[str, Any] = {
+            "scope": self._public_scope(scope),
+            "findings": detail.get("findings") or [],
+            "open_questions": detail.get("open_questions") or [],
+            "custom_prompt": scope.get("custom_prompt") or "",
+            "documents": documents,
+            "claims": claims_out,
+        }
+        if question is not None:
+            context["followup_question"] = question
+            context["prior_proposals"] = prior_proposals or []
+        baseline = {"claims": claim_base, "files": file_hashes, "documents": documents}
+        return context, baseline
+
+    # ---------------------------------------------------- stage B validation
+
+    def _ids_alias(self, item: Mapping[str, Any], keys: tuple[str, ...], allowed_ids: set[int]) -> list[int]:
+        raw: Any = None
+        for key in keys:
+            if key in item and item.get(key) is not None:
+                raw = item.get(key)
+                break
+        if raw is None:
+            return []
+        return self._validate_event_ids(raw, allowed_ids, required=False)
+
+    def _is_suppressed(self, cid: str, old_text: str, new_text: str,
+                       support_ids: list[int], oppose_ids: list[int]) -> bool:
+        fp = _evidence_fp(list(support_ids) + list(oppose_ids))
+        old_sha = _sha(old_text)
+        new_sha = _sha(new_text)
+        for change in self.store.dream_changes_claim(cid):
+            if change.get("status") != "rejected":
+                continue
+            if change.get("operation") not in ("deep_proposal", "deep_restore"):
+                continue
+            try:
+                payload = json.loads(change.get("payload") or "{}")
+            except (TypeError, ValueError):
+                payload = {}
+            proposal_ids = {int(x) for x in list(support_ids) + list(oppose_ids)}
+            if change.get("operation") == "deep_proposal":
+                if (payload.get("evidence_fp") == fp
+                        and payload.get("old_sha") == old_sha
+                        and payload.get("new_text_sha") == new_sha):
+                    return True
+            elif change.get("operation") == "deep_restore":
+                if payload.get("restored_text_sha") != old_sha:
+                    continue
+                try:
+                    restored_ids = {int(x) for x in json.loads(change.get("evidence_ids") or "[]")}
+                except (TypeError, ValueError):
+                    restored_ids = set()
+                if proposal_ids and proposal_ids <= restored_ids:
+                    return True
+                if not proposal_ids and payload.get("evidence_fp") == fp:
+                    return True
+        return False
+
+    @staticmethod
+    def _verification_outcome(raw: Mapping[str, Any]) -> str:
+        """Map model verification wording to confirmed/refuted/needs_more_evidence."""
+        for key in ("status", "result", "decision", "outcome", "verification", "verdict"):
+            value = raw.get(key)
+            if isinstance(value, str):
+                v = value.strip().lower().replace("-", "_").replace(" ", "_")
+                if v in ("confirmed", "verified", "supported", "confirm", "valid", "accept",
+                         "accepted", "pass", "passed", "true", "yes"):
+                    return "confirmed"
+                if v in ("refuted", "rejected", "contradicted", "invalid", "unsupported",
+                         "fail", "failed", "false", "reject", "no"):
+                    return "refuted"
+                if v in ("needs_more_evidence", "needs_more_proof", "needs_more", "needs_proof",
+                         "insufficient", "uncertain", "unknown", "inconclusive",
+                         "low_confidence", "needs_review", "pending", "unverified"):
+                    return "needs_more_evidence"
+        for key in ("confirmed", "verified", "supported"):
+            if raw.get(key) is True:
+                return "confirmed"
+        if raw.get("refuted") is True or raw.get("contradicted") is True:
+            return "refuted"
+        if (raw.get("needs_more_evidence") is True or raw.get("needs_more_proof") is True
+                or raw.get("uncertain") is True):
+            return "needs_more_evidence"
+        confidence = raw.get("confidence")
+        if confidence is not None:
+            try:
+                if float(confidence) < 0.5:
+                    return "needs_more_evidence"
+            except (TypeError, ValueError):
+                pass
+        return "confirmed" if raw.get("event_ids") else "needs_more_evidence"
+
+    @staticmethod
+    def _proposal_kind(raw: Mapping[str, Any]) -> str:
+        value = str(raw.get("operation") or raw.get("op") or raw.get("proposal_type")
+                    or raw.get("type") or "").strip().lower().replace("-", "_").replace(" ", "_")
+        aliases = {
+            "add": "add", "new": "add", "create": "add", "insert": "add",
+            "modify": "modify", "update": "modify", "refine": "modify",
+            "replace": "modify", "supersede": "modify", "change": "modify",
+            "delete": "delete", "remove": "delete", "retire": "delete",
+            "merge": "merge", "combine": "merge",
+            "split": "split", "divide": "split",
+            "uncertain": "uncertain", "ambiguity": "uncertain", "ambiguous": "uncertain",
+            "candidate": "uncertain", "hypothesis": "uncertain", "doubt": "uncertain",
+            "question": "uncertain",
+        }
+        return aliases.get(value, value)
+
+    @staticmethod
+    def _proposal_review_decision(raw: Mapping[str, Any], kind: str, file: str,
+                                  confidence: Any = None) -> tuple[bool, str]:
+        """Return (requires_human_review, reason) for a Stage B proposal."""
+        if file == USER_FILE:
+            return True, "global preference changes require human confirmation"
+        if kind in ("delete", "merge", "split", "uncertain"):
+            return True, f"{kind} proposals require human review"
+        for key in ("requires_human_review", "needs_human_review", "requires_review",
+                    "needs_review", "human_review", "ambiguous", "uncertain"):
+            if raw.get(key) is True:
+                return True, "model marked the proposal as ambiguous or needing review"
+        risk = str(raw.get("risk") or raw.get("risk_level") or "").strip().lower()
+        if risk in ("high", "medium", "unknown", "ambiguous"):
+            return True, f"model risk level is {risk}"
+        auto_value = raw.get("auto_commit", raw.get("safe"))
+        if auto_value is False:
+            return True, "model marked the proposal as not safe to auto-commit"
+        if confidence is None:
+            confidence = raw.get("confidence")
+        if confidence is not None:
+            try:
+                if float(confidence) < 0.75:
+                    return True, "low-confidence proposal requires human review"
+            except (TypeError, ValueError):
+                return True, "invalid confidence requires human review"
+        if auto_value is True:
+            return False, ""
+        return False, ""
+
+    def _validate_stage_b(self, data: Mapping[str, Any], scope: Mapping[str, Any],
+                          allowed_ids: set[int], baseline: Mapping[str, Any],
+                          revision: int, now: float) -> dict[str, Any]:
+        if not isinstance(data, Mapping):
+            raise DreamValidationError("stage B response must be a JSON object")
+        raw_verifications = data.get("verifications", [])
+        if raw_verifications is None:
+            raw_verifications = []
+        if not isinstance(raw_verifications, list):
+            raise DreamValidationError("verifications must be a list")
+        raw_proposals = data.get("proposals", [])
+        if raw_proposals is None:
+            raw_proposals = []
+        if not isinstance(raw_proposals, list):
+            raise DreamValidationError("proposals must be a list")
+
+        claim_base = baseline.get("claims") or {}
+        file_base = baseline.get("files") or {}
+        verifications: list[dict[str, Any]] = []
+        proposals: list[dict[str, Any]] = []
+        conflicts: list[dict[str, Any]] = []
+        suppressed: list[dict[str, Any]] = []
+        verified_claims: set[str] = set()
+        proposed_claims: set[str] = set()
+
+        baseline_docs = baseline.get("documents") or {}
+
+        def current_file_ok(claim_scope: str, file: str) -> tuple[bool, str]:
+            key = f"{claim_scope}|{file}"
+            expected = file_base.get(key)
+            if expected is None:
+                return False, "no baseline for file"
+            try:
+                raw = self.base._read_raw(claim_scope, file)
+            except Exception:  # noqa: BLE001
+                return False, "unable to read current file"
+            return _sha(raw) == expected, str(expected)
+
+        def latest_doc_diff(claim_scope: str, file: str) -> str:
+            key = f"{claim_scope}|{file}"
+            old_raw = str(baseline_docs.get(key, ""))
+            try:
+                new_raw = self.base._read_raw(claim_scope, file)
+            except Exception:  # noqa: BLE001
+                new_raw = old_raw
+            if old_raw == new_raw:
+                return ""
+            return self._diff(file, old_raw, new_raw)
+
+        for raw in raw_verifications:
+            if not isinstance(raw, Mapping):
+                raise DreamValidationError("each verification must be an object")
+            cid = str(raw.get("claim_id") or "").strip()
+            if not cid:
+                raise DreamValidationError("verification requires claim_id")
+            if cid in verified_claims or cid in proposed_claims:
+                raise DreamValidationError("claim cannot be both verified and proposed or verified twice")
+            if "base_version" not in raw:
+                raise DreamValidationError("verification requires base_version")
+            base_version = _int_value(raw.get("base_version"), "base_version")
+            reason = str(raw.get("reason") or "").strip()
+            event_ids = self._validate_event_ids(raw.get("event_ids"), allowed_ids, required=False)
+            outcome = self._verification_outcome(raw)
+            claim = self.store.dream_claim_get(cid)
+            if claim is None:
+                raise DreamValidationError("unknown claim_id in verification")
+            if not self._can_modify(scope, str(claim["scope"]), str(claim["file"])):
+                raise DreamValidationError("verification target is outside modifiable targets")
+            base_claim = claim_base.get(cid)
+            if base_claim is None:
+                conflicts.append({"claim_id": cid, "base_version": base_version,
+                                  "reason": "claim not present in run baseline"})
+                continue
+            if int(base_version) != int(base_claim["version"]):
+                conflicts.append({"claim_id": cid, "base_version": base_version,
+                                  "current_version": int(claim["version"]),
+                                  "latest_diff": self._latest_diff(str(base_claim.get("text") or ""),
+                                                                   str(claim.get("text") or "")),
+                                  "reason": "stale base_version"})
+                continue
+            file_ok, fp = current_file_ok(str(claim["scope"]), str(claim["file"]))
+            if (claim["status"] != "pending" or base_claim.get("status") != "pending"
+                    or int(claim["version"]) != int(base_claim["version"])
+                    or str(claim["text_sha"]) != str(base_claim["text_sha"])
+                    or base_claim.get("evidence_fp") != _evidence_fp([
+                        int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
+                    ])
+                    or not file_ok):
+                latest = (self._latest_diff(str(base_claim.get("text") or ""),
+                                            str(claim.get("text") or ""))
+                          or latest_doc_diff(str(claim["scope"]), str(claim["file"])))
+                conflicts.append({
+                    "claim_id": cid, "base_version": base_version,
+                    "current_version": int(claim["version"]),
+                    "current_status": claim["status"],
+                    "latest_diff": latest,
+                    "reason": "claim or document changed since baseline",
+                })
+                continue
+            verified_claims.add(cid)
+            if outcome != "confirmed":
+                verifications.append({
+                    "claim_id": cid, "base_version": base_version, "reason": reason,
+                    "event_ids": event_ids, "file_fp": fp, "status": outcome,
+                    "scope": str(claim["scope"]), "file": str(claim["file"]),
+                    "claim_status": str(claim["status"]),
+                })
+                continue
+            verifications.append({
+                "claim_id": cid, "base_version": base_version, "reason": reason,
+                "event_ids": event_ids, "file_fp": fp,
+                "scope": str(claim["scope"]), "file": str(claim["file"]),
+                "status": "confirmed",
+            })
+
+        def build_add(raw_item: Mapping[str, Any], kind_name: str) -> Optional[dict[str, Any]]:
+            file = str(raw_item.get("file") or "").strip()
+            if not file and kind_name == "uncertain":
+                file = CONTEXT_FILE
+            if file not in (SUMMARY_FILE, CONTEXT_FILE, USER_FILE):
+                raise DreamValidationError("ADD requires a valid file")
+            raw_section = raw_item.get("section")
+            if raw_section is None and kind_name == "uncertain":
+                raw_section = "context" if file != SUMMARY_FILE else "summary"
+            if raw_section is None:
+                raise DreamValidationError("ADD requires a section enum")
+            section = str(raw_section or "").strip().lower()
+            if section not in _SECTION_ENUM:
+                raise DreamValidationError("ADD section must be a known section enum")
+            if file == SUMMARY_FILE and section != "summary":
+                raise DreamValidationError("summary.md section must be 'summary'")
+            if file != SUMMARY_FILE and section == "summary":
+                raise DreamValidationError("list files cannot use the summary section")
+            project = "*" if file == USER_FILE else str(
+                raw_item.get("project") or scope.get("project") or "").strip()
+            if not project:
+                raise DreamValidationError("ADD requires a project")
+            if project == "*" and file != USER_FILE:
+                raise DreamValidationError("project file ADD requires a project name")
+            if file != USER_FILE and project not in self.core.project_names():
+                raise DreamValidationError("ADD targets an unknown project")
+            if not self._can_modify(scope, project, file):
+                raise DreamValidationError("proposal target is outside modifiable targets")
+            raw_text = raw_item.get("new_text", raw_item.get("text", raw_item.get("statement", "")))
+            if raw_text is None and kind_name == "uncertain":
+                raw_text = raw_item.get("hypothesis", reason)
+            new_text = _normalize_text(file, raw_text)
+            if not new_text:
+                raise DreamValidationError("ADD requires non-empty new_text")
+            existing_active = None
+            for claim in self.store.dream_claim_list(scope=project, file=file):
+                if (claim["section"] == section and claim["text"] == new_text
+                        and claim["status"] in ACTIVE_STATUSES):
+                    existing_active = claim
+                    break
+            if existing_active is not None:
+                suppressed.append({"claim_id": existing_active["id"], "reason": "duplicate active claim"})
+                return None
+            new_cid = "clm_" + hashlib.sha1(
+                f"deep:{project}:{file}:{section}:{new_text}".encode("utf-8")
+            ).hexdigest()[:12]
+            existing_claim = self.store.dream_claim_get(new_cid)
+            if existing_claim is not None and existing_claim["status"] not in ("candidate",):
+                suppressed.append({"claim_id": new_cid, "reason": "claim already exists"})
+                return None
+            add_support = self._ids_alias(raw_item, ("support_event_ids", "support_ids", "event_ids"), allowed_ids)
+            add_oppose = self._ids_alias(raw_item, ("oppose_event_ids", "oppose_ids"), allowed_ids)
+            if self._is_suppressed(new_cid, "", new_text, add_support, add_oppose):
+                suppressed.append({"claim_id": new_cid, "reason": "same evidence proposal rejected"})
+                return None
+            file_key = f"{project}|{file}"
+            expected_fp = file_base.get(file_key)
+            if expected_fp is None:
+                conflicts.append({"claim_id": new_cid, "reason": "no baseline for target file"})
+                return None
+            try:
+                current_raw = self.base._read_raw(project, file)
+            except Exception:  # noqa: BLE001
+                conflicts.append({"claim_id": new_cid, "reason": "target file unreadable"})
+                return None
+            if _sha(current_raw) != expected_fp:
+                latest = latest_doc_diff(project, file)
+                if not latest:
+                    latest = self._latest_diff(
+                        str(baseline_docs.get(file_key, "")), current_raw)
+                conflicts.append({
+                    "claim_id": new_cid, "reason": "target document changed since baseline",
+                    "latest_diff": latest, "current_text": current_raw,
+                })
+                return None
+            if new_cid in proposed_claims:
+                raise DreamValidationError("duplicate proposal for claim")
+            proposed_claims.add(new_cid)
+            requires_review, review_reason = self._proposal_review_decision(
+                raw_item, kind_name, file, raw_item.get("confidence"))
+            if file == USER_FILE:
+                requires_review = True
+                review_reason = "global preferences require human confirmation"
+            proposal = {
+                "claim_id": new_cid, "operation": "add", "project": project,
+                "scope": "*" if file == USER_FILE else project, "file": file,
+                "section": section, "old_text": "", "new_text": new_text,
+                "base_version": int(existing_claim["version"]) if existing_claim else 0,
+                "base_fp": expected_fp,
+                "base_raw": str(baseline_docs.get(f"{project if file != USER_FILE else '*'}|{file}", "")),
+                "revision": revision, "reason": reason,
+                "support_ids": add_support, "oppose_ids": add_oppose,
+                "diff": self._diff(file, "", new_text),
+                "status": "open", "new_claim": existing_claim is None,
+                "proposal_type": kind_name,
+                "requires_human_review": requires_review,
+                "review_reason": review_reason,
+                "auto_commit": False,
+                "confidence": raw_item.get("confidence"),
+                "created_ts": now,
+            }
+            proposals.append(proposal)
+            return proposal
+
+        for raw in raw_proposals:
+            if not isinstance(raw, Mapping):
+                raise DreamValidationError("each proposal must be an object")
+            raw_item = dict(raw)
+            cid = str(raw_item.get("claim_id") or "").strip()
+            kind = self._proposal_kind(raw_item)
+            reason = str(raw_item.get("reason") or "").strip() or "deep proposal"
+            support_ids = self._ids_alias(raw_item, ("support_event_ids", "support_ids", "event_ids"), allowed_ids)
+            oppose_ids = self._ids_alias(raw_item, ("oppose_event_ids", "oppose_ids"), allowed_ids)
+            if (not cid or kind == "add" or (kind == "uncertain" and not cid)):
+                if kind == "uncertain":
+                    raw_item.setdefault("file", CONTEXT_FILE)
+                    raw_item.setdefault("section", "context")
+                    if not raw_item.get("new_text") and not raw_item.get("text"):
+                        raw_item["new_text"] = (
+                            raw_item.get("statement") or raw_item.get("hypothesis") or reason)
+                build_add(raw_item, "uncertain" if kind == "uncertain" else "add")
+                continue
+            claim = self.store.dream_claim_get(cid)
+            if claim is None:
+                raise DreamValidationError("unknown claim_id in proposal")
+            if not self._can_modify(scope, str(claim["scope"]), str(claim["file"])):
+                raise DreamValidationError("proposal target is outside modifiable targets")
+            file = str(raw_item.get("file") or claim["file"])
+            section = str(raw_item.get("section") or claim["section"])
+            if file != claim["file"] or section != claim["section"]:
+                raise DreamValidationError("proposal file/section does not match target claim")
+            raw_text_value = raw_item.get("new_text", raw_item.get("text", claim["text"]))
+            extra_split: list[str] = []
+            if kind == "delete":
+                new_text = ""
+            elif kind == "split":
+                parts = raw_item.get("parts") or raw_item.get("split_parts") or raw_item.get("new_texts")
+                if parts is None and isinstance(raw_text_value, list):
+                    parts = raw_text_value
+                if parts is None and isinstance(raw_text_value, str):
+                    lines = [line.strip() for line in raw_text_value.splitlines() if line.strip()]
+                    if len(lines) > 1:
+                        parts = lines
+                if not isinstance(parts, list) or not parts:
+                    raise DreamValidationError("split requires parts")
+                normalized_parts = [_normalize_text(file, str(part)) for part in parts if str(part).strip()]
+                if not normalized_parts:
+                    raise DreamValidationError("split requires parts")
+                new_text = normalized_parts[0]
+                extra_split = normalized_parts[1:]
+            else:
+                if isinstance(raw_text_value, list):
+                    raise DreamValidationError("new_text must be a string")
+                new_text = _normalize_text(str(claim["file"]), raw_text_value)
+            merge_claim_ids: list[str] = []
+            if kind == "merge":
+                raw_merge_ids: Any = None
+                for key in ("merge_claim_ids", "source_claim_ids", "claim_ids",
+                            "other_claim_ids", "merge_ids"):
+                    if raw_item.get(key) is not None:
+                        raw_merge_ids = raw_item.get(key)
+                        break
+                if isinstance(raw_merge_ids, str):
+                    raw_merge_ids = [part.strip() for part in raw_merge_ids.replace(";", ",").split(",")]
+                if raw_merge_ids is None:
+                    raw_merge_ids = []
+                if not isinstance(raw_merge_ids, list):
+                    raise DreamValidationError("merge_claim_ids must be a list")
+                merge_texts: list[str] = []
+                for mid_raw in raw_merge_ids:
+                    mid = str(mid_raw or "").strip()
+                    if not mid or mid == cid or mid in merge_claim_ids:
+                        continue
+                    other = self.store.dream_claim_get(mid)
+                    if other is None:
+                        raise DreamValidationError("unknown merge source claim_id")
+                    if not self._can_modify(scope, str(other["scope"]), str(other["file"])):
+                        raise DreamValidationError("merge source is outside modifiable targets")
+                    if other["status"] not in ACTIVE_STATUSES:
+                        conflicts.append({"claim_id": mid, "reason": "merge source is no longer active"})
+                        continue
+                    if (str(other["scope"]) != str(claim["scope"])
+                            or str(other["file"]) != str(claim["file"])
+                            or str(other["section"]) != str(claim["section"])):
+                        conflicts.append({"claim_id": mid, "reason": "merge source is in a different document"})
+                        continue
+                    merge_claim_ids.append(mid)
+                    merge_texts.append(str(other["text"]))
+                if not raw_item.get("new_text") and not raw_item.get("text") and merge_texts:
+                    combined = [str(claim["text"])] + merge_texts
+                    new_text = _normalize_text(file, "；".join(part for part in combined if part))
+            if new_text == claim["text"] and not extra_split and not merge_claim_ids:
+                continue
+            base_claim = claim_base.get(cid)
+            if base_claim is None:
+                conflicts.append({"claim_id": cid, "reason": "claim not present in run baseline",
+                                  "latest_diff": self._latest_diff("", str(claim.get("text") or ""))})
+                continue
+            if cid in verified_claims or cid in proposed_claims:
+                raise DreamValidationError("claim cannot be both verified and proposed or proposed twice")
+            if claim["status"] not in ACTIVE_STATUSES or claim["status"] == "detached":
+                conflicts.append({"claim_id": cid,
+                                  "latest_diff": latest_doc_diff(str(claim["scope"]), str(claim["file"])),
+                                  "reason": "target claim is no longer active"})
+                continue
+            if "base_version" in raw_item and raw_item.get("base_version") is not None:
+                if _int_value(raw_item.get("base_version"), "base_version") != int(base_claim["version"]):
+                    conflicts.append({
+                        "claim_id": cid, "current_version": int(claim["version"]),
+                        "base_version": int(base_claim["version"]),
+                        "latest_diff": self._latest_diff(str(base_claim.get("text") or ""),
+                                                         str(claim.get("text") or "")),
+                        "reason": "stale base_version",
+                    })
+                    continue
+            file_ok, fp = current_file_ok(str(claim["scope"]), str(claim["file"]))
+            if (int(claim["version"]) != int(base_claim["version"])
+                    or str(claim["text_sha"]) != str(base_claim["text_sha"])
+                    or claim["status"] != base_claim.get("status") or not file_ok):
+                latest = (self._latest_diff(str(base_claim.get("text") or ""),
+                                            str(claim.get("text") or ""))
+                          or latest_doc_diff(str(claim["scope"]), str(claim["file"])))
+                conflicts.append({
+                    "claim_id": cid, "current_version": int(claim["version"]),
+                    "base_version": int(base_claim["version"]),
+                    "latest_diff": latest,
+                    "reason": "claim or document changed since baseline",
+                })
+                continue
+            old_text = str(base_claim.get("text") if base_claim.get("text") is not None else claim["text"])
+            if self._is_suppressed(cid, old_text, new_text, support_ids, oppose_ids):
+                suppressed.append({"claim_id": cid, "reason": "same evidence proposal rejected"})
+                continue
+            existing_eids = {int(r["event_id"]) for r in self.store.dream_evidence_claim(cid)}
+            new_evidence_events = []
+            for eid in support_ids + oppose_ids:
+                if int(eid) not in existing_eids:
+                    ev = self.store.get_event(int(eid))
+                    if ev is not None:
+                        new_evidence_events.append(ev)
+            review_kind = kind if kind in ("delete", "merge", "split", "uncertain") else (
+                "delete" if new_text == "" else "modify")
+            requires_review, review_reason = self._proposal_review_decision(
+                raw_item, review_kind, str(claim["file"]), raw_item.get("confidence"))
+            if claim["file"] == USER_FILE:
+                requires_review = True
+                if (claim["status"] in ("human_confirmed", "deep_verified")
+                        and not _has_correction(new_evidence_events)):
+                    review_reason = (
+                        "human_confirmed global preference requires explicit user correction "
+                        "before automatic review"
+                    )
+                else:
+                    review_reason = "global preference changes require human confirmation"
+            proposed_claims.add(cid)
+            file_ok_fp = fp
+            proposal_type = kind if kind in ("delete", "merge", "split", "uncertain") else (
+                "delete" if new_text == "" else "modify")
+            proposals.append({
+                "claim_id": cid,
+                "operation": "delete" if new_text == "" else "modify",
+                "project": str(claim["scope"]) if claim["scope"] != "*" else "*",
+                "scope": str(claim["scope"]), "file": str(claim["file"]),
+                "section": str(claim["section"]), "old_text": old_text,
+                "new_text": new_text, "base_version": int(base_claim["version"]),
+                "base_fp": file_ok_fp,
+                "base_raw": str(baseline_docs.get(f"{claim['scope']}|{claim['file']}", "")),
+                "revision": revision, "reason": reason,
+                "support_ids": support_ids, "oppose_ids": oppose_ids,
+                "diff": self._diff(str(claim["file"]), old_text, new_text),
+                "status": "open", "new_claim": False,
+                "proposal_type": proposal_type,
+                "merge_claim_ids": merge_claim_ids,
+                "requires_human_review": requires_review,
+                "review_reason": review_reason,
+                "auto_commit": False,
+                "confidence": raw_item.get("confidence"),
+                "created_ts": now,
+            })
+            for part in extra_split:
+                part_raw = {
+                    **raw_item, "claim_id": "", "operation": "add",
+                    "file": str(claim["file"]), "section": str(claim["section"]),
+                    "project": str(claim["scope"]) if claim["scope"] != "*" else "*",
+                    "new_text": part, "requires_human_review": True,
+                }
+                secondary = build_add(part_raw, "add")
+                if secondary is not None:
+                    secondary["proposal_type"] = "split_part"
+                    secondary["requires_human_review"] = True
+                    secondary["review_reason"] = "split part requires human review"
+                    secondary["auto_commit"] = False
+        return {
+            "verifications": verifications, "proposals": proposals,
+            "conflicts": conflicts, "suppressed": suppressed,
+            "candidates": [p for p in proposals if p.get("proposal_type") == "uncertain"],
+        }
+
+    @staticmethod
+    def _diff(file: str, old_text: str, new_text: str) -> str:
+        return "\n".join(difflib.unified_diff(
+            old_text.splitlines(), new_text.splitlines(),
+            fromfile=f"a/{file}", tofile=f"b/{file}", lineterm="",
+        ))
+
+    def _latest_diff(self, old_text: str, new_text: str) -> str:
+        return "\n".join(difflib.unified_diff(
+            old_text.splitlines(), new_text.splitlines(),
+            fromfile="a/current", tofile="b/latest", lineterm="",
+        ))
+
+    def _ensure_candidate_claims(self, proposals: list[dict[str, Any]], scope: Mapping[str, Any],
+                                 now: float, run_id: int) -> None:
+        for proposal in proposals:
+            if proposal.get("operation") != "add":
+                continue
+            cid = str(proposal["claim_id"])
+            existing = self.store.dream_claim_get(cid)
+            if existing is not None:
+                proposal["new_claim"] = False
+                continue
+            evidence = sorted(set(int(x) for x in (proposal.get("support_ids") or [])
+                                  + (proposal.get("oppose_ids") or [])))
+            self.base._insert_claim(
+                scope=str(proposal["scope"]), file=str(proposal["file"]),
+                section=str(proposal["section"]), text=str(proposal["new_text"]),
+                status="candidate", now=now, run_id=run_id, source="deep_proposal",
+                reason=str(proposal.get("reason") or ""), base_version=None,
+                evidence=evidence, claim_id=cid,
+            )
+            proposal["new_claim"] = False
+
+    # --------------------------------------------------------- estimate / run
+
+    def estimate(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        scope = self._normalize_scope(body)
+        events = self._gather_events(scope)
+        batches = self._plan_batches(events, scope)
+        configured = self._client_available()
+        input_tokens = sum(_est_tokens(self._render_event_line(ev)) for ev in events)
+        calls = 0
+        if events:
+            calls = len(batches) + (1 if len(batches) > 1 else 0) + 1
+        per_project: dict[str, int] = {}
+        for ev in events:
+            name = str(ev.get("project_name") or ev.get("project") or "*")
+            per_project[name] = per_project.get(name, 0) + 1
+        result = {
+            "scope": self._public_scope(scope),
+            "project": scope["project"],
+            "mode": scope["mode"],
+            "available": bool(configured),
+            "llm_configured": bool(configured),
+            "enabled": bool(self.policy.enabled),
+            "model": self.policy.llm.model,
+            "has_previous": bool(scope.get("has_previous")),
+            "no_previous": bool(scope.get("no_previous")),
+            "events_count": len(events),
+            "events_by_project": per_project,
+            "input_tokens": int(input_tokens),
+            "estimated_input_tokens": int(input_tokens),
+            "estimated_batches": len(batches),
+            "events_per_batch": [len(batch) for batch in batches],
+            "estimated_model_calls": int(calls),
+            "context_tokens": int(scope["context_tokens"]),
+            "max_output_tokens": int(scope["max_output_tokens"]),
+            "max_model_calls": int(scope["max_model_calls"]),
+            "max_tool_calls": int(scope["max_tool_calls"]),
+            "modifiable_targets": list(scope["modifiable_targets"]),
+        }
+        if scope.get("previous_run_id") is not None:
+            result["previous_run_id"] = scope["previous_run_id"]
+        if not configured:
+            result["error"] = "dreaming.llm is not configured"
+        return result
+
+    def create_run(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        scope = self._normalize_scope(body)
+        if scope.get("mode") == "since_last" and not scope.get("has_previous"):
+            raise DreamValidationError("no previous successful Deep run for this scope")
+        if not self._client_available():
+            raise DreamValidationError("dreaming.llm is not configured")
+        if not self.front.enabled:
+            raise DreamValidationError("front memory is not configured")
+        events = self._gather_events(scope)
+        now = _now()
+        event_ids = [int(ev["id"]) for ev in events]
+        batches = self._plan_batches(events, scope)
+        coverage_to = (max(float(ev.get("ts") or 0.0) for ev in events)
+                       if events else (scope.get("before_ts") if scope.get("before_ts") is not None else now))
+        detail: dict[str, Any] = {
+            "kind": "deep",
+            "scope": scope,
+            "events_total": len(events),
+            "events_read": 0,
+            "events_unread": len(events),
+            "event_ids": event_ids,
+            "batches": batches,
+            "batch_index": 0,
+            "batch_findings": [],
+            "findings": [],
+            "open_questions": [],
+            "key_points": [],
+            "stage": "A",
+            "stage_a_complete": False,
+            "stage_b_done": False,
+            "verifications": [],
+            "verification_conflicts": [],
+            "proposals": [],
+            "revision": 1,
+            "conflicts": [],
+            "suppressed": [],
+            "followups": [],
+            "cancel_requested": False,
+            "cancelled": False,
+            "coverage_to_ts": coverage_to,
+            "model_calls_total": 0,
+            "tool_calls_total": 0,
+        }
+        with self._lock:
+            run_id = self.store.dream_run_add(
+                started_ts=now, trigger=str(body.get("trigger") or "deep"),
+                scope=str(scope["project"]), cursor_before=0, changes_count=len(events),
+                kind="deep",
+            )
+            self.store.dream_run_update(run_id, detail=detail)
+        run = self._execute(run_id)
+        return run
+
+    def _save_checkpoint(self, run_id: int, detail: dict[str, Any],
+                         runtime: Mapping[str, int], *, status: Optional[str] = None,
+                         finished_ts: Optional[float] = None, error: Optional[str] = None) -> None:
+        detail["model_calls_total"] = int(detail.get("model_calls_total", 0))
+        fields: dict[str, Any] = {
+            "detail": detail,
+            "model_calls": int(detail.get("model_calls_total", 0)),
+            "tool_calls": int(detail.get("tool_calls_total", 0)),
+            "intent_count": len(detail.get("findings") or []) + len(detail.get("proposals") or []),
+            "applied_count": int(detail.get(
+                "applied_count", len(detail.get("verifications") or []))),
+        }
+        if status is not None:
+            fields["status"] = status
+        if finished_ts is not None:
+            fields["finished_ts"] = finished_ts
+        if error is not None:
+            fields["error"] = error
+        self.store.dream_run_update(run_id, **fields)
+
+    def _execute(self, run_id: int) -> dict[str, Any]:
+        with self._lock:
+            if run_id in self._active:
+                raise DreamConflictError("run is already executing")
+            self._active.add(run_id)
+            self._cancel.discard(run_id)
+        try:
+            return self._execute_inner(run_id)
+        finally:
+            with self._lock:
+                self._active.discard(run_id)
+                self._cancel.discard(run_id)
+
+    def _stage_a_messages(self, scope: Mapping[str, Any], payload: dict[str, Any],
+                          detail: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """Build a Stage A batch request, carrying traceable prior points when they fit."""
+        system = STAGE_A_SYSTEM
+        base_user = "Read this event batch independently. Return the JSON findings object.\n" + json.dumps(
+            payload, ensure_ascii=False)
+        prior_findings: list[dict[str, Any]] = []
+        prior_points: list[str] = []
+        prior_questions: list[str] = []
+        for batch in detail.get("batch_findings") or []:
+            for finding in batch.get("findings") or []:
+                if isinstance(finding, Mapping):
+                    prior_findings.append({
+                        "statement": finding.get("statement"),
+                        "event_ids": finding.get("event_ids") or [],
+                        "confidence": finding.get("confidence"),
+                    })
+            prior_points.extend(str(p) for p in (batch.get("key_points") or []) if str(p).strip())
+            prior_questions.extend(str(q) for q in (batch.get("open_questions") or []) if str(q).strip())
+        prior_points = list(dict.fromkeys(prior_points))
+        prior_questions = list(dict.fromkeys(prior_questions))
+        prior: dict[str, Any] = {
+            "findings": prior_findings[-40:],
+            "key_points": prior_points[-40:],
+            "open_questions": prior_questions[-20:],
+        }
+        if not any(prior.values()):
+            return [{"role": "system", "content": system},
+                    {"role": "user", "content": base_user}]
+        limit = int(scope["context_tokens"])
+        while any(prior.values()):
+            payload_with_prior = dict(payload)
+            payload_with_prior["prior_batches"] = prior
+            user = ("Read this event batch independently. Prior batches are provided only as "
+                    "traceable notes; re-check concrete event IDs in this batch. Return the JSON "
+                    "findings object.\n" + json.dumps(payload_with_prior, ensure_ascii=False))
+            messages = [{"role": "system", "content": system},
+                        {"role": "user", "content": user}]
+            total = (_est_tokens(messages) + _est_tokens(_STAGE_A_TOOLS)
+                     + int(scope["max_output_tokens"]))
+            if total <= limit:
+                return messages
+            # Drop the least essential prior material first so the current batch stays intact.
+            if prior["key_points"]:
+                prior["key_points"] = prior["key_points"][1:]
+            elif prior["open_questions"]:
+                prior["open_questions"] = prior["open_questions"][1:]
+            elif prior["findings"]:
+                prior["findings"] = prior["findings"][1:]
+        return [{"role": "system", "content": system},
+                {"role": "user", "content": base_user}]
+
+    def _execute_inner(self, run_id: int) -> dict[str, Any]:
+        run = self.store.dream_run_get(run_id)
+        if run is None:
+            raise DreamValidationError("run not found")
+        detail = dict(run.get("detail") or {})
+        scope = dict(detail.get("scope") or {})
+        now = _now()
+        runtime = {"models": 0, "tools": 0}
+        base_models = int(detail.get("model_calls_total", 0) or 0)
+        base_tools = int(detail.get("tool_calls_total", 0) or 0)
+        state = self.core.new_recall_state()
+        allowed_ids = set(int(x) for x in (detail.get("event_ids") or []))
+        event_map = {int(ev["id"]): ev for ev in self.store.get_events(sorted(allowed_ids))}
+        # Preserve the stored selected order rather than get_events ordering.
+        ordered_events = [event_map[eid] for eid in detail.get("event_ids") or [] if int(eid) in event_map]
+        if not detail.get("batches") and ordered_events:
+            detail["batches"] = self._plan_batches(ordered_events, scope)
+        batches = detail.get("batches") or []
+        try:
+            # Zero-event run: finish cleanly without model calls.
+            if not ordered_events:
+                detail["stage_a_complete"] = True
+                detail["stage_b_done"] = True
+                detail["stage"] = "done"
+                detail["events_read"] = 0
+                detail["events_unread"] = 0
+                detail["finished_ts"] = now
+                self._save_checkpoint(run_id, detail, runtime, status="ok", finished_ts=now)
+                return self.store.dream_run_get(run_id)
+
+            # ---- Stage A: independent blind reading in token-bounded batches.
+            if not detail.get("stage_a_complete"):
+                detail["stage"] = "A"
+                batch_index = int(detail.get("batch_index") or 0)
+                while batch_index < len(batches):
+                    self._check_cancel(run_id)
+                    batch_ids = [int(x) for x in batches[batch_index]]
+                    batch_events = [event_map[eid] for eid in batch_ids if eid in event_map]
+                    if batch_events:
+                        payload = {
+                            "scope": self._public_scope(scope),
+                            "batch": {"index": batch_index + 1, "total": len(batches),
+                                      "events": [self._event_payload(ev) for ev in batch_events]},
+                            "custom_prompt": scope.get("custom_prompt") or "",
+                        }
+                        messages = self._stage_a_messages(scope, payload, detail)
+                        data = self._complete(run_id, scope, messages, _STAGE_A_TOOLS,
+                                              state, runtime, allowed_ids,
+                                              allowed_names=_STAGE_A_TOOL_NAMES)
+                        parsed = self._parse_stage_a(data, allowed_ids)
+                        detail.setdefault("batch_findings", []).append({
+                            "batch_index": batch_index,
+                            "findings": parsed["findings"],
+                            "key_points": parsed["key_points"],
+                            "open_questions": parsed["open_questions"],
+                        })
+                        detail.setdefault("key_points", []).extend(parsed["key_points"])
+                        detail.setdefault("open_questions", []).extend(parsed["open_questions"])
+                    batch_index += 1
+                    detail["batch_index"] = batch_index
+                    read_ids = set()
+                    for done_batch in batches[:batch_index]:
+                        read_ids.update(int(x) for x in done_batch if int(x) in event_map)
+                    detail["events_read"] = len(read_ids)
+                    detail["events_unread"] = max(0, len(ordered_events) - len(read_ids))
+                    detail["model_calls_total"] = base_models + runtime["models"]
+                    detail["tool_calls_total"] = base_tools + runtime["tools"]
+                    self._save_checkpoint(run_id, detail, runtime)
+
+                # Synthesize cross-batch findings (or keep a single batch result).
+                if len(batches) > 1:
+                    self._check_cancel(run_id)
+                    synth_batches = [{
+                        "batch_index": b.get("batch_index"),
+                        "findings": list(b.get("findings") or []),
+                        "key_points": list(b.get("key_points") or []),
+                        "open_questions": list(b.get("open_questions") or []),
+                    } for b in (detail.get("batch_findings") or [])]
+                    limit = int(scope["context_tokens"])
+                    while True:
+                        synth_payload = json.dumps({
+                            "scope": self._public_scope(scope),
+                            "batches": synth_batches,
+                            "custom_prompt": scope.get("custom_prompt") or "",
+                        }, ensure_ascii=False)
+                        messages = [
+                            {"role": "system", "content": STAGE_A_SYSTEM},
+                            {"role": "user", "content": "Reconcile these batch findings into the final Stage A JSON object. Preserve concrete event_ids and key traceability.\n" + synth_payload},
+                        ]
+                        total = (_est_tokens(messages) + _est_tokens(_STAGE_A_TOOLS)
+                                 + int(scope["max_output_tokens"]))
+                        if total <= limit or not any(
+                                b["findings"] or b["key_points"] or b["open_questions"]
+                                for b in synth_batches):
+                            break
+                        # Drop the oldest detail first, keeping the current/later batches traceable.
+                        trimmed = False
+                        for b in synth_batches:
+                            if b["findings"]:
+                                b["findings"].pop(0)
+                                trimmed = True
+                                break
+                            if b["key_points"]:
+                                b["key_points"].pop(0)
+                                trimmed = True
+                                break
+                            if b["open_questions"]:
+                                b["open_questions"].pop(0)
+                                trimmed = True
+                                break
+                        if not trimmed:
+                            break
+                    data = self._complete(run_id, scope, messages, _STAGE_A_TOOLS,
+                                          state, runtime, allowed_ids,
+                                          allowed_names=_STAGE_A_TOOL_NAMES)
+                    final_a = self._parse_stage_a(data, allowed_ids)
+                elif detail.get("batch_findings"):
+                    first = detail["batch_findings"][0]
+                    final_a = {
+                        "findings": first.get("findings") or [],
+                        "key_points": first.get("key_points") or [],
+                        "open_questions": first.get("open_questions") or [],
+                    }
+                else:
+                    final_a = {"findings": [], "key_points": [], "open_questions": []}
+                detail["findings"] = final_a["findings"]
+                detail["key_points"] = list(final_a.get("key_points") or detail.get("key_points") or [])
+                detail["open_questions"] = final_a["open_questions"]
+                detail["stage_a_complete"] = True
+                detail["stage"] = "B"
+                detail["model_calls_total"] = base_models + runtime["models"]
+                detail["tool_calls_total"] = base_tools + runtime["tools"]
+                self._save_checkpoint(run_id, detail, runtime)
+            else:
+                detail["stage"] = "B"
+
+            # ---- Stage B: compare and verify against current documents/claims.
+            self._check_cancel(run_id)
+            with self.base._locked_front():
+                for reconcile_scope in self._doc_scopes(scope):
+                    self.base.reconcile(reconcile_scope, now, run_id)
+            with self.base._locked_front():
+                context, baseline = self._build_stage_context(scope, detail)
+            b_messages = [
+                {"role": "system", "content": STAGE_B_SYSTEM},
+                {"role": "user", "content": "Validate pending claims and propose any text changes. Return JSON only.\n"
+                 + json.dumps(context, ensure_ascii=False)},
+            ]
+            b_data = self._complete(run_id, scope, b_messages, _READ_TOOLS, state, runtime, allowed_ids)
+            self._check_cancel(run_id)
+            revision = int(detail.get("revision") or 1)
+            with self.base._locked_front():
+                validated = self._validate_stage_b(b_data, scope, allowed_ids, baseline, revision, now)
+                # Re-check baseline immediately before committing metadata.
+                applied_verifications: list[dict[str, Any]] = []
+                for verification in validated["verifications"]:
+                    cid = verification["claim_id"]
+                    claim = self.store.dream_claim_get(cid)
+                    if claim is None:
+                        continue
+                    if verification.get("status") != "confirmed":
+                        applied_verifications.append({**verification, "applied": False})
+                        continue
+                    file_key = f"{verification['scope']}|{verification['file']}"
+                    try:
+                        raw_now = self.base._read_raw(verification["scope"], verification["file"])
+                    except Exception:  # noqa: BLE001
+                        raw_now = None
+                    if (claim["status"] != "pending" or int(claim["version"]) != int(verification["base_version"])
+                            or raw_now is None or _sha(raw_now) != baseline["files"].get(file_key)
+                            or baseline["claims"].get(cid, {}).get("evidence_fp") != _evidence_fp([
+                                int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
+                            ])
+                            or self.store.dream_claim_get(cid) is None):
+                        validated["conflicts"].append({
+                            "claim_id": cid, "base_version": int(verification["base_version"]),
+                            "current_version": int(claim["version"]),
+                            "latest_diff": self._latest_diff("", str(claim.get("text") or "")),
+                            "reason": "claim or document changed before commit",
+                        })
+                        continue
+                    self.store.dream_claim_update(cid, status="deep_verified", updated_ts=now,
+                                                  last_run_id=run_id)
+                    self.store.dream_change_add(
+                        idempotency_key=f"deep-verify:{run_id}:{cid}:{verification['base_version']}:{revision}",
+                        claim_id=cid, run_id=run_id, operation="deep_verify", status="applied",
+                        target_version=int(verification["base_version"]),
+                        evidence_ids=verification.get("event_ids") or [],
+                        reason=str(verification.get("reason") or ""),
+                        payload={"run_id": run_id, "revision": revision,
+                                 "scope": verification["scope"], "file": verification["file"]},
+                        created_ts=now,
+                    )
+                    applied_verifications.append({**verification, "status": "applied"})
+                self._ensure_candidate_claims(validated["proposals"], scope, now, run_id)
+                existing_closed = [p for p in (detail.get("proposals") or [])
+                                   if p.get("status") != "open"]
+                detail["proposals"] = existing_closed + validated["proposals"]
+                detail["verifications"] = applied_verifications
+                detail["verification_conflicts"] = validated["conflicts"]
+                detail["conflicts"] = list(validated["conflicts"])
+                detail["suppressed"] = validated["suppressed"]
+                detail["candidates"] = [
+                    p["claim_id"] for p in validated.get("candidates") or []
+                    if p.get("claim_id")]
+                detail["verification_results"] = [
+                    {
+                        "claim_id": v.get("claim_id"), "status": v.get("status"),
+                        "reason": v.get("reason"), "base_version": v.get("base_version"),
+                    }
+                    for v in applied_verifications if v.get("status") != "applied"
+                ]
+                detail["stage_b_done"] = True
+                detail["stage"] = "done"
+                done_ts = _now(now)
+                detail["finished_ts"] = done_ts
+                detail["model_calls_total"] = base_models + runtime["models"]
+                detail["tool_calls_total"] = base_tools + runtime["tools"]
+                self._save_checkpoint(run_id, detail, runtime, status="ok", finished_ts=done_ts)
+            return self.store.dream_run_get(run_id)
+        except _Cancelled:
+            detail["cancelled"] = True
+            detail["cancel_requested"] = True
+            detail["model_calls_total"] = base_models + runtime["models"]
+            detail["tool_calls_total"] = base_tools + runtime["tools"]
+            status = "ok" if detail.get("stage_b_done") else "partial"
+            if status == "ok":
+                detail["stage"] = "done"
+                detail["finished_ts"] = now
+            self._save_checkpoint(run_id, detail, runtime, status=status,
+                                  finished_ts=now if status == "ok" else None)
+            return self.store.dream_run_get(run_id)
+        except _BudgetExceeded as exc:
+            detail["model_calls_total"] = base_models + runtime["models"]
+            detail["tool_calls_total"] = base_tools + runtime["tools"]
+            detail["budget_exhausted"] = str(exc)
+            self._save_checkpoint(run_id, detail, runtime, status="partial", error=str(exc))
+            return self.store.dream_run_get(run_id)
+        except (DreamValidationError, DreamingError, DreamingLLMError, FrontConflict,
+                TimeoutError, Exception) as exc:  # noqa: BLE001 - failures never advance baseline
+            detail["model_calls_total"] = base_models + runtime["models"]
+            detail["tool_calls_total"] = base_tools + runtime["tools"]
+            message = str(exc) if isinstance(exc, (DreamingError, FrontConflict, TimeoutError)) else f"{type(exc).__name__}: {exc}"
+            self._save_checkpoint(run_id, detail, runtime, status="error",
+                                  finished_ts=now, error=message)
+            return self.store.dream_run_get(run_id)
+
+    # ----------------------------------------------------------- run control
+
+    def resume_run(self, run_id: int, *, now: Optional[float] = None,
+                   body: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+        with self._lock:
+            run = self.store.dream_run_get(run_id)
+            if run is None:
+                raise DreamValidationError("run not found")
+            if run.get("kind") != "deep":
+                raise DreamValidationError("run is not a deep run")
+            if run.get("status") == "running":
+                raise DreamConflictError("run is already running")
+            if run.get("status") == "ok" and (run.get("detail") or {}).get("stage_b_done"):
+                return run
+            if not self._client_available():
+                raise DreamValidationError("dreaming.llm is not configured")
+            detail = dict(run.get("detail") or {})
+            if detail.get("stage_b_done"):
+                detail["stage"] = "done"
+                detail["finished_ts"] = _now(now)
+                detail["cancel_requested"] = False
+                detail["cancelled"] = False
+                self._save_checkpoint(run_id, detail, {}, status="ok",
+                                      finished_ts=float(detail["finished_ts"]))
+                return self.store.dream_run_get(run_id)
+            if isinstance(body, Mapping):
+                scope = dict(detail.get("scope") or {})
+                raw_budget = body.get("budget") if isinstance(body.get("budget"), Mapping) else {}
+                for key, minimum in (("max_model_calls", 1), ("max_tool_calls", 0),
+                                     ("context_tokens", 512), ("max_output_tokens", 64)):
+                    if key in body or key in raw_budget:
+                        new_value = _int_value(
+                            body.get(key, raw_budget.get(key)), key, minimum=minimum)
+                        scope[key] = new_value
+                context_tokens = int(scope.get("context_tokens") or 0)
+                max_output = int(scope.get("max_output_tokens") or 0)
+                if context_tokens < 512:
+                    raise DreamValidationError("context_tokens must be >= 512")
+                if max_output < 64 or max_output >= context_tokens:
+                    raise DreamValidationError(
+                        "max_output_tokens must be >= 64 and smaller than context_tokens")
+                detail["scope"] = scope
+            detail["cancel_requested"] = False
+            detail["cancelled"] = False
+            detail.pop("budget_exhausted", None)
+            self.store.dream_run_update(run_id, status="running", error="", detail=detail)
+        return self._execute(run_id)
+
+    def cancel_run(self, run_id: int) -> dict[str, Any]:
+        with self._lock:
+            run = self.store.dream_run_get(run_id)
+            if run is None:
+                raise DreamValidationError("run not found")
+            if run.get("status") not in ("running", "partial", "error"):
+                return run
+            if run.get("status") == "running":
+                self._cancel.add(run_id)
+                detail = dict(run.get("detail") or {})
+                detail["cancel_requested"] = True
+                # Preserve any concurrent checkpoint fields by merging on top of latest.
+                latest = self.store.dream_run_get(run_id) or run
+                current_detail = dict(latest.get("detail") or {})
+                current_detail["cancel_requested"] = True
+                self.store.dream_run_update(run_id, detail=current_detail)
+                return self.store.dream_run_get(run_id)
+            detail = dict(run.get("detail") or {})
+            detail["cancel_requested"] = True
+            detail["cancelled"] = True
+            self.store.dream_run_update(run_id, detail=detail)
+            return self.store.dream_run_get(run_id)
+
+    # ---------------------------------------------------------------- followup
+
+    def followup(self, run_id: int, body: Mapping[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, Mapping):
+            raise DreamValidationError("request body must be an object")
+        question = str(body.get("question") or body.get("prompt") or body.get("message") or "").strip()
+        if not question:
+            raise DreamValidationError("question is required")
+        if len(question) > 4000:
+            raise DreamValidationError("question is too long")
+        if not self._client_available():
+            raise DreamValidationError("dreaming.llm is not configured")
+        with self._lock:
+            run = self.store.dream_run_get(run_id)
+            if run is None:
+                raise DreamValidationError("run not found")
+            if run.get("kind") != "deep":
+                raise DreamValidationError("run is not a deep run")
+            if run.get("status") != "ok":
+                raise DreamConflictError("run must complete before follow-up")
+            detail = dict(run.get("detail") or {})
+            scope = dict(detail.get("scope") or {})
+            old_revision = int(detail.get("revision") or 1)
+            new_revision = old_revision + 1
+            prior_open = [dict(p) for p in (detail.get("proposals") or [])
+                          if p.get("status") == "open"]
+            # Reconcile metadata only; follow-up never writes documents.
+            with self.base._locked_front():
+                for reconcile_scope in self._doc_scopes(scope):
+                    self.base.reconcile(reconcile_scope, _now(), run_id)
+                context, baseline = self._build_stage_context(
+                    scope, detail, question=question, prior_proposals=prior_open,
+                )
+            messages = [
+                {"role": "system", "content": FOLLOWUP_SYSTEM},
+                {"role": "user", "content": "Answer the follow-up using the isolated run workspace and return JSON proposals.\n"
+                 + json.dumps(context, ensure_ascii=False)},
+            ]
+            runtime = {"models": 0, "tools": 0}
+            state = self.core.new_recall_state()
+            allowed_ids = set(int(x) for x in (detail.get("event_ids") or []))
+            try:
+                data = self._complete(run_id, scope, messages, _READ_TOOLS, state, runtime, allowed_ids)
+            except _BudgetExceeded as exc:
+                raise DreamConflictError(str(exc)) from exc
+            except _Cancelled as exc:
+                raise DreamConflictError("follow-up was cancelled") from exc
+            with self.base._locked_front():
+                validated = self._validate_stage_b(data, scope, allowed_ids, baseline,
+                                                   new_revision, _now())
+                # New proposals take precedence over carried prior proposals for the same claim.
+                new_by_claim = {p["claim_id"]: p for p in validated["proposals"]}
+                carried: list[dict[str, Any]] = []
+                for prior in prior_open:
+                    cid = str(prior.get("claim_id") or "")
+                    if cid in new_by_claim:
+                        continue
+                    base_claim = baseline["claims"].get(cid)
+                    if base_claim is None:
+                        continue
+                    file_key = f"{base_claim['scope']}|{base_claim['file']}"
+                    file_fp = baseline["files"].get(file_key)
+                    if file_fp is None:
+                        continue
+                    if str(prior.get("base_fp") or "") != str(file_fp):
+                        continue
+                    if prior.get("operation") == "add":
+                        claim = self.store.dream_claim_get(cid)
+                        if (claim is None or claim["status"] != "candidate"
+                                or claim["text"] != prior.get("new_text")):
+                            continue
+                        carried.append({**prior, "revision": new_revision,
+                                        "base_fp": file_fp,
+                                        "base_raw": str(baseline["documents"].get(file_key, "")),
+                                        "base_version": int(claim["version"]),
+                                        "status": "open", "new_claim": False,
+                                        "created_ts": _now(),
+                                        "id": f"p{run_id}_{new_revision}_{cid}"})
+                        continue
+                    claim = self.store.dream_claim_get(cid)
+                    if (claim is None or claim["status"] not in ACTIVE_STATUSES
+                            or int(claim["version"]) != int(base_claim["version"])
+                            or str(claim["text"]) != str(prior.get("old_text") or "")):
+                        continue
+                    carried.append({**prior, "revision": new_revision,
+                                    "base_fp": file_fp,
+                                    "base_raw": str(baseline["documents"].get(file_key, "")),
+                                    "base_version": int(claim["version"]),
+                                    "status": "open", "new_claim": False,
+                                    "created_ts": _now(),
+                                    "id": f"p{run_id}_{new_revision}_{cid}"})
+                fresh = list(new_by_claim.values())
+                for proposal in fresh:
+                    proposal["id"] = f"p{run_id}_{new_revision}_{proposal['claim_id']}"
+                self._ensure_candidate_claims(fresh + carried, scope, _now(), run_id)
+                for prior in prior_open:
+                    prior["status"] = "superseded"
+                # Update closed/history list: mark old open proposals superseded.
+                closed = []
+                prior_ids = {(p.get("claim_id"), p.get("revision")) for p in prior_open}
+                for p in detail.get("proposals") or []:
+                    if p.get("status") == "open" and (p.get("claim_id"), p.get("revision")) in prior_ids:
+                        closed.append({**p, "status": "superseded"})
+                    else:
+                        closed.append(p)
+                detail["proposals"] = closed + carried + fresh
+                detail["revision"] = new_revision
+                detail["verification_conflicts"] = validated["conflicts"]
+                detail["conflicts"] = validated["conflicts"]
+                detail["suppressed"] = validated["suppressed"]
+                detail["followups"] = list(detail.get("followups") or []) + [{
+                    "question": question, "ts": _now(), "revision": new_revision,
+                    "proposals": [p["claim_id"] for p in carried + fresh],
+                    "suppressed": validated["suppressed"],
+                    "conflicts": validated["conflicts"],
+                    "answer": str(data.get("answer") or ""),
+                }]
+                detail["model_calls_total"] = int(detail.get("model_calls_total", 0) or 0) + runtime["models"]
+                detail["tool_calls_total"] = int(detail.get("tool_calls_total", 0) or 0) + runtime["tools"]
+                self._save_checkpoint(run_id, detail, runtime)
+            return self.store.dream_run_get(run_id)
+
+    # ---------------------------------------------------------------- apply
+
+    def apply(self, run_id: int, body: Mapping[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, Mapping):
+            raise DreamValidationError("request body must be an object")
+        key = str(body.get("idempotency_key") or "").strip()
+        if not key:
+            raise DreamValidationError("idempotency_key is required")
+        if len(key) > 200:
+            raise DreamValidationError("idempotency_key is too long")
+        decisions_raw = body.get("decisions", body.get("blocks", body.get("actions")))
+        if decisions_raw is None and body.get("selected") is not None:
+            selected = body.get("selected")
+            if not isinstance(selected, list):
+                raise DreamValidationError("selected must be a list")
+            decisions_raw = [{"claim_id": cid, "action": "accept"} for cid in selected]
+        request_fp = hashlib.sha256(json.dumps({
+            "revision": body.get("revision"),
+            "decisions": decisions_raw,
+        }, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
+        with self._lock:
+            run = self.store.dream_run_get(run_id)
+            if run is None:
+                raise DreamValidationError("run not found")
+            if run.get("kind") != "deep":
+                raise DreamValidationError("run is not a deep run")
+            existing = self.store.dream_change_by_key(key)
+            if existing is not None:
+                if existing.get("operation") != "deep_apply" or int(existing.get("run_id") or 0) != int(run_id):
+                    raise DreamConflictError("idempotency_key was already used by another operation")
+                try:
+                    payload = json.loads(existing.get("payload") or "{}")
+                except (TypeError, ValueError):
+                    payload = {}
+                if isinstance(payload, dict):
+                    payload = dict(payload)
+                    stored_fp = payload.pop("request_fp", None)
+                    if stored_fp and stored_fp != request_fp:
+                        raise DreamConflictError(
+                            "idempotency_key was already used for a different request")
+                    result = payload
+                else:
+                    result = {"ok": True}
+                result["idempotent"] = True
+                return result
+            if run.get("status") != "ok" or not (run.get("detail") or {}).get("stage_b_done"):
+                raise DreamConflictError("run is not ready to apply")
+            detail = dict(run.get("detail") or {})
+            scope = dict(detail.get("scope") or {})
+            if "revision" not in body or body.get("revision") is None:
+                raise DreamValidationError("revision is required")
+            try:
+                revision = int(body["revision"])
+            except (TypeError, ValueError) as exc:
+                raise DreamValidationError("revision must be an integer") from exc
+            current_revision = int(detail.get("revision") or 1)
+            if revision != current_revision:
+                raise DreamConflictError("proposal revision is stale")
+            if not isinstance(decisions_raw, list) or not decisions_raw:
+                raise DreamValidationError("decisions must be a non-empty list")
+            proposals = [p for p in (detail.get("proposals") or [])
+                         if p.get("status") == "open" and int(p.get("revision") or 0) == revision]
+            by_claim = {str(p["claim_id"]): p for p in proposals}
+            normalized: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for raw in decisions_raw:
+                if not isinstance(raw, Mapping):
+                    raise DreamValidationError("each decision must be an object")
+                cid = str(raw.get("claim_id") or "").strip()
+                if not cid:
+                    raise DreamValidationError("decision requires claim_id")
+                if cid in seen:
+                    raise DreamValidationError("duplicate decision for claim")
+                seen.add(cid)
+                proposal = by_claim.get(cid)
+                if proposal is None:
+                    raise DreamConflictError("proposal is not open in the current revision")
+                action = str(raw.get("action") or raw.get("decision") or "").strip().lower()
+                if action in ("accept", "apply", "confirm", "accept_edit", "edit_accept"):
+                    action = "edit" if action in ("accept_edit", "edit_accept") or "text" in raw or "new_text" in raw else "accept"
+                elif action in ("edit", "modify"):
+                    action = "edit"
+                elif action in ("reject", "dismiss", "decline"):
+                    action = "reject"
+                else:
+                    raise DreamValidationError("action must be accept, edit, or reject")
+                edit_text: Optional[str] = None
+                if action == "edit":
+                    raw_text = raw.get("text", raw.get("new_text"))
+                    if raw_text is None:
+                        raise DreamValidationError("edited roll requires text")
+                    edit_text = _normalize_text(str(proposal["file"]), str(raw_text))
+                    if not edit_text and proposal.get("operation") != "delete":
+                        raise DreamValidationError("edited text cannot be empty")
+                normalized.append({"claim_id": cid, "action": action, "text": edit_text,
+                                   "proposal": proposal})
+
+            # Baseline and claim-state validation before touching any file.
+            files_needed: set[str] = set()
+            file_info: dict[str, tuple[str, str]] = {}
+            expected_fps: dict[str, set[str]] = {}
+            for d in normalized:
+                if d["action"] not in ("accept", "edit"):
+                    continue
+                p = d["proposal"]
+                fk = f"{p['scope']}|{p['file']}"
+                files_needed.add(fk)
+                file_info[fk] = (str(p["scope"]), str(p["file"]))
+                expected_fps.setdefault(fk, set()).add(str(p.get("base_fp") or ""))
+            originals: dict[str, str] = {}
+            for fk in files_needed:
+                scope_name, file_name = file_info[fk]
+                raw = self.base._read_raw(scope_name, file_name)
+                originals[fk] = raw
+                exp = expected_fps.get(fk) or set()
+                if not exp or _sha(raw) not in exp:
+                    p = next(d["proposal"] for d in normalized
+                             if d["action"] in ("accept", "edit")
+                             and f"{d['proposal']['scope']}|{d['proposal']['file']}" == fk)
+                    base_raw = p.get("base_raw")
+                    if base_raw is None:
+                        base_raw = str(p.get("old_text") or "")
+                    latest = self._diff(file_name, str(base_raw), raw)
+                    raise DreamConflictError(
+                        "document baseline changed", latest_diff=latest,
+                        details={"conflict": "document_baseline", "scope": scope_name,
+                                 "file": file_name, "latest_diff": latest, "current_text": raw},
+                    )
+            for decision in normalized:
+                proposal = decision["proposal"]
+                if decision["action"] == "reject":
+                    continue
+                cid = str(proposal["claim_id"])
+                claim = self.store.dream_claim_get(cid)
+                if proposal.get("operation") == "add":
+                    if claim is None or claim["status"] != "candidate":
+                        raise DreamConflictError("add proposal target changed")
+                    continue
+                if claim is None or claim["status"] not in ACTIVE_STATUSES:
+                    raise DreamConflictError("proposal target is no longer active")
+                if (int(claim["version"]) != int(proposal["base_version"])
+                        or str(claim["text"]) != str(proposal.get("old_text") or "")):
+                    latest = self._latest_diff(str(proposal.get("old_text") or ""),
+                                               str(claim.get("text") or ""))
+                    raise DreamConflictError(
+                        "claim changed since proposal baseline", latest_diff=latest,
+                        details={"conflict": "claim_baseline", "claim_id": cid,
+                                 "latest_diff": latest, "current_text": str(claim.get("text") or "")},
+                    )
+            decision_cids = {d["claim_id"] for d in normalized
+                             if d["action"] in ("accept", "edit")}
+            for decision in normalized:
+                if decision["action"] == "reject":
+                    continue
+                proposal = decision["proposal"]
+                for mid in proposal.get("merge_claim_ids") or []:
+                    mid = str(mid)
+                    if mid in decision_cids:
+                        raise DreamValidationError("merge source cannot also be edited in the same batch")
+                    other = self.store.dream_claim_get(mid)
+                    if other is None or other["status"] not in ACTIVE_STATUSES:
+                        raise DreamConflictError("merge source is no longer active")
+                    if (str(other["scope"]) != str(proposal["scope"])
+                            or str(other["file"]) != str(proposal["file"])):
+                        raise DreamConflictError("merge source moved out of target document")
+            # Apply accepted/edited proposals to in-memory copies of the files.
+            claim_before: dict[str, dict[str, Any]] = {}
+            for decision in normalized:
+                if decision["action"] == "reject":
+                    continue
+                proposal = decision["proposal"]
+                cids = [str(proposal["claim_id"])]
+                if proposal.get("proposal_type") == "merge" and decision["action"] == "accept":
+                    cids.extend(str(mid) for mid in (proposal.get("merge_claim_ids") or []))
+                for cid in cids:
+                    if cid in claim_before:
+                        continue
+                    row = self.store.dream_claim_get(cid)
+                    if row is not None:
+                        claim_before[cid] = {
+                            "text": str(row.get("text") or ""),
+                            "status": str(row.get("status") or ""),
+                            "version": int(row.get("version") or 0),
+                            "confirmed_ts": row.get("confirmed_ts"),
+                            "detached_ts": row.get("detached_ts"),
+                        }
+            working = dict(originals)
+            for decision in normalized:
+                if decision["action"] == "reject":
+                    continue
+                proposal = decision["proposal"]
+                fk = f"{proposal['scope']}|{proposal['file']}"
+                file = str(proposal["file"])
+                section = str(proposal["section"])
+                if proposal["operation"] == "add":
+                    new_text = decision["text"] if decision["action"] == "edit" else str(proposal["new_text"])
+                    working[fk] = _add_item_line(working[fk], file, section, new_text)
+                else:
+                    old_text = str(proposal.get("old_text") or "")
+                    new_text = (decision["text"] if decision["action"] == "edit"
+                                else str(proposal["new_text"]))
+                    if new_text == "":
+                        working[fk] = _remove_item_line(working[fk], file, section, old_text)
+                    else:
+                        working[fk] = _replace_item_line(working[fk], file, section, old_text, new_text)
+                    if proposal.get("proposal_type") == "merge" and decision["action"] == "accept":
+                        for mid in proposal.get("merge_claim_ids") or []:
+                            other = self.store.dream_claim_get(str(mid))
+                            if other is None:
+                                continue
+                            other_file = str(other["file"])
+                            other_section = str(other["section"])
+                            other_fk = f"{other['scope']}|{other_file}"
+                            if other_fk not in working:
+                                working[other_fk] = self.base._read_raw(
+                                    str(other["scope"]), other_file)
+                                originals.setdefault(other_fk, working[other_fk])
+                                file_info[other_fk] = (str(other["scope"]), other_file)
+                            working[other_fk] = _remove_item_line(
+                                working[other_fk], other_file, other_section,
+                                str(other["text"]))
+            for fk, new_raw in working.items():
+                scope_name, file_name = file_info[fk]
+                self.base._validate_raw(scope_name, file_name, new_raw)
+            written: list[tuple[str, str, str]] = []
+            now = _now()
+            applied_ids: list[str] = []
+            rejected_ids: list[str] = []
+            results: list[dict[str, Any]] = []
+            try:
+                for fk, new_raw in working.items():
+                    original = originals[fk]
+                    if new_raw == original:
+                        continue
+                    scope_name, file_name = file_info[fk]
+                    self.base._write_raw(scope_name, file_name, original, new_raw)
+                    written.append((scope_name, file_name, original))
+                # Metadata updates after successful file writes.
+                for decision in normalized:
+                    proposal = decision["proposal"]
+                    cid = str(proposal["claim_id"])
+                    file = str(proposal["file"])
+                    section = str(proposal["section"])
+                    file_key = f"{proposal['scope']}|{file}"
+                    new_fp = _sha(working.get(file_key, originals.get(file_key, "")))
+                    support = list(proposal.get("support_ids") or [])
+                    oppose = list(proposal.get("oppose_ids") or [])
+                    evidence_fp = _evidence_fp(support + oppose)
+                    proposal_record = {
+                        "revision": revision, "old_sha": _sha(str(proposal.get("old_text") or "")),
+                        "new_text_sha": _sha(str(proposal.get("new_text") or "")),
+                        "old_text": str(proposal.get("old_text") or ""),
+                        "new_text": str(proposal.get("new_text") or ""),
+                        "file": file, "section": section, "scope": proposal["scope"],
+                        "support_ids": support, "oppose_ids": oppose,
+                        "evidence_fp": evidence_fp,
+                    }
+                    if decision["action"] == "reject":
+                        rejected_ids.append(cid)
+                        self.store.dream_change_add(
+                            idempotency_key=f"{key}:reject:{cid}",
+                            claim_id=cid, run_id=run_id, operation="deep_proposal",
+                            status="rejected", target_version=int(proposal.get("base_version") or 0),
+                            evidence_ids=support + oppose,
+                            reason=str(proposal.get("reason") or ""),
+                            payload=proposal_record, created_ts=now,
+                        )
+                        results.append({"claim_id": cid, "status": "rejected"})
+                        continue
+                    applied_ids.append(cid)
+                    if proposal["operation"] == "add":
+                        claim = self.store.dream_claim_get(cid)
+                        new_text = (decision["text"] if decision["action"] == "edit"
+                                    else str(proposal["new_text"]))
+                        if claim is None:
+                            self.base._insert_claim(
+                                scope=str(proposal["scope"]), file=file, section=section,
+                                text=new_text, status="human_confirmed", now=now, run_id=run_id,
+                                source="deep_proposal", reason=str(proposal.get("reason") or ""),
+                                base_version=None, evidence=support + oppose, claim_id=cid,
+                            )
+                        else:
+                            old_version = int(claim["version"])
+                            new_version = old_version + 1
+                            self.store.dream_claim_update(
+                                cid, text=new_text, text_sha=_sha(new_text), status="human_confirmed",
+                                version=new_version, updated_ts=now, confirmed_ts=now,
+                                last_run_id=run_id,
+                            )
+                            self.store.dream_version_add(
+                                cid, new_version, new_text, "human_confirmed", created_ts=now,
+                                run_id=run_id, reason=str(proposal.get("reason") or ""),
+                                base_version=old_version, evidence=support + oppose,
+                            )
+                            for eid in support:
+                                self.store.dream_evidence_add(cid, new_version, eid, run_id=run_id,
+                                                              ts=now, relation="support")
+                            for eid in oppose:
+                                self.store.dream_evidence_add(cid, new_version, eid, run_id=run_id,
+                                                              ts=now, relation="oppose")
+                    else:
+                        claim = self.store.dream_claim_get(cid)
+                        old_version = int(claim["version"])
+                        new_version = old_version + 1
+                        new_text = (decision["text"] if decision["action"] == "edit"
+                                    else str(proposal["new_text"]))
+                        if new_text == "":
+                            self.store.dream_claim_update(
+                                cid, text="", text_sha=_sha(""), status="detached",
+                                version=new_version, updated_ts=now, detached_ts=now,
+                                last_run_id=run_id,
+                            )
+                            self.store.dream_version_add(
+                                cid, new_version, "", "detached", created_ts=now,
+                                run_id=run_id, reason=str(proposal.get("reason") or ""),
+                                base_version=old_version, evidence=support + oppose,
+                            )
+                        else:
+                            self.store.dream_claim_update(
+                                cid, text=new_text, text_sha=_sha(new_text),
+                                status="human_confirmed", version=new_version,
+                                updated_ts=now, confirmed_ts=now, last_run_id=run_id,
+                            )
+                            self.store.dream_version_add(
+                                cid, new_version, new_text, "human_confirmed", created_ts=now,
+                                run_id=run_id, reason=str(proposal.get("reason") or ""),
+                                base_version=old_version, evidence=support + oppose,
+                            )
+                            for eid in support:
+                                self.store.dream_evidence_add(cid, new_version, eid, run_id=run_id,
+                                                              ts=now, relation="support")
+                            for eid in oppose:
+                                self.store.dream_evidence_add(cid, new_version, eid, run_id=run_id,
+                                                              ts=now, relation="oppose")
+                        if proposal.get("proposal_type") == "merge" and decision["action"] == "accept":
+                            for mid in proposal.get("merge_claim_ids") or []:
+                                mid = str(mid)
+                                other = self.store.dream_claim_get(mid)
+                                if other is None or other["status"] not in ACTIVE_STATUSES:
+                                    continue
+                                old_other_version = int(other["version"])
+                                new_other_version = old_other_version + 1
+                                self.store.dream_claim_update(
+                                    mid, text="", text_sha=_sha(""), status="detached",
+                                    version=new_other_version, updated_ts=now,
+                                    detached_ts=now, last_run_id=run_id,
+                                )
+                                self.store.dream_version_add(
+                                    mid, new_other_version, "", "detached", created_ts=now,
+                                    run_id=run_id,
+                                    reason=f"merged into {cid}",
+                                    base_version=old_other_version,
+                                    evidence=support + oppose,
+                                )
+                    self.store.dream_change_add(
+                        idempotency_key=f"{key}:apply:{cid}", claim_id=cid, run_id=run_id,
+                        operation="deep_proposal", status="applied",
+                        target_version=int(proposal.get("base_version") or 0),
+                        evidence_ids=support + oppose,
+                        reason=str(proposal.get("reason") or ""),
+                        payload={**proposal_record, "action": decision["action"], "new_fp": new_fp},
+                        created_ts=now,
+                    )
+                    if proposal.get("proposal_type") == "merge" and decision["action"] == "accept":
+                        for mid in proposal.get("merge_claim_ids") or []:
+                            self.store.dream_change_add(
+                                idempotency_key=f"{key}:merge:{cid}:{mid}",
+                                claim_id=str(mid), run_id=run_id,
+                                operation="deep_proposal", status="applied",
+                                target_version=int(proposal.get("base_version") or 0),
+                                evidence_ids=support + oppose,
+                                reason=f"merged into {cid}",
+                                payload={**proposal_record, "action": "merge_into",
+                                         "target_claim_id": cid},
+                                created_ts=now,
+                            )
+                    results.append({"claim_id": cid, "status": "applied",
+                                    "action": decision["action"]})
+                snapshot_files = []
+                for fk, after_raw in working.items():
+                    before_raw = originals.get(fk)
+                    if before_raw is None or after_raw == before_raw:
+                        continue
+                    scope_name, file_name = file_info[fk]
+                    snapshot_files.append({
+                        "scope": scope_name, "file": file_name,
+                        "before": before_raw, "after": after_raw,
+                    })
+                self.store.dream_change_add(
+                    idempotency_key=f"{key}:snapshot", claim_id=None, run_id=run_id,
+                    operation="deep_apply_snapshot", status="applied",
+                    target_version=revision, evidence_ids=[],
+                    reason="deep proposal apply snapshot",
+                    payload={"revision": revision, "files": snapshot_files,
+                             "claims": claim_before, "applied_ids": list(applied_ids)},
+                    created_ts=now,
+                )
+                # Update proposals in the run detail.
+                touched_files = set(working.keys())
+                updated_proposals: list[dict[str, Any]] = []
+                for p in detail.get("proposals") or []:
+                    p_copy = dict(p)
+                    cid = str(p_copy.get("claim_id") or "")
+                    decision = next((d for d in normalized if d["claim_id"] == cid
+                                     and p_copy.get("status") == "open"
+                                     and int(p_copy.get("revision") or 0) == revision), None)
+                    if decision is not None:
+                        p_copy["status"] = "rejected" if decision["action"] == "reject" else "applied"
+                        p_copy["resolved_ts"] = now
+                        if decision["action"] == "edit":
+                            p_copy["applied_text"] = decision["text"]
+                    else:
+                        fk = f"{p_copy.get('scope')}|{p_copy.get('file')}"
+                        if (p_copy.get("status") == "open"
+                                and int(p_copy.get("revision") or 0) <= revision
+                                and fk in touched_files and fk in working):
+                            p_copy["base_fp"] = _sha(working[fk])
+                            p_copy["base_raw"] = working[fk]
+                    updated_proposals.append(p_copy)
+                detail["proposals"] = updated_proposals
+                detail["applied_count"] = int(detail.get("applied_count", 0) or 0) + len(applied_ids)
+                detail["finished_ts"] = detail.get("finished_ts") or now
+                self._save_checkpoint(run_id, detail, {})
+                result = {
+                    "ok": True, "run_id": run_id, "revision": revision,
+                    "applied": applied_ids, "rejected": rejected_ids,
+                    "results": results, "idempotency_key": key,
+                }
+                self.store.dream_change_add(
+                    idempotency_key=key, claim_id=None, run_id=run_id,
+                    operation="deep_apply", status="applied", target_version=revision,
+                    evidence_ids=[], reason="deep proposal apply",
+                    payload={**result, "request_fp": request_fp}, created_ts=now,
+                )
+                return {**result, "idempotent": False}
+            except Exception:
+                # Roll back files if any write/metadata step failed.
+                for file_scope, file, original in reversed(written):
+                    try:
+                        current = self.base._read_raw(file_scope, file)
+                        self.base._write_raw(file_scope, file, current, original)
+                    except Exception:  # noqa: BLE001
+                        pass
+                raise
+
+    def rollback(self, run_id: int, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Undo the still-applied batches of a deep run, newest batch first."""
+        if not isinstance(body, Mapping):
+            raise DreamValidationError("request body must be an object")
+        key = str(body.get("idempotency_key") or "").strip()
+        if not key:
+            raise DreamValidationError("idempotency_key is required")
+        if len(key) > 200:
+            raise DreamValidationError("idempotency_key is too long")
+        with self._lock:
+            existing = self.store.dream_change_by_key(key)
+            if existing is not None:
+                if (existing.get("operation") != "deep_rollback"
+                        or int(existing.get("run_id") or 0) != int(run_id)):
+                    raise DreamConflictError("idempotency_key was already used by another operation")
+                payload = existing.get("payload")
+                result = dict(payload) if isinstance(payload, dict) else {"ok": True}
+                result["idempotent"] = True
+                return result
+            run = self.store.dream_run_get(run_id)
+            if run is None:
+                raise DreamValidationError("run not found")
+            if run.get("kind") != "deep":
+                raise DreamValidationError("run is not a deep run")
+            detail = dict(run.get("detail") or {})
+            if not detail.get("stage_b_done"):
+                raise DreamConflictError("run is not ready to roll back")
+            snapshots = [
+                c for c in self.store.dream_changes_run(run_id, operation="deep_apply_snapshot")
+                if c.get("status") == "applied" and isinstance(c.get("payload"), dict)
+            ]
+            if not snapshots:
+                raise DreamConflictError("no applied proposals to roll back")
+
+            # Validate every file baseline before writing anything.  Snapshots are
+            # ordered newest first, and `virtual` tracks the expected content as each
+            # batch is undone so multiple batches over one file stay consistent.
+            virtual: dict[tuple[str, str], str] = {}
+            planned: list[tuple[dict[str, Any], list[dict[str, str]]]] = []
+            for snap in snapshots:
+                files = []
+                for item in (snap["payload"].get("files") or []):
+                    scope_name = str(item.get("scope") or "")
+                    file_name = str(item.get("file") or "")
+                    after = str(item.get("after") or "")
+                    before = str(item.get("before") or "")
+                    fk = (scope_name, file_name)
+                    current = virtual.get(fk)
+                    if current is None:
+                        current = self.base._read_raw(scope_name, file_name)
+                    if current != after:
+                        latest = self._diff(file_name, after, current)
+                        raise DreamConflictError(
+                            "document changed since the proposal was applied",
+                            latest_diff=latest,
+                            details={"conflict": "rollback_baseline", "scope": scope_name,
+                                     "file": file_name, "latest_diff": latest,
+                                     "current_text": current},
+                        )
+                    virtual[fk] = before
+                    files.append({"scope": scope_name, "file": file_name,
+                                  "before": before, "after": after})
+                planned.append((snap, files))
+
+            written: list[tuple[str, str, str]] = []
+            now = _now()
+            try:
+                for snap, files in planned:
+                    for item in files:
+                        scope_name, file_name = item["scope"], item["file"]
+                        current = self.base._read_raw(scope_name, file_name)
+                        if current != item["after"]:
+                            raise DreamConflictError(
+                                "document changed since the proposal was applied")
+                        self.base._write_raw(scope_name, file_name, current, item["before"])
+                        written.append((scope_name, file_name, current))
+                rolled_claims: list[str] = []
+                rolled_proposals: list[str] = []
+                for snap, _files in planned:
+                    payload = snap["payload"]
+                    for cid, before in (payload.get("claims") or {}).items():
+                        claim = self.store.dream_claim_get(str(cid))
+                        if claim is None:
+                            continue
+                        old_version = int(claim.get("version") or 0)
+                        new_version = old_version + 1
+                        text = str(before.get("text") or "")
+                        status = str(before.get("status") or "pending")
+                        self.store.dream_claim_update(
+                            str(cid), text=text, text_sha=_sha(text), status=status,
+                            version=new_version, updated_ts=now,
+                            confirmed_ts=before.get("confirmed_ts"),
+                            detached_ts=before.get("detached_ts"),
+                            last_run_id=run_id,
+                        )
+                        self.store.dream_version_add(
+                            str(cid), new_version, text, status, created_ts=now,
+                            run_id=run_id, reason=f"rollback deep run {run_id}",
+                            base_version=old_version,
+                        )
+                        if str(cid) not in rolled_claims:
+                            rolled_claims.append(str(cid))
+                    for cid in (payload.get("applied_ids") or []):
+                        if str(cid) not in rolled_proposals:
+                            rolled_proposals.append(str(cid))
+                    self.store.dream_change_resolve(int(snap["id"]), "rolled_back", ts=now)
+
+                proposal_map = {str(p.get("claim_id")): p for p in (detail.get("proposals") or [])}
+                for cid in rolled_proposals:
+                    proposal = proposal_map.get(cid)
+                    if proposal is None:
+                        continue
+                    proposal["status"] = "open"
+                    proposal.pop("applied_text", None)
+                    proposal["rolled_back_ts"] = now
+                    scope_name = str(proposal.get("scope") or "*")
+                    file_name = str(proposal.get("file") or "")
+                    raw = self.base._read_raw(scope_name, file_name)
+                    proposal["base_fp"] = _sha(raw)
+                    proposal["base_raw"] = raw
+                    claim = self.store.dream_claim_get(cid)
+                    if claim is not None and proposal.get("operation") != "add":
+                        proposal["base_version"] = int(claim.get("version") or 0)
+                count = sum(len(s["payload"].get("applied_ids") or []) for s, _f in planned)
+                detail["applied_count"] = max(0, int(detail.get("applied_count", 0) or 0) - count)
+                detail["rolled_back_ts"] = now
+                self.store.dream_run_update(
+                    run_id, detail=detail,
+                    applied_count=detail["applied_count"],
+                )
+                result = {"ok": True, "run_id": run_id, "rolled_back": rolled_proposals,
+                          "claims": rolled_claims,
+                          "files": list(dict.fromkeys(
+                              (item["scope"], item["file"])
+                              for _s, files in planned for item in files))}
+                result["files"] = [
+                    {"scope": scope_name, "file": file_name}
+                    for scope_name, file_name in result["files"]
+                ]
+                self.store.dream_change_add(
+                    idempotency_key=key, claim_id=None, run_id=run_id,
+                    operation="deep_rollback", status="applied",
+                    target_version=int(detail.get("revision") or 1), evidence_ids=[],
+                    reason="deep proposal rollback",
+                    payload={**result}, created_ts=now,
+                )
+                return {**result, "idempotent": False}
+            except Exception:
+                for file_scope, file, original in reversed(written):
+                    try:
+                        current = self.base._read_raw(file_scope, file)
+                        self.base._write_raw(file_scope, file, current, original)
+                    except Exception:  # noqa: BLE001
+                        pass
+                raise
+
+    # ------------------------------------------------------------- queries
+
+    def get_claim(self, claim_id: str) -> Optional[dict[str, Any]]:
+        return self.base.get_claim(claim_id)
+
+    def confirm_claim(self, claim_id: str, *, now: Optional[float] = None) -> dict[str, Any]:
+        return self.base.confirm_claim(claim_id, now=now)
+
+    def restore_claim(self, claim_id: str, *, version: Optional[int] = None,
+                      now: Optional[float] = None) -> dict[str, Any]:
+        return self.base.restore_claim(claim_id, version=version, now=now)
+
+    def get_run(self, run_id: int) -> Optional[dict[str, Any]]:
+        return self.store.dream_run_get(run_id)
+
+    def list_runs(self, limit: int = 50) -> list[dict[str, Any]]:
+        return self.store.dream_runs(limit=limit)
+
+
+def deep_engine(core: Any, *, client: Any = None) -> DeepDreamingEngine:
+    return DeepDreamingEngine(core, client=client)

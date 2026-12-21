@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 # ``PRAGMA`` statements are deliberately absent: journal_mode / foreign_keys are no-ops inside a
 # transaction, and executescript() commits whatever is pending. ensure_schema() sets them first.
@@ -169,6 +169,7 @@ CREATE TABLE IF NOT EXISTS dream_change_log (
 
 CREATE TABLE IF NOT EXISTS dream_runs (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind           TEXT NOT NULL DEFAULT 'incremental',  -- incremental / deep (v14)
   started_ts     REAL NOT NULL,
   finished_ts    REAL,
   status         TEXT NOT NULL,                 -- running/ok/skipped/error/conflict
@@ -431,6 +432,11 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     # v13: 观点归属。旧事件不猜，统一 unknown；turn-end 抽取 prompt 本阶段不动。
     if "viewpoint" not in event_cols:
         conn.execute("ALTER TABLE events ADD COLUMN viewpoint TEXT NOT NULL DEFAULT 'unknown'")
+
+    # v14: M2 Deep Dreaming 与 Incremental 共用运行历史表；旧行都是增量运行。
+    run_cols = {row[1] for row in conn.execute("PRAGMA table_info(dream_runs)")}
+    if "kind" not in run_cols:
+        conn.execute("ALTER TABLE dream_runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'incremental'")
     conn.executescript(DREAM_TRIGGERS)
 
     conn.execute(

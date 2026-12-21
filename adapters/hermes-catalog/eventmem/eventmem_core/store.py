@@ -2037,10 +2037,48 @@ class Store:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def dream_changes_run(self, run_id: int, *, operation: Optional[str] = None) -> list[dict]:
+        with self._lock:
+            if operation is None:
+                rows = self._db.execute(
+                    "SELECT * FROM dream_changes WHERE run_id = ? ORDER BY id DESC",
+                    (int(run_id),),
+                ).fetchall()
+            else:
+                rows = self._db.execute(
+                    "SELECT * FROM dream_changes WHERE run_id = ? AND operation = ? ORDER BY id DESC",
+                    (int(run_id), str(operation)),
+                ).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            for key in ("payload", "evidence_ids"):
+                try:
+                    item[key] = json.loads(item[key]) if item.get(key) else None
+                except (TypeError, ValueError):
+                    pass
+            out.append(item)
+        return out
+
     def dream_change_get(self, change_id: int) -> Optional[dict]:
         with self._lock:
             row = self._db.execute("SELECT * FROM dream_changes WHERE id = ?", (int(change_id),)).fetchone()
         return dict(row) if row is not None else None
+
+    def dream_change_by_key(self, idempotency_key: str) -> Optional[dict]:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM dream_changes WHERE idempotency_key = ?", (str(idempotency_key),)
+            ).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        for key in ("payload", "evidence_ids"):
+            try:
+                out[key] = json.loads(out[key]) if out.get(key) else None
+            except (TypeError, ValueError):
+                pass
+        return out
 
     def dream_change_resolve(self, change_id: int, status: str, *, ts: Optional[float] = None) -> bool:
         with self._lock:
@@ -2052,12 +2090,13 @@ class Store:
         return cur.rowcount > 0
 
     def dream_run_add(self, *, started_ts: float, trigger: str, scope: str,
-                      cursor_before: int, changes_count: int) -> int:
+                      cursor_before: int, changes_count: int, kind: str = "incremental",
+                      status: str = "running") -> int:
         with self._lock:
             cur = self._db.execute(
-                "INSERT INTO dream_runs(started_ts, status, trigger, scope, cursor_before, "
-                "changes_count) VALUES(?,?,?,?,?,?)",
-                (float(started_ts), "running", str(trigger), str(scope),
+                "INSERT INTO dream_runs(kind, started_ts, status, trigger, scope, cursor_before, "
+                "changes_count) VALUES(?,?,?,?,?,?,?)",
+                (str(kind), float(started_ts), str(status), str(trigger), str(scope),
                  int(cursor_before), int(changes_count)),
             )
             self._db.commit()

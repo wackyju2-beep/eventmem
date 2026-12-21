@@ -52,6 +52,11 @@ def _sha(text: str) -> str:
     return hashlib.sha256(str(text).encode("utf-8")).hexdigest()
 
 
+def _evidence_fp(ids: Iterable[Any]) -> str:
+    return hashlib.sha256(json.dumps(sorted({int(x) for x in ids}),
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
 def _clean_line(text: Any) -> str:
     return " ".join(str(text or "").replace("\r\n", "\n").replace("\r", "\n").split())
 
@@ -1209,6 +1214,52 @@ class DreamingEngine:
         out["claim"] = dict(claim)
         return out
 
+    def list_claims(self, *, scope: Optional[str] = None,
+                    statuses: Optional[list[str]] = None,
+                    project: Optional[str] = None,
+                    file: Optional[str] = None,
+                    limit: int = 200) -> list[dict[str, Any]]:
+        rows = self.store.dream_claim_list(
+            scope=scope, file=file, statuses=statuses, project=project)
+        out: list[dict[str, Any]] = []
+        for row in rows[:max(1, min(500, int(limit or 200)))]:
+            item = self.get_claim(row["id"])
+            if item is not None:
+                out.append(item)
+        return out
+
+    def status(self, *, now: Optional[float] = None) -> dict[str, Any]:
+        """Incremental queue and claim summary used by the console."""
+        now = float(now if now is not None else time.time())
+        scopes: list[dict[str, Any]] = []
+        for row in self.store.dream_scopes():
+            scope = row["scope"]
+            progress = self.store.dream_progress_get(scope)
+            changes = self.store.dream_changes_since(
+                scope, int(progress["cursor"]), limit=100000)
+            due = self.due_trigger(scope, now=now) if changes else None
+            scopes.append({
+                "scope": scope,
+                "cursor": int(progress["cursor"]),
+                "pending_since": progress.get("pending_since"),
+                "last_run_ts": progress.get("last_run_ts"),
+                "pending_changes": len(changes),
+                "oldest_change_ts": min((float(c["ts"]) for c in changes), default=None),
+                "latest_change_ts": max((float(c["ts"]) for c in changes), default=None),
+                "due": due,
+                "pending_claims": len(self.store.dream_claim_list(
+                    scope=scope, statuses=["pending"])),
+                "candidate_claims": len(self.store.dream_claim_list(
+                    scope=scope, statuses=["candidate"])),
+                "proposed_claims": len(self.store.dream_claim_list(
+                    scope=scope, statuses=["proposed"])),
+            })
+        return {
+            "enabled": bool(self.policy.enabled),
+            "llm_configured": self._client_available(),
+            "scopes": scopes,
+        }
+
     def confirm_claim(self, claim_id: str, *, now: Optional[float] = None) -> dict[str, Any]:
         now = float(now if now is not None else time.time())
         with self._lock:
@@ -1307,6 +1358,17 @@ class DreamingEngine:
             self.store.dream_version_add(
                 claim_id, new_version, restored_text, "human_confirmed", created_ts=now,
                 reason=f"restored version {target['version']}", base_version=int(claim["version"]),
+            )
+            evidence_ids = sorted({int(ev["event_id"]) for ev in self.store.dream_evidence_claim(claim_id)})
+            self.store.dream_change_add(
+                idempotency_key=f"dream_restore:{claim_id}:{new_version}",
+                claim_id=claim_id, run_id=None, operation="deep_restore",
+                status="rejected", target_version=new_version,
+                evidence_ids=evidence_ids, reason="history restored",
+                payload={"restored_text_sha": _sha(restored_text),
+                         "evidence_fp": _evidence_fp(evidence_ids),
+                         "restored_from": int(target["version"])},
+                created_ts=now,
             )
             for change in self.store.dream_changes_claim(claim_id):
                 if change["status"] == "pending_confirmation":
