@@ -308,6 +308,28 @@ Dreaming 使用独立的 `dreaming.llm` 配置；模型不可用或未启用时�
   `claim_baseline`、`latest_diff` 等详情，且不覆盖新版本/外部编辑。
 - `POST /api/dream/runs/<id>/rollback`，body `{"idempotency_key"}` → 回滚该轮通过显式编辑/接受产生的写入。
 
+### 写意图、崩溃恢复与遗忘一致性
+
+- 受管 Markdown 的写入（Incremental、Deep apply、rollback 与事件遗忘）先在同一 SQLite 事务中记录
+  `dream_write_intents`（文件 before/after 指纹与元数据操作），再以 CAS 替换文件并提交数据库；
+  失败时恢复原文件并标记冲突。daemon 启动和写操作前会重放 `pending` 意图：文件指纹仍与
+  before 一致则重放，已是 after 则补齐提交，两者都不是则标记 `conflict` 而不覆盖外部编辑。
+- `POST /api/mem/events/<id>/forget` 在启用前置记忆时会级联清理由该事件派生的 Dreaming 内容：
+  删除对应 Markdown 行/摘要片段，去掉仅指向该事件的证据；证据归零的条目、版本、提案与变更记录一并删除，
+  仍有其他证据的条目保留但去掉该事件证据；事件原文与派生条目中的禁用文本还会从变更日志、运行详情与
+  提案历史中替换为 `[forgotten]`。遗忘不会因为后续增量或 Deep 回退而复活已删除内容。
+- 写入冲突、游标处理失败、模型超时/非法响应或工具失败都会回滚整次受管写入且**不推进**增量游标；
+  零修改（空操作数组）属于成功运行，可以推进游标。`idempotency_key` 与版本/指纹校验同样保护
+  重复 apply/rollback 请求，重复执行返回原结果而不重复写入。
+
+### 安全边界
+
+- Dreaming 探索工具为只读，并固定绑定当前运行的作用域：只能读取当前项目/允许的全局条目与事件，
+  跨项目读取需显式配置；工具调用受单次运行预算（默认 10 次模型调用、30 次工具调用）和输出大小上限约束。
+- 配置读取、运行详情、提案详情与日志会移除 API key、Authorization 等凭据字段并脱敏
+  `Bearer`/`sk-` 形式的字符串；不会在错误或运行记录中返回系统提示词或无关项目的私有全文。
+- 管理 API 沿用现有 Bearer 鉴权与 `Origin` 校验；项目范围由服务端强制校验，不信任模型输出的目标。
+
 ### 增量与人工确认边界
 
 - 增量只做无损整理（ADD/REINFORCE/REFINE/SUPERSEDE 等），`RETIRE` 转待确认提案，不静默删除；

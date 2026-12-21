@@ -728,9 +728,9 @@ class DreamingM1Tests(unittest.TestCase):
         mem, settings = self.make_mem(
             DreamingPolicy(enabled=False),
             db=legacy_db, front=legacy_front)
-        self.assertEqual(SCHEMA_VERSION, 14)
+        self.assertEqual(SCHEMA_VERSION, 15)
         conn = sqlite3.connect(str(legacy_db))
-        self.assertEqual(conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0], "14")
+        self.assertEqual(conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0], str(SCHEMA_VERSION))
         self.assertIn("viewpoint", [r[1] for r in conn.execute("PRAGMA table_info(events)")])
         for table in ("dream_runs", "dream_progress", "dream_claims", "dream_versions",
                       "dream_evidence", "dream_changes"):

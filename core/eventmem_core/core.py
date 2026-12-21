@@ -151,6 +151,14 @@ class EventMem:
         # 这个实例代表哪个宿主（adapter 声明一次，所有写入自动带标签）。共用一个库时，
         # 「这条是谁记的」是 events.agent 的回答；空串 = 没声明（老 adapter / 一次性导入）。
         self.agent = (agent or "").strip()
+        # Crash-safe dreaming repair: finish or quarantine any pending write intent
+        # left by an earlier process before this instance serves reads/writes.
+        if self.front.enabled:
+            try:
+                from .dreaming import DreamingEngine
+                DreamingEngine(self).recover_pending_intents()
+            except Exception:  # noqa: BLE001 - recovery must never block normal memory
+                pass
 
     def _ensure_front_projects(self) -> None:
         """Give existing database projects, including archived ones, their missing front files."""
@@ -575,6 +583,10 @@ class EventMem:
         forget = getattr(self.store, "forget", None)
         if not callable(forget):
             return False
+        if self.front.enabled and self.store.get_event(int(event_id)) is not None:
+            # Keep Markdown, evidence, versions and snapshots consistent with the
+            # tombstone through the dreaming write-intent journal.
+            return bool(self.dreaming_engine().forget_event(int(event_id)))
         forget(int(event_id))
         return True
 

@@ -35,6 +35,7 @@ import os
 import re
 import sqlite3
 import threading
+from contextlib import contextmanager
 import time
 from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 
@@ -217,6 +218,7 @@ class Store:
             if parent:
                 os.makedirs(parent, exist_ok=True)
         self._lock = threading.RLock()
+        self._dream_tx_depth = 0
         self._conn: Optional[sqlite3.Connection] = sqlite3.connect(
             self.db_path, timeout=10.0, check_same_thread=False
         )
@@ -230,6 +232,34 @@ class Store:
         if self._conn is None:
             raise RuntimeError("Store is closed")
         return self._conn
+
+    def _commit(self) -> None:
+        # Dreaming write-intents commit Markdown + metadata as one logical unit: nested
+        # dream calls must not commit early while a transaction is active.
+        if self._dream_tx_depth <= 0:
+            self._db.commit()
+
+    @contextmanager
+    def dream_transaction(self):
+        """Defer dream mutator commits so an intent's plan lands atomically."""
+        with self._lock:
+            outer = self._dream_tx_depth == 0
+            self._dream_tx_depth += 1
+            try:
+                if outer and not self._db.in_transaction:
+                    self._db.execute("BEGIN IMMEDIATE")
+                yield
+                if outer:
+                    self._db.commit()
+            except BaseException:
+                if outer:
+                    try:
+                        self._db.rollback()
+                    except sqlite3.Error:
+                        pass
+                raise
+            finally:
+                self._dream_tx_depth -= 1
 
     def cache_version(self) -> Optional[tuple[int, int]]:
         """Cheap connection-local token for cached database-derived results.
@@ -1634,7 +1664,8 @@ class Store:
         to the version without a time window.
         """
         q = (query or "").strip()
-        limit = max(1, int(limit))
+        # Upper bound on one change batch; callers that need more must page.
+        limit = max(1, min(10001, int(limit)))
         if not q:
             return []
 
@@ -1777,11 +1808,12 @@ class Store:
                 "ON CONFLICT(id) DO UPDATE SET sha = excluded.sha, ts = excluded.ts",
                 (eid, sha, time.time()),
             )
-            self._db.commit()
-            try:
-                self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            except sqlite3.Error:
-                pass
+            self._commit()
+            if self._dream_tx_depth <= 0:
+                try:
+                    self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                except sqlite3.Error:
+                    pass
 
     def is_tombstoned(self, eid: int) -> bool:
         with self._lock:
@@ -1885,7 +1917,7 @@ class Store:
                     "UPDATE dream_progress SET last_run_ts = ?, updated_ts = ? WHERE scope = ?",
                     (float(run_ts), float(run_ts), str(scope)),
                 )
-                self._db.commit()
+                self._commit()
                 return False
             self._db.execute(
                 "INSERT INTO dream_progress(scope, cursor, pending_since, last_run_ts, updated_ts) "
@@ -1895,7 +1927,7 @@ class Store:
                 (str(scope), new_cursor, pending_since if pending_since is not None else current["pending_since"],
                  float(run_ts), float(run_ts)),
             )
-            self._db.commit()
+            self._commit()
         return True
 
     def dream_claim_get(self, claim_id: str) -> Optional[dict]:
@@ -1938,7 +1970,7 @@ class Store:
                 f"INSERT INTO dream_claims({', '.join(cols)}) VALUES({_placeholders(len(cols))})",
                 tuple(values),
             )
-            self._db.commit()
+            self._commit()
 
     def dream_claim_update(self, claim_id: str, **fields: Any) -> bool:
         allowed = {"scope", "project", "file", "section", "text", "text_sha", "status",
@@ -1952,7 +1984,7 @@ class Store:
             cur = self._db.execute(
                 f"UPDATE dream_claims SET {', '.join(sets)} WHERE id = ?", tuple(params)
             )
-            self._db.commit()
+            self._commit()
         return cur.rowcount > 0
 
     def dream_version_add(self, claim_id: str, version: int, text: str, status: str, *,
@@ -1967,7 +1999,7 @@ class Store:
                 (str(claim_id), int(version), str(text), str(status), float(created_ts),
                  run_id, reason, base_version, blob),
             )
-            self._db.commit()
+            self._commit()
 
     def dream_versions(self, claim_id: str) -> list[dict]:
         with self._lock:
@@ -1986,7 +2018,7 @@ class Store:
                 "VALUES(?,?,?,?,?,?)",
                 (str(claim_id), int(claim_version), int(event_id), run_id, float(ts), relation),
             )
-            self._db.commit()
+            self._commit()
         return cur.rowcount > 0
 
     def dream_evidence_claim(self, claim_id: str) -> list[dict]:
@@ -2022,7 +2054,7 @@ class Store:
                 (str(idempotency_key), claim_id, run_id, operation, status, target_version,
                  ev, reason, blob, stamp),
             )
-            self._db.commit()
+            self._commit()
             if cur.rowcount:
                 return int(cur.lastrowid)
             row = self._db.execute(
@@ -2086,7 +2118,7 @@ class Store:
                 "UPDATE dream_changes SET status = ?, resolved_ts = ? WHERE id = ?",
                 (str(status), float(ts if ts is not None else time.time()), int(change_id)),
             )
-            self._db.commit()
+            self._commit()
         return cur.rowcount > 0
 
     def dream_run_add(self, *, started_ts: float, trigger: str, scope: str,
@@ -2099,7 +2131,7 @@ class Store:
                 (str(kind), float(started_ts), str(status), str(trigger), str(scope),
                  int(cursor_before), int(changes_count)),
             )
-            self._db.commit()
+            self._commit()
         return int(cur.lastrowid)
 
     def dream_run_update(self, run_id: int, **fields: Any) -> bool:
@@ -2118,7 +2150,7 @@ class Store:
             cur = self._db.execute(
                 f"UPDATE dream_runs SET {', '.join(sets)} WHERE id = ?", tuple(params)
             )
-            self._db.commit()
+            self._commit()
         return cur.rowcount > 0
 
     def dream_run_get(self, run_id: int) -> Optional[dict]:
@@ -2198,7 +2230,10 @@ class Store:
             params.append(float(before_ts))
         sql = _EVENT_SELECT + (" WHERE " + " AND ".join(where) if where else "")
         sql += " ORDER BY e.ts DESC, e.id DESC LIMIT ?"
-        params.append(max(1, int(limit)))
+        # Hard upper bound: a malformed/hostile tool call can never pull the
+        # whole event store in one request.  Deep Dreaming may ask for 5001
+        # rows to detect overflow against MAX_DEEP_EVENTS.
+        params.append(max(1, min(5001, int(limit))))
         with self._lock:
             rows = self._db.execute(sql, tuple(params)).fetchall()
         out = [_event_row(r) for r in rows]
@@ -2206,3 +2241,311 @@ class Store:
             ev["viewpoint"] = self.dream_event_viewpoint(ev["id"])
         out.sort(key=lambda e: (e["ts"], e["id"]))
         return out
+
+    # ------------------------------------------------------- write intents (v15)
+
+    def dream_intent_add(self, *, ts: float, kind: str, scope: str,
+                         run_id: Optional[int] = None, claim_id: Optional[str] = None,
+                         files: Any, plan: Any, result: Any = None) -> int:
+        stamp = float(ts)
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT INTO dream_write_intents(ts, updated_ts, kind, status, scope, run_id, "
+                "claim_id, files, plan, result) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (stamp, stamp, str(kind), "pending", str(scope), run_id, claim_id,
+                 json.dumps(files, ensure_ascii=False),
+                 json.dumps(plan, ensure_ascii=False, sort_keys=True, default=str),
+                 json.dumps(result, ensure_ascii=False, sort_keys=True, default=str)
+                 if result is not None else None),
+            )
+            self._commit()
+        return int(cur.lastrowid)
+
+    def dream_intent_get(self, intent_id: int) -> Optional[dict]:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM dream_write_intents WHERE id = ?", (int(intent_id),)
+            ).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        for key in ("files", "plan", "result"):
+            try:
+                out[key] = json.loads(out[key]) if out.get(key) else None
+            except (TypeError, ValueError):
+                pass
+        return out
+
+    def dream_intent_update(self, intent_id: int, **fields: Any) -> bool:
+        allowed = {"status", "updated_ts", "result", "error", "scope", "run_id", "claim_id"}
+        sets = [f"{k} = ?" for k in fields if k in allowed]
+        if not sets:
+            return False
+        params: list[Any] = []
+        for k in fields:
+            if k not in allowed:
+                continue
+            v = fields[k]
+            if k == "result" and v is not None and not isinstance(v, str):
+                v = json.dumps(v, ensure_ascii=False, sort_keys=True, default=str)
+            params.append(v)
+        params.append(int(intent_id))
+        with self._lock:
+            cur = self._db.execute(
+                f"UPDATE dream_write_intents SET {', '.join(sets)} WHERE id = ?", tuple(params)
+            )
+            self._commit()
+        return cur.rowcount > 0
+
+    def dream_intent_pending(self) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id FROM dream_write_intents WHERE status = 'pending' ORDER BY id ASC"
+            ).fetchall()
+        out: list[dict] = []
+        for row in rows:
+            item = self.dream_intent_get(int(row["id"]))
+            if item is not None:
+                out.append(item)
+        return out
+
+    def dream_intent_list(self, limit: int = 100) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id FROM dream_write_intents ORDER BY id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        out: list[dict] = []
+        for row in rows:
+            item = self.dream_intent_get(int(row["id"]))
+            if item is not None:
+                out.append(item)
+        return out
+
+    # --------------------------------------------------- forget / history scrub
+
+    def dream_claim_delete(self, claim_id: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM dream_claims WHERE id = ?", (str(claim_id),))
+            self._commit()
+
+    def dream_claim_delete_related(self, claim_id: str) -> None:
+        cid = str(claim_id)
+        with self._lock:
+            self._db.execute("DELETE FROM dream_evidence WHERE claim_id = ?", (cid,))
+            self._db.execute("DELETE FROM dream_versions WHERE claim_id = ?", (cid,))
+            self._db.execute("DELETE FROM dream_changes WHERE claim_id = ?", (cid,))
+            self._db.execute("DELETE FROM dream_claims WHERE id = ?", (cid,))
+            self._commit()
+
+    def dream_change_payload_update(self, change_id: int, payload: Any, reason: Optional[str] = None) -> None:
+        with self._lock:
+            if reason is None:
+                self._db.execute(
+                    "UPDATE dream_changes SET payload = ? WHERE id = ?",
+                    (json.dumps(payload, ensure_ascii=False, sort_keys=True), int(change_id)),
+                )
+            else:
+                self._db.execute(
+                    "UPDATE dream_changes SET payload = ?, reason = ? WHERE id = ?",
+                    (json.dumps(payload, ensure_ascii=False, sort_keys=True), reason, int(change_id)),
+                )
+            self._commit()
+
+    def dream_forget_scrub(self, event_id: int, forbidden_texts: Sequence[str],
+                           delete_claim_ids: Sequence[str], *, now: float,
+                           skip_intent_id: Optional[int] = None) -> None:
+        """Hard-isolate every dreaming artifact derived from a forgotten event.
+
+        Runs inside one SQLite transaction: evidence rows are removed, claims whose
+        only evidence was the forgotten event are deleted together with versions and
+        pending proposals, and forbidden text is scrubbed from change-log payloads,
+        pending changes, run details and apply snapshots so rollback/API can never
+        bring the text back.  Claims with other independent evidence are preserved.
+        """
+        eid = int(event_id)
+        texts = [str(t) for t in forbidden_texts if isinstance(t, str) and t]
+        delete_ids = {str(c) for c in delete_claim_ids}
+
+        def scrub(value: Any) -> Any:
+            if isinstance(value, str):
+                out = value
+                for text in texts:
+                    if text and text in out:
+                        out = out.replace(text, "[forgotten]")
+                return out
+            if isinstance(value, list):
+                return [scrub(v) for v in value]
+            if isinstance(value, dict):
+                return {k: scrub(v) for k, v in value.items()}
+            return value
+
+        def scrub_evidence_list(value: Any, *, remove_eid: bool) -> Any:
+            if remove_eid and isinstance(value, list):
+                return [v for v in value
+                        if not (isinstance(v, (int, float)) and not isinstance(v, bool)
+                                and int(v) == eid)]
+            return value
+
+        with self.dream_transaction():
+            self._db.execute("DELETE FROM dream_evidence WHERE event_id = ?", (eid,))
+            # Delete claims that lost their last independent evidence entirely.
+            for cid in delete_ids:
+                self._db.execute("DELETE FROM dream_evidence WHERE claim_id = ?", (cid,))
+                self._db.execute("DELETE FROM dream_versions WHERE claim_id = ?", (cid,))
+                self._db.execute("DELETE FROM dream_changes WHERE claim_id = ?", (cid,))
+                self._db.execute("DELETE FROM dream_claims WHERE id = ?", (cid,))
+            # Pending changes that cited the forgotten event no longer have evidence.
+            rows = self._db.execute("SELECT * FROM dream_changes").fetchall()
+            for row in rows:
+                if str(row["claim_id"] or "") in delete_ids:
+                    continue
+                item = dict(row)
+                payload = item.get("payload")
+                try:
+                    payload = json.loads(payload) if payload else None
+                except (TypeError, ValueError):
+                    payload = {"value": payload}
+                evidence_ids = item.get("evidence_ids")
+                try:
+                    ev = json.loads(evidence_ids) if evidence_ids else []
+                except (TypeError, ValueError):
+                    ev = []
+                if not isinstance(ev, list):
+                    ev = []
+                before_ev = list(ev)
+                ev = scrub_evidence_list(ev, remove_eid=True)
+                changed = ev != before_ev
+                if isinstance(payload, dict):
+                    new_payload = scrub(payload)
+                    for key in ("evidence", "evidence_ids", "event_ids", "support_ids",
+                                "oppose_ids", "support_event_ids", "oppose_event_ids"):
+                        if key in new_payload:
+                            new_payload[key] = scrub_evidence_list(new_payload[key], remove_eid=True)
+                    if new_payload != payload:
+                        payload = new_payload
+                        changed = True
+                elif payload is not None:
+                    new_payload = scrub(payload)
+                    if new_payload != payload:
+                        payload = new_payload
+                        changed = True
+                reason = scrub(str(item.get("reason") or ""))
+                reason_changed = reason != str(item.get("reason") or "")
+                if changed or reason_changed:
+                    self._db.execute(
+                        "UPDATE dream_changes SET evidence_ids = ?, payload = ?, reason = ? WHERE id = ?",
+                        (json.dumps(ev, ensure_ascii=False),
+                         json.dumps(payload, ensure_ascii=False, sort_keys=True)
+                         if payload is not None else None,
+                         reason, int(item["id"])),
+                    )
+                if item.get("status") == "pending_confirmation" and not ev:
+                    self._db.execute(
+                        "UPDATE dream_changes SET status = 'rejected', resolved_ts = ?, "
+                        "reason = ? WHERE id = ?",
+                        (float(now), (reason + " (evidence forgotten)").strip(), int(item["id"])),
+                    )
+            # Change-log trigger payloads may carry raw event text; strip it.
+            log_rows = self._db.execute(
+                "SELECT seq, event_id, payload FROM dream_change_log").fetchall()
+            for row in log_rows:
+                raw = row["payload"]
+                if not raw:
+                    continue
+                try:
+                    payload = json.loads(raw)
+                except (TypeError, ValueError):
+                    payload = None
+                if isinstance(payload, dict):
+                    new_payload = scrub(payload)
+                    if row["event_id"] is not None and int(row["event_id"]) == eid:
+                        new_payload.pop("text", None)
+                        new_payload["forgotten"] = True
+                    if new_payload != payload:
+                        self._db.execute(
+                            "UPDATE dream_change_log SET payload = ? WHERE seq = ?",
+                            (json.dumps(new_payload, ensure_ascii=False, sort_keys=True),
+                             int(row["seq"])),
+                        )
+                elif isinstance(raw, str):
+                    new_raw = scrub(raw)
+                    if new_raw != raw:
+                        self._db.execute("UPDATE dream_change_log SET payload = ? WHERE seq = ?",
+                                         (new_raw, int(row["seq"])))
+            # Run details and apply snapshots can contain raw text/proposals.
+            run_rows = self._db.execute("SELECT id, detail FROM dream_runs WHERE detail IS NOT NULL").fetchall()
+            for row in run_rows:
+                try:
+                    detail = json.loads(row["detail"])
+                except (TypeError, ValueError):
+                    continue
+                new_detail = scrub(detail)
+                if new_detail != detail:
+                    self._db.execute(
+                        "UPDATE dream_runs SET detail = ? WHERE id = ?",
+                        (json.dumps(new_detail, ensure_ascii=False, sort_keys=True), int(row["id"])),
+                    )
+            # All write intents (including committed/conflict ones) can carry raw
+            # Markdown snapshots or plans; scrub them and stop pending ones from replaying.
+            intent_rows = self._db.execute(
+                "SELECT id, status, claim_id, files, plan, result FROM dream_write_intents").fetchall()
+            for row in intent_rows:
+                blob = " ".join(str(row[k] or "") for k in ("files", "plan", "result"))
+                hit = any(text and text in blob for text in texts)
+                files = json.loads(row["files"]) if row["files"] else []
+                plan = json.loads(row["plan"]) if row["plan"] else {}
+                result = json.loads(row["result"]) if row["result"] else None
+                new_files = scrub(files)
+                new_plan = scrub(plan)
+                new_result = scrub(result) if result is not None else None
+                changed = (new_files != files or new_plan != plan or new_result != result)
+                is_current = skip_intent_id is not None and int(row["id"]) == int(skip_intent_id)
+                should_conflict = (row["status"] == "pending" and not is_current
+                                   and (str(row["claim_id"] or "") in delete_ids or hit))
+                if changed or should_conflict:
+                    status = "conflict" if should_conflict else row["status"]
+                    error = "evidence forgotten" if should_conflict else ""
+                    self._db.execute(
+                        "UPDATE dream_write_intents SET status = ?, updated_ts = ?, "
+                        "error = CASE WHEN ? = '' THEN error ELSE ? END, files = ?, plan = ?, "
+                        "result = ? WHERE id = ?",
+                        (status, float(now), error, error,
+                         json.dumps(new_files, ensure_ascii=False),
+                         json.dumps(new_plan, ensure_ascii=False, sort_keys=True),
+                         json.dumps(new_result, ensure_ascii=False, sort_keys=True)
+                         if new_result is not None else None,
+                         int(row["id"])),
+                    )
+            # Version text and evidence blobs for claims kept on other independent
+            # evidence; current claim text itself is redacted by the engine before
+            # this transaction, so any remaining occurrence is scrubbed here too.
+            claim_rows = self._db.execute(
+                "SELECT id, text FROM dream_claims WHERE text IS NOT NULL").fetchall()
+            for row in claim_rows:
+                new_text = scrub(str(row["text"]))
+                if new_text != str(row["text"]):
+                    self._db.execute(
+                        "UPDATE dream_claims SET text = ?, text_sha = ? WHERE id = ?",
+                        (new_text, hashlib.sha256(new_text.encode("utf-8")).hexdigest(),
+                         int(row["id"])),
+                    )
+            ver_rows = self._db.execute(
+                "SELECT id, text, evidence FROM dream_versions").fetchall()
+            for row in ver_rows:
+                old_text = row["text"]
+                new_text = scrub(old_text)
+                try:
+                    ev = json.loads(row["evidence"]) if row["evidence"] else None
+                except (TypeError, ValueError):
+                    ev = None
+                new_ev = scrub_evidence_list(ev, remove_eid=True)
+                if new_text != old_text or new_ev != ev:
+                    self._db.execute(
+                        "UPDATE dream_versions SET text = ?, evidence = ? WHERE id = ?",
+                        (new_text,
+                         json.dumps(new_ev, ensure_ascii=False)
+                         if new_ev is not None else None,
+                         int(row["id"])),
+                    )
+            self._commit()

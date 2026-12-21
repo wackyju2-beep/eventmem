@@ -14,7 +14,7 @@ import re
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 
@@ -373,6 +373,329 @@ class DreamingEngine:
             if len(raw) > FrontMemory.MAX_CONTEXT_FILE_CHARS:
                 raise DreamValidationError("project context is too long")
 
+    # ------------------------------------------------------- crash-safe intents
+
+    def _execute_plan(self, plan: Mapping[str, Any], *, intent_id: Optional[int] = None) -> dict[str, Any]:
+        kind = plan.get("type")
+        if kind == "incremental":
+            return self._exec_incremental_plans(
+                list(plan.get("plans") or []), str(plan.get("scope") or ""),
+                float(plan.get("now") or 0.0), plan.get("run_id"),
+            )
+        if kind == "ops":
+            return self._exec_ops(list(plan.get("ops") or []), intent_id=intent_id)
+        raise DreamingError(f"unknown dreaming intent plan type: {kind!r}")
+
+    def _exec_ops(self, ops: list[dict[str, Any]], *, intent_id: Optional[int] = None) -> dict[str, Any]:
+        results: list[Any] = []
+        for op in ops:
+            kind = op.get("op")
+            if kind == "claim_insert":
+                self.store.dream_claim_insert(op["fields"])
+                results.append(op["fields"].get("id"))
+            elif kind == "claim_update":
+                self.store.dream_claim_update(str(op["claim_id"]), **dict(op.get("fields") or {}))
+            elif kind == "version_add":
+                self.store.dream_version_add(**dict(op["args"]))
+            elif kind == "evidence_add":
+                self.store.dream_evidence_add(**dict(op["args"]))
+            elif kind == "change_add":
+                cid = self.store.dream_change_add(**dict(op["args"]))
+                results.append(cid)
+            elif kind == "change_resolve":
+                self.store.dream_change_resolve(int(op["change_id"]), str(op["status"]),
+                                                ts=op.get("ts"))
+            elif kind == "resolve_claim_changes":
+                for change in self.store.dream_changes_claim(str(op["claim_id"])):
+                    if change["status"] == "pending_confirmation":
+                        self.store.dream_change_resolve(change["id"], str(op["status"]),
+                                                        ts=op.get("ts"))
+            elif kind == "run_update":
+                self.store.dream_run_update(int(op["run_id"]), **dict(op.get("fields") or {}))
+            elif kind == "event_forget":
+                self.store.forget(int(op["event_id"]))
+            elif kind == "forget_scrub":
+                self.store.dream_forget_scrub(
+                    int(op["event_id"]), list(op.get("forbidden_texts") or []),
+                    list(op.get("delete_claim_ids") or []), now=float(op["now"]),
+                    skip_intent_id=intent_id,
+                )
+            else:
+                raise DreamingError(f"unknown dreaming intent op: {kind!r}")
+        return {"ops": len(ops), "results": results}
+
+    def _execute_intent(self, *, kind: str, scope: str, files: list[dict[str, Any]],
+                        plan: Mapping[str, Any], now: float, run_id: Optional[int] = None,
+                        claim_id: Optional[str] = None) -> dict[str, Any]:
+        """Write-ahead intent: intent row -> atomic Markdown replace -> one SQLite tx.
+
+        A crash leaves a pending intent whose before/after fingerprints let startup
+        recovery either finish the missing files + metadata or report a conflict
+        without silently overwriting external edits.
+        """
+        intent_id = self.store.dream_intent_add(
+            ts=now, kind=kind, scope=scope, run_id=run_id, claim_id=claim_id,
+            files=files, plan=plan,
+        )
+        changed = [f for f in files if f.get("before") != f.get("after")]
+        written: list[dict[str, Any]] = []
+        try:
+            for item in changed:
+                self._write_raw(str(item["scope"]), str(item["file"]),
+                                str(item["before"]), str(item["after"]))
+                written.append(item)
+        except BaseException as exc:
+            for item in reversed(written):
+                try:
+                    self._write_raw(str(item["scope"]), str(item["file"]),
+                                    str(item["after"]), str(item["before"]))
+                except Exception:  # noqa: BLE001 - best effort rollback
+                    pass
+            self.store.dream_intent_update(
+                intent_id, status="conflict", updated_ts=time.time(),
+                error=f"markdown write failed: {type(exc).__name__}: {exc}",
+            )
+            raise
+        try:
+            with self.store.dream_transaction():
+                result = self._execute_plan(plan, intent_id=intent_id)
+                self.store.dream_intent_update(
+                    intent_id, status="committed", updated_ts=time.time(), result=result,
+                )
+        except BaseException as exc:
+            for item in reversed(written):
+                try:
+                    self._write_raw(str(item["scope"]), str(item["file"]),
+                                    str(item["after"]), str(item["before"]))
+                except Exception:  # noqa: BLE001
+                    pass
+            self.store.dream_intent_update(
+                intent_id, status="conflict", updated_ts=time.time(),
+                error=f"metadata commit failed: {type(exc).__name__}: {exc}",
+            )
+            raise
+        return result
+
+    def _recover_locked(self) -> list[dict[str, Any]]:
+        """Recover pending intents. Caller holds ``self._lock``."""
+        recovered: list[dict[str, Any]] = []
+        for intent in self.store.dream_intent_pending():
+            iid = int(intent["id"])
+            files = list(intent.get("files") or [])
+            if files and not self.front.enabled:
+                # Cannot inspect Markdown; leave the intent pending until front memory exists.
+                continue
+            try:
+                with (self._locked_front() if files else nullcontext()):
+                    states: list[str] = []
+                    conflict_file: Optional[str] = None
+                    for item in files:
+                        current = self._read_raw(str(item["scope"]), str(item["file"]))
+                        if current == item.get("after"):
+                            states.append("after")
+                        elif current == item.get("before"):
+                            states.append("before")
+                        else:
+                            conflict_file = str(item["file"])
+                            break
+                    if conflict_file is not None:
+                        self.store.dream_intent_update(
+                            iid, status="conflict", updated_ts=time.time(),
+                            error=f"recovery conflict: Markdown file {conflict_file} matches "
+                                  "neither before nor after fingerprint",
+                        )
+                        recovered.append({"intent_id": iid, "status": "conflict",
+                                  "scope": intent.get("scope")})
+                        continue
+                    try:
+                        for item, state in zip(files, states):
+                            if state == "before" and item.get("before") != item.get("after"):
+                                self._write_raw(str(item["scope"]), str(item["file"]),
+                                                str(item["before"]), str(item["after"]))
+                        with self.store.dream_transaction():
+                            result = self._execute_plan(intent.get("plan") or {}, intent_id=iid)
+                            self.store.dream_intent_update(
+                                iid, status="committed", updated_ts=time.time(), result=result,
+                            )
+                        recovered.append({"intent_id": iid, "status": "committed",
+                                  "scope": intent.get("scope")})
+                    except Exception as exc:  # noqa: BLE001 - recovery must not corrupt files
+                        for item in reversed(files):
+                            if item.get("before") == item.get("after"):
+                                continue
+                            try:
+                                current = self._read_raw(str(item["scope"]), str(item["file"]))
+                                if current == item.get("after"):
+                                    self._write_raw(str(item["scope"]), str(item["file"]),
+                                                    str(item["after"]), str(item["before"]))
+                            except Exception:  # noqa: BLE001
+                                pass
+                        self.store.dream_intent_update(
+                            iid, status="conflict", updated_ts=time.time(),
+                            error=f"recovery failed: {type(exc).__name__}: {exc}",
+                        )
+                        recovered.append({"intent_id": iid, "status": "conflict",
+                                  "scope": intent.get("scope")})
+            except DreamingError:
+                # Front memory missing/unavailable: keep pending for a later attempt.
+                continue
+        return recovered
+
+    def recover_pending_intents(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return self._recover_locked()
+
+    def forget_event(self, event_id: int, *, now: Optional[float] = None) -> bool:
+        """Forget one event and every Markdown/dreaming artifact derived from it.
+
+        Markdown edits and database cleanup share one write intent, so a crash at any
+        point is either replayed from the recorded before/after fingerprints or left
+        untouched.  Claims with other independent evidence survive; empty ones, and
+        claims whose current text quotes the forgotten event, are removed entirely.
+        """
+        now = float(now if now is not None else time.time())
+        try:
+            eid = int(event_id)
+        except (TypeError, ValueError):
+            return False
+        with self._lock:
+            recovered = self._recover_locked()
+            if any(r.get("status") == "conflict" for r in recovered):
+                raise DreamingError("pending dreaming write intent conflict")
+            event = self.store.get_event(eid)
+            if event is None:
+                return False
+            forbidden: list[str] = []
+            for value in (event.get("text"),):
+                if isinstance(value, str) and value and value not in forbidden:
+                    forbidden.append(value)
+            art_id = event.get("art_id")
+            if art_id is not None:
+                try:
+                    art = self.store.get_artifact(int(art_id))
+                except Exception:  # noqa: BLE001 - missing artifact is not fatal
+                    art = None
+                if isinstance(art, dict):
+                    atext = art.get("text")
+                    if isinstance(atext, str) and atext and atext not in forbidden:
+                        forbidden.append(atext)
+
+            with self._locked_front():
+                # Every managed document is scanned so copied forbidden fragments cannot
+                # survive in Markdown that is unrelated to the event's own project.
+                files_to_read_extra: set[tuple[str, str]] = set()
+                try:
+                    from .front_memory import CONTEXT_FILE as _CTX, SUMMARY_FILE as _SUM, USER_FILE as _USR
+                    files_to_read_extra.add(("*", _USR))
+                    root = self.front.projects_root()
+                    if root is not None and root.is_dir():
+                        for child in root.iterdir():
+                            if child.is_dir() and not child.is_symlink():
+                                files_to_read_extra.add((child.name, _CTX))
+                                files_to_read_extra.add((child.name, _SUM))
+                except Exception:
+                    pass
+                all_claims = self.store.dream_claim_list()
+                claim_by_id = {str(c["id"]): c for c in all_claims}
+                linked = {str(r["claim_id"]) for r in self.store.dream_evidence_event(eid)
+                          if str(r.get("claim_id") or "") in claim_by_id}
+                delete_ids: list[str] = []
+                for cid in linked:
+                    rows = [r for r in self.store.dream_evidence_claim(cid)
+                            if int(r.get("event_id") or 0) != eid]
+                    claim = claim_by_id[cid]
+                    if not rows or any(t in str(claim.get("text") or "") for t in forbidden):
+                        delete_ids.append(cid)
+                for claim in all_claims:
+                    cid = str(claim["id"])
+                    if cid in delete_ids:
+                        continue
+                    text = str(claim.get("text") or "")
+                    if any(t in text for t in forbidden):
+                        delete_ids.append(cid)
+                delete_set = set(delete_ids)
+                # Derived wording (a claim/version/proposal) can quote only a fragment
+                # of the forgotten event, so scrub every text owned by a deleted claim.
+                for cid in delete_set:
+                    claim = claim_by_id.get(cid) or {}
+                    ctext = str(claim.get("text") or "")
+                    if ctext and ctext not in forbidden:
+                        forbidden.append(ctext)
+                    for version in self.store.dream_versions(cid):
+                        vtext = str(version.get("text") or "")
+                        if vtext and vtext not in forbidden:
+                            forbidden.append(vtext)
+
+                # Collect every managed document that may need an entry removed or a
+                # forbidden substring scrubbed.
+                files_to_read: set[tuple[str, str]] = set(files_to_read_extra)
+                for claim in all_claims:
+                    files_to_read.add((str(claim["scope"]), str(claim["file"])))
+                ev_project = event.get("project")
+                if ev_project:
+                    files_to_read.add((str(ev_project), CONTEXT_FILE))
+                    files_to_read.add((str(ev_project), SUMMARY_FILE))
+                if event.get("project_id") is None and not ev_project:
+                    files_to_read.add(("*", USER_FILE))
+                if not files_to_read:
+                    files_to_read.add(("*", USER_FILE))
+
+                originals: dict[tuple[str, str], str] = {}
+                working: dict[tuple[str, str], str] = {}
+                for key in files_to_read:
+                    scope_name, file_name = key
+                    if scope_name != "*" and file_name == USER_FILE:
+                        continue
+                    if scope_name == "*" and file_name != USER_FILE:
+                        continue
+                    try:
+                        raw = self._read_raw(scope_name, file_name)
+                    except Exception:  # noqa: BLE001 - missing legacy files are skipped
+                        continue
+                    originals[key] = raw
+                    working[key] = raw
+                for claim in all_claims:
+                    cid = str(claim["id"])
+                    if cid not in delete_set:
+                        continue
+                    if claim.get("status") not in (*ACTIVE_STATUSES, "proposed"):
+                        continue
+                    key = (str(claim["scope"]), str(claim["file"]))
+                    if key not in working:
+                        continue
+                    try:
+                        working[key] = _remove_item_line(
+                            working[key], str(claim["file"]), str(claim.get("section") or ""),
+                            str(claim.get("text") or ""),
+                        )
+                    except FrontConflict:
+                        pass
+                for key in list(working):
+                    raw = working[key]
+                    for text in forbidden:
+                        if text and text in raw:
+                            raw = raw.replace(text, "[forgotten]")
+                    working[key] = raw
+                changed_files: list[dict[str, Any]] = []
+                for key, after in working.items():
+                    before = originals[key]
+                    if after == before:
+                        continue
+                    scope_name, file_name = key
+                    self._validate_raw(scope_name, file_name, after)
+                    changed_files.append({"scope": scope_name, "file": file_name,
+                                          "before": before, "after": after})
+                ops = [
+                    {"op": "event_forget", "event_id": eid},
+                    {"op": "forget_scrub", "event_id": eid, "forbidden_texts": list(forbidden),
+                     "delete_claim_ids": sorted(delete_set), "now": now},
+                ]
+                self._execute_intent(
+                    kind="forget", scope=str(ev_project or "*"), files=changed_files,
+                    plan={"type": "ops", "ops": ops}, now=now,
+                )
+        return True
+
     def _event_in_scope(self, event_id: int, scope: str) -> bool:
         try:
             event_id = int(event_id)
@@ -470,7 +793,10 @@ class DreamingEngine:
                 raise DreamingError("event_id is outside the dreaming scope")
             return self.core.expand(int(eid))
         if name == "proj_list":
-            return self.core.list_projects()
+            projects = self.core.list_projects()
+            if scope == "*":
+                return []
+            return [p for p in projects if str(p.get("name")) == scope]
         if name == "list_events":
             project = args.get("project")
             if scope != "*":
@@ -511,14 +837,21 @@ class DreamingEngine:
                 eid = args.get("event_id")
                 if not self._event_in_scope(eid, scope):
                     raise DreamingError("event_id is outside the dreaming scope")
-                return self.store.dream_evidence_event(int(eid))
+                rows = []
+                for row in self.store.dream_evidence_event(int(eid)):
+                    claim = self.store.dream_claim_get(str(row.get("claim_id") or ""))
+                    if claim is not None and str(claim.get("scope")) == scope:
+                        rows.append(row)
+                return rows
             cid = args.get("claim_id")
             if not cid:
                 raise DreamingError("read_evidence requires claim_id or event_id")
             claim = self.store.dream_claim_get(str(cid))
             if claim is None or claim["scope"] != scope:
                 raise DreamingError("claim is outside the dreaming scope")
-            return {"claim_id": str(cid), "evidence": self.store.dream_evidence_claim(str(cid))}
+            evidence = [row for row in self.store.dream_evidence_claim(str(cid))
+                        if self._event_in_scope(row.get("event_id"), scope)]
+            return {"claim_id": str(cid), "evidence": evidence}
         raise DreamingError(f"unknown dreaming tool: {name}")
 
     def _filter_recall_text(self, text: str, scope: str) -> str:
@@ -888,26 +1221,19 @@ class DreamingEngine:
         for file, new_raw in working.items():
             self._validate_raw(scope, file, new_raw)
 
-        written: list[tuple[str, str, str]] = []
+        files = [
+            {"scope": scope, "file": file, "before": originals[file], "after": new_raw}
+            for file, new_raw in working.items()
+            if new_raw != originals[file]
+        ]
+        plan = {"type": "incremental", "plans": plans, "scope": scope, "now": now,
+                "run_id": run_id}
+        return self._execute_intent(
+            kind="incremental", scope=scope, files=files, plan=plan, now=now, run_id=run_id,
+        )
 
-        def rollback_files() -> None:
-            for file, orig, new_raw in reversed(written):
-                try:
-                    self._write_raw(scope, file, new_raw, orig)
-                except Exception:  # noqa: BLE001 - best effort after a failed commit
-                    pass
-
-        try:
-            for file, new_raw in working.items():
-                orig = originals[file]
-                if new_raw == orig:
-                    continue
-                self._write_raw(scope, file, orig, new_raw)
-                written.append((file, orig, new_raw))
-        except Exception:
-            rollback_files()
-            raise
-
+    def _exec_incremental_plans(self, plans: list[dict[str, Any]], scope: str, now: float,
+                                run_id: Optional[int]) -> dict[str, Any]:
         def check_claim_version(claim: Mapping[str, Any]) -> None:
             current = self.store.dream_claim_get(str(claim["id"]))
             if (current is None or int(current["version"]) != int(claim["version"])
@@ -1047,7 +1373,6 @@ class DreamingEngine:
                                 "status": "pending", "version": new_version})
                 applied += 1
         except Exception:
-            rollback_files()
             raise
         return {"applied": applied, "results": results}
 
@@ -1057,6 +1382,10 @@ class DreamingEngine:
                   limit: int = 1000) -> dict[str, Any]:
         now = float(now if now is not None else time.time())
         with self._lock:
+            recovered = self._recover_locked()
+            if any(r.get("status") == "conflict" for r in recovered):
+                return {"scope": scope, "status": "conflict",
+                        "error": "pending dreaming write intent conflict"}
             progress = self.store.dream_progress_get(scope)
             cursor = int(progress["cursor"])
             changes = self.store.dream_changes_since(scope, cursor, limit=limit)
@@ -1263,6 +1592,7 @@ class DreamingEngine:
     def confirm_claim(self, claim_id: str, *, now: Optional[float] = None) -> dict[str, Any]:
         now = float(now if now is not None else time.time())
         with self._lock:
+            self._recover_locked()
             claim = self.store.dream_claim_get(claim_id)
             if claim is None:
                 raise KeyError(claim_id)
@@ -1270,13 +1600,19 @@ class DreamingEngine:
             scope = claim["scope"]
             if status == "pending":
                 new_version = int(claim["version"]) + 1
-                self.store.dream_claim_update(
-                    claim_id, status="human_confirmed", confirmed_ts=now, updated_ts=now,
-                    version=new_version,
-                )
-                self.store.dream_version_add(
-                    claim_id, new_version, claim["text"], "human_confirmed", created_ts=now,
-                    reason="confirmed via API", base_version=int(claim["version"]),
+                ops = [
+                    {"op": "claim_update", "claim_id": claim_id, "fields": {
+                        "status": "human_confirmed", "confirmed_ts": now,
+                        "updated_ts": now, "version": new_version}},
+                    {"op": "version_add", "args": {
+                        "claim_id": claim_id, "version": new_version,
+                        "text": claim["text"], "status": "human_confirmed",
+                        "created_ts": now, "reason": "confirmed via API",
+                        "base_version": int(claim["version"])}},
+                ]
+                self._execute_intent(
+                    kind="confirm", scope=scope, files=[],
+                    plan={"type": "ops", "ops": ops}, now=now, claim_id=claim_id,
                 )
                 return self.get_claim(claim_id) or {}
             if status == "candidate":
@@ -1284,19 +1620,27 @@ class DreamingEngine:
                     raw = self._read_raw(scope, claim["file"])
                     new_raw = _add_item_line(raw, claim["file"], claim["section"], claim["text"])
                     self._validate_raw(scope, claim["file"], new_raw)
-                    self._write_raw(scope, claim["file"], raw, new_raw)
-                new_version = int(claim["version"]) + 1
-                self.store.dream_claim_update(
-                    claim_id, status="human_confirmed", confirmed_ts=now, updated_ts=now,
-                    version=new_version,
-                )
-                self.store.dream_version_add(
-                    claim_id, new_version, claim["text"], "human_confirmed", created_ts=now,
-                    reason="candidate promoted via API", base_version=int(claim["version"]),
-                )
-                for change in self.store.dream_changes_claim(claim_id):
-                    if change["status"] == "pending_confirmation":
-                        self.store.dream_change_resolve(change["id"], "applied", ts=now)
+                    new_version = int(claim["version"]) + 1
+                    ops = [
+                        {"op": "claim_update", "claim_id": claim_id, "fields": {
+                            "status": "human_confirmed", "confirmed_ts": now,
+                            "updated_ts": now, "version": new_version}},
+                        {"op": "version_add", "args": {
+                            "claim_id": claim_id, "version": new_version,
+                            "text": claim["text"], "status": "human_confirmed",
+                            "created_ts": now,
+                            "reason": "candidate promoted via API",
+                            "base_version": int(claim["version"])}},
+                        {"op": "resolve_claim_changes", "claim_id": claim_id,
+                         "status": "applied", "ts": now},
+                    ]
+                    files = ([{"scope": scope, "file": claim["file"],
+                               "before": raw, "after": new_raw}]
+                             if new_raw != raw else [])
+                    self._execute_intent(
+                        kind="confirm", scope=scope, files=files,
+                        plan={"type": "ops", "ops": ops}, now=now, claim_id=claim_id,
+                    )
                 return self.get_claim(claim_id) or {}
             if status == "proposed":
                 changes = [c for c in self.store.dream_changes_claim(claim_id)
@@ -1308,11 +1652,19 @@ class DreamingEngine:
                     raw = self._read_raw(scope, claim["file"])
                     new_raw = _remove_item_line(raw, claim["file"], claim["section"], claim["text"])
                     self._validate_raw(scope, claim["file"], new_raw)
-                    self._write_raw(scope, claim["file"], raw, new_raw)
-                self.store.dream_claim_update(
-                    claim_id, status="detached", detached_ts=now, updated_ts=now,
-                )
-                self.store.dream_change_resolve(retire["id"], "applied", ts=now)
+                    ops = [
+                        {"op": "claim_update", "claim_id": claim_id, "fields": {
+                            "status": "detached", "detached_ts": now, "updated_ts": now}},
+                        {"op": "change_resolve", "change_id": int(retire["id"]),
+                         "status": "applied", "ts": now},
+                    ]
+                    files = ([{"scope": scope, "file": claim["file"],
+                               "before": raw, "after": new_raw}]
+                             if new_raw != raw else [])
+                    self._execute_intent(
+                        kind="confirm", scope=scope, files=files,
+                        plan={"type": "ops", "ops": ops}, now=now, claim_id=claim_id,
+                    )
                 return self.get_claim(claim_id) or {}
             raise DreamValidationError(f"claim status {status!r} cannot be confirmed")
 
@@ -1320,6 +1672,7 @@ class DreamingEngine:
                       now: Optional[float] = None) -> dict[str, Any]:
         now = float(now if now is not None else time.time())
         with self._lock:
+            self._recover_locked()
             claim = self.store.dream_claim_get(claim_id)
             if claim is None:
                 raise KeyError(claim_id)
@@ -1349,31 +1702,41 @@ class DreamingEngine:
                     new_raw = _replace_item_line(raw, claim["file"], claim["section"],
                                                  claim["text"], restored_text)
                 self._validate_raw(scope, claim["file"], new_raw)
-                self._write_raw(scope, claim["file"], raw, new_raw)
-            new_version = max(int(v["version"]) for v in versions) + 1
-            self.store.dream_claim_update(
-                claim_id, text=restored_text, text_sha=_sha(restored_text), status="human_confirmed",
-                version=new_version, confirmed_ts=now, updated_ts=now, detached_ts=None,
-            )
-            self.store.dream_version_add(
-                claim_id, new_version, restored_text, "human_confirmed", created_ts=now,
-                reason=f"restored version {target['version']}", base_version=int(claim["version"]),
-            )
-            evidence_ids = sorted({int(ev["event_id"]) for ev in self.store.dream_evidence_claim(claim_id)})
-            self.store.dream_change_add(
-                idempotency_key=f"dream_restore:{claim_id}:{new_version}",
-                claim_id=claim_id, run_id=None, operation="deep_restore",
-                status="rejected", target_version=new_version,
-                evidence_ids=evidence_ids, reason="history restored",
-                payload={"restored_text_sha": _sha(restored_text),
-                         "evidence_fp": _evidence_fp(evidence_ids),
-                         "restored_from": int(target["version"])},
-                created_ts=now,
-            )
-            for change in self.store.dream_changes_claim(claim_id):
-                if change["status"] == "pending_confirmation":
-                    self.store.dream_change_resolve(change["id"], "rejected", ts=now)
+                new_version = max(int(v["version"]) for v in versions) + 1
+                evidence_ids = sorted({int(ev["event_id"]) for ev in self.store.dream_evidence_claim(claim_id)})
+                ops = [
+                    {"op": "claim_update", "claim_id": claim_id, "fields": {
+                        "text": restored_text, "text_sha": _sha(restored_text),
+                        "status": "human_confirmed", "version": new_version,
+                        "confirmed_ts": now, "updated_ts": now, "detached_ts": None}},
+                    {"op": "version_add", "args": {
+                        "claim_id": claim_id, "version": new_version,
+                        "text": restored_text, "status": "human_confirmed",
+                        "created_ts": now,
+                        "reason": f"restored version {target['version']}",
+                        "base_version": int(claim["version"])}},
+                    {"op": "change_add", "args": {
+                        "idempotency_key": f"dream_restore:{claim_id}:{new_version}",
+                        "claim_id": claim_id, "run_id": None, "operation": "deep_restore",
+                        "status": "rejected", "target_version": new_version,
+                        "evidence_ids": evidence_ids, "reason": "history restored",
+                        "payload": {"restored_text_sha": _sha(restored_text),
+                                    "evidence_fp": _evidence_fp(evidence_ids),
+                                    "restored_from": int(target["version"])},
+                        "created_ts": now}},
+                    {"op": "resolve_claim_changes", "claim_id": claim_id,
+                     "status": "rejected", "ts": now},
+                ]
+                files = ([{"scope": scope, "file": claim["file"],
+                           "before": raw, "after": new_raw}]
+                         if new_raw != raw else [])
+                self._execute_intent(
+                    kind="restore", scope=scope, files=files,
+                    plan={"type": "ops", "ops": ops}, now=now, claim_id=claim_id,
+                )
             return self.get_claim(claim_id) or {}
+
+
 
 
 def dream_engine(core: Any, *, client: Any = None) -> DreamingEngine:

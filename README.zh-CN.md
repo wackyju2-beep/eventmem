@@ -51,6 +51,8 @@
 
 ![引擎中的调度、后端链路、最近几轮运行和记忆预算](docs/img/engine.png)
 
+**Dreaming（认知整理）** 可在「引擎」页配置独立模型（OpenAI-compatible Chat Completions）并查看增量队列、待审核条目与运行记录。增量整理默认在累计 30 条变化、空闲 60 分钟或最早变化等待 24 小时后触发；条目写入受管 Markdown 后立即生效，审核状态不影响普通召回与注入。Deep Dreaming 从「档案」发起只读探索与提案审阅，模型不可用或关闭 Dreaming 时原有读写和召回完全不受影响。最小配置见 [`examples/dreaming.yaml`](examples/dreaming.yaml)，参数与安全边界见[设置](docs/settings.md)和[数据面 API](docs/api.md)。
+
 ## 快速开始
 
 | 能力 | 依赖 |

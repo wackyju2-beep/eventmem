@@ -1270,6 +1270,13 @@ if ($("dream-claims-filter")) {
   };
 }
 if ($("dream-claims-refresh")) $("dream-claims-refresh").onclick = () => refreshDreamClaims();
+if ($("engine-dream-claims-filter")) {
+  $("engine-dream-claims-filter").onchange = () => {
+    dreamClaimFilter = $("engine-dream-claims-filter").value || "all";
+    refreshDreamClaims();
+  };
+}
+if ($("engine-dream-claims-refresh")) $("engine-dream-claims-refresh").onclick = () => refreshDreamClaims();
 if ($("archive-pref-add")) $("archive-pref-add").onclick = openAddPreferenceModal;
 if ($("archive-pref-delete")) {
   $("archive-pref-delete").onclick = () => {
@@ -1312,12 +1319,15 @@ if ($("archive-pref-confirm-del")) {
 /* ------------------------------------------------------------------ deep dreaming */
 
 let dreamRuns = [];
+let dreamAllRuns = [];
 let dreamCurrentRun = null;
 let dreamActiveRunId = null;
 let dreamPollTimer = null;
 let dreamStarting = false;
 let dreamClaims = [];
 let dreamClaimsLoading = false;
+let dreamClaimsError = "";
+let dreamClaimsPromise = null;
 let dreamClaimFilter = "all";
 
 function dreamStatusLabel(status) {
@@ -1547,10 +1557,10 @@ function renderDreamPanel() {
 
 async function refreshDreamRuns() {
   const panel = $("dream-run-panel");
-  if (!panel) return;
   try {
     const r = await api("/api/dream/runs");
-    dreamRuns = (r.runs || []).filter((row) => row.kind === "deep");
+    dreamAllRuns = Array.isArray(r.runs) ? r.runs : [];
+    dreamRuns = dreamAllRuns.filter((row) => row.kind === "deep");
     if (dreamActiveRunId) {
       const active = dreamRuns.find((row) => row.id === dreamActiveRunId);
       if (active) dreamCurrentRun = active;
@@ -1559,84 +1569,106 @@ async function refreshDreamRuns() {
       dreamCurrentRun = dreamRuns[0] || null;
     }
   } catch (e) {
-    panel.innerHTML = `<div class="archive-error">${esc(String(e.message || e))}</div>`;
+    if (panel) panel.innerHTML = `<div class="archive-error">${esc(String(e.message || e))}</div>`;
+    renderDreamingOps();
     return;
   }
-  renderDreamPanel();
+  if (panel) renderDreamPanel();
+  renderDreamingOps();
 }
 
 let dreamingOps = null;
 
+const DREAM_CLAIM_LISTS = ["dream-claims-list", "engine-dream-claims"];
+const DREAM_CLAIM_FILTERS = ["dream-claims-filter", "engine-dream-claims-filter"];
+
+function dreamClaimContainers() {
+  return DREAM_CLAIM_LISTS.map($).filter(Boolean);
+}
+
+function syncDreamClaimFilters() {
+  DREAM_CLAIM_FILTERS.forEach((id) => {
+    const sel = $(id);
+    if (sel && sel.value !== dreamClaimFilter) sel.value = dreamClaimFilter;
+  });
+}
+
 async function refreshDreamClaims() {
-  const list = $("dream-claims-list");
-  if (!list) return;
-  if (dreamClaimsLoading) return;
-  dreamClaimsLoading = true;
-  try {
-    const q = dreamClaimFilter && dreamClaimFilter !== "all"
-      ? `?status=${encodeURIComponent(dreamClaimFilter)}&limit=200`
-      : "?limit=200";
-    const r = await api(`/api/dream/claims${q}`);
-    dreamClaims = Array.isArray(r.claims) ? r.claims : [];
-  } catch (e) {
-    list.innerHTML = `<div class="archive-error">${esc(String(e.message || e))}</div>`;
-    return;
-  } finally {
-    dreamClaimsLoading = false;
-  }
-  renderDreamClaims();
+  const containers = dreamClaimContainers();
+  if (!containers.length) return;
+  if (dreamClaimsPromise) return dreamClaimsPromise;
+  dreamClaimsPromise = (async () => {
+    try {
+      const q = dreamClaimFilter && dreamClaimFilter !== "all"
+        ? `?status=${encodeURIComponent(dreamClaimFilter)}&limit=200`
+        : "?limit=200";
+      const r = await api(`/api/dream/claims${q}`);
+      dreamClaims = Array.isArray(r.claims) ? r.claims : [];
+      dreamClaimsError = "";
+      syncDreamClaimFilters();
+    } catch (e) {
+      dreamClaims = [];
+      dreamClaimsError = String(e.message || e);
+    }
+    renderDreamClaims();
+  })().finally(() => { dreamClaimsPromise = null; });
+  return dreamClaimsPromise;
 }
 
 function renderDreamClaims() {
-  const list = $("dream-claims-list");
-  if (!list) return;
-  if (!dreamClaims.length) {
-    list.innerHTML = `<div class="sub">${esc(t("当前筛选下没有认知条目。", "No claims match this filter."))}</div>`;
-    return;
-  }
-  list.innerHTML = dreamClaims.map((claim) => {
-    const status = String(claim.status || "");
-    const scope = String(claim.scope || "*");
-    const statusPill = `<span class="pill ${dreamClaimStatusTone(status)}">${esc(dreamClaimStatusLabel(status))}</span>`;
-    const canConfirm = ["pending", "candidate", "proposed"].includes(status);
-    const canRestore = status === "detached" || (claim.versions || []).length > 1;
-    return `<div class="dream-claim-item" data-claim-id="${esc(claim.id)}">
-      <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:4px">
-        ${statusPill}
-        <span class="sub">${esc(scope === "*" ? t("全局", "Global") : scope)} / ${esc(claim.file || "")} / ${esc(claim.section || "summary")}</span>
-        <span class="sub">${esc(claim.id)}</span>
-        <span class="sub">v${esc(claim.version ?? "—")}</span>
-        ${claim.project ? `<span class="sub">${esc(claim.project)}</span>` : ""}
-        <span class="spacer"></span>
-        <button type="button" class="btn ghost" data-claim-action="detail">${esc(t("详情", "Details"))}</button>
-        ${canConfirm ? `<button type="button" class="btn" data-claim-action="confirm">${esc(t("确认", "Confirm"))}</button>` : ""}
-        ${canRestore ? `<button type="button" class="btn" data-claim-action="restore">${esc(t("恢复", "Restore"))}</button>` : ""}
-      </div>
-      <div>${esc(claim.text || "")}</div>
-      <div class="sub" style="margin-top:4px">${esc(t("证据", "Evidence"))} ${(claim.evidence || []).length} · ${esc(t("版本", "Versions"))} ${(claim.versions || []).length}</div>
-    </div>`;
-  }).join("");
-  list.querySelectorAll(".dream-claim-item").forEach((row) => {
-    const claimId = row.dataset.claimId;
-    row.querySelectorAll("[data-claim-action]").forEach((btn) => {
-      btn.onclick = async () => {
-        const action = btn.dataset.claimAction;
-        if (action === "detail") {
-          openDreamClaimModal(claimId);
-          return;
-        }
-        if (action === "confirm" && !window.confirm(t(`确认条目 ${claimId}？`, `Confirm claim ${claimId}?`))) return;
-        if (action === "restore" && !window.confirm(t(`恢复条目 ${claimId} 的最近确认版本？`, `Restore the latest confirmed version of ${claimId}?`))) return;
-        btn.disabled = true;
-        try {
-          await api(`/api/dream/claims/${encodeURIComponent(claimId)}/${action}`, {});
-          toast(action === "confirm" ? t("已确认条目", "Claim confirmed") : t("已恢复条目", "Claim restored"), "ok");
-          await Promise.all([refreshDreamClaims(), refreshDreamRuns(), refreshArchiveDataOnly(), refreshDreamingOps()]);
-        } catch (e) {
-          toast(String(e.message || e), "err");
-          btn.disabled = false;
-        }
-      };
+  const containers = dreamClaimContainers();
+  if (!containers.length) return;
+  const html = dreamClaimsError
+    ? `<div class="archive-error">${esc(dreamClaimsError)}</div>`
+    : !dreamClaims.length
+      ? `<div class="sub">${esc(t("当前筛选下没有认知条目。", "No claims match this filter."))}</div>`
+      : dreamClaims.map((claim) => {
+        const status = String(claim.status || "");
+        const scope = String(claim.scope || "*");
+        const statusPill = `<span class="pill ${dreamClaimStatusTone(status)}">${esc(dreamClaimStatusLabel(status))}</span>`;
+        const canConfirm = ["pending", "candidate", "proposed"].includes(status);
+        const canRestore = status === "detached" || (claim.versions || []).length > 1;
+        return `<div class="dream-claim-item" data-claim-id="${esc(claim.id)}">
+          <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:4px">
+            ${statusPill}
+            <span class="sub">${esc(scope === "*" ? t("全局", "Global") : scope)} / ${esc(claim.file || "")} / ${esc(claim.section || "summary")}</span>
+            <span class="sub">${esc(claim.id)}</span>
+            <span class="sub">v${esc(claim.version ?? "—")}</span>
+            ${claim.project ? `<span class="sub">${esc(claim.project)}</span>` : ""}
+            <span class="spacer"></span>
+            <button type="button" class="btn ghost" data-claim-action="detail">${esc(t("详情", "Details"))}</button>
+            ${canConfirm ? `<button type="button" class="btn" data-claim-action="confirm">${esc(t("确认", "Confirm"))}</button>` : ""}
+            ${canRestore ? `<button type="button" class="btn" data-claim-action="restore">${esc(t("恢复", "Restore"))}</button>` : ""}
+          </div>
+          <div>${esc(claim.text || "")}</div>
+          <div class="sub" style="margin-top:4px">${esc(t("证据", "Evidence"))} ${(claim.evidence || []).length} · ${esc(t("版本", "Versions"))} ${(claim.versions || []).length}</div>
+        </div>`;
+      }).join("");
+  containers.forEach((list) => {
+    list.innerHTML = html;
+    if (dreamClaimsError) return;
+    list.querySelectorAll(".dream-claim-item").forEach((row) => {
+      const claimId = row.dataset.claimId;
+      row.querySelectorAll("[data-claim-action]").forEach((btn) => {
+        btn.onclick = async () => {
+          const action = btn.dataset.claimAction;
+          if (action === "detail") {
+            openDreamClaimModal(claimId);
+            return;
+          }
+          if (action === "confirm" && !window.confirm(t(`确认条目 ${claimId}？`, `Confirm claim ${claimId}?`))) return;
+          if (action === "restore" && !window.confirm(t(`恢复条目 ${claimId} 的最近确认版本？`, `Restore the latest confirmed version of ${claimId}?`))) return;
+          btn.disabled = true;
+          try {
+            await api(`/api/dream/claims/${encodeURIComponent(claimId)}/${action}`, {});
+            toast(action === "confirm" ? t("已确认条目", "Claim confirmed") : t("已恢复条目", "Claim restored"), "ok");
+            await Promise.all([refreshDreamClaims(), refreshDreamRuns(), refreshArchiveDataOnly(), refreshDreamingOps()]);
+          } catch (e) {
+            toast(String(e.message || e), "err");
+            btn.disabled = false;
+          }
+        };
+      });
     });
   });
 }
@@ -1762,15 +1794,20 @@ function renderDreamingOps() {
     }
   }
   if (historyEl) {
-    const deepRuns = dreamRuns.slice(0, 10);
-    historyEl.innerHTML = deepRuns.length ? deepRuns.map((r) => `
-      <button type="button" class="dream-op-run" data-open-dream-run="${esc(r.id)}">
+    const runs = dreamAllRuns.slice(0, 10);
+    historyEl.innerHTML = runs.length ? runs.map((r) => `
+      <button type="button" class="dream-op-run" data-open-dream-run="${esc(r.id)}" data-run-kind="${esc(r.kind || "incremental")}">
         <strong>#${esc(r.id)}</strong>
+        <span class="sub">${esc(r.kind === "deep" ? "Deep" : "Incremental")}</span>
         <span class="pill ${r.status === "ok" ? "ok" : ["error", "cancelled"].includes(r.status) ? "bad" : "warn"}">${esc(dreamStatusLabel(r.status))}</span>
         <span class="sub">${esc(dreamScopeLabel(r.detail?.scope || { project: r.scope }))} · ${esc(when(r.started_ts))}</span>
-      </button>`).join("") : `<div class="sub">${esc(t("还没有 Deep Dreaming 运行记录。", "No Deep Dreaming run yet."))}</div>`;
+      </button>`).join("") : `<div class="sub">${esc(t("还没有 Dreaming 运行记录。", "No Dreaming run yet."))}</div>`;
     historyEl.querySelectorAll("[data-open-dream-run]").forEach((btn) => {
-      btn.onclick = () => openDreamRunModal(Number(btn.dataset.openDreamRun));
+      btn.onclick = () => {
+        const id = Number(btn.dataset.openDreamRun);
+        if (btn.dataset.runKind === "deep") openDreamRunModal(id);
+        else openIncrementalRunModal(id);
+      };
     });
   }
 }
@@ -2114,6 +2151,28 @@ function openDreamReviewDialog(run, proposal) {
       const text = body.querySelector("#dream-review-text").value;
       submit({ claim_id: proposal.claim_id, action: "edit", text }, e.currentTarget);
     };
+  });
+}
+
+function openIncrementalRunModal(runId) {
+  openArchiveModal(`Dreaming #${runId}`, (body) => {
+    body.innerHTML = `<div class="sub">${esc(t("载入中…", "Loading…"))}</div>`;
+    api(`/api/dream/runs/${encodeURIComponent(runId)}`).then((run) => {
+      const d = run.detail && typeof run.detail === "object" ? run.detail : {};
+      body.innerHTML = `
+        <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <span class="pill ${run.status === "ok" ? "ok" : ["error", "conflict", "cancelled"].includes(run.status) ? "bad" : "warn"}">${esc(dreamStatusLabel(run.status))}</span>
+          <span class="sub">${esc(run.kind === "deep" ? "Deep" : "Incremental")} · ${esc(when(run.started_ts))}</span>
+          ${run.trigger ? `<span class="sub">${esc(run.trigger)}</span>` : ""}
+        </div>
+        <label>${esc(t("范围", "Scope"))}</label>
+        <div>${esc(dreamScopeLabel(d.scope || { project: run.scope }))}</div>
+        ${run.error ? `<label style="margin-top:8px">${esc(t("错误", "Error"))}</label><div class="archive-error">${esc(run.error)}</div>` : ""}
+        <label style="margin-top:8px">${esc(t("运行详情", "Run detail"))}</label>
+        <pre class="dream-diff">${esc(JSON.stringify(d, null, 2))}</pre>`;
+    }).catch((e) => {
+      body.innerHTML = `<div class="archive-error">${esc(String(e.message || e))}</div>`;
+    });
   });
 }
 
@@ -3730,7 +3789,7 @@ async function refreshModels() {
   syncMirrors(m?.presets?.mirrors);
   renderQuickSetup(m, cfg, stData);
   renderDreamingConfig(cfg);
-  await refreshDreamRuns();
+  await Promise.all([refreshDreamRuns(), refreshDreamClaims()]);
   await refreshDreamingOps();
 
   const llama = m.llama || {};

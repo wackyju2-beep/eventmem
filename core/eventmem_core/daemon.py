@@ -226,6 +226,42 @@ def _warm_project_summary(front: FrontMemory, mem: EventMem,
     return {"state": "warm", "project": project, "dim": dim}
 
 
+_DREAM_SECRET_KEYS = frozenset({
+    "api_key", "authorization", "bearer", "password", "secret", "token",
+    "access_token", "refresh_token", "base_raw", "custom_prompt",
+    "prompt", "messages", "system_prompt",
+})
+_DREAM_BEARER_RE = re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{6,}")
+_DREAM_KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{8,}")
+
+
+def _redact_dream_text(value: str) -> str:
+    text = _DREAM_BEARER_RE.sub(r"\1[redacted]", value)
+    text = _DREAM_KEY_RE.sub("[redacted]", text)
+    return text
+
+
+def _sanitize_dream_payload(value: Any, key: str = "") -> Any:
+    """Drop private snapshots/credentials and redact secret-shaped strings."""
+    lowered = str(key or "").lower()
+    if lowered in _DREAM_SECRET_KEYS or lowered.endswith("_api_key"):
+        return None
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            if str(k).lower() in _DREAM_SECRET_KEYS or str(k).lower().endswith("_api_key"):
+                continue
+            out[k] = _sanitize_dream_payload(v, str(k))
+        return out
+    if isinstance(value, list):
+        return [_sanitize_dream_payload(item, key) for item in value]
+    if isinstance(value, tuple):
+        return [_sanitize_dream_payload(item, key) for item in value]
+    if isinstance(value, str):
+        return _redact_dream_text(value)
+    return value
+
+
 class Daemon:
     """The resident object.  Management reads open and close the database per call; the
     data plane (``/api/mem/*``) keeps one ``EventMem`` alive because loading the encoder
@@ -490,6 +526,7 @@ class Daemon:
         ``daily`` / ``weekly`` (once at ``schedule_at``) or ``off`` (button only) — and the
         pause flag vetoes all of them.  Re-read every round so the GUI can change it live.
         """
+        self.recover_dreaming()
         # Process an existing cursor gap once on daemon startup in immediate mode.
         self._event_wake.set()
         while not self._stop.is_set():
@@ -502,7 +539,8 @@ class Daemon:
                     if result.get("skipped") not in ("idle", "busy"):
                         _log.info("eventmem daemon: %s", result)
                 except Exception as exc:  # noqa: BLE001
-                    _log.warning("eventmem daemon: pass raised (%s)", exc)
+                    _log.warning("eventmem daemon: pass raised (%s)",
+                                 _redact_dream_text(str(exc)))
             # Wake on a switch/pause request or on shutdown; otherwise sit out the interval.
             end = time.time() + self._check_every(poll)
             while not self._stop.is_set() and not self._wake.is_set() and time.time() < end:
@@ -524,10 +562,27 @@ class Daemon:
                     with self._dream_lock:
                         self.dream_tick()
                 except Exception as exc:  # noqa: BLE001 - dreaming must never kill the daemon
-                    _log.warning("eventmem daemon: dreaming tick failed (%s)", exc)
+                    _log.warning("eventmem daemon: dreaming tick failed (%s)",
+                                 _redact_dream_text(str(exc)))
 
             self._dream_thread = threading.Thread(target=worker, name="eventmem-dream", daemon=True)
             self._dream_thread.start()
+
+    def recover_dreaming(self) -> list[dict[str, Any]]:
+        """Replay/prepare pending dreaming write intents at startup; never fatal."""
+        try:
+            if not self.mem().front.enabled:
+                return []
+            recovered = DreamingEngine(self.mem()).recover_pending_intents()
+            for item in recovered:
+                if item.get("status") == "conflict":
+                    _log.warning("eventmem daemon: dreaming write intent %s conflicts with external edits",
+                                 item.get("id"))
+            return recovered
+        except Exception as exc:  # noqa: BLE001 - recovery must not stop normal memory
+            _log.warning("eventmem daemon: dreaming recovery skipped (%s)",
+                         _redact_dream_text(str(exc)))
+            return []
 
     def dream_engine(self) -> DreamingEngine:
         return DreamingEngine(self.mem(), client=self.dream_client)
@@ -547,6 +602,11 @@ class Daemon:
 
     def dream_route(self, method: str, tail: list[str],
                     body: Any = None) -> tuple[int, dict[str, Any]]:
+        status, payload = self._dream_route_raw(method, tail, body)
+        return status, _sanitize_dream_payload(payload)
+
+    def _dream_route_raw(self, method: str, tail: list[str],
+                         body: Any = None) -> tuple[int, dict[str, Any]]:
         engine = self.dream_engine()
         if method == "GET" and tail == ["claims"]:
             statuses = None
@@ -1011,7 +1071,7 @@ class Daemon:
     def config_view(self) -> dict[str, Any]:
         """Effective settings, the file that produced them, and whether we may write it."""
         out: dict[str, Any] = {
-            "effective": describe(self.settings),
+            "effective": _sanitize_dream_payload(describe(self.settings)),
             "packs_dir": self.packs_root,
             "file": "",
             "overrides": {},
@@ -1020,7 +1080,8 @@ class Daemon:
         if self.settings_store is not None:
             out["file"] = str(getattr(self.settings_store, "path", "") or "")
             try:
-                out["overrides"] = self.settings_store.read() or {}
+                out["overrides"] = _sanitize_dream_payload(
+                    self.settings_store.read() or {})
             except Exception as exc:  # noqa: BLE001
                 out["error"] = str(exc)
         return out

@@ -1,5 +1,18 @@
 # 更新日志
 
+## [0.7.0] - 2026-12-21 (M1/M2/M3, unreleased)
+
+### 新增
+
+- Dreaming M1：认知版本、证据、审核状态机与受管 Markdown 局部同步（`user-preferences.md`、项目 `summary.md`/`context.md`）；增量调度按变化游标触发；独立 OpenAI-compatible `dreaming.llm` 客户端与只读探索工具；最小管理 API（claims 查询/确认/恢复、runs 查询）。
+- Dreaming M2：Deep Dreaming 分窗发现、核验、提案审阅、修订追问、批量应用/回滚与预算/Cancel/Resume；控制台 Archive 与 Engine 的 Dreaming 配置、队列、条目审核和运行详情。
+- Dreaming M3：写意图日志与启动恢复（外部编辑冲突不覆盖）；事件遗忘级联清理派生 Markdown/证据/版本/提案并脱敏历史；配置、运行详情与日志的凭据脱敏；Engine 内嵌条目审核与全量运行历史。
+
+### 改进
+
+- 受管写入统一使用带乐观锁与长度校验的原子事务；重复 apply/rollback 幂等，重复提案自动抑制，失败不推进游标。
+- 文档补充 Dreaming API、架构、设置与最小配置示例（`examples/dreaming.yaml`）。
+
 ## [0.6.6] - 2026-12-16
 
 ### 新增

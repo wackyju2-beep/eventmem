@@ -592,7 +592,13 @@ class DeepDreamingEngine:
                 raise DreamingError("event_id is outside the dreaming scope")
             return self.core.expand(int(eid))
         if name == "proj_list":
-            return self.core.list_projects()
+            if scope.get("cross_project_read"):
+                return [p for p in self.core.list_projects()
+                        if str(p.get("name")) in readable]
+            if project == "*":
+                return []
+            return [p for p in self.core.list_projects()
+                    if str(p.get("name")) == project]
         if name == "list_events":
             wanted = args.get("project")
             if wanted in (None, ""):
@@ -2075,6 +2081,10 @@ class DeepDreamingEngine:
             "decisions": decisions_raw,
         }, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
         with self._lock:
+            recovered = self.base.recover_pending_intents()
+            if any(item.get("status") == "conflict" for item in recovered):
+                raise DreamConflictError(
+                    "a pending dreaming write intent conflicts with external edits")
             run = self.store.dream_run_get(run_id)
             if run is None:
                 raise DreamValidationError("run not found")
@@ -2163,135 +2173,137 @@ class DeepDreamingEngine:
                 files_needed.add(fk)
                 file_info[fk] = (str(p["scope"]), str(p["file"]))
                 expected_fps.setdefault(fk, set()).add(str(p.get("base_fp") or ""))
-            originals: dict[str, str] = {}
-            for fk in files_needed:
-                scope_name, file_name = file_info[fk]
-                raw = self.base._read_raw(scope_name, file_name)
-                originals[fk] = raw
-                exp = expected_fps.get(fk) or set()
-                if not exp or _sha(raw) not in exp:
-                    p = next(d["proposal"] for d in normalized
-                             if d["action"] in ("accept", "edit")
-                             and f"{d['proposal']['scope']}|{d['proposal']['file']}" == fk)
-                    base_raw = p.get("base_raw")
-                    if base_raw is None:
-                        base_raw = str(p.get("old_text") or "")
-                    latest = self._diff(file_name, str(base_raw), raw)
-                    raise DreamConflictError(
-                        "document baseline changed", latest_diff=latest,
-                        details={"conflict": "document_baseline", "scope": scope_name,
-                                 "file": file_name, "latest_diff": latest, "current_text": raw},
-                    )
-            for decision in normalized:
-                proposal = decision["proposal"]
-                if decision["action"] == "reject":
-                    continue
-                cid = str(proposal["claim_id"])
-                claim = self.store.dream_claim_get(cid)
-                if proposal.get("operation") == "add":
-                    if claim is None or claim["status"] != "candidate":
-                        raise DreamConflictError("add proposal target changed")
-                    continue
-                if claim is None or claim["status"] not in ACTIVE_STATUSES:
-                    raise DreamConflictError("proposal target is no longer active")
-                if (int(claim["version"]) != int(proposal["base_version"])
-                        or str(claim["text"]) != str(proposal.get("old_text") or "")):
-                    latest = self._latest_diff(str(proposal.get("old_text") or ""),
-                                               str(claim.get("text") or ""))
-                    raise DreamConflictError(
-                        "claim changed since proposal baseline", latest_diff=latest,
-                        details={"conflict": "claim_baseline", "claim_id": cid,
-                                 "latest_diff": latest, "current_text": str(claim.get("text") or "")},
-                    )
-            decision_cids = {d["claim_id"] for d in normalized
-                             if d["action"] in ("accept", "edit")}
-            for decision in normalized:
-                if decision["action"] == "reject":
-                    continue
-                proposal = decision["proposal"]
-                for mid in proposal.get("merge_claim_ids") or []:
-                    mid = str(mid)
-                    if mid in decision_cids:
-                        raise DreamValidationError("merge source cannot also be edited in the same batch")
-                    other = self.store.dream_claim_get(mid)
-                    if other is None or other["status"] not in ACTIVE_STATUSES:
-                        raise DreamConflictError("merge source is no longer active")
-                    if (str(other["scope"]) != str(proposal["scope"])
-                            or str(other["file"]) != str(proposal["file"])):
-                        raise DreamConflictError("merge source moved out of target document")
-            # Apply accepted/edited proposals to in-memory copies of the files.
-            claim_before: dict[str, dict[str, Any]] = {}
-            for decision in normalized:
-                if decision["action"] == "reject":
-                    continue
-                proposal = decision["proposal"]
-                cids = [str(proposal["claim_id"])]
-                if proposal.get("proposal_type") == "merge" and decision["action"] == "accept":
-                    cids.extend(str(mid) for mid in (proposal.get("merge_claim_ids") or []))
-                for cid in cids:
-                    if cid in claim_before:
-                        continue
-                    row = self.store.dream_claim_get(cid)
-                    if row is not None:
-                        claim_before[cid] = {
-                            "text": str(row.get("text") or ""),
-                            "status": str(row.get("status") or ""),
-                            "version": int(row.get("version") or 0),
-                            "confirmed_ts": row.get("confirmed_ts"),
-                            "detached_ts": row.get("detached_ts"),
-                        }
-            working = dict(originals)
-            for decision in normalized:
-                if decision["action"] == "reject":
-                    continue
-                proposal = decision["proposal"]
-                fk = f"{proposal['scope']}|{proposal['file']}"
-                file = str(proposal["file"])
-                section = str(proposal["section"])
-                if proposal["operation"] == "add":
-                    new_text = decision["text"] if decision["action"] == "edit" else str(proposal["new_text"])
-                    working[fk] = _add_item_line(working[fk], file, section, new_text)
-                else:
-                    old_text = str(proposal.get("old_text") or "")
-                    new_text = (decision["text"] if decision["action"] == "edit"
-                                else str(proposal["new_text"]))
-                    if new_text == "":
-                        working[fk] = _remove_item_line(working[fk], file, section, old_text)
-                    else:
-                        working[fk] = _replace_item_line(working[fk], file, section, old_text, new_text)
-                    if proposal.get("proposal_type") == "merge" and decision["action"] == "accept":
-                        for mid in proposal.get("merge_claim_ids") or []:
-                            other = self.store.dream_claim_get(str(mid))
-                            if other is None:
-                                continue
-                            other_file = str(other["file"])
-                            other_section = str(other["section"])
-                            other_fk = f"{other['scope']}|{other_file}"
-                            if other_fk not in working:
-                                working[other_fk] = self.base._read_raw(
-                                    str(other["scope"]), other_file)
-                                originals.setdefault(other_fk, working[other_fk])
-                                file_info[other_fk] = (str(other["scope"]), other_file)
-                            working[other_fk] = _remove_item_line(
-                                working[other_fk], other_file, other_section,
-                                str(other["text"]))
-            for fk, new_raw in working.items():
-                scope_name, file_name = file_info[fk]
-                self.base._validate_raw(scope_name, file_name, new_raw)
-            written: list[tuple[str, str, str]] = []
-            now = _now()
-            applied_ids: list[str] = []
-            rejected_ids: list[str] = []
-            results: list[dict[str, Any]] = []
-            try:
-                for fk, new_raw in working.items():
-                    original = originals[fk]
-                    if new_raw == original:
-                        continue
+            with self.base._locked_front():
+                originals: dict[str, str] = {}
+                for fk in files_needed:
                     scope_name, file_name = file_info[fk]
-                    self.base._write_raw(scope_name, file_name, original, new_raw)
-                    written.append((scope_name, file_name, original))
-                # Metadata updates after successful file writes.
+                    raw = self.base._read_raw(scope_name, file_name)
+                    originals[fk] = raw
+                    exp = expected_fps.get(fk) or set()
+                    if not exp or _sha(raw) not in exp:
+                        p = next(d["proposal"] for d in normalized
+                                 if d["action"] in ("accept", "edit")
+                                 and f"{d['proposal']['scope']}|{d['proposal']['file']}" == fk)
+                        base_raw = p.get("base_raw")
+                        if base_raw is None:
+                            base_raw = str(p.get("old_text") or "")
+                        latest = self._diff(file_name, str(base_raw), raw)
+                        raise DreamConflictError(
+                            "document baseline changed", latest_diff=latest,
+                            details={"conflict": "document_baseline", "scope": scope_name,
+                                     "file": file_name, "latest_diff": latest, "current_text": raw},
+                        )
+                for decision in normalized:
+                    proposal = decision["proposal"]
+                    if decision["action"] == "reject":
+                        continue
+                    cid = str(proposal["claim_id"])
+                    claim = self.store.dream_claim_get(cid)
+                    if proposal.get("operation") == "add":
+                        if claim is None or claim["status"] != "candidate":
+                            raise DreamConflictError("add proposal target changed")
+                        continue
+                    if claim is None or claim["status"] not in ACTIVE_STATUSES:
+                        raise DreamConflictError("proposal target is no longer active")
+                    if (int(claim["version"]) != int(proposal["base_version"])
+                            or str(claim["text"]) != str(proposal.get("old_text") or "")):
+                        latest = self._latest_diff(str(proposal.get("old_text") or ""),
+                                                   str(claim.get("text") or ""))
+                        raise DreamConflictError(
+                            "claim changed since proposal baseline", latest_diff=latest,
+                            details={"conflict": "claim_baseline", "claim_id": cid,
+                                     "latest_diff": latest, "current_text": str(claim.get("text") or "")},
+                        )
+                decision_cids = {d["claim_id"] for d in normalized
+                                 if d["action"] in ("accept", "edit")}
+                for decision in normalized:
+                    if decision["action"] == "reject":
+                        continue
+                    proposal = decision["proposal"]
+                    for mid in proposal.get("merge_claim_ids") or []:
+                        mid = str(mid)
+                        if mid in decision_cids:
+                            raise DreamValidationError("merge source cannot also be edited in the same batch")
+                        other = self.store.dream_claim_get(mid)
+                        if other is None or other["status"] not in ACTIVE_STATUSES:
+                            raise DreamConflictError("merge source is no longer active")
+                        if (str(other["scope"]) != str(proposal["scope"])
+                                or str(other["file"]) != str(proposal["file"])):
+                            raise DreamConflictError("merge source moved out of target document")
+                # Apply accepted/edited proposals to in-memory copies of the files.
+                claim_before: dict[str, dict[str, Any]] = {}
+                for decision in normalized:
+                    if decision["action"] == "reject":
+                        continue
+                    proposal = decision["proposal"]
+                    cids = [str(proposal["claim_id"])]
+                    if proposal.get("proposal_type") == "merge" and decision["action"] == "accept":
+                        cids.extend(str(mid) for mid in (proposal.get("merge_claim_ids") or []))
+                    for cid in cids:
+                        if cid in claim_before:
+                            continue
+                        row = self.store.dream_claim_get(cid)
+                        if row is not None:
+                            claim_before[cid] = {
+                                "text": str(row.get("text") or ""),
+                                "status": str(row.get("status") or ""),
+                                "version": int(row.get("version") or 0),
+                                "confirmed_ts": row.get("confirmed_ts"),
+                                "detached_ts": row.get("detached_ts"),
+                            }
+                working = dict(originals)
+                for decision in normalized:
+                    if decision["action"] == "reject":
+                        continue
+                    proposal = decision["proposal"]
+                    fk = f"{proposal['scope']}|{proposal['file']}"
+                    file = str(proposal["file"])
+                    section = str(proposal["section"])
+                    if proposal["operation"] == "add":
+                        new_text = decision["text"] if decision["action"] == "edit" else str(proposal["new_text"])
+                        working[fk] = _add_item_line(working[fk], file, section, new_text)
+                    else:
+                        old_text = str(proposal.get("old_text") or "")
+                        new_text = (decision["text"] if decision["action"] == "edit"
+                                    else str(proposal["new_text"]))
+                        if new_text == "":
+                            working[fk] = _remove_item_line(working[fk], file, section, old_text)
+                        else:
+                            working[fk] = _replace_item_line(working[fk], file, section, old_text, new_text)
+                        if proposal.get("proposal_type") == "merge" and decision["action"] == "accept":
+                            for mid in proposal.get("merge_claim_ids") or []:
+                                other = self.store.dream_claim_get(str(mid))
+                                if other is None:
+                                    continue
+                                other_file = str(other["file"])
+                                other_section = str(other["section"])
+                                other_fk = f"{other['scope']}|{other_file}"
+                                if other_fk not in working:
+                                    working[other_fk] = self.base._read_raw(
+                                        str(other["scope"]), other_file)
+                                    originals.setdefault(other_fk, working[other_fk])
+                                    file_info[other_fk] = (str(other["scope"]), other_file)
+                                working[other_fk] = _remove_item_line(
+                                    working[other_fk], other_file, other_section,
+                                    str(other["text"]))
+                for fk, new_raw in working.items():
+                    scope_name, file_name = file_info[fk]
+                    self.base._validate_raw(scope_name, file_name, new_raw)
+                now = _now()
+                applied_ids: list[str] = []
+                rejected_ids: list[str] = []
+                results: list[dict[str, Any]] = []
+                ops: list[dict[str, Any]] = []
+
+                def add_change(**kwargs: Any) -> None:
+                    ops.append({"op": "change_add", "args": kwargs})
+
+                def add_evidence(cid: str, version: int, ids: list[int], relation: str) -> None:
+                    for eid in ids:
+                        ops.append({"op": "evidence_add", "args": {
+                            "claim_id": cid, "claim_version": version, "event_id": int(eid),
+                            "run_id": run_id, "ts": now, "relation": relation}})
+
                 for decision in normalized:
                     proposal = decision["proposal"]
                     cid = str(proposal["claim_id"])
@@ -2313,7 +2325,7 @@ class DeepDreamingEngine:
                     }
                     if decision["action"] == "reject":
                         rejected_ids.append(cid)
-                        self.store.dream_change_add(
+                        add_change(
                             idempotency_key=f"{key}:reject:{cid}",
                             claim_id=cid, run_id=run_id, operation="deep_proposal",
                             status="rejected", target_version=int(proposal.get("base_version") or 0),
@@ -2324,36 +2336,43 @@ class DeepDreamingEngine:
                         results.append({"claim_id": cid, "status": "rejected"})
                         continue
                     applied_ids.append(cid)
+                    reason = str(proposal.get("reason") or "")
                     if proposal["operation"] == "add":
                         claim = self.store.dream_claim_get(cid)
                         new_text = (decision["text"] if decision["action"] == "edit"
                                     else str(proposal["new_text"]))
                         if claim is None:
-                            self.base._insert_claim(
-                                scope=str(proposal["scope"]), file=file, section=section,
-                                text=new_text, status="human_confirmed", now=now, run_id=run_id,
-                                source="deep_proposal", reason=str(proposal.get("reason") or ""),
-                                base_version=None, evidence=support + oppose, claim_id=cid,
-                            )
+                            scope_name = str(proposal["scope"])
+                            ops.append({"op": "claim_insert", "fields": {
+                                "id": cid, "scope": scope_name,
+                                "project": None if scope_name == "*" else scope_name,
+                                "file": file, "section": section, "text": new_text,
+                                "text_sha": _sha(new_text), "status": "human_confirmed",
+                                "version": 1, "created_ts": now, "updated_ts": now,
+                                "confirmed_ts": now, "detached_ts": None,
+                                "last_run_id": run_id, "source": "deep_proposal",
+                            }})
+                            ops.append({"op": "version_add", "args": {
+                                "claim_id": cid, "version": 1, "text": new_text,
+                                "status": "human_confirmed", "created_ts": now,
+                                "run_id": run_id, "reason": reason, "base_version": None,
+                                "evidence": support + oppose}})
+                            add_evidence(cid, 1, support + oppose, "support")
                         else:
                             old_version = int(claim["version"])
                             new_version = old_version + 1
-                            self.store.dream_claim_update(
-                                cid, text=new_text, text_sha=_sha(new_text), status="human_confirmed",
-                                version=new_version, updated_ts=now, confirmed_ts=now,
-                                last_run_id=run_id,
-                            )
-                            self.store.dream_version_add(
-                                cid, new_version, new_text, "human_confirmed", created_ts=now,
-                                run_id=run_id, reason=str(proposal.get("reason") or ""),
-                                base_version=old_version, evidence=support + oppose,
-                            )
-                            for eid in support:
-                                self.store.dream_evidence_add(cid, new_version, eid, run_id=run_id,
-                                                              ts=now, relation="support")
-                            for eid in oppose:
-                                self.store.dream_evidence_add(cid, new_version, eid, run_id=run_id,
-                                                              ts=now, relation="oppose")
+                            ops.append({"op": "claim_update", "claim_id": cid, "fields": {
+                                "text": new_text, "text_sha": _sha(new_text),
+                                "status": "human_confirmed", "version": new_version,
+                                "updated_ts": now, "confirmed_ts": now, "last_run_id": run_id,
+                            }})
+                            ops.append({"op": "version_add", "args": {
+                                "claim_id": cid, "version": new_version, "text": new_text,
+                                "status": "human_confirmed", "created_ts": now,
+                                "run_id": run_id, "reason": reason,
+                                "base_version": old_version, "evidence": support + oppose}})
+                            add_evidence(cid, new_version, support, "support")
+                            add_evidence(cid, new_version, oppose, "oppose")
                     else:
                         claim = self.store.dream_claim_get(cid)
                         old_version = int(claim["version"])
@@ -2361,33 +2380,29 @@ class DeepDreamingEngine:
                         new_text = (decision["text"] if decision["action"] == "edit"
                                     else str(proposal["new_text"]))
                         if new_text == "":
-                            self.store.dream_claim_update(
-                                cid, text="", text_sha=_sha(""), status="detached",
-                                version=new_version, updated_ts=now, detached_ts=now,
-                                last_run_id=run_id,
-                            )
-                            self.store.dream_version_add(
-                                cid, new_version, "", "detached", created_ts=now,
-                                run_id=run_id, reason=str(proposal.get("reason") or ""),
-                                base_version=old_version, evidence=support + oppose,
-                            )
+                            ops.append({"op": "claim_update", "claim_id": cid, "fields": {
+                                "text": "", "text_sha": _sha(""), "status": "detached",
+                                "version": new_version, "updated_ts": now, "detached_ts": now,
+                                "last_run_id": run_id,
+                            }})
+                            ops.append({"op": "version_add", "args": {
+                                "claim_id": cid, "version": new_version, "text": "",
+                                "status": "detached", "created_ts": now,
+                                "run_id": run_id, "reason": reason,
+                                "base_version": old_version, "evidence": support + oppose}})
                         else:
-                            self.store.dream_claim_update(
-                                cid, text=new_text, text_sha=_sha(new_text),
-                                status="human_confirmed", version=new_version,
-                                updated_ts=now, confirmed_ts=now, last_run_id=run_id,
-                            )
-                            self.store.dream_version_add(
-                                cid, new_version, new_text, "human_confirmed", created_ts=now,
-                                run_id=run_id, reason=str(proposal.get("reason") or ""),
-                                base_version=old_version, evidence=support + oppose,
-                            )
-                            for eid in support:
-                                self.store.dream_evidence_add(cid, new_version, eid, run_id=run_id,
-                                                              ts=now, relation="support")
-                            for eid in oppose:
-                                self.store.dream_evidence_add(cid, new_version, eid, run_id=run_id,
-                                                              ts=now, relation="oppose")
+                            ops.append({"op": "claim_update", "claim_id": cid, "fields": {
+                                "text": new_text, "text_sha": _sha(new_text),
+                                "status": "human_confirmed", "version": new_version,
+                                "updated_ts": now, "confirmed_ts": now, "last_run_id": run_id,
+                            }})
+                            ops.append({"op": "version_add", "args": {
+                                "claim_id": cid, "version": new_version, "text": new_text,
+                                "status": "human_confirmed", "created_ts": now,
+                                "run_id": run_id, "reason": reason,
+                                "base_version": old_version, "evidence": support + oppose}})
+                            add_evidence(cid, new_version, support, "support")
+                            add_evidence(cid, new_version, oppose, "oppose")
                         if proposal.get("proposal_type") == "merge" and decision["action"] == "accept":
                             for mid in proposal.get("merge_claim_ids") or []:
                                 mid = str(mid)
@@ -2396,30 +2411,28 @@ class DeepDreamingEngine:
                                     continue
                                 old_other_version = int(other["version"])
                                 new_other_version = old_other_version + 1
-                                self.store.dream_claim_update(
-                                    mid, text="", text_sha=_sha(""), status="detached",
-                                    version=new_other_version, updated_ts=now,
-                                    detached_ts=now, last_run_id=run_id,
-                                )
-                                self.store.dream_version_add(
-                                    mid, new_other_version, "", "detached", created_ts=now,
-                                    run_id=run_id,
-                                    reason=f"merged into {cid}",
-                                    base_version=old_other_version,
-                                    evidence=support + oppose,
-                                )
-                    self.store.dream_change_add(
+                                ops.append({"op": "claim_update", "claim_id": mid, "fields": {
+                                    "text": "", "text_sha": _sha(""), "status": "detached",
+                                    "version": new_other_version, "updated_ts": now,
+                                    "detached_ts": now, "last_run_id": run_id,
+                                }})
+                                ops.append({"op": "version_add", "args": {
+                                    "claim_id": mid, "version": new_other_version, "text": "",
+                                    "status": "detached", "created_ts": now,
+                                    "run_id": run_id, "reason": f"merged into {cid}",
+                                    "base_version": old_other_version,
+                                    "evidence": support + oppose}})
+                    add_change(
                         idempotency_key=f"{key}:apply:{cid}", claim_id=cid, run_id=run_id,
                         operation="deep_proposal", status="applied",
                         target_version=int(proposal.get("base_version") or 0),
-                        evidence_ids=support + oppose,
-                        reason=str(proposal.get("reason") or ""),
+                        evidence_ids=support + oppose, reason=reason,
                         payload={**proposal_record, "action": decision["action"], "new_fp": new_fp},
                         created_ts=now,
                     )
                     if proposal.get("proposal_type") == "merge" and decision["action"] == "accept":
                         for mid in proposal.get("merge_claim_ids") or []:
-                            self.store.dream_change_add(
+                            add_change(
                                 idempotency_key=f"{key}:merge:{cid}:{mid}",
                                 claim_id=str(mid), run_id=run_id,
                                 operation="deep_proposal", status="applied",
@@ -2442,7 +2455,7 @@ class DeepDreamingEngine:
                         "scope": scope_name, "file": file_name,
                         "before": before_raw, "after": after_raw,
                     })
-                self.store.dream_change_add(
+                add_change(
                     idempotency_key=f"{key}:snapshot", claim_id=None, run_id=run_id,
                     operation="deep_apply_snapshot", status="applied",
                     target_version=revision, evidence_ids=[],
@@ -2451,7 +2464,6 @@ class DeepDreamingEngine:
                              "claims": claim_before, "applied_ids": list(applied_ids)},
                     created_ts=now,
                 )
-                # Update proposals in the run detail.
                 touched_files = set(working.keys())
                 updated_proposals: list[dict[str, Any]] = []
                 for p in detail.get("proposals") or []:
@@ -2476,28 +2488,37 @@ class DeepDreamingEngine:
                 detail["proposals"] = updated_proposals
                 detail["applied_count"] = int(detail.get("applied_count", 0) or 0) + len(applied_ids)
                 detail["finished_ts"] = detail.get("finished_ts") or now
-                self._save_checkpoint(run_id, detail, {})
+                detail["model_calls_total"] = int(detail.get("model_calls_total", 0) or 0)
+                ops.append({"op": "run_update", "run_id": run_id, "fields": {
+                    "detail": detail,
+                    "model_calls": int(detail.get("model_calls_total", 0)),
+                    "tool_calls": int(detail.get("tool_calls_total", 0)),
+                    "intent_count": len(detail.get("findings") or []) + len(detail.get("proposals") or []),
+                    "applied_count": int(detail.get("applied_count", 0)),
+                }})
                 result = {
                     "ok": True, "run_id": run_id, "revision": revision,
                     "applied": applied_ids, "rejected": rejected_ids,
                     "results": results, "idempotency_key": key,
                 }
-                self.store.dream_change_add(
+                add_change(
                     idempotency_key=key, claim_id=None, run_id=run_id,
                     operation="deep_apply", status="applied", target_version=revision,
                     evidence_ids=[], reason="deep proposal apply",
                     payload={**result, "request_fp": request_fp}, created_ts=now,
                 )
+                intent_files = [
+                    {"scope": file_info[fk][0], "file": file_info[fk][1],
+                     "before": originals.get(fk, ""), "after": new_raw}
+                    for fk, new_raw in working.items()
+                    if originals.get(fk) is not None and new_raw != originals.get(fk)
+                ]
+                self.base._execute_intent(
+                    kind="deep_apply", scope=str(scope.get("project") or "*"),
+                    files=intent_files, plan={"type": "ops", "ops": ops},
+                    now=now, run_id=run_id,
+                )
                 return {**result, "idempotent": False}
-            except Exception:
-                # Roll back files if any write/metadata step failed.
-                for file_scope, file, original in reversed(written):
-                    try:
-                        current = self.base._read_raw(file_scope, file)
-                        self.base._write_raw(file_scope, file, current, original)
-                    except Exception:  # noqa: BLE001
-                        pass
-                raise
 
     def rollback(self, run_id: int, body: Mapping[str, Any]) -> dict[str, Any]:
         """Undo the still-applied batches of a deep run, newest batch first."""
@@ -2508,14 +2529,28 @@ class DeepDreamingEngine:
             raise DreamValidationError("idempotency_key is required")
         if len(key) > 200:
             raise DreamValidationError("idempotency_key is too long")
+        request_fp = hashlib.sha256(json.dumps({
+            "run_id": int(run_id), "idempotency_key": key,
+        }, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
         with self._lock:
+            recovered = self.base.recover_pending_intents()
+            if any(item.get("status") == "conflict" for item in recovered):
+                raise DreamConflictError(
+                    "a pending dreaming write intent conflicts with external edits")
             existing = self.store.dream_change_by_key(key)
             if existing is not None:
                 if (existing.get("operation") != "deep_rollback"
                         or int(existing.get("run_id") or 0) != int(run_id)):
                     raise DreamConflictError("idempotency_key was already used by another operation")
                 payload = existing.get("payload")
-                result = dict(payload) if isinstance(payload, dict) else {"ok": True}
+                if isinstance(payload, dict):
+                    result = dict(payload)
+                    stored_fp = result.pop("request_fp", None)
+                    if stored_fp and stored_fp != request_fp:
+                        raise DreamConflictError(
+                            "idempotency_key was already used for a different request")
+                else:
+                    result = {"ok": True}
                 result["idempotent"] = True
                 return result
             run = self.store.dream_run_get(run_id)
@@ -2536,75 +2571,74 @@ class DeepDreamingEngine:
             # Validate every file baseline before writing anything.  Snapshots are
             # ordered newest first, and `virtual` tracks the expected content as each
             # batch is undone so multiple batches over one file stay consistent.
-            virtual: dict[tuple[str, str], str] = {}
-            planned: list[tuple[dict[str, Any], list[dict[str, str]]]] = []
-            for snap in snapshots:
-                files = []
-                for item in (snap["payload"].get("files") or []):
-                    scope_name = str(item.get("scope") or "")
-                    file_name = str(item.get("file") or "")
-                    after = str(item.get("after") or "")
-                    before = str(item.get("before") or "")
-                    fk = (scope_name, file_name)
-                    current = virtual.get(fk)
-                    if current is None:
-                        current = self.base._read_raw(scope_name, file_name)
-                    if current != after:
-                        latest = self._diff(file_name, after, current)
-                        raise DreamConflictError(
-                            "document changed since the proposal was applied",
-                            latest_diff=latest,
-                            details={"conflict": "rollback_baseline", "scope": scope_name,
-                                     "file": file_name, "latest_diff": latest,
-                                     "current_text": current},
-                        )
-                    virtual[fk] = before
-                    files.append({"scope": scope_name, "file": file_name,
-                                  "before": before, "after": after})
-                planned.append((snap, files))
-
-            written: list[tuple[str, str, str]] = []
-            now = _now()
-            try:
-                for snap, files in planned:
-                    for item in files:
-                        scope_name, file_name = item["scope"], item["file"]
-                        current = self.base._read_raw(scope_name, file_name)
-                        if current != item["after"]:
+            with self.base._locked_front():
+                virtual: dict[tuple[str, str], str] = {}
+                original_current: dict[tuple[str, str], str] = {}
+                planned: list[tuple[dict[str, Any], list[dict[str, str]]]] = []
+                for snap in snapshots:
+                    files = []
+                    for item in (snap["payload"].get("files") or []):
+                        scope_name = str(item.get("scope") or "")
+                        file_name = str(item.get("file") or "")
+                        after = str(item.get("after") or "")
+                        before = str(item.get("before") or "")
+                        fk = (scope_name, file_name)
+                        current = virtual.get(fk)
+                        if current is None:
+                            current = self.base._read_raw(scope_name, file_name)
+                            original_current[fk] = current
+                        if current != after:
+                            latest = self._diff(file_name, after, current)
                             raise DreamConflictError(
-                                "document changed since the proposal was applied")
-                        self.base._write_raw(scope_name, file_name, current, item["before"])
-                        written.append((scope_name, file_name, current))
+                                "document changed since the proposal was applied",
+                                latest_diff=latest,
+                                details={"conflict": "rollback_baseline", "scope": scope_name,
+                                         "file": file_name, "latest_diff": latest,
+                                         "current_text": current},
+                            )
+                        virtual[fk] = before
+                        files.append({"scope": scope_name, "file": file_name,
+                                      "before": before, "after": after})
+                    planned.append((snap, files))
+
+                now = _now()
+                ops: list[dict[str, Any]] = []
                 rolled_claims: list[str] = []
                 rolled_proposals: list[str] = []
+                rolled_versions: dict[str, int] = {}
                 for snap, _files in planned:
                     payload = snap["payload"]
                     for cid, before in (payload.get("claims") or {}).items():
-                        claim = self.store.dream_claim_get(str(cid))
+                        cid = str(cid)
+                        claim = self.store.dream_claim_get(cid)
                         if claim is None:
                             continue
                         old_version = int(claim.get("version") or 0)
                         new_version = old_version + 1
                         text = str(before.get("text") or "")
                         status = str(before.get("status") or "pending")
-                        self.store.dream_claim_update(
-                            str(cid), text=text, text_sha=_sha(text), status=status,
-                            version=new_version, updated_ts=now,
-                            confirmed_ts=before.get("confirmed_ts"),
-                            detached_ts=before.get("detached_ts"),
-                            last_run_id=run_id,
-                        )
-                        self.store.dream_version_add(
-                            str(cid), new_version, text, status, created_ts=now,
-                            run_id=run_id, reason=f"rollback deep run {run_id}",
-                            base_version=old_version,
-                        )
-                        if str(cid) not in rolled_claims:
-                            rolled_claims.append(str(cid))
+                        ops.append({"op": "claim_update", "claim_id": cid, "fields": {
+                            "text": text, "text_sha": _sha(text), "status": status,
+                            "version": new_version, "updated_ts": now,
+                            "confirmed_ts": before.get("confirmed_ts"),
+                            "detached_ts": before.get("detached_ts"),
+                            "last_run_id": run_id,
+                        }})
+                        ops.append({"op": "version_add", "args": {
+                            "claim_id": cid, "version": new_version, "text": text,
+                            "status": status, "created_ts": now, "run_id": run_id,
+                            "reason": f"rollback deep run {run_id}",
+                            "base_version": old_version,
+                        }})
+                        rolled_versions[cid] = new_version
+                        if cid not in rolled_claims:
+                            rolled_claims.append(cid)
                     for cid in (payload.get("applied_ids") or []):
-                        if str(cid) not in rolled_proposals:
-                            rolled_proposals.append(str(cid))
-                    self.store.dream_change_resolve(int(snap["id"]), "rolled_back", ts=now)
+                        cid = str(cid)
+                        if cid not in rolled_proposals:
+                            rolled_proposals.append(cid)
+                    ops.append({"op": "change_resolve", "change_id": int(snap["id"]),
+                                "status": "rolled_back", "ts": now})
 
                 proposal_map = {str(p.get("claim_id")): p for p in (detail.get("proposals") or [])}
                 for cid in rolled_proposals:
@@ -2616,19 +2650,22 @@ class DeepDreamingEngine:
                     proposal["rolled_back_ts"] = now
                     scope_name = str(proposal.get("scope") or "*")
                     file_name = str(proposal.get("file") or "")
-                    raw = self.base._read_raw(scope_name, file_name)
+                    raw = virtual.get((scope_name, file_name))
+                    if raw is None:
+                        raw = self.base._read_raw(scope_name, file_name)
                     proposal["base_fp"] = _sha(raw)
                     proposal["base_raw"] = raw
                     claim = self.store.dream_claim_get(cid)
                     if claim is not None and proposal.get("operation") != "add":
-                        proposal["base_version"] = int(claim.get("version") or 0)
+                        proposal["base_version"] = int(
+                            rolled_versions.get(cid, int(claim.get("version") or 0)))
                 count = sum(len(s["payload"].get("applied_ids") or []) for s, _f in planned)
                 detail["applied_count"] = max(0, int(detail.get("applied_count", 0) or 0) - count)
                 detail["rolled_back_ts"] = now
-                self.store.dream_run_update(
-                    run_id, detail=detail,
-                    applied_count=detail["applied_count"],
-                )
+                ops.append({"op": "run_update", "run_id": run_id, "fields": {
+                    "detail": detail,
+                    "applied_count": detail["applied_count"],
+                }})
                 result = {"ok": True, "run_id": run_id, "rolled_back": rolled_proposals,
                           "claims": rolled_claims,
                           "files": list(dict.fromkeys(
@@ -2638,22 +2675,27 @@ class DeepDreamingEngine:
                     {"scope": scope_name, "file": file_name}
                     for scope_name, file_name in result["files"]
                 ]
-                self.store.dream_change_add(
-                    idempotency_key=key, claim_id=None, run_id=run_id,
-                    operation="deep_rollback", status="applied",
-                    target_version=int(detail.get("revision") or 1), evidence_ids=[],
-                    reason="deep proposal rollback",
-                    payload={**result}, created_ts=now,
+                ops.append({"op": "change_add", "args": {
+                    "idempotency_key": key, "claim_id": None, "run_id": run_id,
+                    "operation": "deep_rollback", "status": "applied",
+                    "target_version": int(detail.get("revision") or 1), "evidence_ids": [],
+                    "reason": "deep proposal rollback",
+                    "payload": {**result, "request_fp": request_fp}, "created_ts": now,
+                }})
+                intent_files = []
+                for (scope_name, file_name), target in virtual.items():
+                    before_raw = original_current.get((scope_name, file_name))
+                    if before_raw is not None and before_raw != target:
+                        intent_files.append({
+                            "scope": scope_name, "file": file_name,
+                            "before": before_raw, "after": target,
+                        })
+                self.base._execute_intent(
+                    kind="deep_rollback", scope=str(run.get("scope") or "*"),
+                    files=intent_files, plan={"type": "ops", "ops": ops},
+                    now=now, run_id=run_id,
                 )
                 return {**result, "idempotent": False}
-            except Exception:
-                for file_scope, file, original in reversed(written):
-                    try:
-                        current = self.base._read_raw(file_scope, file)
-                        self.base._write_raw(file_scope, file, current, original)
-                    except Exception:  # noqa: BLE001
-                        pass
-                raise
 
     # ------------------------------------------------------------- queries
 

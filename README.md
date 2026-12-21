@@ -51,6 +51,8 @@ Select an atom (one event) or relation to inspect and correct it. **New** starts
 
 ![Engine with the scheduler, backend chain, recent passes and memory budgets](docs/img/engine.png)
 
+**Dreaming** is configured on the **Engine** page with an independent OpenAI-compatible Chat Completions model; the page also shows the incremental queue, claims awaiting review, and run history. Incremental passes trigger after 30 changes, 60 minutes idle, or 24 hours without processing. A claim takes effect in managed Markdown immediately, and its review status never leaks into normal recall or injection. Deep Dreaming runs read-only exploration and proposal review from **Archive**. Turning Dreaming off or leaving the model unconfigured leaves normal reads, writes, and recall unchanged. See [`examples/dreaming.yaml`](examples/dreaming.yaml), [settings](docs/settings.md), and the [data-plane API](docs/api.md).
+
 ## Quick start
 
 | Capability | Requirements |

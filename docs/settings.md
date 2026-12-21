@@ -74,6 +74,31 @@ plugins:
 不半路换模型——两个模型的概率分布不同，同一晚的边混起来以后没法重算阈值。
 401/403 记 `needs_key`（还没拿到 key，不算故障）；每条边把来源写进 `edges.backend`。
 
+## `dreaming` — 认知整理
+
+Dreaming 使用独立的 OpenAI-compatible Chat Completions 配置；关闭时不会启动增量调度，也不影响原有写入与召回。
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `false` | 是否启用 Incremental Dreaming 后台调度 |
+| `events_threshold` | `30` | 累计多少条未处理变化触发 |
+| `idle_minutes` | `60` | 有未处理变化且空闲多久触发 |
+| `max_wait_hours` | `24` | 最早未处理变化最长等待 |
+| `llm.base_url` | `""` | Chat Completions 服务根地址（如 `http://127.0.0.1:1234` 或 `https://api.example.com`） |
+| `llm.path` | `"/v1/chat/completions"` | 请求路径 |
+| `llm.model` | `""` | 模型名 |
+| `llm.api_key_env` | `""` | 从环境变量读取 key（推荐；`api_key` 明文不建议写入配置，API 也不会回显） |
+| `llm.timeout` | `60.0` | 单次请求超时（秒） |
+| `llm.max_model_calls` | `10` | 单次运行模型调用上限 |
+| `llm.max_tool_calls` | `30` | 单次运行只读工具调用上限 |
+| `llm.temperature` | `0.2` | 采样温度 |
+| `llm.context_tokens` | `8192` | Deep 装入事件的上下文预算 |
+| `llm.max_output_tokens` | `1200` | 单次输出 token 上限 |
+| `custom_prompt` | `""` | 追加到 Deep 各阶段系统提示后的补充说明 |
+
+最小配置示例见 [`examples/dreaming.yaml`](../examples/dreaming.yaml)。`dreaming.llm` 未配置或未启用时相关状态接口仍可用，
+增量调度安静跳过；管理 API 写操作在模型不可用时返回 400，不影响普通记忆读写。
+
 ## `embedding` — 文本向量编码器
 
 | 键 | 默认 | 说明 |

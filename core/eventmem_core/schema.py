@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 # ``PRAGMA`` statements are deliberately absent: journal_mode / foreign_keys are no-ops inside a
 # transaction, and executescript() commits whatever is pending. ensure_schema() sets them first.
@@ -254,6 +254,23 @@ CREATE TABLE IF NOT EXISTS dream_changes (
   resolved_ts     REAL
 );
 
+-- v15 M3 崩溃恢复：先持久化写入意图，再原子替换 Markdown，最后在同一个 SQLite 事务里提交
+-- 元数据并把意图标成 committed。重启时按 before/after 指纹判断是续写、确认完成还是冲突。
+CREATE TABLE IF NOT EXISTS dream_write_intents (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts         REAL NOT NULL,
+  updated_ts REAL NOT NULL,
+  kind       TEXT NOT NULL,                     -- incremental/deep_apply/deep_rollback/confirm/restore/forget
+  status     TEXT NOT NULL,                     -- pending/committed/conflict
+  scope      TEXT NOT NULL DEFAULT '',
+  run_id     INTEGER,
+  claim_id   TEXT,
+  files      TEXT NOT NULL,                     -- JSON [{scope,file,before,after}]
+  plan       TEXT NOT NULL,                     -- JSON 高层数据库操作，幂等重放
+  result     TEXT,
+  error      TEXT NOT NULL DEFAULT ''
+);
+
 -- 回合级待补（v3）已废弃（v5 改为回合末 auxiliary LLM 抽取）；老库重开时清掉这张表。
 DROP TABLE IF EXISTS pending_turns;
 
@@ -272,6 +289,7 @@ CREATE INDEX IF NOT EXISTS idx_dream_claims_status ON dream_claims(status);
 CREATE INDEX IF NOT EXISTS idx_dream_evidence_event ON dream_evidence(event_id);
 CREATE INDEX IF NOT EXISTS idx_dream_evidence_claim ON dream_evidence(claim_id, claim_version);
 CREATE INDEX IF NOT EXISTS idx_dream_changes_claim ON dream_changes(claim_id, status);
+CREATE INDEX IF NOT EXISTS idx_dream_write_intents_status ON dream_write_intents(status, id);
 
 
 -- 每个事件最多一个主项目
