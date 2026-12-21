@@ -2086,6 +2086,32 @@ class Store:
             self._commit()
         return cur.rowcount
 
+    def dream_evidence_sync(self, claim_id: str, claim_version: int,
+                            relations: Mapping[int, str]) -> None:
+        """Replace the current evidence rows for one claim/version.
+
+        The DB table is the reverse index for the claim's *current* version; older
+        versions keep their own JSON lineage.  Relation semantics are preserved so
+        ``oppose`` never sustains a claim on its own.
+        """
+        clean: dict[int, str] = {}
+        for eid, rel in relations.items():
+            try:
+                key = int(eid)
+            except (TypeError, ValueError):
+                continue
+            clean[key] = "oppose" if str(rel).lower() in ("oppose", "challenge") else "support"
+        with self._lock:
+            self._db.execute("DELETE FROM dream_evidence WHERE claim_id = ?", (str(claim_id),))
+            for eid, rel in sorted(clean.items()):
+                self._db.execute(
+                    "INSERT OR REPLACE INTO dream_evidence"
+                    "(claim_id, claim_version, event_id, run_id, ts, relation) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (str(claim_id), int(claim_version), eid, None, 0.0, rel),
+                )
+            self._commit()
+
     def dream_evidence_claim(self, claim_id: str) -> list[dict]:
         with self._lock:
             rows = self._db.execute(
@@ -2425,16 +2451,78 @@ class Store:
                            project_id: Optional[int] = None) -> None:
         """Hard-isolate every dreaming artifact derived from a forgotten event.
 
-        Runs inside one SQLite transaction: evidence rows are removed, claims whose
-        only evidence was the forgotten event are deleted together with versions and
-        pending proposals, and forbidden text is scrubbed from change-log payloads,
-        pending changes, run details and apply snapshots so rollback/API can never
-        bring the text back.  Claims with other independent evidence are preserved.
+        Structured references (event/claim IDs in known fields) decide what is
+        touched.  Arbitrary prose is scrubbed only inside an affected record; a
+        numeric substring in another project's text is never treated as a match.
         """
         eid = int(event_id)
         texts = [str(t) for t in forbidden_texts if isinstance(t, str) and t]
         delete_ids = {str(c) for c in delete_claim_ids}
         scrub_ids = delete_ids | {str(c) for c in (scrub_claim_ids or ())}
+
+        event_keys = {
+            "event_id", "event_ids", "evidence", "evidence_ids", "support",
+            "oppose", "support_ids", "oppose_ids", "support_event_ids",
+            "oppose_event_ids", "new_event_ids", "old_event_ids", "read_event_ids",
+            "selected_event_ids", "forget_event_ids", "source_event_ids",
+            "target_event_ids", "event_fps", "events",
+        }
+        claim_keys = {
+            "claim_id", "claim_ids", "target_claim_id", "target_claim_ids",
+            "delete_claim_ids", "scrub_claim_ids", "applied_ids",
+            "applied_claim_ids", "merged_from", "merged_into", "proposed_claim_id",
+            "claims",
+        }
+
+        def is_eid_ref(value: Any) -> bool:
+            if isinstance(value, bool):
+                return False
+            if isinstance(value, (int, float)):
+                return int(value) == eid
+            if isinstance(value, str):
+                return value.strip().isdigit() and int(value.strip()) == eid
+            if isinstance(value, dict):
+                return any(is_eid_ref(v) for v in value.values())
+            if isinstance(value, (list, tuple)):
+                return any(is_eid_ref(v) for v in value)
+            return False
+
+        def is_claim_ref(value: Any, claim_ids: set[str]) -> bool:
+            if isinstance(value, str):
+                return value in claim_ids
+            if isinstance(value, dict):
+                return (any(str(k) in claim_ids for k in value.keys())
+                        or any(is_claim_ref(v, claim_ids) for v in value.values()))
+            if isinstance(value, (list, tuple)):
+                return any(is_claim_ref(v, claim_ids) for v in value)
+            return False
+
+        def refs_event(value: Any) -> bool:
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    k = str(key)
+                    if k == "events" and isinstance(item, (list, tuple)):
+                        if any(isinstance(x, dict) and is_eid_ref(x.get("id")) for x in item):
+                            return True
+                    if k in event_keys and is_eid_ref(item):
+                        return True
+                    if refs_event(item):
+                        return True
+            elif isinstance(value, (list, tuple)):
+                return any(refs_event(v) for v in value)
+            return False
+
+        def refs_claim(value: Any) -> bool:
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    k = str(key)
+                    if k in claim_keys and is_claim_ref(item, scrub_ids):
+                        return True
+                    if refs_claim(item):
+                        return True
+            elif isinstance(value, (list, tuple)):
+                return any(refs_claim(v) for v in value)
+            return False
 
         def scrub(value: Any) -> Any:
             if isinstance(value, str):
@@ -2449,22 +2537,62 @@ class Store:
                 return {k: scrub(v) for k, v in value.items()}
             return value
 
-        def scrub_evidence_list(value: Any, *, remove_eid: bool) -> Any:
-            if remove_eid and isinstance(value, list):
-                return [v for v in value
-                        if not (isinstance(v, (int, float)) and not isinstance(v, bool)
-                                and int(v) == eid)]
+        def parts(raw: Any) -> tuple[set[int], set[int]]:
+            support: set[int] = set()
+            oppose: set[int] = set()
+            if isinstance(raw, str) and raw.strip():
+                try:
+                    raw = json.loads(raw)
+                except (TypeError, ValueError):
+                    raw = None
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if not isinstance(v, (list, tuple)):
+                        continue
+                    target = oppose if str(k) in (
+                        "oppose", "oppose_ids", "oppose_event_ids", "challenge") else support
+                    for x in v:
+                        try:
+                            target.add(int(x))
+                        except (TypeError, ValueError):
+                            pass
+            elif isinstance(raw, (list, tuple)):
+                for x in raw:
+                    try:
+                        support.add(int(x))
+                    except (TypeError, ValueError):
+                        pass
+            return support, oppose
+
+        def prune_evidence(value: Any) -> Any:
+            if isinstance(value, dict):
+                out: dict[str, Any] = {}
+                for k, v in value.items():
+                    if isinstance(v, (list, tuple)):
+                        out[k] = [x for x in v if not is_eid_ref(x)]
+                    elif isinstance(v, dict):
+                        out[k] = prune_evidence(v)
+                    else:
+                        out[k] = v
+                return out
+            if isinstance(value, list):
+                return [x for x in value if not is_eid_ref(x)]
             return value
 
         with self.dream_transaction():
+            current_relations: dict[str, str] = {}
+            for row in self._db.execute(
+                    "SELECT claim_id, relation FROM dream_evidence WHERE event_id = ?",
+                    (eid,)).fetchall():
+                current_relations[str(row["claim_id"])] = str(row["relation"] or "support")
             self._db.execute("DELETE FROM dream_evidence WHERE event_id = ?", (eid,))
-            # Delete claims that lost their last independent evidence entirely.
+            # Delete claims that lost their last independent support evidence.
             for cid in delete_ids:
                 self._db.execute("DELETE FROM dream_evidence WHERE claim_id = ?", (cid,))
                 self._db.execute("DELETE FROM dream_versions WHERE claim_id = ?", (cid,))
                 self._db.execute("DELETE FROM dream_changes WHERE claim_id = ?", (cid,))
                 self._db.execute("DELETE FROM dream_claims WHERE id = ?", (cid,))
-            # Pending changes that cited the forgotten event no longer have evidence.
+            # Pending changes that explicitly cited the forgotten event/claims.
             rows = self._db.execute("SELECT * FROM dream_changes").fetchall()
             for row in rows:
                 if str(row["claim_id"] or "") in delete_ids:
@@ -2482,25 +2610,18 @@ class Store:
                     ev = []
                 if not isinstance(ev, list):
                     ev = []
-                payload_blob = json.dumps(payload, ensure_ascii=False, default=str)
                 affected_change = (
                     str(item.get("claim_id") or "") in scrub_ids
-                    or any(isinstance(x, (int, float)) and not isinstance(x, bool)
-                           and int(x) == eid for x in ev)
-                    or any(cid in payload_blob for cid in scrub_ids)
-                    or str(eid) in payload_blob
+                    or refs_event(payload) or refs_claim(payload)
+                    or any(is_eid_ref(x) for x in ev)
                 )
                 if not affected_change:
                     continue
                 before_ev = list(ev)
-                ev = scrub_evidence_list(ev, remove_eid=True)
+                ev = [x for x in ev if not is_eid_ref(x)]
                 changed = ev != before_ev
                 if isinstance(payload, dict):
                     new_payload = scrub(payload)
-                    for key in ("evidence", "evidence_ids", "event_ids", "support_ids",
-                                "oppose_ids", "support_event_ids", "oppose_event_ids"):
-                        if key in new_payload:
-                            new_payload[key] = scrub_evidence_list(new_payload[key], remove_eid=True)
                     if new_payload != payload:
                         payload = new_payload
                         changed = True
@@ -2525,25 +2646,22 @@ class Store:
                         "reason = ? WHERE id = ?",
                         (float(now), (reason + " (evidence forgotten)").strip(), int(item["id"])),
                     )
-            # Change-log trigger payloads may carry raw event text; strip it.
+            # Change-log rows are touched only when the row's own event id or an
+            # explicit reference inside its payload matches.
             log_rows = self._db.execute(
                 "SELECT seq, event_id, project_id, payload FROM dream_change_log").fetchall()
             for row in log_rows:
                 raw = row["payload"]
-                if not raw:
-                    continue
-                row_raw = str(raw)
-                refs = str(eid) in row_raw or any(cid in row_raw for cid in scrub_ids)
-                if (row["event_id"] != eid and project_id is not None
-                        and row["project_id"] != project_id and not refs):
-                    continue
                 try:
-                    payload = json.loads(raw)
+                    payload = json.loads(raw) if raw else None
                 except (TypeError, ValueError):
                     payload = None
+                own = row["event_id"] is not None and int(row["event_id"]) == eid
+                if not own and not (refs_event(payload) or refs_claim(payload)):
+                    continue
                 if isinstance(payload, dict):
                     new_payload = scrub(payload)
-                    if row["event_id"] is not None and int(row["event_id"]) == eid:
+                    if own:
                         new_payload.pop("text", None)
                         new_payload["forgotten"] = True
                     if new_payload != payload:
@@ -2557,7 +2675,8 @@ class Store:
                     if new_raw != raw:
                         self._db.execute("UPDATE dream_change_log SET payload = ? WHERE seq = ?",
                                          (new_raw, int(row["seq"])))
-            # Run details and apply snapshots can contain raw text/proposals.
+            # Run details/proposals are touched only when they explicitly reference
+            # the forgotten event or one of its claims.
             run_rows = self._db.execute(
                 "SELECT id, scope, detail FROM dream_runs WHERE detail IS NOT NULL").fetchall()
             for row in run_rows:
@@ -2565,9 +2684,7 @@ class Store:
                     detail = json.loads(row["detail"])
                 except (TypeError, ValueError):
                     continue
-                detail_blob = json.dumps(detail, ensure_ascii=False, default=str)
-                refs = str(eid) in detail_blob or any(cid in detail_blob for cid in scrub_ids)
-                if scope is not None and str(row["scope"] or "") != str(scope) and not refs:
+                if not (refs_event(detail) or refs_claim(detail)):
                     continue
                 new_detail = scrub(detail)
                 if new_detail != detail:
@@ -2575,27 +2692,25 @@ class Store:
                         "UPDATE dream_runs SET detail = ? WHERE id = ?",
                         (json.dumps(new_detail, ensure_ascii=False, sort_keys=True), int(row["id"])),
                     )
-            # All write intents (including committed/conflict ones) can carry raw
-            # Markdown snapshots or plans; scrub them and stop pending ones from replaying.
+            # Write intents: structured references only.  Pending unrelated intents
+            # in the same scope/file are left alone.
             intent_rows = self._db.execute(
                 "SELECT id, status, scope, claim_id, files, plan, result "
                 "FROM dream_write_intents").fetchall()
             for row in intent_rows:
-                blob = " ".join(str(row[k] or "") for k in ("files", "plan", "result"))
                 row_claim = str(row["claim_id"] or "")
-                intent_affected = (
-                    scope is None
-                    or str(row["scope"] or "") == str(scope)
-                    or row_claim in scrub_ids
-                    or any(cid in blob for cid in scrub_ids)
-                    or str(eid) in blob
-                )
-                if not intent_affected:
-                    continue
-                hit = any(text and text in blob for text in texts)
                 files = json.loads(row["files"]) if row["files"] else []
                 plan = json.loads(row["plan"]) if row["plan"] else {}
                 result = json.loads(row["result"]) if row["result"] else None
+                intent_affected = (
+                    row_claim in scrub_ids
+                    or refs_event([files, plan, result])
+                    or refs_claim([files, plan, result])
+                )
+                if not intent_affected:
+                    continue
+                blob = json.dumps([files, plan, result], ensure_ascii=False, default=str)
+                hit = any(text and text in blob for text in texts)
                 new_files = scrub(files)
                 new_plan = scrub(plan)
                 new_result = scrub(result) if result is not None else None
@@ -2617,9 +2732,8 @@ class Store:
                          if new_result is not None else None,
                          int(row["id"])),
                     )
-            # Version text and evidence blobs for claims kept on other independent
-            # evidence; current claim text itself is redacted by the engine before
-            # this transaction, so any remaining occurrence is scrubbed here too.
+            # Text owned by deleted/scrubbed claims (claim rows only; kept claims'
+            # unrelated content is never rewritten).
             claim_rows = self._db.execute(
                 "SELECT id, text FROM dream_claims WHERE text IS NOT NULL").fetchall()
             for row in claim_rows:
@@ -2643,12 +2757,15 @@ class Store:
                     ev = json.loads(row["evidence"]) if row["evidence"] else None
                 except (TypeError, ValueError):
                     ev = None
-                new_ev = scrub_evidence_list(ev, remove_eid=True)
+                sup_before, opp_before = parts(ev)
+                if (isinstance(ev, list) and current_relations.get(str(row["claim_id"])) == "oppose"
+                        and eid in sup_before and eid not in opp_before):
+                    sup_before.discard(eid)
+                    opp_before.add(eid)
+                new_ev = prune_evidence(ev)
+                sup_after, _ = parts(new_ev)
                 invalidated = int(row["invalidated"] or 0)
-                if (ev != new_ev and isinstance(ev, list)
-                        and any(isinstance(x, (int, float)) and not isinstance(x, bool)
-                                and int(x) == eid for x in ev)
-                        and not new_ev):
+                if eid in sup_before and not sup_after:
                     invalidated = 1
                 if new_text != old_text or new_ev != ev or invalidated != int(row["invalidated"] or 0):
                     self._db.execute(

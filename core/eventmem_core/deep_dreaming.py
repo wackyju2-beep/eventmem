@@ -5,6 +5,7 @@ import difflib
 import hashlib
 import inspect
 import json
+import re
 import threading
 import time
 from typing import Any, Mapping, Optional
@@ -28,6 +29,7 @@ from .dreaming import (
     _parse_items,
     _remove_item_line,
     _replace_item_line,
+    _relations_evidence,
     _sha,
 )
 from .front_memory import FrontConflict as _FrontConflict  # noqa: F401
@@ -650,7 +652,7 @@ class DeepDreamingEngine:
             eid = args.get("event_id")
             if isinstance(eid, bool) or not isinstance(eid, (int, float)):
                 raise DreamingError("event_id is outside the dreaming scope")
-            if int(eid) not in allowed_ids:
+            if int(eid) not in allowed_ids or not self._event_readable(scope, int(eid)):
                 raise DreamingError("event_id is outside the dreaming scope")
             rels = args.get("rels")
             depth = int(args.get("depth") or 1)
@@ -658,8 +660,10 @@ class DeepDreamingEngine:
             return self._filter_recall(rendered or "", allowed_ids)
         if name == "expand":
             eid = args.get("event_id")
-            if isinstance(eid, bool) or not isinstance(eid, (int, float)) or int(eid) not in allowed_ids:
-                raise DreamingError("event_id is outside the dreaming scope")
+            if (isinstance(eid, bool) or not isinstance(eid, (int, float))
+                    or int(eid) not in allowed_ids
+                    or not self._event_readable(scope, int(eid))):
+                raise DreamingError("event_id is outside the dreaming scope or is no longer readable")
             return self.core.expand(int(eid))
         if name == "proj_list":
             if scope.get("cross_project_read"):
@@ -706,6 +710,36 @@ class DeepDreamingEngine:
                 return {"project": wanted, "file": SUMMARY_FILE,
                         "text": self.base._read_raw(wanted, SUMMARY_FILE)}
             raise DreamingError("invalid project file")
+        if name == "list_claims":
+            claim_scopes = set(self._claim_scopes(scope))
+            offset = max(0, int(args.get("offset") or 0))
+            limit = args.get("limit")
+            limit = int(limit) if isinstance(limit, (int, float)) and not isinstance(limit, bool) else 50
+            limit = max(1, min(50, limit))
+            file_filter = str(args.get("file") or "")
+            section_filter = str(args.get("section") or "")
+            rows: list[dict[str, Any]] = []
+            for claim_scope in sorted(claim_scopes):
+                for row in self.base._scope_claims(claim_scope):
+                    if file_filter and str(row.get("file") or "") != file_filter:
+                        continue
+                    if section_filter and str(row.get("section") or "") != section_filter:
+                        continue
+                    cid = str(row.get("claim_id") or "")
+                    raw_claim = self.store.dream_claim_get(cid)
+                    if raw_claim is None:
+                        continue
+                    evidence_ids = self._current_claim_evidence(scope, raw_claim)
+                    rows.append({
+                        "claim_id": cid,
+                        "file": str(row.get("file") or ""),
+                        "section": str(row.get("section") or ""),
+                        "text": str(row.get("text") or ""),
+                        "status": str(row.get("status") or ""),
+                        "version": int(row.get("version") or 0),
+                        "evidence": evidence_ids,
+                    })
+            return {"total": len(rows), "offset": offset, "claims": rows[offset:offset + limit]}
         if name == "read_evidence":
             if args.get("event_id") is not None:
                 eid = args.get("event_id")
@@ -1573,8 +1607,25 @@ class DeepDreamingEngine:
         allowed_ids = {int(ev["id"]) for ev in events}
         input_tokens = sum(_est_tokens(self._render_event_line(ev, allowed_ids)) for ev in events)
         calls = 0
+        stage_b_batches = 0
         if events:
-            calls = len(batches) + (1 if len(batches) > 1 else 0) + 1
+            pseudo_findings: list[dict[str, Any]] = []
+            for idx, batch in enumerate(batches):
+                event_ids = [int(x) for x in batch[:2]]
+                pseudo_findings.append({
+                    "id": f"est{idx}", "statement": "batch 摘要",
+                    "event_ids": event_ids, "kind": "fact", "confidence": 0.8,
+                })
+            try:
+                if self.front.enabled:
+                    with self.base._locked_front():
+                        context, _baseline = self._build_stage_context(
+                            scope, {"findings": pseudo_findings,
+                                    "event_ids": [int(ev["id"]) for ev in events]})
+                    stage_b_batches = len(self._plan_stage_b_batches(scope, context))
+            except Exception:  # noqa: BLE001 - estimate must remain read-only and best effort
+                stage_b_batches = 1
+            calls = len(batches) + (1 if len(batches) > 1 else 0) + stage_b_batches
         per_project: dict[str, int] = {}
         for ev in events:
             name = str(ev.get("project_name") or ev.get("project") or "*")
@@ -1809,59 +1860,189 @@ class DeepDreamingEngine:
         return out
 
     def _stage_b_messages(self, scope: Mapping[str, Any], context: Mapping[str, Any],
-                          claims: list[dict[str, Any]]) -> list[dict[str, Any]]:
+                          claims: list[dict[str, Any]],
+                          findings: Optional[list[dict[str, Any]]] = None) -> list[dict[str, Any]]:
         batch_context = dict(context)
         batch_context["claims"] = list(claims)
         batch_context["documents"] = self._stage_b_documents(context, claims)
-        findings = list(context.get("findings") or [])
-        batch_context["findings"] = findings
-        limit = int(scope["context_tokens"])
-        while True:
-            messages = [
-                {"role": "system", "content": STAGE_B_SYSTEM},
-                {"role": "user", "content": "Validate pending claims and propose any text changes. Return JSON only.\n"
-                 + json.dumps(batch_context, ensure_ascii=False)},
-            ]
-            total = self._request_tokens(messages, _READ_TOOLS,
-                                         int(scope["max_output_tokens"]))
-            if total <= limit or not batch_context["findings"]:
-                return messages
-            batch_context["findings"] = batch_context["findings"][1:]
+        batch_context["findings"] = list(findings or [])
+        return [
+            {"role": "system", "content": STAGE_B_SYSTEM},
+            {"role": "user", "content": "Validate pending claims and propose any text changes. Return JSON only.\n"
+             + json.dumps(batch_context, ensure_ascii=False)},
+        ]
 
     def _plan_stage_b_batches(self, scope: Mapping[str, Any],
                               context: Mapping[str, Any]) -> list[dict[str, Any]]:
         claims = list(context.get("claims") or [])
-        if not claims:
-            return [{"claim_ids": [], "done": False, "data": None}]
+        findings = list(context.get("findings") or [])
+        for i, finding in enumerate(findings):
+            if isinstance(finding, dict) and not finding.get("id"):
+                finding["id"] = f"f{i}"
+        findings_by_id = {str(f.get("id")): f for f in findings if isinstance(f, Mapping)}
         limit = int(scope["context_tokens"])
 
-        def fits(part: list[dict[str, Any]]) -> bool:
-            messages = self._stage_b_messages(scope, context, part)
+        def fits(part: list[dict[str, Any]], part_findings: list[dict[str, Any]]) -> bool:
+            messages = self._stage_b_messages(scope, context, part, part_findings)
             return self._request_tokens(messages, _READ_TOOLS,
                                         int(scope["max_output_tokens"])) <= limit
 
-        batches: list[dict[str, Any]] = []
+        chunks: list[list[dict[str, Any]]] = []
         i = 0
         while i < len(claims):
-            if not fits([claims[i]]):
-                batches.append({"claim_ids": [str(claims[i].get("claim_id") or claims[i].get("id"))],
-                                "done": False,
-                                "data": None})
+            if not fits([claims[i]], []):
+                chunks.append([claims[i]])
                 i += 1
                 continue
             lo, hi = 1, len(claims) - i
             while lo < hi:
                 mid = (lo + hi + 1) // 2
-                if fits(claims[i:i + mid]):
+                if fits(claims[i:i + mid], []):
                     lo = mid
                 else:
                     hi = mid - 1
-            part = claims[i:i + lo]
-            batches.append({"claim_ids": [str(c.get("claim_id") or c.get("id")) for c in part],
-                            "done": False,
-                            "data": None})
+            chunks.append(claims[i:i + lo])
             i += lo
+
+        assigned: list[list[dict[str, Any]]] = [[] for _ in chunks]
+        orphans: list[dict[str, Any]] = []
+        for finding in findings_by_id.values():
+            eids = {int(x) for x in (finding.get("event_ids") or [])}
+            target = None
+            for idx, chunk in enumerate(chunks):
+                if any(eids & {int(x) for x in (c.get("evidence") or [])} for c in chunk):
+                    target = idx
+                    break
+            if target is None:
+                orphans.append(finding)
+            else:
+                assigned[target].append(finding)
+        if orphans:
+            chunks.append([])
+            assigned.append(orphans)
+
+        batches: list[dict[str, Any]] = []
+        queue: list[tuple[list[dict[str, Any]], list[dict[str, Any]]]] = [
+            (chunk, fs) for chunk, fs in zip(chunks, assigned)
+        ]
+        while queue:
+            chunk, fs = queue.pop(0)
+            if fits(chunk, fs):
+                batches.append({
+                    "claim_ids": [str(c.get("claim_id") or c.get("id")) for c in chunk],
+                    "finding_ids": [str(f.get("id")) for f in fs],
+                    "done": False, "data": None,
+                })
+                continue
+            if len(chunk) > 1:
+                mid = len(chunk) // 2
+                left, right = chunk[:mid], chunk[mid:]
+                left_fs: list[dict[str, Any]] = []
+                right_fs: list[dict[str, Any]] = []
+                shared_fs: list[dict[str, Any]] = []
+                for finding in fs:
+                    eids = {int(x) for x in (finding.get("event_ids") or [])}
+                    hit_left = any(eids & {int(x) for x in (c.get("evidence") or [])}
+                                   for c in left)
+                    hit_right = any(eids & {int(x) for x in (c.get("evidence") or [])}
+                                    for c in right)
+                    if hit_left and not hit_right:
+                        left_fs.append(finding)
+                    elif hit_right and not hit_left:
+                        right_fs.append(finding)
+                    else:
+                        shared_fs.append(finding)
+                right_fs.extend(shared_fs)
+                queue = [(left, left_fs), (right, right_fs)] + queue
+                continue
+            if len(fs) > 1:
+                mid = len(fs) // 2
+                queue = [(chunk, fs[:mid]), ([], fs[mid:])] + queue
+                continue
+            batches.append({
+                "claim_ids": [str(c.get("claim_id") or c.get("id")) for c in chunk],
+                "finding_ids": [str(f.get("id")) for f in fs],
+                "done": False, "data": None,
+            })
+        if not batches:
+            batches.append({"claim_ids": [], "finding_ids": [], "done": False, "data": None})
         return batches
+
+    def _validate_stage_b_batch(self, data: Mapping[str, Any], scope: Mapping[str, Any],
+                                allowed_ids: set[int], baseline: Mapping[str, Any],
+                                revision: int, now: float) -> dict[str, Any]:
+        if not isinstance(data, Mapping):
+            raise DreamValidationError("stage B response must be a JSON object")
+        normalized: dict[str, Any] = {}
+        for key in ("verifications", "proposals"):
+            value = data.get(key, [])
+            if value is None:
+                value = []
+            if not isinstance(value, list):
+                raise DreamValidationError(f"{key} must be a list")
+            normalized[key] = value
+        return self._validate_stage_b(normalized, scope, allowed_ids, baseline, revision, now)
+
+    def _batch_snapshot(self, scope: Mapping[str, Any], batch: Mapping[str, Any],
+                        context: Mapping[str, Any], baseline: Mapping[str, Any]) -> dict[str, Any]:
+        claims_by_id = {str(c.get("claim_id") or c.get("id")): c
+                        for c in (context.get("claims") or [])}
+        findings_by_id = {str(f.get("id")): f
+                          for f in (context.get("findings") or [])
+                          if isinstance(f, Mapping)}
+        claim_snaps: dict[str, dict[str, Any]] = {}
+        event_ids: set[int] = set()
+        files: dict[str, str] = {}
+        base_claims = baseline.get("claims") or {}
+        base_files = baseline.get("files") or {}
+        for cid in [str(x) for x in (batch.get("claim_ids") or [])]:
+            base_claim = base_claims.get(cid)
+            if base_claim is None:
+                continue
+            claim_snaps[cid] = {
+                key: base_claim.get(key)
+                for key in ("version", "text_sha", "status", "evidence_fp",
+                            "evidence_content_fp", "scope", "file", "section")
+            }
+            item = claims_by_id.get(cid) or {}
+            event_ids.update(int(x) for x in (item.get("evidence") or []))
+            file_key = f"{base_claim.get('scope')}|{base_claim.get('file')}"
+            if file_key in base_files:
+                files[file_key] = str(base_files[file_key])
+        for fid in [str(x) for x in (batch.get("finding_ids") or [])]:
+            finding = findings_by_id.get(fid) or {}
+            event_ids.update(int(x) for x in (finding.get("event_ids") or []))
+        base_event_fps = baseline.get("event_fps") or {}
+        event_fps: dict[str, str] = {}
+        for eid in sorted(event_ids):
+            if not self._event_readable(scope, eid):
+                continue
+            expected = base_event_fps.get(str(eid))
+            event_fps[str(eid)] = str(expected) if expected is not None else self._event_fp(eid)
+        return {"claims": claim_snaps, "event_fps": event_fps, "files": files}
+
+    def _batch_snapshot_valid(self, scope: Mapping[str, Any],
+                              snapshot: Any) -> bool:
+        if not isinstance(snapshot, Mapping):
+            return False
+        # The batch snapshot records claim versions and file hashes for the
+        # final per-item baseline checks.  A concurrent claim edit or manual
+        # Markdown edit is resolved there as a per-item conflict; it must not
+        # throw away the whole batch or turn the run into a spurious partial.
+        # What invalidates a batch is a change to evidence it actually read.
+        for cid, expected in (snapshot.get("claims") or {}).items():
+            if not isinstance(expected, Mapping):
+                return False
+        for eid_text, expected_fp in (snapshot.get("event_fps") or {}).items():
+            try:
+                eid = int(eid_text)
+            except (TypeError, ValueError):
+                return False
+            if not self._event_readable(scope, eid):
+                return False
+            if self._event_fp(eid) != str(expected_fp):
+                return False
+        return True
 
     def _execute_inner(self, run_id: int) -> dict[str, Any]:
         run = self.store.dream_run_get(run_id)
@@ -1886,6 +2067,7 @@ class DeepDreamingEngine:
             if not ordered_events:
                 detail["stage_a_complete"] = True
                 detail["stage_b_done"] = True
+                detail["stage_b_verified"] = 0
                 detail["stage"] = "done"
                 detail["events_read"] = 0
                 detail["events_unread"] = 0
@@ -1985,6 +2167,9 @@ class DeepDreamingEngine:
                 else:
                     final_a = {"findings": [], "key_points": [], "open_questions": []}
                 detail["findings"] = final_a["findings"]
+                for fi, finding in enumerate(detail["findings"]):
+                    if isinstance(finding, dict) and not finding.get("id"):
+                        finding["id"] = f"f{fi}"
                 detail["key_points"] = list(final_a.get("key_points") or detail.get("key_points") or [])
                 detail["open_questions"] = final_a["open_questions"]
                 detail["stage_a_complete"] = True
@@ -1994,6 +2179,9 @@ class DeepDreamingEngine:
                 self._save_checkpoint(run_id, detail, runtime)
             else:
                 detail["stage"] = "B"
+            for fi, finding in enumerate(detail.get("findings") or []):
+                if isinstance(finding, dict) and not finding.get("id"):
+                    finding["id"] = f"f{fi}"
 
             # ---- Stage B: compare and verify against current documents/claims.
             self._check_cancel(run_id)
@@ -2004,6 +2192,8 @@ class DeepDreamingEngine:
                 context, baseline = self._build_stage_context(scope, detail)
             context_claims = list(context.get("claims") or [])
             claims_by_id = {str(c.get("claim_id") or c.get("id")): c for c in context_claims}
+            findings_by_id = {str(f.get("id")): f for f in (detail.get("findings") or [])
+                              if isinstance(f, Mapping)}
             if not detail.get("stage_b_batches"):
                 detail["stage_b_batches"] = self._plan_stage_b_batches(scope, context)
                 detail["stage_b_index"] = 0
@@ -2017,27 +2207,68 @@ class DeepDreamingEngine:
             while b_index < len(b_batches):
                 self._check_cancel(run_id)
                 batch = b_batches[b_index]
+                if batch.get("done") and not self._batch_snapshot_valid(
+                        scope, batch.get("snapshot")):
+                    batch["done"] = False
+                    batch["data"] = None
+                    batch["snapshot"] = None
                 if not batch.get("done"):
                     batch_claims = [claims_by_id[str(cid)]
                                     for cid in (batch.get("claim_ids") or [])
                                     if str(cid) in claims_by_id]
-                    b_messages = self._stage_b_messages(scope, context, batch_claims)
+                    batch_findings = [findings_by_id[str(fid)]
+                                      for fid in (batch.get("finding_ids") or [])
+                                      if str(fid) in findings_by_id]
+                    b_messages = self._stage_b_messages(scope, context, batch_claims,
+                                                        batch_findings)
                     b_data = self._complete(run_id, scope, b_messages, _READ_TOOLS,
                                             state, runtime, allowed_ids)
                     if not isinstance(b_data, Mapping):
                         raise DreamValidationError("stage B response must be a JSON object")
-                    batch["data"] = dict(b_data)
+                    self._validate_stage_b_batch(
+                        b_data, scope, allowed_ids, baseline,
+                        int(detail.get("revision") or 1), now)
+                    batch["data"] = {
+                        "verifications": list(b_data.get("verifications") or []),
+                        "proposals": list(b_data.get("proposals") or []),
+                    }
+                    batch["snapshot"] = self._batch_snapshot(
+                        scope, batch, context, baseline)
                     batch["done"] = True
                 b_index += 1
                 detail["stage_b_batches"] = b_batches
                 detail["stage_b_index"] = b_index
-                verified = sum(len(b.get("claim_ids") or [])
-                               for b in b_batches if b.get("done"))
+                verified = 0
+                for done_batch in b_batches:
+                    if not done_batch.get("done"):
+                        continue
+                    for verification in (done_batch.get("data") or {}).get("verifications") or []:
+                        if (isinstance(verification, Mapping)
+                                and self._verification_outcome(verification) == "confirmed"):
+                            verified += 1
                 detail["stage_b_verified"] = verified
                 detail["stage_b_remaining"] = max(0, len(context_claims) - verified)
                 detail["model_calls_total"] = base_models + runtime["models"]
                 detail["tool_calls_total"] = base_tools + runtime["tools"]
                 self._save_checkpoint(run_id, detail, runtime)
+            stale_batches = []
+            for batch in b_batches:
+                if batch.get("done") and not self._batch_snapshot_valid(
+                        scope, batch.get("snapshot")):
+                    batch["done"] = False
+                    batch["data"] = None
+                    batch["snapshot"] = None
+                    stale_batches.append(batch.get("claim_ids") or [])
+            if stale_batches:
+                detail["stage_b_batches"] = b_batches
+                detail["stage_b_index"] = min(b_index, len(b_batches))
+                detail["stage_b_verified"] = 0
+                detail["model_calls_total"] = base_models + runtime["models"]
+                detail["tool_calls_total"] = base_tools + runtime["tools"]
+                self._save_checkpoint(
+                    run_id, detail, runtime, status="partial",
+                    error="stage B evidence or documents changed; resume to rerun invalidated batches")
+                return self.store.dream_run_get(run_id)
             merged: dict[str, list[Any]] = {"verifications": [], "proposals": []}
             for batch in b_batches:
                 data = batch.get("data") or {}
@@ -2233,6 +2464,86 @@ class DeepDreamingEngine:
 
     # ---------------------------------------------------------------- followup
 
+    def _followup_messages(self, scope: Mapping[str, Any], context: Mapping[str, Any],
+                           question: str, prior_open: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        claims = list(context.get("claims") or [])
+        findings = list(context.get("findings") or [])
+        proposal_ids = {str(p.get("claim_id") or "") for p in prior_open}
+        words = [w for w in re.findall(r"[A-Za-z0-9_]{3,}", question.lower()) if len(w) >= 3]
+
+        def rank(item: Mapping[str, Any]) -> tuple[int, int]:
+            cid = str(item.get("claim_id") or item.get("id") or "")
+            text = str(item.get("text") or item.get("statement") or "").lower()
+            score = 0
+            if cid in proposal_ids:
+                score += 100
+            if any(word in text for word in words):
+                score += 10
+            cjk = [ch for ch in question if "\u4e00" <= ch <= "\u9fff"]
+            if cjk and any(ch in text for ch in cjk):
+                score += 1
+            if str(item.get("status") or "") == "pending":
+                score += 2
+            return (-score, claims.index(item) if item in claims else 0)
+
+        ranked_claims = sorted(claims, key=rank)[:8]
+        ranked_findings = sorted(findings, key=rank)[:8]
+
+        def compact_claim(claim: Mapping[str, Any]) -> dict[str, Any]:
+            out = {key: claim.get(key) for key in (
+                "claim_id", "file", "section", "text", "status", "version",
+                "evidence", "modifiable", "last_confirmed")}
+            events = []
+            for ev in (claim.get("evidence_events") or [])[:3]:
+                if isinstance(ev, Mapping):
+                    events.append({
+                        "id": ev.get("id"), "ts": ev.get("ts"),
+                        "project": ev.get("project"), "kind": ev.get("kind"),
+                        "text": str(ev.get("text") or "")[:300],
+                    })
+            out["evidence_events"] = events
+            return out
+
+        compact: dict[str, Any] = {
+            "scope": context.get("scope"),
+            "followup_question": question,
+            "prior_proposals": list(prior_open)[-8:],
+            "findings": ranked_findings,
+            "open_questions": list(context.get("open_questions") or [])[:10],
+            "custom_prompt": context.get("custom_prompt") or "",
+            "documents": {},
+            "documents_note": "Documents were omitted to stay within budget; use read_project/list_claims/read_evidence.",
+            "claims_total": len(claims),
+            "claims_index": [
+                {"claim_id": c.get("claim_id"), "file": c.get("file"),
+                 "section": c.get("section"), "status": c.get("status")}
+                for c in claims[:100]
+            ],
+            "claims": [compact_claim(c) for c in ranked_claims],
+        }
+        limit = int(scope["context_tokens"])
+        while True:
+            messages = [
+                {"role": "system", "content": FOLLOWUP_SYSTEM},
+                {"role": "user", "content": "Answer the follow-up using the isolated run workspace and return JSON proposals. Use read-only tools for more detail if needed.\n"
+                 + json.dumps(compact, ensure_ascii=False)},
+            ]
+            if self._request_tokens(messages, _READ_TOOLS,
+                                    int(scope["max_output_tokens"])) <= limit:
+                return messages
+            if compact.get("claims"):
+                compact["claims"] = compact["claims"][:-1]
+            elif compact.get("prior_proposals"):
+                compact["prior_proposals"] = compact["prior_proposals"][:-1]
+            elif compact.get("findings"):
+                compact["findings"] = compact["findings"][:-1]
+            elif compact.get("claims_index"):
+                compact["claims_index"] = compact["claims_index"][:max(0, len(compact["claims_index"]) // 2)]
+            elif compact.get("open_questions"):
+                compact["open_questions"] = compact["open_questions"][:-1]
+            else:
+                raise DreamConflictError("dreaming context budget exceeded")
+
     def followup(self, run_id: int, body: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(body, Mapping):
             raise DreamValidationError("request body must be an object")
@@ -2264,11 +2575,7 @@ class DeepDreamingEngine:
                 context, baseline = self._build_stage_context(
                     scope, detail, question=question, prior_proposals=prior_open,
                 )
-            messages = [
-                {"role": "system", "content": FOLLOWUP_SYSTEM},
-                {"role": "user", "content": "Answer the follow-up using the isolated run workspace and return JSON proposals.\n"
-                 + json.dumps(context, ensure_ascii=False)},
-            ]
+            messages = self._followup_messages(scope, context, question, prior_open)
             runtime = {"models": 0, "tools": 0}
             state = self.core.new_recall_state()
             allowed_ids = set(int(x) for x in (detail.get("event_ids") or []))
@@ -2278,6 +2585,10 @@ class DeepDreamingEngine:
                 raise DreamConflictError(str(exc)) from exc
             except _Cancelled as exc:
                 raise DreamConflictError("follow-up was cancelled") from exc
+            except DreamConflictError:
+                raise
+            except DreamingError as exc:
+                raise DreamConflictError(str(exc)) from exc
             with self.base._locked_front():
                 validated = self._validate_stage_b(data, scope, allowed_ids, baseline,
                                                    new_revision, _now())
@@ -2924,6 +3235,9 @@ class DeepDreamingEngine:
                         new_version = old_version + 1
                         text = str(before.get("text") or "")
                         status = str(before.get("status") or "pending")
+                        target_version = int(before.get("version") or 0)
+                        relations = (self.base._version_evidence_relations(cid, target_version)
+                                     if target_version > 0 else {})
                         ops.append({"op": "claim_update", "claim_id": cid, "fields": {
                             "text": text, "text_sha": _sha(text), "status": status,
                             "version": new_version, "updated_ts": now,
@@ -2936,7 +3250,11 @@ class DeepDreamingEngine:
                             "status": status, "created_ts": now, "run_id": run_id,
                             "reason": f"rollback deep run {run_id}",
                             "base_version": old_version,
+                            "evidence": _relations_evidence(relations),
                         }})
+                        if relations:
+                            ops.append({"op": "evidence_sync", "claim_id": cid,
+                                        "version": new_version, "relations": relations})
                         rolled_versions[cid] = new_version
                         if cid not in rolled_claims:
                             rolled_claims.append(cid)

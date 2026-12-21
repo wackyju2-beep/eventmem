@@ -8,6 +8,7 @@ the management API.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import re
@@ -43,7 +44,8 @@ _LONG_TERM_CUES = (
     "from now", "always", "default", "all projects", "going forward",
 )
 _TEMPORARY_CUES = (
-    "仅本次", "本次", "这次", "临时", "暂时", "演示", "这一次", "只此一次",
+    "仅本次", "临时", "暂时", "演示", "这一次", "只此一次",
+    "今天", "今日", "tonight", "today",
     "for now", "temporary", "temporarily", "this time", "just this once",
 )
 
@@ -86,32 +88,66 @@ def _change_payload(change: Mapping[str, Any]) -> dict[str, Any]:
     return dict(payload) if isinstance(payload, Mapping) else {}
 
 
-def _version_evidence_ids(version: Mapping[str, Any]) -> list[int]:
+def _version_evidence_parts(version: Mapping[str, Any]) -> tuple[set[int], set[int]]:
+    """Return (support_ids, oppose_ids) from a version's evidence JSON."""
     raw = version.get("evidence")
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
         except (TypeError, ValueError):
             raw = None
+    support: set[int] = set()
+    oppose: set[int] = set()
     if isinstance(raw, dict):
-        items: list[int] = []
-        for value in raw.values():
+        oppose_keys = {"oppose", "oppose_ids", "oppose_event_ids", "challenge"}
+        support_keys = {"support", "support_ids", "support_event_ids"}
+        seen_named = False
+        for key, value in raw.items():
+            if key in support_keys or key in oppose_keys:
+                seen_named = True
             if isinstance(value, (list, tuple)):
                 for x in value:
                     try:
-                        items.append(int(x))
+                        eid = int(x)
                     except (TypeError, ValueError):
-                        pass
-        return sorted(set(items))
-    if isinstance(raw, (list, tuple)):
-        out: set[int] = set()
+                        continue
+                    if key in oppose_keys:
+                        oppose.add(eid)
+                    else:
+                        support.add(eid)
+        if not seen_named:
+            # Legacy dict shape: treat every value as supporting evidence.
+            for value in raw.values():
+                if isinstance(value, (list, tuple)):
+                    for x in value:
+                        try:
+                            support.add(int(x))
+                        except (TypeError, ValueError):
+                            pass
+    elif isinstance(raw, (list, tuple)):
         for x in raw:
             try:
-                out.add(int(x))
+                support.add(int(x))
             except (TypeError, ValueError):
                 pass
-        return sorted(out)
-    return []
+    return support, oppose
+
+
+def _version_evidence_ids(version: Mapping[str, Any]) -> list[int]:
+    support, oppose = _version_evidence_parts(version)
+    return sorted(support | oppose)
+
+
+def _relations_evidence(relations: Mapping[int, str]) -> dict[str, list[int]]:
+    """Serialize a relation map for ``dream_versions.evidence``."""
+    support = sorted(int(eid) for eid, rel in relations.items()
+                     if str(rel).lower() not in ("oppose", "challenge"))
+    oppose = sorted(int(eid) for eid, rel in relations.items()
+                    if str(rel).lower() in ("oppose", "challenge"))
+    out: dict[str, list[int]] = {"support": support}
+    if oppose:
+        out["oppose"] = oppose
+    return out
 
 
 def _event_fp(event: Mapping[str, Any]) -> str:
@@ -155,6 +191,14 @@ def _has_correction(events: Iterable[Mapping[str, Any]]) -> bool:
     for ev in events:
         text = str(ev.get("text") or "").lower()
         if any(cue in text for cue in _CORRECTION_CUES):
+            return True
+    return False
+
+
+def _has_temporary_cue(events: Iterable[Mapping[str, Any]]) -> bool:
+    for event in events:
+        text = str(event.get("text") or "").lower()
+        if any(cue in text for cue in _TEMPORARY_CUES):
             return True
     return False
 
@@ -403,6 +447,17 @@ _READ_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "list_claims",
+            "description": "Page active/candidate claims in this scope (ids, file, section, text, status, version, evidence).",
+            "parameters": {"type": "object", "properties": {
+                "offset": {"type": "integer"}, "limit": {"type": "integer"},
+                "file": {"type": "string"}, "section": {"type": "string"},
+            }},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "read_evidence",
             "description": "Read evidence rows by event_id or claim_id.",
             "parameters": {"type": "object", "properties": {
@@ -509,6 +564,10 @@ class DreamingEngine:
             elif kind == "evidence_set_version":
                 self.store.dream_evidence_set_version(
                     str(op["claim_id"]), int(op["version"]), op.get("event_ids"))
+            elif kind == "evidence_sync":
+                self.store.dream_evidence_sync(
+                    str(op["claim_id"]), int(op["version"]),
+                    dict(op.get("relations") or {}))
             elif kind == "change_add":
                 cid = self.store.dream_change_add(**dict(op["args"]))
                 results.append(cid)
@@ -706,9 +765,9 @@ class DreamingEngine:
                 delete_ids: list[str] = []
                 for cid in linked:
                     claim = claim_by_id[cid]
-                    current_ids = self._current_evidence_ids(claim)
-                    remaining = [x for x in current_ids if int(x) != eid]
-                    if (eid in current_ids and not remaining) or any(
+                    current_support = self._current_support_ids(claim)
+                    remaining_support = [x for x in current_support if int(x) != eid]
+                    if (eid in current_support and not remaining_support) or any(
                         t in str(claim.get("text") or "") for t in forbidden
                     ):
                         delete_ids.append(cid)
@@ -807,29 +866,42 @@ class DreamingEngine:
                 return False
         return True
 
+    def _version_evidence_relations(self, claim_id: str, version: int) -> dict[int, str]:
+        """Map valid event IDs to ``support``/``oppose`` for one claim version.
+
+        The version JSON is a legacy-compatible union of IDs; relation semantics
+        come from current-version ``dream_evidence`` rows when present.
+        """
+        row = self.store.dream_version_get(claim_id, int(version))
+        support, oppose = _version_evidence_parts(row or {})
+        for r in self.store.dream_evidence_claim(claim_id):
+            if int(r.get("claim_version") or 0) != int(version):
+                continue
+            eid = int(r["event_id"])
+            rel = str(r.get("relation") or "support").lower()
+            if rel in ("oppose", "challenge"):
+                support.discard(eid)
+                oppose.add(eid)
+            else:
+                oppose.discard(eid)
+                support.add(eid)
+        out = {eid: "support" for eid in support}
+        out.update({eid: "oppose" for eid in oppose})
+        return out
+
     def _current_evidence_ids(self, claim: Mapping[str, Any]) -> list[int]:
         cid = str(claim.get("id"))
         version = int(claim.get("version") or 1)
-        row = self.store.dream_version_get(cid, version)
-        ids: set[int] = set()
-        if row is not None and row.get("evidence") is not None:
-            ids.update(_version_evidence_ids(row))
-        ids.update({
-            int(r["event_id"]) for r in self.store.dream_evidence_claim(cid)
-            if int(r.get("claim_version") or 0) == version
-        })
-        return sorted(ids)
+        return sorted(self._version_evidence_relations(cid, version))
+
+    def _current_support_ids(self, claim: Mapping[str, Any]) -> list[int]:
+        cid = str(claim.get("id"))
+        version = int(claim.get("version") or 1)
+        return sorted(eid for eid, rel in self._version_evidence_relations(cid, version).items()
+                      if rel == "support")
 
     def _version_evidence(self, claim_id: str, version: int) -> list[int]:
-        row = self.store.dream_version_get(claim_id, int(version))
-        ids: set[int] = set()
-        if row is not None and row.get("evidence") is not None:
-            ids.update(_version_evidence_ids(row))
-        ids.update({
-            int(r["event_id"]) for r in self.store.dream_evidence_claim(claim_id)
-            if int(r.get("claim_version") or 0) == int(version)
-        })
-        return sorted(ids)
+        return sorted(self._version_evidence_relations(claim_id, int(version)))
 
     def _event_state_snapshot(self) -> dict[int, tuple[str, str]]:
         out: dict[int, tuple[str, str]] = {}
@@ -838,6 +910,57 @@ class DreamingEngine:
             edges = list(self.store.edges_into(eid)) + list(self.store.edges_from(eid))
             out[eid] = (_event_fp(ev), _edges_fp(edges))
         return out
+
+    def _capture_event_state(self, snapshot: dict[int, tuple[str, str]],
+                             event_ids: Iterable[Any]) -> None:
+        """Lazily snapshot only events that actually enter the model context."""
+        for raw in event_ids or ():
+            try:
+                eid = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if eid <= 0 or eid in snapshot:
+                continue
+            ev = self.store.get_event(eid)
+            if ev is None:
+                continue
+            edges = list(self.store.edges_into(eid)) + list(self.store.edges_from(eid))
+            snapshot[eid] = (_event_fp(ev), _edges_fp(edges))
+
+    def _capture_tool_event_state(self, snapshot: dict[int, tuple[str, str]],
+                                  result: Any) -> None:
+        ids: set[int] = set()
+
+        def walk(value: Any) -> None:
+            if isinstance(value, Mapping):
+                if "event_id" in value:
+                    try:
+                        ids.add(int(value["event_id"]))
+                    except (TypeError, ValueError):
+                        pass
+                if "id" in value and ("text" in value or "kind" in value or "ts" in value):
+                    try:
+                        ids.add(int(value["id"]))
+                    except (TypeError, ValueError):
+                        pass
+                for key in ("evidence", "support", "oppose", "event_ids"):
+                    if isinstance(value.get(key), (list, tuple)):
+                        walk(value.get(key))
+                for child in value.values():
+                    if isinstance(child, (dict, list, tuple)):
+                        walk(child)
+            elif isinstance(value, (list, tuple)):
+                for child in value:
+                    if isinstance(child, (int, float)) and not isinstance(child, bool):
+                        ids.add(int(child))
+                    elif isinstance(child, (dict, list, tuple)):
+                        walk(child)
+            elif isinstance(value, str):
+                for match in re.findall(r"#(\d+)", value):
+                    ids.add(int(match))
+
+        walk(result)
+        self._capture_event_state(snapshot, ids)
 
     def _check_event_state(self, snapshot: Mapping[int, tuple[str, str]],
                            event_ids: Iterable[int]) -> None:
@@ -972,6 +1095,22 @@ class DreamingEngine:
             if file in ("summary", SUMMARY_FILE):
                 return {"project": scope, "file": SUMMARY_FILE, "text": self.front.read_summary_raw(scope)}
             raise DreamingError("invalid project file")
+        if name == "list_claims":
+            offset = args.get("offset")
+            offset = int(offset) if isinstance(offset, (int, float)) and not isinstance(offset, bool) else 0
+            limit = args.get("limit")
+            limit = int(limit) if isinstance(limit, (int, float)) and not isinstance(limit, bool) else 20
+            offset = max(0, offset)
+            limit = max(1, min(50, limit))
+            file_filter = str(args.get("file") or "")
+            section_filter = str(args.get("section") or "")
+            items = self._scope_claims(scope)
+            if file_filter:
+                items = [c for c in items if str(c.get("file")) == file_filter]
+            if section_filter:
+                items = [c for c in items if str(c.get("section")) == section_filter]
+            return {"total": len(items), "offset": offset,
+                    "claims": items[offset:offset + limit]}
         if name == "read_evidence":
             if args.get("event_id") is not None:
                 eid = args.get("event_id")
@@ -1007,7 +1146,9 @@ class DreamingEngine:
         return "".join(kept)
 
     def _call_tools(self, tool_calls: list[dict[str, Any]], scope: str, state: Any,
-                    counter: dict[str, int]) -> list[dict[str, Any]]:
+                    counter: dict[str, int],
+                    event_snapshot: Optional[dict[int, tuple[str, str]]] = None
+                    ) -> list[dict[str, Any]]:
         limit = max(1, int(getattr(self.policy.llm, "max_tool_calls", 30) or 30))
         messages: list[dict[str, Any]] = []
         for call in tool_calls:
@@ -1027,6 +1168,8 @@ class DreamingEngine:
                 raise
             except Exception as exc:  # noqa: BLE001 - a broken tool aborts the run safely
                 raise DreamingError(f"tool {call.get('name')} failed: {type(exc).__name__}: {exc}") from exc
+            if event_snapshot is not None:
+                self._capture_tool_event_state(event_snapshot, result)
             messages.append({
                 "role": "tool",
                 "tool_call_id": str(call.get("id") or ""),
@@ -1059,7 +1202,46 @@ class DreamingEngine:
             out.append(item)
         return out
 
-    def _system_prompt(self, scope: str, changes: list[dict[str, Any]], claims: list[dict[str, Any]]) -> str:
+    def _relevant_claims(self, changes: list[dict[str, Any]],
+                         claims: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        changed_ids: set[int] = set()
+        for change in changes:
+            try:
+                changed_ids.add(int(change.get("event_id")))
+            except (TypeError, ValueError):
+                pass
+        rendered_changes = json.dumps(
+            [{k: v for k, v in change.items() if k not in ("payload",)} |
+             {"payload": _change_payload(change)} for change in changes],
+            ensure_ascii=False, default=str).lower()
+        scoring: list[tuple[int, int, dict[str, Any]]] = []
+        for index, claim in enumerate(claims):
+            score = 0
+            eids: set[int] = set()
+            for raw in claim.get("evidence") or []:
+                try:
+                    eids.add(int(raw))
+                except (TypeError, ValueError):
+                    pass
+            if eids & changed_ids:
+                score += 10
+            if claim.get("file") == USER_FILE and (_has_correction([{"text": rendered_changes}])
+                                                   or "偏好" in rendered_changes or "喜欢" in rendered_changes
+                                                   or "默认" in rendered_changes):
+                score += 2
+            text = str(claim.get("text") or "").lower()
+            if text and (text in rendered_changes or (
+                    len(text) >= 2 and any(text[i:i + 2] in rendered_changes
+                                           for i in range(0, len(text) - 1)))):
+                score += 1
+            if score:
+                scoring.append((score, -index, claim))
+        scoring.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return [claim for _score, _idx, claim in scoring]
+
+    def _system_prompt(self, scope: str, changes: list[dict[str, Any]],
+                       claims: list[dict[str, Any]],
+                       index_claims: Optional[list[dict[str, Any]]] = None) -> str:
         files = self._files(scope)
         schema = self._files(scope)
         add_section = "preferences" if scope == "*" else "context"
@@ -1096,7 +1278,10 @@ class DreamingEngine:
             "refinement.\n"
             f"Intent examples: {json.dumps(examples, ensure_ascii=False)}\n"
             f"Active/candidate claims: {json.dumps(claims, ensure_ascii=False)}\n"
-            f"Unprocessed changes: {json.dumps(changes, ensure_ascii=False, default=str)}"
+            + (f"Claim index (ids only; call list_claims(offset, limit) for full entries; "
+               f"total {len(index_claims)}): {json.dumps([str(c.get('claim_id')) for c in index_claims[:80]], ensure_ascii=False)}\n"
+               if index_claims else "")
+            + f"Unprocessed changes: {json.dumps(changes, ensure_ascii=False, default=str)}"
         )
 
     # ------------------------------------------------------------ parse/apply
@@ -1223,7 +1408,8 @@ class DreamingEngine:
     def _insert_claim(self, *, scope: str, file: str, section: str, text: str, status: str,
                       now: float, run_id: Optional[int], source: str,
                       reason: str, base_version: Optional[int], evidence: list[int],
-                      claim_id: Optional[str] = None) -> str:
+                      claim_id: Optional[str] = None,
+                      relations: Optional[Mapping[int, str]] = None) -> str:
         cid = claim_id or ("clm_" + uuid.uuid4().hex[:12])
         project = None if scope == "*" else scope
         self.store.dream_claim_insert({
@@ -1233,11 +1419,17 @@ class DreamingEngine:
             "confirmed_ts": now if status in ("human_confirmed", "deep_verified") else None,
             "detached_ts": None, "last_run_id": run_id, "source": source,
         })
-        self.store.dream_version_add(cid, 1, text, status, created_ts=now, run_id=run_id,
-                                     reason=reason, base_version=base_version, evidence=evidence,
-                                     ever_live=status in ACTIVE_STATUSES)
+        rel_map = {int(k): str(v) for k, v in (relations or {}).items()}
+        relation_map: dict[int, str] = {}
         for eid in evidence:
-            self.store.dream_evidence_add(cid, 1, eid, run_id=run_id, ts=now)
+            rel = rel_map.get(int(eid), "support")
+            relation_map[int(eid)] = "oppose" if rel in ("oppose", "challenge") else "support"
+        self.store.dream_version_add(cid, 1, text, status, created_ts=now, run_id=run_id,
+                                     reason=reason, base_version=base_version,
+                                     evidence=_relations_evidence(relation_map),
+                                     ever_live=status in ACTIVE_STATUSES)
+        for eid, rel in sorted(relation_map.items()):
+            self.store.dream_evidence_add(cid, 1, eid, run_id=run_id, ts=now, relation=rel)
         return cid
 
     def _apply_intents(self, intents: list[dict[str, Any]], scope: str, now: float,
@@ -1340,8 +1532,10 @@ class DreamingEngine:
                 for e in new_evidence_events if e is not None
             ]
             restricted = claim["file"] == USER_FILE and claim["status"] == "human_confirmed"
-            if restricted and not (_has_correction(new_evidence_events)
-                                   or _is_explicit_user_preference(new_evidence_events)):
+            temporary = _has_temporary_cue(new_evidence_events)
+            if restricted and (temporary or not (
+                    _has_correction(new_evidence_events)
+                    or _is_explicit_user_preference(new_evidence_events))):
                 key = (claim["file"], claim["section"], item["text"])
                 record = candidate_index.get(key)
                 if record is None:
@@ -1450,7 +1644,8 @@ class DreamingEngine:
                     if current is not None:
                         self.store.dream_version_update(
                             cid, int(plan["base_version"]),
-                            evidence=self._current_evidence_ids(current),
+                            evidence=_relations_evidence(
+                                self._version_evidence_relations(cid, int(plan["base_version"]))),
                         )
                     self.store.dream_claim_update(
                         cid, updated_ts=now, last_run_id=run_id)
@@ -1492,7 +1687,8 @@ class DreamingEngine:
                     if current is not None:
                         self.store.dream_version_update(
                             cid, int(claim["version"]),
-                            evidence=self._current_evidence_ids(current),
+                            evidence=_relations_evidence(
+                                self._version_evidence_relations(cid, int(claim["version"]))),
                         )
                     change_id = self.store.dream_change_add(
                         idempotency_key=plan["idem"], claim_id=cid, run_id=run_id,
@@ -1527,6 +1723,8 @@ class DreamingEngine:
                         target_version=claim["version"], evidence_ids=plan["evidence"],
                         reason=item["reason"] or "needs confirmation",
                         payload={"scope": scope, "target_claim_id": claim["id"],
+                                 "target_version": int(claim["version"]),
+                                 "target_text": str(claim.get("text") or ""),
                                  "proposed_text": item["text"], "file": claim["file"],
                                  "section": claim["section"]}, created_ts=now,
                     )
@@ -1554,7 +1752,8 @@ class DreamingEngine:
                 self.store.dream_version_add(
                     cid, new_version, plan["text"], "pending", created_ts=now,
                     run_id=run_id, reason=plan["reason"],
-                    base_version=int(claim["version"]), evidence=plan["evidence"],
+                    base_version=int(claim["version"]),
+                    evidence=_relations_evidence({int(e): "support" for e in plan["evidence"]}),
                 )
                 for eid in plan["evidence"]:
                     self.store.dream_evidence_add(
@@ -1601,7 +1800,7 @@ class DreamingEngine:
                 return {"scope": scope, "run_id": run_id, "status": "error", "error": str(exc)}
             claims = self._scope_claims(scope)
             snapshots = {file: self._read_raw(scope, file) for file in self._files(scope)}
-            event_snapshot = self._event_state_snapshot()
+            event_snapshot: dict[int, tuple[str, str]] = {}
             counter = {"models": 0, "tools": 0}
             state = self.core.new_recall_state()
             max_models = max(1, int(getattr(self.policy.llm, "max_model_calls", 10) or 10))
@@ -1609,15 +1808,32 @@ class DreamingEngine:
             try:
                 context_limit = int(self.policy.llm.context_tokens)
                 max_output = int(self.policy.llm.max_output_tokens)
+                # Reserve space for one complete read-only tool round and its result.
+                tool_round_reserve = _est_tokens("x" * (_TOOL_OUTPUT_CHARS + 512)) + 80
 
-                def _incremental_tokens(subset: list[dict[str, Any]]) -> int:
+                def _incremental_messages(subset: list[dict[str, Any]]):
+                    if len(claims) <= 20:
+                        full_claims = claims
+                        index_claims: list[dict[str, Any]] = []
+                    else:
+                        relevant = self._relevant_claims(subset, claims)
+                        full_claims = relevant[:12]
+                        full_ids = {str(c.get("claim_id")) for c in full_claims}
+                        index_claims = [c for c in claims
+                                        if str(c.get("claim_id")) not in full_ids]
                     msgs = [
                         {"role": "system",
-                         "content": self._system_prompt(scope, subset, claims)},
+                         "content": self._system_prompt(scope, subset, full_claims,
+                                                        index_claims=index_claims)},
                         {"role": "user",
                          "content": "Process the unprocessed changes now. Return JSON intents."},
                     ]
-                    return _est_tokens(msgs) + _est_tokens(_READ_TOOLS) + max_output
+                    return msgs, full_claims
+
+                def _incremental_tokens(subset: list[dict[str, Any]]) -> int:
+                    msgs, _full = _incremental_messages(subset)
+                    return (_est_tokens(msgs) + _est_tokens(_READ_TOOLS) + max_output
+                            + tool_round_reserve)
 
                 if _incremental_tokens(changes[:1]) > context_limit:
                     raise DreamingError("dreaming context budget exceeded")
@@ -1630,11 +1846,13 @@ class DreamingEngine:
                         else:
                             hi = mid - 1
                     changes = changes[:lo]
+                messages, full_claims = _incremental_messages(changes)
+                self._capture_event_state(event_snapshot,
+                                          [c.get("event_id") for c in changes])
+                for claim in full_claims:
+                    self._capture_event_state(event_snapshot, claim.get("evidence") or [])
                 max_seq = max(int(c["seq"]) for c in changes)
-                messages = [
-                    {"role": "system", "content": self._system_prompt(scope, changes, claims)},
-                    {"role": "user", "content": "Process the unprocessed changes now. Return JSON intents."},
-                ]
+                shrink_attempts = 0
                 while True:
                     request_tokens = (_est_tokens(messages) + _est_tokens(_READ_TOOLS)
                                       + max_output)
@@ -1648,10 +1866,26 @@ class DreamingEngine:
                         raise DreamingError("dreaming model returned a non-object message")
                     tool_calls = message_tool_calls(message)
                     if tool_calls:
-                        tool_messages = self._call_tools(tool_calls, scope, state, counter)
+                        tool_messages = self._call_tools(
+                            tool_calls, scope, state, counter,
+                            event_snapshot=event_snapshot)
                         messages.append({"role": "assistant", "content": message.get("content"),
                                          "tool_calls": message.get("tool_calls")})
                         messages.extend(tool_messages)
+                        if (_est_tokens(messages) + _est_tokens(_READ_TOOLS)
+                                + max_output > context_limit):
+                            shrink_attempts += 1
+                            if shrink_attempts > 3 or len(changes) <= 1:
+                                raise DreamingError("dreaming context budget exceeded")
+                            changes = changes[:max(1, len(changes) // 2)]
+                            messages, full_claims = _incremental_messages(changes)
+                            self._capture_event_state(
+                                event_snapshot, [c.get("event_id") for c in changes])
+                            for claim in full_claims:
+                                self._capture_event_state(
+                                    event_snapshot, claim.get("evidence") or [])
+                            max_seq = max(int(c["seq"]) for c in changes)
+                            continue
                         continue
                     final_message = dict(message)
                     break
@@ -1831,7 +2065,7 @@ class DreamingEngine:
             scope = claim["scope"]
             if status == "pending":
                 new_version = int(claim["version"]) + 1
-                inherited = self._current_evidence_ids(claim)
+                relations = self._version_evidence_relations(claim_id, int(claim["version"]))
                 ops = [
                     {"op": "claim_update", "claim_id": claim_id, "fields": {
                         "status": "human_confirmed", "confirmed_ts": now,
@@ -1841,9 +2075,9 @@ class DreamingEngine:
                         "text": claim["text"], "status": "human_confirmed",
                         "created_ts": now, "reason": "confirmed via API",
                         "base_version": int(claim["version"]),
-                        "evidence": inherited}},
-                    {"op": "evidence_set_version", "claim_id": claim_id,
-                     "version": new_version, "event_ids": inherited},
+                        "evidence": _relations_evidence(relations)}},
+                    {"op": "evidence_sync", "claim_id": claim_id,
+                     "version": new_version, "relations": relations},
                 ]
                 self._execute_intent(
                     kind="confirm", scope=scope, files=[],
@@ -1858,10 +2092,29 @@ class DreamingEngine:
                     change = next((c for c in reversed(pending)
                                    if _change_payload(c).get("target_claim_id")), None)
                     target = None
+                    payload: dict[str, Any] = {}
                     if change is not None:
                         payload = _change_payload(change)
                         target_id = str(payload.get("target_claim_id") or "")
                         target = self.store.dream_claim_get(target_id) if target_id else None
+                        if target_id:
+                            if target is None:
+                                raise DreamConflictError(
+                                    "candidate target no longer exists",
+                                    latest_diff="- target claim missing",
+                                    details={"target_claim_id": target_id})
+                            old_ver = payload.get("target_version")
+                            old_text = payload.get("target_text")
+                            if ((old_ver is not None and int(target["version"]) != int(old_ver))
+                                    or (old_text is not None
+                                        and str(target.get("text") or "") != str(old_text))):
+                                latest = (f"- {old_text}\n+ {target.get('text') or ''}"
+                                          if old_text is not None else "")
+                                raise DreamConflictError(
+                                    "candidate target was updated since proposal",
+                                    latest_diff=latest,
+                                    details={"target_claim_id": target_id,
+                                             "target_version": int(target["version"])})
                     if (target is not None and target.get("file") == claim.get("file")
                             and target.get("section") == claim.get("section")
                             and f"- {target.get('text')}" in raw
@@ -1874,7 +2127,8 @@ class DreamingEngine:
                             raw, claim["file"], claim["section"], claim["text"])
                     self._validate_raw(scope, claim["file"], new_raw)
                     new_version = int(claim["version"]) + 1
-                    inherited = self._current_evidence_ids(claim)
+                    relations = self._version_evidence_relations(
+                        claim_id, int(claim["version"]))
                     ops = [
                         {"op": "claim_update", "claim_id": claim_id, "fields": {
                             "status": "human_confirmed", "confirmed_ts": now,
@@ -1885,9 +2139,9 @@ class DreamingEngine:
                             "created_ts": now,
                             "reason": "candidate promoted via API",
                             "base_version": int(claim["version"]),
-                            "evidence": inherited}},
-                        {"op": "evidence_set_version", "claim_id": claim_id,
-                         "version": new_version, "event_ids": inherited},
+                            "evidence": _relations_evidence(relations)}},
+                        {"op": "evidence_sync", "claim_id": claim_id,
+                         "version": new_version, "relations": relations},
                         {"op": "resolve_claim_changes", "claim_id": claim_id,
                          "status": "applied", "ts": now},
                     ]
@@ -1970,7 +2224,9 @@ class DreamingEngine:
                 self._validate_raw(scope, claim["file"], new_raw)
                 new_version = max(int(v["version"]) for v in versions) + 1
                 discarded_ids = self._current_evidence_ids(claim)
-                evidence_ids = self._version_evidence(claim_id, int(target["version"]))
+                restored_relations = self._version_evidence_relations(
+                    claim_id, int(target["version"]))
+                evidence_ids = sorted(restored_relations)
                 ops = [
                     {"op": "claim_update", "claim_id": claim_id, "fields": {
                         "text": restored_text, "text_sha": _sha(restored_text),
@@ -1982,9 +2238,9 @@ class DreamingEngine:
                         "created_ts": now,
                         "reason": f"restored version {target['version']}",
                         "base_version": int(claim["version"]),
-                        "evidence": evidence_ids}},
-                    {"op": "evidence_set_version", "claim_id": claim_id,
-                     "version": new_version, "event_ids": evidence_ids},
+                        "evidence": _relations_evidence(restored_relations)}},
+                    {"op": "evidence_sync", "claim_id": claim_id,
+                     "version": new_version, "relations": restored_relations},
                     {"op": "change_add", "args": {
                         "idempotency_key": f"dream_restore:{claim_id}:{new_version}",
                         "claim_id": claim_id, "run_id": None, "operation": "deep_restore",

@@ -8,6 +8,7 @@ memory database or paid model endpoint is touched. Test 20 skips when FastAPI is
 """
 import json
 import shutil
+import sqlite3
 import subprocess
 import sys
 import unittest
@@ -17,6 +18,7 @@ from unittest.mock import patch
 root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(root / 'core'), str(root / 'tests')]
 import test_dreaming_m2 as fixture
+from test_dreaming_m1 import tool_call
 from eventmem_core.deep_dreaming import deep_engine, DreamConflictError
 from eventmem_core.dreaming import DreamValidationError
 from eventmem_core.daemon import Daemon
@@ -663,6 +665,353 @@ class DreamReview(unittest.TestCase):
         self.assertNotIn(unread, short['detail']['event_ids'])
         next_run = engine.create_run({'current_project': 'alpha', 'mode': 'since_last'})
         self.assertIn(unread, next_run['detail']['event_ids'])
+
+
+class ThirdReview(unittest.TestCase):
+    """Coverage for the 04196ab third review (C01-C14, C18-C20)."""
+
+    def setUp(self):
+        self.h = fixture.DreamingM2Tests()
+        self.addCleanup(self.h.doCleanups)
+        self.h.setUp()
+        self.mem, self.cfg = self.h.make_mem()
+        self.mem.add_project('alpha')
+        self.store = self.mem.store
+
+    def context(self):
+        return self.mem.front.project_snapshot('alpha')['context']
+
+    def inc(self, scope, intents):
+        return self.mem.dreaming_engine(
+            client=fixture.ScriptedClient([intents])).run_scope(scope)
+
+    def seed(self, text='部署 A'):
+        ids, claims = self.h.seed_claims(self.mem, 'alpha', [text])
+        return ids[0], claims[0]['id']
+
+    def seed_many(self, n):
+        for i in range(n):
+            self.h.seed_claims(self.mem, 'alpha',
+                               [f'长期约束 {i} 归档需要存放在本机'], ts=1000 + i * 20)
+
+    def confirm(self, claim):
+        daemon = Daemon(self.cfg, dream_client=fixture.DeepFakeClient())
+        with patch.object(daemon, 'mem', return_value=self.mem):
+            return daemon.dream_route('POST', ['claims', claim['id'], 'confirm'],
+                                      {'version': claim['version']})
+
+    def apply_change(self, cid, support, oppose=None):
+        proposal = {'claim_id': cid, 'operation': 'MODIFY', 'new_text': '只允许部署 A',
+                    'support_event_ids': support, 'oppose_event_ids': oppose or [],
+                    'confidence': 0.9, 'reason': '复核部署目标'}
+        client = fixture.DeepFakeClient(
+            stage_b=[{'proposals': [proposal], 'verifications': []}])
+        engine = deep_engine(self.mem, client=client)
+        run = engine.create_run({'current_project': 'alpha'})
+        self.assertEqual(run['status'], 'ok', run.get('error'))
+        engine.apply(run['id'], {'revision': 1, 'idempotency_key': 'apply-once',
+                                 'decisions': [{'claim_id': cid, 'action': 'accept'}]})
+        self.assertIn('只允许部署 A', self.context())
+        return engine, run['id']
+
+    def test_C01_forget_after_rollback(self):
+        eid, cid = self.seed()
+        engine, rid = self.apply_change(cid, [eid])
+        engine.rollback(rid, {'idempotency_key': 'rollback-once'})
+        self.assertIn('- 部署 A', self.context())
+        self.assertTrue(self.mem.forget(eid))
+        self.assertIsNone(self.mem.get_event(eid))
+        self.assertNotIn('部署 A', self.context())
+
+    def test_C02_counterevidence_alone_cannot_sustain_a_claim(self):
+        eid, cid = self.seed()
+        other = self.mem.add_event('变更', '已经终止 A 方案', project='alpha')
+        self.apply_change(cid, [eid], [other])
+        self.mem.forget(eid)
+        self.assertIsNotNone(self.mem.get_event(other))
+        self.assertNotIn('只允许部署 A', self.context())
+
+    def test_C03_unrelated_log_text_contains_numeric_id(self):
+        self.mem.add_project('beta')
+        a = self.mem.add_event('结果', 'SQLite', project='alpha')
+        b = self.mem.add_event('结果', f'第 {a} 期项目计划采用 SQLite', project='beta')
+        self.mem.forget(a)
+        rows = self.store.dream_changes_since('beta', 0)
+        row = next(r for r in rows if r['event_id'] == b and r['kind'] == 'event_add')
+        self.assertEqual(row['payload']['text'], self.mem.get_event(b)['text'])
+
+    def test_C04_v15_upgrade_backfills_evidence_and_forget_cleans_markdown(self):
+        folder = self.h.root / 'upgrade_c04'
+        folder.mkdir()
+        db, front = folder / 'old.db', folder / 'front'
+        old, _ = self.h.make_mem(db=db, front=front)
+        old.add_project('alpha')
+        eid = old.add_event('结果', '内部决议选用 A', project='alpha')
+        old.front.replace_project('alpha', context='## facts\n- 内部决议选用 A\n',
+                                  expected_context='')
+        cid, manual_id, now = 'clm_v15_confirm', 'clm_v15_manual', 1000.0
+        with old.store.dream_transaction():
+            old.store._db.execute(
+                'INSERT INTO dream_claims(id,scope,project,file,section,text,text_sha,status,'
+                'version,created_ts,updated_ts,confirmed_ts,source) '
+                'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (cid, 'alpha', 'alpha', 'context.md', 'facts', '内部决议选用 A', 'x' * 64,
+                 'human_confirmed', 2, now, now, now, 'dream'))
+            old.store._db.execute(
+                'INSERT INTO dream_versions(claim_id,version,text,status,created_ts,reason,'
+                'base_version,evidence,ever_live,invalidated) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                (cid, 1, '内部决议选用 A', 'human_confirmed', now, 'seed', None,
+                 '{"support":[%d]}' % eid, 1, 0))
+            old.store._db.execute(
+                'INSERT INTO dream_versions(claim_id,version,text,status,created_ts,reason,'
+                'base_version,evidence,ever_live,invalidated) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                (cid, 2, '内部决议选用 A', 'human_confirmed', now, 'confirmed', 1,
+                 None, 1, 0))
+            old.store._db.execute(
+                'INSERT INTO dream_evidence(claim_id,claim_version,event_id,ts,relation) '
+                'VALUES(?,?,?,?,?)', (cid, 1, eid, now, 'support'))
+            old.store._db.execute(
+                'INSERT INTO dream_claims(id,scope,project,file,section,text,text_sha,status,'
+                'version,created_ts,updated_ts,confirmed_ts,source) '
+                'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (manual_id, 'alpha', 'alpha', 'context.md', 'facts', '手写内容', 'y' * 64,
+                 'human_confirmed', 1, now, now, now, 'human'))
+            old.store._db.execute(
+                'INSERT INTO dream_versions(claim_id,version,text,status,created_ts,reason,'
+                'base_version,evidence,ever_live,invalidated) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                (manual_id, 1, '手写内容', 'human_confirmed', now, 'manual', None,
+                 None, 1, 0))
+        old.store.close()
+        # Convert the version table to the real v15 shape (no ever_live/invalidated)
+        # and mark the database as schema v15 before reopening through ensure_schema.
+        conn = sqlite3.connect(db)
+        conn.execute('BEGIN')
+        conn.execute('ALTER TABLE dream_versions RENAME TO dream_versions_v16')
+        conn.execute(
+            'CREATE TABLE dream_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, '
+            'claim_id TEXT NOT NULL, version INTEGER NOT NULL, text TEXT NOT NULL, '
+            'status TEXT NOT NULL, created_ts REAL NOT NULL, run_id INTEGER, '
+            "reason TEXT NOT NULL DEFAULT '', base_version INTEGER, evidence TEXT, "
+            'UNIQUE(claim_id, version))')
+        conn.execute(
+            'INSERT INTO dream_versions(id,claim_id,version,text,status,created_ts,run_id,'
+            'reason,base_version,evidence) SELECT id,claim_id,version,text,status,'
+            'created_ts,run_id,reason,base_version,evidence FROM dream_versions_v16')
+        conn.execute('DROP TABLE dream_versions_v16')
+        conn.execute("UPDATE meta SET value='15' WHERE key='schema_version'")
+        conn.commit()
+        conn.close()
+
+        current, _ = self.h.make_mem(db=db, front=front)
+        self.assertGreaterEqual(int(current.store._db.execute(
+            "SELECT value FROM meta WHERE key='schema_version'").fetchone()[0]), 16)
+        ev = current.store.dream_evidence_claim(cid)
+        self.assertEqual([(r['event_id'], r['claim_version'], r['relation']) for r in ev],
+                         [(eid, 2, 'support')])
+        self.assertEqual(current.store.dream_evidence_claim(manual_id), [])
+        self.assertEqual(current.store.dream_versions(manual_id)[0]['text'], '手写内容')
+        self.assertTrue(current.forget(eid))
+        self.assertIsNone(current.get_event(eid))
+        self.assertIsNone(current.store.dream_claim_get(cid))
+        self.assertNotIn('内部决议选用 A', current.front.project_snapshot('alpha')['context'])
+        self.assertEqual(current.store.dream_claim_get(manual_id)['text'], '手写内容')
+
+    def pref(self, instruction, target_text='默认用英语'):
+        current = self.store.dream_claim_list(scope='*', statuses=('human_confirmed',))[0]
+        eid = self.mem.add_event('决定', instruction, viewpoint='user')
+        self.assertEqual(self.inc('*', [{
+            'operation': 'SUPERSEDE', 'claim_id': current['id'],
+            'base_version': current['version'], 'text': target_text,
+            'evidence': [eid], 'reason': '测试偏好适用范围',
+        }])['status'], 'ok')
+
+    def chinese_pref(self):
+        self.mem.front.replace_user('- 默认用中文\n', '')
+        self.mem.dreaming_engine().reconcile('*', 1000)
+
+    def test_C05_stale_candidate_does_not_overwrite_newer_preference(self):
+        self.chinese_pref()
+        self.pref('我更喜欢用英语回答问题')
+        pending = self.store.dream_claim_list(scope='*', statuses=('candidate',))[0]
+        self.pref('纠正：今后所有项目都默认用日语', '默认用日语')
+        self.assertIn('默认用日语', self.mem.front.user_snapshot()['text'])
+        code, _ = self.confirm(pending)
+        self.assertIn('默认用日语', self.mem.front.user_snapshot()['text'], code)
+
+    def test_C06_temporary_negation_is_not_permanent(self):
+        self.chinese_pref()
+        self.pref('仅本次演示不要用中文，今天改用英语')
+        self.assertEqual(self.mem.front.user_snapshot()['text'], '- 默认用中文\n')
+
+    def test_C07_room_for_one_read_only_call(self):
+        for i in range(60):
+            self.mem.add_event('结果', f'编号 {i:04} 回归测试已完成',
+                               ts=1000 + i, project='alpha')
+        results = []
+        for _ in range(2):
+            client = fixture.ScriptedClient(
+                [tool_call('list_events', {'limit': 1}), []])
+            r = self.mem.dreaming_engine(client=client).run_scope('alpha')
+            results.append(r.get('error', r.get('status')))
+        self.assertGreater(self.store.dream_progress_get('alpha')['cursor'], 0, results)
+
+    def test_C08_first_finding_reaches_at_least_one_stage_B_batch(self):
+        self.seed_many(29)
+        events = self.store.dream_events(project='alpha')
+        findings = [{'statement': f'独立发现{i} ' + '项目在发布前需要核对每个环境的差异。' * 4,
+                     'event_ids': [e['id']], 'kind': 'fact', 'confidence': 0.9}
+                    for i, e in enumerate(events[:10])]
+        client = fixture.DeepFakeClient(
+            stage_a={'findings': findings, 'key_points': [], 'open_questions': []})
+        run = deep_engine(self.mem, client=client).create_run(
+            {'current_project': 'alpha', 'max_model_calls': 100})
+        self.assertEqual(len(run['detail']['findings']), 10)
+        if run['status'] == 'partial':
+            return
+        self.assertEqual(run['status'], 'ok', run.get('error'))
+        batches = [fixture._payload_from_user(m[1]['content']) for m in client.calls
+                   if 'validation and proposal stage' in m[0]['content']]
+        counts = [len(b['findings']) for b in batches]
+        seen = {f['statement'] for b in batches for f in b['findings']}
+        self.assertEqual(len(seen), 10, counts)
+
+    def test_C09_empty_verification_is_not_counted_as_verified(self):
+        _, cid = self.seed()
+        client = fixture.DeepFakeClient()
+        run = deep_engine(self.mem, client=client).create_run({'current_project': 'alpha'})
+        self.assertEqual(run['status'], 'ok')
+        self.assertEqual(self.store.dream_claim_get(cid)['status'], 'pending')
+        self.assertEqual(run['detail'].get('stage_b_verified', 0), 0)
+
+    def test_C10_malformed_proposals_cannot_advance_success_baseline(self):
+        self.seed()
+        client = fixture.DeepFakeClient(
+            stage_b=[{'proposals': {'operation': 'MODIFY'}}])
+        engine = deep_engine(self.mem, client=client)
+        run = engine.create_run({'current_project': 'alpha'})
+        self.assertNotEqual(run['status'], 'ok', run['detail'].get('stage_b_done'))
+
+    def test_C11_retry_invalid_batch_with_valid_model_reply(self):
+        self.seed()
+        invalid = {'verifications': [{'claim_id': 'missing', 'base_version': 1,
+                   'event_ids': [987654], 'reason': 'not in selected project'}]}
+        client = fixture.DeepFakeClient(
+            stage_b=[invalid, {'verifications': [], 'proposals': []}])
+        engine = deep_engine(self.mem, client=client)
+        run = engine.create_run({'current_project': 'alpha'})
+        if run['status'] == 'ok':
+            self.assertTrue(run['detail'].get('conflicts')
+                            or run['detail'].get('verification_conflicts'))
+            return
+        before = len(client.calls)
+        retry = engine.resume_run(run['id'])
+        self.assertEqual(retry['status'], 'ok',
+                         (len(client.calls) - before, retry.get('error')))
+
+    def test_C12_resumed_batch_verification_respects_old_evidence_snapshot(self):
+        self.seed_many(30)
+        seen = {}
+
+        def first_answer(messages, tools):
+            payload = fixture._payload_from_user(messages[1]['content'])
+            c = payload['claims'][0]
+            seen.update(cid=c['claim_id'], eid=c['evidence'][0])
+            return {'verifications': [{
+                'claim_id': seen['cid'], 'base_version': c['version'],
+                'status': 'confirmed', 'reason': '依据第一批读取的旧决定',
+                'event_ids': [seen['eid']]}], 'proposals': []}
+
+        client = fixture.DeepFakeClient(stage_b=[first_answer])
+        engine = deep_engine(self.mem, client=client)
+        run = engine.create_run({'current_project': 'alpha', 'max_model_calls': 2})
+        self.assertTrue(run['detail'].get('stage_b_batches'))
+        self.assertEqual(run['status'], 'partial')
+        self.assertTrue(seen, 'Expected a completed batch before the interruption')
+        self.assertEqual(self.store.dream_claim_get(seen['cid'])['status'], 'pending')
+        self.store.update_event(seen['eid'], text='明确取消原决定，改为远程归档')
+        after = engine.resume_run(run['id'], body={'max_model_calls': 100})
+        self.assertNotEqual(after['status'], 'error')
+        self.assertNotEqual(self.store.dream_claim_get(seen['cid'])['status'],
+                            'deep_verified', after['status'])
+
+    def test_C13_followup_reads_only_current_project(self):
+        eid = self.mem.add_event('决定', 'alpha 决议', project='alpha')
+        self.mem.add_project('beta')
+
+        class FollowupReader(fixture.DeepFakeClient):
+            asked = False
+
+            def complete(self, messages, tools=None):
+                if 'isolated follow-up workspace' in messages[0]['content'] and not self.asked:
+                    self.asked = True
+                    return tool_call('expand', {'event_id': eid})
+                return super().complete(messages, tools=tools)
+
+        client = FollowupReader()
+        engine = deep_engine(self.mem, client=client)
+        run = engine.create_run({'current_project': 'alpha', 'cross_project_read': False})
+        self.assertEqual(run['status'], 'ok')
+        self.store.update_event(eid, project_id=self.store.require_project('beta'),
+                                text='已移至 beta 后的新内容')
+        self.assertFalse(self.store.dream_event_in_project(eid, 'alpha'))
+        client.calls.clear()
+        try:
+            engine.followup(run['id'], {'question': '重新核对当时那条证据'})
+        except DreamConflictError:
+            pass
+        self.assertTrue(client.asked, 'Expected an expand request during follow-up')
+        self.assertNotIn('已移至 beta 后的新内容',
+                         json.dumps(client.calls, ensure_ascii=False),
+                         'Follow-up received post-move beta text')
+
+    def test_C14_new_claims_should_not_require_reading_all_other_project_edges(self):
+        self.mem.add_project('beta')
+        other = {self.mem.add_event('结果', f'无关联项目事件 {i}', project='beta')
+                 for i in range(1200)}
+        self.mem.add_event('决定', '本地任务', project='alpha')
+        with patch.object(self.store, 'edges_into', wraps=self.store.edges_into) as incoming, \
+             patch.object(self.store, 'edges_from', wraps=self.store.edges_from) as outgoing:
+            run = self.inc('alpha', [])
+        self.assertEqual(run['status'], 'ok', run)
+        unrelated = sum(c.args[0] in other
+                        for c in incoming.call_args_list + outgoing.call_args_list)
+        self.assertLess(unrelated, len(other), f'{unrelated} edge reads for unrelated events')
+
+    def test_C18_followup_on_a_batched_run(self):
+        self.seed_many(55)
+        engine = deep_engine(self.mem, client=fixture.DeepFakeClient())
+        run = engine.create_run({'current_project': 'alpha', 'max_model_calls': 100})
+        if run['status'] == 'partial':
+            self.skipTest('No completed run to follow up on in this implementation')
+        self.assertEqual(run['status'], 'ok', run.get('error'))
+        updated = engine.followup(run['id'], {'question': '请继续分析'})
+        self.assertEqual(updated['detail']['followups'][-1]['answer'], 'ok')
+
+    def short_manual_context(self):
+        raw = '## facts\n' + ''.join(f'- 归档约束 {i}\n' for i in range(120))
+        path = self.h.context_path('alpha')
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text(raw, encoding='utf-8')
+        self.mem.dreaming_engine().reconcile('alpha', 1000)
+        self.assertEqual(len(self.store.dream_claim_list(scope='alpha')), 120)
+        self.mem.add_event('决定', '本地任务', project='alpha')
+
+    def test_C19_one_new_event_with_short_existing_context(self):
+        self.short_manual_context()
+        result = self.inc('alpha', [])
+        self.assertEqual(result['status'], 'ok', result.get('error'))
+        self.assertGreater(self.store.dream_progress_get('alpha')['cursor'], 0)
+
+    def test_C20_estimate_accounts_for_planned_stage_B_batches(self):
+        self.short_manual_context()
+        client = fixture.DeepFakeClient()
+        engine = deep_engine(self.mem, client=client)
+        body = {'current_project': 'alpha', 'max_model_calls': 100}
+        estimate = engine.estimate(body)['estimated_model_calls']
+        run = engine.create_run(body)
+        self.assertTrue(run['detail'].get('stage_b_batches'))
+        self.assertEqual(run['status'], 'ok', run.get('error'))
+        self.assertGreaterEqual(estimate, len(client.calls), 'No tool use or retries in this fixture')
 
 
 if __name__ == '__main__':

@@ -20,6 +20,7 @@ Notes:
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 SCHEMA_VERSION = 16
@@ -487,6 +488,109 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE dream_versions ADD COLUMN invalidated INTEGER NOT NULL DEFAULT 0"
         )
+    # v16 repair: older confirmations created a new same-text version without copying
+    # the prior version's evidence.  Backfill only from an exact same-text prior
+    # version and only for still-existing events; untraceable rows stay untouched.
+    try:
+        claim_rows = conn.execute("SELECT id, version FROM dream_claims").fetchall()
+    except sqlite3.Error:
+        claim_rows = []
+    for crow in claim_rows:
+        cid = str(crow[0])
+        versions = [dict(r) for r in conn.execute(
+            "SELECT id, version, text, status, evidence, ever_live, invalidated, created_ts "
+            "FROM dream_versions WHERE claim_id = ? ORDER BY version ASC, id ASC",
+            (cid,)).fetchall()] if conn.row_factory else []
+        if not versions:
+            columns = [d[0] for d in conn.execute(
+                "SELECT id, version, text, status, evidence, ever_live, invalidated, created_ts "
+                "FROM dream_versions WHERE claim_id = ? ORDER BY version ASC, id ASC",
+                (cid,)).description]
+            versions = [dict(zip(columns, r)) for r in conn.execute(
+                "SELECT id, version, text, status, evidence, ever_live, invalidated, created_ts "
+                "FROM dream_versions WHERE claim_id = ? ORDER BY version ASC, id ASC",
+                (cid,)).fetchall()]
+
+        def _ev_parts(raw):
+            support, oppose = set(), set()
+            if isinstance(raw, str) and raw.strip():
+                try:
+                    raw = json.loads(raw)
+                except (TypeError, ValueError):
+                    raw = None
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if not isinstance(v, (list, tuple)):
+                        continue
+                    target = oppose if str(k) in ("oppose", "oppose_ids", "oppose_event_ids", "challenge") else support
+                    for x in v:
+                        try:
+                            target.add(int(x))
+                        except (TypeError, ValueError):
+                            pass
+            elif isinstance(raw, (list, tuple)):
+                for x in raw:
+                    try:
+                        support.add(int(x))
+                    except (TypeError, ValueError):
+                        pass
+            return support, oppose
+
+        prior: list[dict] = []
+        for ver in versions:
+            status = str(ver.get("status") or "")
+            raw_ev = ver.get("evidence")
+            sup, opp = _ev_parts(raw_ev)
+            rows = conn.execute(
+                "SELECT event_id, relation FROM dream_evidence "
+                "WHERE claim_id = ? AND claim_version = ?",
+                (cid, int(ver.get("version") or 0))).fetchall()
+            for rr in rows:
+                eid = int(rr[0])
+                if str(rr[1] or "support").lower() in ("oppose", "challenge"):
+                    sup.discard(eid); opp.add(eid)
+                else:
+                    opp.discard(eid); sup.add(eid)
+            live = (status in ("human_confirmed", "deep_verified")
+                    and int(ver.get("ever_live") or 0) == 1
+                    and int(ver.get("invalidated") or 0) == 0)
+            if live and not sup and not opp and str(ver.get("version") or "") != "":
+                same = next((p for p in reversed(prior)
+                             if str(p.get("text") or "") == str(ver.get("text") or "")
+                             and (p.get("support") or p.get("oppose"))), None)
+                if same is not None:
+                    sup = {int(x) for x in same.get("support", set())}
+                    opp = {int(x) for x in same.get("oppose", set())}
+                    existing = {int(r[0]) for r in conn.execute(
+                        "SELECT id FROM events WHERE id IN (%s)" % ",".join("?" for _ in (sup | opp)),
+                        tuple(sorted(sup | opp))).fetchall()} if (sup or opp) else set()
+                    sup = {x for x in sup if x in existing}
+                    opp = {x for x in opp if x in existing}
+                    if sup or opp:
+                        payload = json.dumps({"support": sorted(sup), "oppose": sorted(opp)},
+                                             ensure_ascii=False)
+                        conn.execute(
+                            "UPDATE dream_versions SET evidence = ? WHERE id = ?",
+                            (payload, int(ver["id"])))
+                        for eid in sorted(sup | opp):
+                            rel = "oppose" if eid in opp else "support"
+                            row = conn.execute(
+                                "SELECT id FROM dream_evidence WHERE claim_id = ? AND event_id = ?",
+                                (cid, int(eid))).fetchone()
+                            if row is not None:
+                                conn.execute(
+                                    "UPDATE dream_evidence SET claim_version = ?, relation = ? "
+                                    "WHERE id = ?",
+                                    (int(ver.get("version") or 0), rel, int(row[0])))
+                            else:
+                                conn.execute(
+                                    "INSERT OR IGNORE INTO dream_evidence"
+                                    "(claim_id, claim_version, event_id, run_id, ts, relation) "
+                                    "VALUES(?,?,?,?,?,?)",
+                                    (cid, int(ver.get("version") or 0), int(eid),
+                                     None, float(ver.get("created_ts") or 0) if "created_ts" in ver else 0.0,
+                                     rel))
+            prior.append({**ver, "support": sup, "oppose": opp})
     # Dream triggers are part of the migration unit: ``IF NOT EXISTS`` would otherwise
     # keep an older trigger body (e.g. relation writes that only woke the source project).
     for trigger in (
