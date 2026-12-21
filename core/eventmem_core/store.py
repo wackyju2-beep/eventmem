@@ -1990,16 +1990,59 @@ class Store:
     def dream_version_add(self, claim_id: str, version: int, text: str, status: str, *,
                           created_ts: float, run_id: Optional[int] = None,
                           reason: str = "", base_version: Optional[int] = None,
-                          evidence: Any = None) -> None:
+                          evidence: Any = None, ever_live: int = 1,
+                          invalidated: int = 0) -> None:
         blob = json.dumps(evidence, ensure_ascii=False, sort_keys=True) if evidence is not None else None
         with self._lock:
             self._db.execute(
                 "INSERT OR REPLACE INTO dream_versions(claim_id, version, text, status, created_ts, "
-                "run_id, reason, base_version, evidence) VALUES(?,?,?,?,?,?,?,?,?)",
+                "run_id, reason, base_version, evidence, ever_live, invalidated) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (str(claim_id), int(version), str(text), str(status), float(created_ts),
-                 run_id, reason, base_version, blob),
+                 run_id, reason, base_version, blob, int(bool(ever_live)),
+                 int(bool(invalidated))),
             )
             self._commit()
+
+    def dream_version_get(self, claim_id: str, version: int) -> Optional[dict]:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM dream_versions WHERE claim_id = ? AND version = ?",
+                (str(claim_id), int(version)),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def dream_version_update(self, claim_id: str, version: int, **fields: Any) -> bool:
+        allowed = {"text", "status", "evidence", "ever_live", "invalidated",
+                   "reason", "run_id", "base_version"}
+        sets: list[str] = []
+        params: list[Any] = []
+        for key, value in fields.items():
+            if key not in allowed:
+                continue
+            sets.append(f"{key} = ?")
+            if key == "evidence" and value is not None and not isinstance(value, str):
+                value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+            if key in ("ever_live", "invalidated"):
+                value = int(bool(value))
+            params.append(value)
+        if not sets:
+            return False
+        params.extend([str(claim_id), int(version)])
+        with self._lock:
+            cur = self._db.execute(
+                f"UPDATE dream_versions SET {', '.join(sets)} WHERE claim_id = ? AND version = ?",
+                tuple(params),
+            )
+            self._commit()
+        return cur.rowcount > 0
+
+    def dream_versions_all(self) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM dream_versions ORDER BY claim_id ASC, version ASC, id ASC"
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def dream_versions(self, claim_id: str) -> list[dict]:
         with self._lock:
@@ -2020,6 +2063,28 @@ class Store:
             )
             self._commit()
         return cur.rowcount > 0
+
+    def dream_evidence_set_version(self, claim_id: str, claim_version: int,
+                                   event_ids: Optional[Sequence[int]] = None) -> int:
+        """Re-point current-version evidence rows after a confirmation/restore."""
+        with self._lock:
+            if event_ids is None:
+                cur = self._db.execute(
+                    "UPDATE dream_evidence SET claim_version = ? WHERE claim_id = ?",
+                    (int(claim_version), str(claim_id)),
+                )
+            else:
+                ids = [int(x) for x in event_ids]
+                if not ids:
+                    return 0
+                marks = ",".join("?" for _ in ids)
+                cur = self._db.execute(
+                    f"UPDATE dream_evidence SET claim_version = ? "
+                    f"WHERE claim_id = ? AND event_id IN ({marks})",
+                    (int(claim_version), str(claim_id), *ids),
+                )
+            self._commit()
+        return cur.rowcount
 
     def dream_evidence_claim(self, claim_id: str) -> list[dict]:
         with self._lock:
@@ -2355,7 +2420,9 @@ class Store:
     def dream_forget_scrub(self, event_id: int, forbidden_texts: Sequence[str],
                            delete_claim_ids: Sequence[str], *, now: float,
                            skip_intent_id: Optional[int] = None,
-                           scrub_claim_ids: Optional[Sequence[str]] = None) -> None:
+                           scrub_claim_ids: Optional[Sequence[str]] = None,
+                           scope: Optional[str] = None,
+                           project_id: Optional[int] = None) -> None:
         """Hard-isolate every dreaming artifact derived from a forgotten event.
 
         Runs inside one SQLite transaction: evidence rows are removed, claims whose
@@ -2415,6 +2482,16 @@ class Store:
                     ev = []
                 if not isinstance(ev, list):
                     ev = []
+                payload_blob = json.dumps(payload, ensure_ascii=False, default=str)
+                affected_change = (
+                    str(item.get("claim_id") or "") in scrub_ids
+                    or any(isinstance(x, (int, float)) and not isinstance(x, bool)
+                           and int(x) == eid for x in ev)
+                    or any(cid in payload_blob for cid in scrub_ids)
+                    or str(eid) in payload_blob
+                )
+                if not affected_change:
+                    continue
                 before_ev = list(ev)
                 ev = scrub_evidence_list(ev, remove_eid=True)
                 changed = ev != before_ev
@@ -2450,10 +2527,15 @@ class Store:
                     )
             # Change-log trigger payloads may carry raw event text; strip it.
             log_rows = self._db.execute(
-                "SELECT seq, event_id, payload FROM dream_change_log").fetchall()
+                "SELECT seq, event_id, project_id, payload FROM dream_change_log").fetchall()
             for row in log_rows:
                 raw = row["payload"]
                 if not raw:
+                    continue
+                row_raw = str(raw)
+                refs = str(eid) in row_raw or any(cid in row_raw for cid in scrub_ids)
+                if (row["event_id"] != eid and project_id is not None
+                        and row["project_id"] != project_id and not refs):
                     continue
                 try:
                     payload = json.loads(raw)
@@ -2476,11 +2558,16 @@ class Store:
                         self._db.execute("UPDATE dream_change_log SET payload = ? WHERE seq = ?",
                                          (new_raw, int(row["seq"])))
             # Run details and apply snapshots can contain raw text/proposals.
-            run_rows = self._db.execute("SELECT id, detail FROM dream_runs WHERE detail IS NOT NULL").fetchall()
+            run_rows = self._db.execute(
+                "SELECT id, scope, detail FROM dream_runs WHERE detail IS NOT NULL").fetchall()
             for row in run_rows:
                 try:
                     detail = json.loads(row["detail"])
                 except (TypeError, ValueError):
+                    continue
+                detail_blob = json.dumps(detail, ensure_ascii=False, default=str)
+                refs = str(eid) in detail_blob or any(cid in detail_blob for cid in scrub_ids)
+                if scope is not None and str(row["scope"] or "") != str(scope) and not refs:
                     continue
                 new_detail = scrub(detail)
                 if new_detail != detail:
@@ -2491,9 +2578,20 @@ class Store:
             # All write intents (including committed/conflict ones) can carry raw
             # Markdown snapshots or plans; scrub them and stop pending ones from replaying.
             intent_rows = self._db.execute(
-                "SELECT id, status, claim_id, files, plan, result FROM dream_write_intents").fetchall()
+                "SELECT id, status, scope, claim_id, files, plan, result "
+                "FROM dream_write_intents").fetchall()
             for row in intent_rows:
                 blob = " ".join(str(row[k] or "") for k in ("files", "plan", "result"))
+                row_claim = str(row["claim_id"] or "")
+                intent_affected = (
+                    scope is None
+                    or str(row["scope"] or "") == str(scope)
+                    or row_claim in scrub_ids
+                    or any(cid in blob for cid in scrub_ids)
+                    or str(eid) in blob
+                )
+                if not intent_affected:
+                    continue
                 hit = any(text and text in blob for text in texts)
                 files = json.loads(row["files"]) if row["files"] else []
                 plan = json.loads(row["plan"]) if row["plan"] else {}
@@ -2504,7 +2602,7 @@ class Store:
                 changed = (new_files != files or new_plan != plan or new_result != result)
                 is_current = skip_intent_id is not None and int(row["id"]) == int(skip_intent_id)
                 should_conflict = (row["status"] == "pending" and not is_current
-                                   and (str(row["claim_id"] or "") in delete_ids or hit))
+                                   and (row_claim in delete_ids or hit))
                 if changed or should_conflict:
                     status = "conflict" if should_conflict else row["status"]
                     error = "evidence forgotten" if should_conflict else ""
@@ -2535,7 +2633,7 @@ class Store:
                          int(row["id"])),
                     )
             ver_rows = self._db.execute(
-                "SELECT id, claim_id, text, evidence FROM dream_versions").fetchall()
+                "SELECT id, claim_id, text, evidence, invalidated FROM dream_versions").fetchall()
             for row in ver_rows:
                 if str(row["claim_id"]) not in scrub_ids:
                     continue
@@ -2546,12 +2644,20 @@ class Store:
                 except (TypeError, ValueError):
                     ev = None
                 new_ev = scrub_evidence_list(ev, remove_eid=True)
-                if new_text != old_text or new_ev != ev:
+                invalidated = int(row["invalidated"] or 0)
+                if (ev != new_ev and isinstance(ev, list)
+                        and any(isinstance(x, (int, float)) and not isinstance(x, bool)
+                                and int(x) == eid for x in ev)
+                        and not new_ev):
+                    invalidated = 1
+                if new_text != old_text or new_ev != ev or invalidated != int(row["invalidated"] or 0):
                     self._db.execute(
-                        "UPDATE dream_versions SET text = ?, evidence = ? WHERE id = ?",
+                        "UPDATE dream_versions SET text = ?, evidence = ?, invalidated = ? "
+                        "WHERE id = ?",
                         (new_text,
                          json.dumps(new_ev, ensure_ascii=False)
                          if new_ev is not None else None,
+                         invalidated,
                          int(row["id"])),
                     )
             self._commit()

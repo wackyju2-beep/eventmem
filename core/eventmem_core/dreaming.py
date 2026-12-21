@@ -42,6 +42,10 @@ _LONG_TERM_CUES = (
     "以后", "今后", "永远", "持续", "所有项目", "一律", "默认",
     "from now", "always", "default", "all projects", "going forward",
 )
+_TEMPORARY_CUES = (
+    "仅本次", "本次", "这次", "临时", "暂时", "演示", "这一次", "只此一次",
+    "for now", "temporary", "temporarily", "this time", "just this once",
+)
 
 
 class DreamingError(RuntimeError):
@@ -70,6 +74,62 @@ def _sha(text: str) -> str:
 def _evidence_fp(ids: Iterable[Any]) -> str:
     return hashlib.sha256(json.dumps(sorted({int(x) for x in ids}),
                                      separators=(",", ":")).encode()).hexdigest()
+
+
+def _change_payload(change: Mapping[str, Any]) -> dict[str, Any]:
+    payload = change.get("payload") if isinstance(change, Mapping) else None
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except (TypeError, ValueError):
+            payload = None
+    return dict(payload) if isinstance(payload, Mapping) else {}
+
+
+def _version_evidence_ids(version: Mapping[str, Any]) -> list[int]:
+    raw = version.get("evidence")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            raw = None
+    if isinstance(raw, dict):
+        items: list[int] = []
+        for value in raw.values():
+            if isinstance(value, (list, tuple)):
+                for x in value:
+                    try:
+                        items.append(int(x))
+                    except (TypeError, ValueError):
+                        pass
+        return sorted(set(items))
+    if isinstance(raw, (list, tuple)):
+        out: set[int] = set()
+        for x in raw:
+            try:
+                out.add(int(x))
+            except (TypeError, ValueError):
+                pass
+        return sorted(out)
+    return []
+
+
+def _event_fp(event: Mapping[str, Any]) -> str:
+    payload = {
+        "id": event.get("id"), "text": event.get("text"), "kind": event.get("kind"),
+        "ts": event.get("ts"), "project": event.get("project"),
+        "viewpoint": event.get("viewpoint"),
+    }
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                                     default=str).encode("utf-8")).hexdigest()
+
+
+def _edges_fp(edges: Iterable[Mapping[str, Any]]) -> str:
+    rows = sorted(
+        (int(e.get("src", 0)), int(e.get("dst", 0)), str(e.get("rel", "")))
+        for e in edges
+    )
+    return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
 
 
 def _est_tokens(text: Any) -> int:
@@ -105,6 +165,8 @@ def _is_explicit_user_preference(events: Iterable[Mapping[str, Any]]) -> bool:
         if str(event.get("viewpoint") or "").strip().lower() != "user":
             continue
         text = str(event.get("text") or "").lower()
+        if any(cue in text for cue in _TEMPORARY_CUES):
+            continue
         if any(cue in text for cue in _LONG_TERM_CUES):
             return True
     return False
@@ -439,8 +501,14 @@ class DreamingEngine:
                 self.store.dream_claim_update(str(op["claim_id"]), **dict(op.get("fields") or {}))
             elif kind == "version_add":
                 self.store.dream_version_add(**dict(op["args"]))
+            elif kind == "version_update":
+                self.store.dream_version_update(
+                    str(op["claim_id"]), int(op["version"]), **dict(op.get("fields") or {}))
             elif kind == "evidence_add":
                 self.store.dream_evidence_add(**dict(op["args"]))
+            elif kind == "evidence_set_version":
+                self.store.dream_evidence_set_version(
+                    str(op["claim_id"]), int(op["version"]), op.get("event_ids"))
             elif kind == "change_add":
                 cid = self.store.dream_change_add(**dict(op["args"]))
                 results.append(cid)
@@ -462,6 +530,8 @@ class DreamingEngine:
                     list(op.get("delete_claim_ids") or []), now=float(op["now"]),
                     skip_intent_id=intent_id,
                     scrub_claim_ids=list(op.get("scrub_claim_ids") or []) or None,
+                    scope=op.get("scope"),
+                    project_id=op.get("project_id"),
                 )
             else:
                 raise DreamingError(f"unknown dreaming intent op: {kind!r}")
@@ -628,14 +698,19 @@ class DreamingEngine:
                 claim_by_id = {str(c["id"]): c for c in all_claims}
                 linked = {str(r["claim_id"]) for r in self.store.dream_evidence_event(eid)
                           if str(r.get("claim_id") or "") in claim_by_id}
+                linked.update(
+                    str(v["claim_id"]) for v in self.store.dream_versions_all()
+                    if str(v.get("claim_id") or "") in claim_by_id
+                    and eid in _version_evidence_ids(v)
+                )
                 delete_ids: list[str] = []
                 for cid in linked:
                     claim = claim_by_id[cid]
-                    current_version = int(claim.get("version") or 1)
-                    rows_current = [r for r in self.store.dream_evidence_claim(cid)
-                                    if int(r.get("event_id") or 0) != eid
-                                    and int(r.get("claim_version") or 0) == current_version]
-                    if not rows_current or any(t in str(claim.get("text") or "") for t in forbidden):
+                    current_ids = self._current_evidence_ids(claim)
+                    remaining = [x for x in current_ids if int(x) != eid]
+                    if (eid in current_ids and not remaining) or any(
+                        t in str(claim.get("text") or "") for t in forbidden
+                    ):
                         delete_ids.append(cid)
                 delete_set = set(delete_ids)
                 # Derived wording (a claim/version/proposal) can quote only a fragment
@@ -703,7 +778,9 @@ class DreamingEngine:
                     {"op": "event_forget", "event_id": eid},
                     {"op": "forget_scrub", "event_id": eid, "forbidden_texts": list(forbidden),
                      "delete_claim_ids": sorted(delete_set),
-                     "scrub_claim_ids": sorted(linked - delete_set), "now": now},
+                     "scrub_claim_ids": sorted(linked - delete_set), "now": now,
+                     "scope": str(ev_project) if ev_project is not None else "*",
+                     "project_id": event.get("project_id")},
                 ]
                 self._execute_intent(
                     kind="forget", scope=str(ev_project or "*"), files=changed_files,
@@ -729,6 +806,54 @@ class DreamingEngine:
             if ev.get("project"):
                 return False
         return True
+
+    def _current_evidence_ids(self, claim: Mapping[str, Any]) -> list[int]:
+        cid = str(claim.get("id"))
+        version = int(claim.get("version") or 1)
+        row = self.store.dream_version_get(cid, version)
+        ids: set[int] = set()
+        if row is not None and row.get("evidence") is not None:
+            ids.update(_version_evidence_ids(row))
+        ids.update({
+            int(r["event_id"]) for r in self.store.dream_evidence_claim(cid)
+            if int(r.get("claim_version") or 0) == version
+        })
+        return sorted(ids)
+
+    def _version_evidence(self, claim_id: str, version: int) -> list[int]:
+        row = self.store.dream_version_get(claim_id, int(version))
+        ids: set[int] = set()
+        if row is not None and row.get("evidence") is not None:
+            ids.update(_version_evidence_ids(row))
+        ids.update({
+            int(r["event_id"]) for r in self.store.dream_evidence_claim(claim_id)
+            if int(r.get("claim_version") or 0) == int(version)
+        })
+        return sorted(ids)
+
+    def _event_state_snapshot(self) -> dict[int, tuple[str, str]]:
+        out: dict[int, tuple[str, str]] = {}
+        for ev in self.store.iter_events():
+            eid = int(ev["id"])
+            edges = list(self.store.edges_into(eid)) + list(self.store.edges_from(eid))
+            out[eid] = (_event_fp(ev), _edges_fp(edges))
+        return out
+
+    def _check_event_state(self, snapshot: Mapping[int, tuple[str, str]],
+                           event_ids: Iterable[int]) -> None:
+        for raw in event_ids or ():
+            try:
+                eid = int(raw)
+            except (TypeError, ValueError):
+                raise DreamValidationError(f"invalid event id {raw!r}") from None
+            if eid not in snapshot:
+                raise DreamConflictError("evidence event was not available at run start")
+            ev = self.store.get_event(eid)
+            if ev is None:
+                raise DreamConflictError("evidence event no longer exists")
+            edges = list(self.store.edges_into(eid)) + list(self.store.edges_from(eid))
+            if snapshot[eid] != (_event_fp(ev), _edges_fp(edges)):
+                raise DreamConflictError("event changed while dreaming")
 
     # ------------------------------------------------------------- reconcile
 
@@ -1109,18 +1234,29 @@ class DreamingEngine:
             "detached_ts": None, "last_run_id": run_id, "source": source,
         })
         self.store.dream_version_add(cid, 1, text, status, created_ts=now, run_id=run_id,
-                                     reason=reason, base_version=base_version, evidence=evidence)
+                                     reason=reason, base_version=base_version, evidence=evidence,
+                                     ever_live=status in ACTIVE_STATUSES)
         for eid in evidence:
             self.store.dream_evidence_add(cid, 1, eid, run_id=run_id, ts=now)
         return cid
 
     def _apply_intents(self, intents: list[dict[str, Any]], scope: str, now: float,
                        run_id: int, *, snapshots: Optional[Mapping[str, str]] = None,
-                       cursor_after: Optional[int] = None) -> dict[str, Any]:
+                       cursor_after: Optional[int] = None,
+                       event_snapshot: Optional[Mapping[int, tuple[str, str]]] = None
+                       ) -> dict[str, Any]:
         # Reconcile once more under the lock so external edits made while the
         # model was thinking detach stale claims and invalidate stale versions.
         self.reconcile(scope, now, run_id)
         parsed = self._validate_intents(intents, scope)
+        if event_snapshot is not None:
+            checked: set[int] = set()
+            for item in parsed:
+                checked.update(int(x) for x in (item.get("evidence") or []))
+                claim = item.get("claim")
+                if claim is not None:
+                    checked.update(self._current_evidence_ids(claim))
+            self._check_event_state(event_snapshot, checked)
         originals: dict[str, str] = {}
         working: dict[str, str] = {}
 
@@ -1302,6 +1438,12 @@ class DreamingEngine:
                             ts=now, relation="support",
                         ):
                             added += 1
+                    current = self.store.dream_claim_get(cid)
+                    if current is not None:
+                        self.store.dream_version_update(
+                            cid, int(plan["base_version"]),
+                            evidence=self._current_evidence_ids(current),
+                        )
                     self.store.dream_claim_update(
                         cid, updated_ts=now, last_run_id=run_id)
                     results.append({"operation": "REINFORCE", "claim_id": cid,
@@ -1338,6 +1480,12 @@ class DreamingEngine:
                             relation="challenge",
                         ):
                             added += 1
+                    current = self.store.dream_claim_get(cid)
+                    if current is not None:
+                        self.store.dream_version_update(
+                            cid, int(claim["version"]),
+                            evidence=self._current_evidence_ids(current),
+                        )
                     change_id = self.store.dream_change_add(
                         idempotency_key=plan["idem"], claim_id=cid, run_id=run_id,
                         operation="CHALLENGE", status="pending_confirmation",
@@ -1445,6 +1593,7 @@ class DreamingEngine:
                 return {"scope": scope, "run_id": run_id, "status": "error", "error": str(exc)}
             claims = self._scope_claims(scope)
             snapshots = {file: self._read_raw(scope, file) for file in self._files(scope)}
+            event_snapshot = self._event_state_snapshot()
             messages = [
                 {"role": "system", "content": self._system_prompt(scope, changes, claims)},
                 {"role": "user", "content": "Process the unprocessed changes now. Return JSON intents."},
@@ -1479,7 +1628,7 @@ class DreamingEngine:
                 with self._locked_front():
                     applied = self._apply_intents(
                         intents, scope, now, run_id, snapshots=snapshots,
-                        cursor_after=cursor_after)
+                        cursor_after=cursor_after, event_snapshot=event_snapshot)
                 self._finish_run(
                     run_id, now, "ok", cursor_after, model_calls=counter["models"],
                     tool_calls=counter["tools"], intent_count=len(intents),
@@ -1640,16 +1789,16 @@ class DreamingEngine:
             claim = self.store.dream_claim_get(claim_id)
             if claim is None:
                 raise KeyError(claim_id)
-            if version is not None:
-                if isinstance(version, bool) or not isinstance(version, int):
-                    raise DreamValidationError("version must be an integer")
-                if int(version) != int(claim["version"]):
-                    raise DreamConflictError("claim version is stale",
-                                             details={"version": int(claim["version"])})
+            if version is not None and (isinstance(version, bool) or not isinstance(version, int)):
+                raise DreamValidationError("version must be an integer")
+            if version is not None and int(version) != int(claim["version"]):
+                raise DreamConflictError("claim version is stale",
+                                         details={"version": int(claim["version"])})
             status = claim["status"]
             scope = claim["scope"]
             if status == "pending":
                 new_version = int(claim["version"]) + 1
+                inherited = self._current_evidence_ids(claim)
                 ops = [
                     {"op": "claim_update", "claim_id": claim_id, "fields": {
                         "status": "human_confirmed", "confirmed_ts": now,
@@ -1658,7 +1807,10 @@ class DreamingEngine:
                         "claim_id": claim_id, "version": new_version,
                         "text": claim["text"], "status": "human_confirmed",
                         "created_ts": now, "reason": "confirmed via API",
-                        "base_version": int(claim["version"])}},
+                        "base_version": int(claim["version"]),
+                        "evidence": inherited}},
+                    {"op": "evidence_set_version", "claim_id": claim_id,
+                     "version": new_version, "event_ids": inherited},
                 ]
                 self._execute_intent(
                     kind="confirm", scope=scope, files=[],
@@ -1668,9 +1820,28 @@ class DreamingEngine:
             if status == "candidate":
                 with self._locked_front():
                     raw = self._read_raw(scope, claim["file"])
-                    new_raw = _add_item_line(raw, claim["file"], claim["section"], claim["text"])
+                    pending = [c for c in self.store.dream_changes_claim(claim_id)
+                               if c["status"] == "pending_confirmation"]
+                    change = next((c for c in reversed(pending)
+                                   if _change_payload(c).get("target_claim_id")), None)
+                    target = None
+                    if change is not None:
+                        payload = _change_payload(change)
+                        target_id = str(payload.get("target_claim_id") or "")
+                        target = self.store.dream_claim_get(target_id) if target_id else None
+                    if (target is not None and target.get("file") == claim.get("file")
+                            and target.get("section") == claim.get("section")
+                            and f"- {target.get('text')}" in raw
+                            and claim["file"] != SUMMARY_FILE):
+                        new_raw = _replace_item_line(
+                            raw, claim["file"], claim["section"],
+                            str(target["text"]), claim["text"])
+                    else:
+                        new_raw = _add_item_line(
+                            raw, claim["file"], claim["section"], claim["text"])
                     self._validate_raw(scope, claim["file"], new_raw)
                     new_version = int(claim["version"]) + 1
+                    inherited = self._current_evidence_ids(claim)
                     ops = [
                         {"op": "claim_update", "claim_id": claim_id, "fields": {
                             "status": "human_confirmed", "confirmed_ts": now,
@@ -1680,10 +1851,18 @@ class DreamingEngine:
                             "text": claim["text"], "status": "human_confirmed",
                             "created_ts": now,
                             "reason": "candidate promoted via API",
-                            "base_version": int(claim["version"])}},
+                            "base_version": int(claim["version"]),
+                            "evidence": inherited}},
+                        {"op": "evidence_set_version", "claim_id": claim_id,
+                         "version": new_version, "event_ids": inherited},
                         {"op": "resolve_claim_changes", "claim_id": claim_id,
                          "status": "applied", "ts": now},
                     ]
+                    if target is not None and target.get("id") != claim_id:
+                        ops.insert(1, {"op": "claim_update",
+                                       "claim_id": str(target["id"]), "fields": {
+                                           "status": "detached", "detached_ts": now,
+                                           "updated_ts": now}})
                     files = ([{"scope": scope, "file": claim["file"],
                                "before": raw, "after": new_raw}]
                              if new_raw != raw else [])
@@ -1740,6 +1919,10 @@ class DreamingEngine:
                     target = versions[-2]
             if target is None:
                 raise DreamValidationError("no restorable version")
+            if (int(target.get("ever_live") or 0) == 0
+                    or int(target.get("invalidated") or 0) != 0
+                    or str(target.get("status") or "") == "candidate"):
+                raise DreamValidationError("target version is invalidated or never live")
             restored_text = str(target["text"])
             scope = claim["scope"]
             with self._locked_front():
@@ -1753,7 +1936,8 @@ class DreamingEngine:
                                                  claim["text"], restored_text)
                 self._validate_raw(scope, claim["file"], new_raw)
                 new_version = max(int(v["version"]) for v in versions) + 1
-                evidence_ids = sorted({int(ev["event_id"]) for ev in self.store.dream_evidence_claim(claim_id)})
+                discarded_ids = self._current_evidence_ids(claim)
+                evidence_ids = self._version_evidence(claim_id, int(target["version"]))
                 ops = [
                     {"op": "claim_update", "claim_id": claim_id, "fields": {
                         "text": restored_text, "text_sha": _sha(restored_text),
@@ -1764,7 +1948,10 @@ class DreamingEngine:
                         "text": restored_text, "status": "human_confirmed",
                         "created_ts": now,
                         "reason": f"restored version {target['version']}",
-                        "base_version": int(claim["version"])}},
+                        "base_version": int(claim["version"]),
+                        "evidence": evidence_ids}},
+                    {"op": "evidence_set_version", "claim_id": claim_id,
+                     "version": new_version, "event_ids": evidence_ids},
                     {"op": "change_add", "args": {
                         "idempotency_key": f"dream_restore:{claim_id}:{new_version}",
                         "claim_id": claim_id, "run_id": None, "operation": "deep_restore",
@@ -1772,6 +1959,7 @@ class DreamingEngine:
                         "evidence_ids": evidence_ids, "reason": "history restored",
                         "payload": {"restored_text_sha": _sha(restored_text),
                                     "evidence_fp": _evidence_fp(evidence_ids),
+                                    "discarded_evidence_ids": discarded_ids,
                                     "restored_from": int(target["version"])},
                         "created_ts": now}},
                     {"op": "resolve_claim_changes", "claim_id": claim_id,

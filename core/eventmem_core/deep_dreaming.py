@@ -444,6 +444,37 @@ class DeepDreamingEngine:
             return bool(scope.get("allow_global_prefs")) and "global" in (scope.get("modifiable_targets") or [])
         return f"project:{project}" in (scope.get("modifiable_targets") or [])
 
+    def _event_readable(self, scope: Mapping[str, Any], event_id: Any) -> bool:
+        try:
+            eid = int(event_id)
+        except (TypeError, ValueError):
+            return False
+        if eid <= 0:
+            return False
+        for project in self._event_scopes(scope):
+            if self.store.dream_event_in_project(eid, None if project == "*" else project):
+                return True
+        return False
+
+    def _current_claim_evidence(self, scope: Mapping[str, Any], claim: Mapping[str, Any]) -> list[int]:
+        ids = self.base._current_evidence_ids(claim)
+        return sorted(eid for eid in ids if self._event_readable(scope, eid))
+
+    def _filter_run_events(self, detail: dict[str, Any], scope: Mapping[str, Any]) -> set[int]:
+        raw_ids = [int(x) for x in (detail.get("event_ids") or [])]
+        readable = [eid for eid in raw_ids if self._event_readable(scope, eid)]
+        dropped = len(raw_ids) - len(readable)
+        if dropped:
+            detail["events_excluded"] = int(detail.get("events_excluded") or 0) + dropped
+        detail["event_ids"] = readable
+        allowed = set(readable)
+        batches = detail.get("batches") or []
+        if batches:
+            detail["batches"] = [
+                [int(x) for x in batch if int(x) in allowed] for batch in batches
+            ]
+        return allowed
+
     # --------------------------------------------------------------- events
 
     def _gather_events(self, scope: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -838,8 +869,9 @@ class DeepDreamingEngine:
                 if raw_claim is None:
                     continue
                 file_key = f"{claim_scope}|{claim['file']}"
+                current_ids = self._current_claim_evidence(scope, raw_claim)
                 evidence_events = []
-                for eid in (claim.get("evidence") or [])[:20]:
+                for eid in current_ids[:20]:
                     ev = self.store.get_event(int(eid))
                     if ev is not None:
                         evidence_events.append({
@@ -850,6 +882,7 @@ class DeepDreamingEngine:
                 item = dict(claim)
                 item["scope"] = claim_scope
                 item["project"] = raw_claim.get("project") or ("*" if claim_scope == "*" else claim_scope)
+                item["evidence"] = current_ids
                 item["evidence_events"] = evidence_events
                 item["modifiable"] = self._can_modify(scope, claim_scope, str(claim["file"]))
                 versions = self.store.dream_versions(cid)
@@ -863,6 +896,7 @@ class DeepDreamingEngine:
                         int(row["event_id"])
                         for row in self.store.dream_evidence_claim(cid)
                         if int(row.get("claim_version") or 0) == int(last_confirmed["version"])
+                        and self._event_readable(scope, int(row["event_id"]))
                     ]
                     item["last_confirmed"] = {
                         "version": int(last_confirmed["version"]),
@@ -882,12 +916,8 @@ class DeepDreamingEngine:
                     "scope": claim_scope, "file": str(raw_claim["file"]),
                     "section": str(raw_claim["section"]),
                     "project": raw_claim.get("project") or ("*" if claim_scope == "*" else claim_scope),
-                    "evidence_fp": _evidence_fp([
-                        int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
-                    ]),
-                    "evidence_content_fp": self._evidence_content_fp([
-                        int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
-                    ]),
+                    "evidence_fp": _evidence_fp(current_ids),
+                    "evidence_content_fp": self._evidence_content_fp(current_ids),
                 }
         context: dict[str, Any] = {
             "scope": self._public_scope(scope),
@@ -900,7 +930,13 @@ class DeepDreamingEngine:
         if question is not None:
             context["followup_question"] = question
             context["prior_proposals"] = prior_proposals or []
-        baseline = {"claims": claim_base, "files": file_hashes, "documents": documents}
+        event_fps = {
+            str(int(eid)): self._event_fp(int(eid))
+            for eid in (detail.get("event_ids") or [])
+            if self._event_readable(scope, int(eid))
+        }
+        baseline = {"claims": claim_base, "files": file_hashes, "documents": documents,
+                    "event_fps": event_fps}
         return context, baseline
 
     # ---------------------------------------------------- stage B validation
@@ -943,6 +979,13 @@ class DeepDreamingEngine:
                 except (TypeError, ValueError):
                     restored_ids = set()
                 if proposal_ids and proposal_ids <= restored_ids:
+                    return True
+                discarded_raw = payload.get("discarded_evidence_ids")
+                try:
+                    discarded_ids = {int(x) for x in (discarded_raw or [])}
+                except (TypeError, ValueError):
+                    discarded_ids = set()
+                if proposal_ids and proposal_ids <= discarded_ids:
                     return True
                 if not proposal_ids and payload.get("evidence_fp") == fp:
                     return True
@@ -1055,6 +1098,16 @@ class DeepDreamingEngine:
         proposed_claims: set[str] = set()
 
         baseline_docs = baseline.get("documents") or {}
+        baseline_event_fps = baseline.get("event_fps") or {}
+
+        def events_unchanged(ids: list[int]) -> bool:
+            for eid in ids:
+                expected = baseline_event_fps.get(str(int(eid)))
+                if expected is None or not self._event_readable(scope, eid):
+                    return False
+                if expected != self._event_fp(int(eid)):
+                    return False
+            return True
 
         def current_file_ok(claim_scope: str, file: str) -> tuple[bool, str]:
             key = f"{claim_scope}|{file}"
@@ -1101,11 +1154,11 @@ class DeepDreamingEngine:
                 if not reason or not event_ids:
                     outcome = "needs_more_evidence"
                 else:
-                    linked_ids = {int(row["event_id"])
-                                  for row in self.store.dream_evidence_claim(cid)}
-                    if not set(event_ids) <= linked_ids:
-                        raise DreamValidationError(
-                            "verification cites evidence not linked to the claim")
+                    linked_ids = set(self._current_claim_evidence(scope, claim))
+                    if not events_unchanged(event_ids):
+                        outcome = "needs_more_evidence"
+                    elif not (set(event_ids) & linked_ids):
+                        outcome = "needs_more_evidence"
             base_claim = claim_base.get(cid)
             if base_claim is None:
                 conflicts.append({"claim_id": cid, "base_version": base_version,
@@ -1119,14 +1172,15 @@ class DeepDreamingEngine:
                                   "reason": "stale base_version"})
                 continue
             file_ok, fp = current_file_ok(str(claim["scope"]), str(claim["file"]))
+            current_ids = self._current_claim_evidence(scope, claim)
             if (claim["status"] != "pending" or base_claim.get("status") != "pending"
                     or int(claim["version"]) != int(base_claim["version"])
                     or str(claim["text_sha"]) != str(base_claim["text_sha"])
                     or base_claim.get("evidence_fp") != _evidence_fp([
-                        int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
+                        int(eid) for eid in current_ids
                     ])
                     or base_claim.get("evidence_content_fp") != self._evidence_content_fp([
-                        int(row["event_id"]) for row in self.store.dream_evidence_claim(cid)
+                        int(eid) for eid in current_ids
                     ])
                     or not file_ok):
                 latest = (self._latest_diff(str(base_claim.get("text") or ""),
@@ -1208,6 +1262,10 @@ class DeepDreamingEngine:
                 return None
             add_support = self._ids_alias(raw_item, ("support_event_ids", "support_ids", "event_ids"), allowed_ids)
             add_oppose = self._ids_alias(raw_item, ("oppose_event_ids", "oppose_ids"), allowed_ids)
+            if not events_unchanged(add_support + add_oppose):
+                conflicts.append({"claim_id": new_cid,
+                                  "reason": "cited evidence changed since baseline"})
+                return None
             if self._is_suppressed(new_cid, "", new_text, add_support, add_oppose):
                 suppressed.append({"claim_id": new_cid, "reason": "same evidence proposal rejected"})
                 return None
@@ -1391,6 +1449,10 @@ class DeepDreamingEngine:
                 suppressed.append({"claim_id": cid, "reason": "same evidence proposal rejected"})
                 continue
             existing_eids = {int(r["event_id"]) for r in self.store.dream_evidence_claim(cid)}
+            if not events_unchanged(support_ids + oppose_ids):
+                conflicts.append({"claim_id": cid,
+                                  "reason": "cited evidence changed since baseline"})
+                continue
             new_evidence_events = []
             for eid in support_ids + oppose_ids:
                 if int(eid) not in existing_eids:
@@ -1691,7 +1753,7 @@ class DeepDreamingEngine:
         base_models = int(detail.get("model_calls_total", 0) or 0)
         base_tools = int(detail.get("tool_calls_total", 0) or 0)
         state = self.core.new_recall_state()
-        allowed_ids = set(int(x) for x in (detail.get("event_ids") or []))
+        allowed_ids = self._filter_run_events(detail, scope)
         event_map = {int(ev["id"]): ev for ev in self.store.get_events(sorted(allowed_ids))}
         # Preserve the stored selected order rather than get_events ordering.
         ordered_events = [event_map[eid] for eid in detail.get("event_ids") or [] if int(eid) in event_map]

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 # ``PRAGMA`` statements are deliberately absent: journal_mode / foreign_keys are no-ops inside a
 # transaction, and executescript() commits whatever is pending. ensure_schema() sets them first.
@@ -223,6 +223,8 @@ CREATE TABLE IF NOT EXISTS dream_versions (
   reason      TEXT NOT NULL DEFAULT '',
   base_version INTEGER,
   evidence    TEXT,
+  ever_live   INTEGER NOT NULL DEFAULT 1,       -- v16：这个版本是否真的生效过
+  invalidated INTEGER NOT NULL DEFAULT 0,       -- v16：失去全部有效依据后不可恢复
   UNIQUE(claim_id, version)
 );
 
@@ -471,6 +473,20 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     run_cols = {row[1] for row in conn.execute("PRAGMA table_info(dream_runs)")}
     if "kind" not in run_cols:
         conn.execute("ALTER TABLE dream_runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'incremental'")
+    # v16: 版本是否曾生效、是否因遗忘失效。旧版本默认都生效过；从未生效的 candidate
+    # （Deep 提案）标成 ever_live=0，避免 restore 把它写回正文。
+    ver_cols = {row[1] for row in conn.execute("PRAGMA table_info(dream_versions)")}
+    if "ever_live" not in ver_cols:
+        conn.execute(
+            "ALTER TABLE dream_versions ADD COLUMN ever_live INTEGER NOT NULL DEFAULT 1"
+        )
+        conn.execute(
+            "UPDATE dream_versions SET ever_live = 0 WHERE status = 'candidate'"
+        )
+    if "invalidated" not in ver_cols:
+        conn.execute(
+            "ALTER TABLE dream_versions ADD COLUMN invalidated INTEGER NOT NULL DEFAULT 0"
+        )
     # Dream triggers are part of the migration unit: ``IF NOT EXISTS`` would otherwise
     # keep an older trigger body (e.g. relation writes that only woke the source project).
     for trigger in (

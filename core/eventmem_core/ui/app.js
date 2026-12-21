@@ -1628,7 +1628,7 @@ function renderDreamClaims() {
         const statusPill = `<span class="pill ${dreamClaimStatusTone(status)}">${esc(dreamClaimStatusLabel(status))}</span>`;
         const canConfirm = ["pending", "candidate", "proposed"].includes(status);
         const canRestore = status === "detached" || (claim.versions || []).length > 1;
-        return `<div class="dream-claim-item" data-claim-id="${esc(claim.id)}">
+        return `<div class="dream-claim-item" data-claim-id="${esc(claim.id)}" data-claim-version="${esc(claim.version ?? "")}">
           <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:4px">
             ${statusPill}
             <span class="sub">${esc(scope === "*" ? t("全局", "Global") : scope)} / ${esc(claim.file || "")} / ${esc(claim.section || "summary")}</span>
@@ -1660,7 +1660,11 @@ function renderDreamClaims() {
           if (action === "restore" && !window.confirm(t(`恢复条目 ${claimId} 的最近确认版本？`, `Restore the latest confirmed version of ${claimId}?`))) return;
           btn.disabled = true;
           try {
-            const body = action === "confirm" ? { version: claim.version } : {};
+            const rawVersion = row.dataset.claimVersion;
+            const parsedVersion = Number(rawVersion);
+            const body = action === "confirm" && rawVersion !== "" && Number.isInteger(parsedVersion)
+              ? { version: parsedVersion }
+              : {};
             await api(`/api/dream/claims/${encodeURIComponent(claimId)}/${action}`, body);
             toast(action === "confirm" ? t("已确认条目", "Claim confirmed") : t("已恢复条目", "Claim restored"), "ok");
             await Promise.all([refreshDreamClaims(), refreshDreamRuns(), refreshArchiveDataOnly(), refreshDreamingOps()]);

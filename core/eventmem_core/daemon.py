@@ -672,6 +672,8 @@ class Daemon:
             version = body.get("version") if isinstance(body, dict) else None
             if version is None and isinstance(body, dict):
                 version = body.get("base_version")
+            if version is None:
+                return 400, {"error": "version is required"}
             try:
                 return 200, {"ok": True, **engine.confirm_claim(tail[1], version=version)}
             except KeyError:

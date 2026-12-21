@@ -200,7 +200,8 @@ class DreamingM1Tests(unittest.TestCase):
                     self.assertEqual(run["status"], "ok")
 
                     status, confirmed = request(
-                        f"/api/dream/claims/{claim['id']}/confirm", "POST", {})
+                        f"/api/dream/claims/{claim['id']}/confirm", "POST",
+                        {"version": claim["version"]})
                     self.assertEqual(status, 200, confirmed)
                     self.assertEqual(confirmed["status"], "human_confirmed")
                     raw_after = self.prefs.read_text(encoding="utf-8")
@@ -728,7 +729,7 @@ class DreamingM1Tests(unittest.TestCase):
         mem, settings = self.make_mem(
             DreamingPolicy(enabled=False),
             db=legacy_db, front=legacy_front)
-        self.assertEqual(SCHEMA_VERSION, 15)
+        self.assertEqual(SCHEMA_VERSION, 16)
         conn = sqlite3.connect(str(legacy_db))
         self.assertEqual(conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0], str(SCHEMA_VERSION))
         self.assertIn("viewpoint", [r[1] for r in conn.execute("PRAGMA table_info(events)")])
