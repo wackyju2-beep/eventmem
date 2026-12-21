@@ -15,3 +15,4 @@ dreaming:
     max_model_calls: 10
     max_tool_calls: 30
     temperature: 0.2
+    # max_output_tokens 只用于 Deep 上下文窗口预留，不会作为 max_tokens 发送给模型 API。

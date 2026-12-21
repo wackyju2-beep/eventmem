@@ -29,6 +29,12 @@ from test_dreaming_m2 import DeepFakeClient, policy as policy2  # noqa: E402
 TOKEN = "dreaming-m3-token"
 
 
+def _write_lf(path: Path, text: str) -> None:
+    """Write Markdown fixtures with LF even on Windows (Path.write_text translates newlines)."""
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
 class DreamingM3Tests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -154,9 +160,9 @@ class DreamingM3Tests(unittest.TestCase):
         mem.add_project("alpha")
         eid = mem.add_event("决定", "可恢复事件", ts=1000.0, project="alpha")
         path = self.context_path("alpha")
-        path.write_text("- 旧条目\n", encoding="utf-8")
+        _write_lf(path, "- 旧条目\n")
         intent_id = self._pending_intent(mem, event_id=eid)
-        path.write_text("- 旧条目\n- 恢复条目\n", encoding="utf-8")
+        _write_lf(path, "- 旧条目\n- 恢复条目\n")
         mem.store.close()
 
         recovered_mem = EventMem(settings, encoder=FakeEncoder())
@@ -171,7 +177,7 @@ class DreamingM3Tests(unittest.TestCase):
         mem.add_project("alpha")
         eid = mem.add_event("决定", "Deep 可恢复事件", ts=1000.0, project="alpha")
         path = self.context_path("alpha")
-        path.write_text("- 旧条目\n", encoding="utf-8")
+        _write_lf(path, "- 旧条目\n")
         intent_id = mem.store.dream_intent_add(
             ts=1300.0, kind="deep_apply", scope="alpha", run_id=None,
             claim_id="clm_deep_recover",
@@ -189,7 +195,7 @@ class DreamingM3Tests(unittest.TestCase):
                     "claim_id": "clm_deep_recover", "claim_version": 1,
                     "event_id": eid, "run_id": None, "ts": 1300.0}},
             ]})
-        path.write_text("- 旧条目\n- Deep 恢复条目\n", encoding="utf-8")
+        _write_lf(path, "- 旧条目\n- Deep 恢复条目\n")
         mem.store.close()
 
         recovered = EventMem(settings, encoder=FakeEncoder())
@@ -206,9 +212,9 @@ class DreamingM3Tests(unittest.TestCase):
         mem.add_project("alpha")
         eid = mem.add_event("决定", "冲突事件", ts=1000.0, project="alpha")
         path = self.context_path("alpha")
-        path.write_text("- 旧条目\n", encoding="utf-8")
+        _write_lf(path, "- 旧条目\n")
         intent_id = self._pending_intent(mem, event_id=eid)
-        path.write_text("- 外部手工修改\n", encoding="utf-8")
+        _write_lf(path, "- 外部手工修改\n")
         mem.store.close()
 
         recovered_mem = EventMem(settings, encoder=FakeEncoder())
@@ -383,6 +389,100 @@ class DreamingM3Tests(unittest.TestCase):
             engine._tool_dispatch("read_evidence", {"event_id": eid}, "beta", None)
         with self.assertRaises(Exception):
             engine._tool_dispatch("read_project", {"project": "beta"}, "alpha", None)
+
+    def test_daemon_dream_tick_async_lock_states(self):
+        settings = CoreSettings(db_path=str(self.db), language="zh", dreaming=policy())
+        daemon = Daemon(settings)
+        self.addCleanup(daemon.close_mem)
+
+        # Occupied lock: _dream_tick_async must return quietly, not call RLock.locked().
+        daemon._dream_lock.acquire()
+        try:
+            daemon._dream_tick_async()
+            self.assertIsNone(daemon._dream_thread)
+        finally:
+            daemon._dream_lock.release()
+
+        # Free lock: one worker is started and runs the tick.
+        started = threading.Event()
+
+        def fake_tick():
+            started.set()
+            return {"ok": True}
+
+        with patch.object(daemon, "dream_tick", fake_tick):
+            daemon._dream_tick_async()
+            thread = daemon._dream_thread
+            self.assertIsNotNone(thread)
+            self.assertTrue(started.wait(2.0))
+            thread.join(2.0)
+            self.assertFalse(thread.is_alive())
+
+    def test_daemon_loop_survives_dream_tick_dispatch_exception(self):
+        settings = CoreSettings(db_path=str(self.db), language="zh", dreaming=policy())
+        daemon = Daemon(settings)
+        self.addCleanup(daemon.close_mem)
+        calls = []
+
+        def boom():
+            calls.append(1)
+            daemon._stop.set()
+            raise RuntimeError("dreaming dispatch boom")
+
+        with patch.object(daemon, "_dream_tick_async", boom):
+            daemon.loop(poll=0.05)
+        self.assertEqual(calls, [1])
+
+    def test_config_view_preserves_custom_prompt_and_runs_still_redact(self):
+        base = policy()
+        dreaming = dataclasses.replace(
+            base, custom_prompt="保留偏好说明",
+            llm=dataclasses.replace(base.llm, api_key="sk-configsecret"),
+        )
+        mem, settings = self.make_mem(dreaming=dreaming)
+
+        class FakeStore:
+            path = str(self.root / "settings.yaml")
+
+            def read(self):
+                return {"dreaming": {
+                    "custom_prompt": "保留偏好说明",
+                    "llm": {"api_key": "sk-overridesecret"},
+                }}
+
+            def write(self, mapping):
+                raise AssertionError("config_view must not write")
+
+        daemon = Daemon(settings, settings_store=FakeStore())
+        self.addCleanup(daemon.close_mem)
+        view = daemon.config_view()
+        self.assertEqual(view["effective"]["dreaming"]["custom_prompt"], "保留偏好说明")
+        self.assertEqual(view["overrides"]["dreaming"]["custom_prompt"], "保留偏好说明")
+        config_blob = json.dumps(view, ensure_ascii=False)
+        for secret in ("sk-configsecret", "sk-overridesecret"):
+            self.assertNotIn(secret, config_blob)
+        self.assertNotIn("api_key", view["effective"]["dreaming"]["llm"])
+
+        run_id = mem.store.dream_run_add(
+            started_ts=1000.0, trigger="manual", scope="alpha",
+            cursor_before=0, changes_count=1, kind="deep", status="ok")
+        detail = {
+            "scope": {"custom_prompt": "运行里的私密提示"},
+            "api_key": "sk-runsecret",
+            "base_raw": "PRIVATE RUN SNAPSHOT",
+            "messages": [{"role": "user", "content": "private"}],
+            "prompt": "private prompt",
+            "findings": [{"statement": "ok"}],
+        }
+        mem.store.dream_run_update(run_id, detail=detail)
+        status, payload = daemon.dream_route("GET", ["runs", str(run_id)])
+        self.assertEqual(status, 200, payload)
+        run_blob = json.dumps(payload, ensure_ascii=False)
+        for secret in ("运行里的私密提示", "sk-runsecret", "PRIVATE RUN SNAPSHOT",
+                       "private prompt", "private"):
+            self.assertNotIn(secret, run_blob)
+        for key in ("custom_prompt", "base_raw", "messages"):
+            self.assertNotIn(key, json.dumps(payload.get("detail"), ensure_ascii=False))
 
     # ------------------------------------------------------------------ T16
 

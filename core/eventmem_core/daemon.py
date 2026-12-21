@@ -226,11 +226,14 @@ def _warm_project_summary(front: FrontMemory, mem: EventMem,
     return {"state": "warm", "project": project, "dim": dim}
 
 
-_DREAM_SECRET_KEYS = frozenset({
+_DREAM_CREDENTIAL_KEYS = frozenset({
     "api_key", "authorization", "bearer", "password", "secret", "token",
-    "access_token", "refresh_token", "base_raw", "custom_prompt",
-    "prompt", "messages", "system_prompt",
+    "access_token", "refresh_token",
 })
+_DREAM_DETAIL_KEYS = frozenset({
+    "base_raw", "custom_prompt", "prompt", "messages", "system_prompt",
+})
+_DREAM_SECRET_KEYS = _DREAM_CREDENTIAL_KEYS | _DREAM_DETAIL_KEYS
 _DREAM_BEARER_RE = re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{6,}")
 _DREAM_KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{8,}")
 
@@ -242,7 +245,7 @@ def _redact_dream_text(value: str) -> str:
 
 
 def _sanitize_dream_payload(value: Any, key: str = "") -> Any:
-    """Drop private snapshots/credentials and redact secret-shaped strings."""
+    """Drop private run details/credentials and redact secret-shaped strings."""
     lowered = str(key or "").lower()
     if lowered in _DREAM_SECRET_KEYS or lowered.endswith("_api_key"):
         return None
@@ -257,6 +260,27 @@ def _sanitize_dream_payload(value: Any, key: str = "") -> Any:
         return [_sanitize_dream_payload(item, key) for item in value]
     if isinstance(value, tuple):
         return [_sanitize_dream_payload(item, key) for item in value]
+    if isinstance(value, str):
+        return _redact_dream_text(value)
+    return value
+
+
+def _sanitize_dream_config(value: Any, key: str = "") -> Any:
+    """Drop credentials from config echo while keeping editable settings such as custom_prompt."""
+    lowered = str(key or "").lower()
+    if lowered in _DREAM_CREDENTIAL_KEYS or lowered.endswith("_api_key"):
+        return None
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            if str(k).lower() in _DREAM_CREDENTIAL_KEYS or str(k).lower().endswith("_api_key"):
+                continue
+            out[k] = _sanitize_dream_config(v, str(k))
+        return out
+    if isinstance(value, list):
+        return [_sanitize_dream_config(item, key) for item in value]
+    if isinstance(value, tuple):
+        return [_sanitize_dream_config(item, key) for item in value]
     if isinstance(value, str):
         return _redact_dream_text(value)
     return value
@@ -298,7 +322,7 @@ class Daemon:
         self._mem_lock = threading.RLock()
         self._mem_obj: Optional[EventMem] = None
         self.dream_client = dream_client
-        self._dream_lock = threading.RLock()
+        self._dream_lock = threading.Lock()
         self._dream_start_lock = threading.Lock()
         self._dream_thread: Optional[threading.Thread] = None
         self._recall_states: collections.OrderedDict = collections.OrderedDict()
@@ -530,7 +554,11 @@ class Daemon:
         # Process an existing cursor gap once on daemon startup in immediate mode.
         self._event_wake.set()
         while not self._stop.is_set():
-            self._dream_tick_async()
+            try:
+                self._dream_tick_async()
+            except Exception as exc:  # noqa: BLE001 - dreaming must never kill the loop
+                _log.warning("eventmem daemon: dreaming tick dispatch failed (%s)",
+                             _redact_dream_text(str(exc)))
             if self._due(poll):
                 self._event_wake.clear()
                 self._forced_run.clear()
@@ -1071,7 +1099,7 @@ class Daemon:
     def config_view(self) -> dict[str, Any]:
         """Effective settings, the file that produced them, and whether we may write it."""
         out: dict[str, Any] = {
-            "effective": _sanitize_dream_payload(describe(self.settings)),
+            "effective": _sanitize_dream_config(describe(self.settings)),
             "packs_dir": self.packs_root,
             "file": "",
             "overrides": {},
@@ -1080,7 +1108,7 @@ class Daemon:
         if self.settings_store is not None:
             out["file"] = str(getattr(self.settings_store, "path", "") or "")
             try:
-                out["overrides"] = _sanitize_dream_payload(
+                out["overrides"] = _sanitize_dream_config(
                     self.settings_store.read() or {})
             except Exception as exc:  # noqa: BLE001
                 out["error"] = str(exc)

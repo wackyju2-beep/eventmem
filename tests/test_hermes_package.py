@@ -27,6 +27,44 @@ class CatalogSyncTests(unittest.TestCase):
                           "packs.py", "runtime.py", "candidate_backfill.py", "ui_strings.py", "ui"):
             self.assertFalse((CATALOG / "eventmem_core" / forbidden).exists(), forbidden)
 
+    def test_catalog_forget_with_front_memory_imports_cleanly(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            plugin_dir = root / "eventmem"
+            shutil.copytree(CATALOG, plugin_dir,
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            code = r'''
+import sys
+
+plugin_dir, db_path, front_root = sys.argv[1:4]
+sys.path.insert(0, plugin_dir)
+
+from eventmem_core.core import EventMem
+from eventmem_core.settings import CoreSettings
+
+class FakeEncoder:
+    dim = 4
+    def encode(self, text, is_query=False):
+        return [1.0, 0.0, 0.0, 0.0]
+
+settings = CoreSettings(db_path=db_path, front_memory_root=front_root, language="zh")
+mem = EventMem(settings, encoder=FakeEncoder())
+try:
+    event_id = mem.add_event("决定", "catalog forget regression", ts=1000.0)
+    assert mem.front.enabled
+    assert mem.forget(event_id)
+    assert mem.store.get_event(event_id) is None
+finally:
+    mem.close()
+print("catalog forget ok")
+'''
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", "-c", code,
+                 str(plugin_dir), str(root / "events.db"), str(root / "front")],
+                cwd=root, capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("catalog forget ok", result.stdout)
+
     def test_detects_missing_changed_extra_and_ignores_cache(self):
         with tempfile.TemporaryDirectory() as temp:
             dest = Path(temp) / "eventmem"

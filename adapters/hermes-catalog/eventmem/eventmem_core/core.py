@@ -585,8 +585,12 @@ class EventMem:
             return False
         if self.front.enabled and self.store.get_event(int(event_id)) is not None:
             # Keep Markdown, evidence, versions and snapshots consistent with the
-            # tombstone through the dreaming write-intent journal.
-            return bool(self.dreaming_engine().forget_event(int(event_id)))
+            # tombstone through the dreaming write-intent journal. Minimal adapter
+            # copies may omit dreaming.py; fall back to the plain tombstone then.
+            try:
+                return bool(self.dreaming_engine().forget_event(int(event_id)))
+            except ImportError:
+                pass
         forget(int(event_id))
         return True
 

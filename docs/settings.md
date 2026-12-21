@@ -93,7 +93,7 @@ Dreaming 使用独立的 OpenAI-compatible Chat Completions 配置；关闭时�
 | `llm.max_tool_calls` | `30` | 单次运行只读工具调用上限 |
 | `llm.temperature` | `0.2` | 采样温度 |
 | `llm.context_tokens` | `8192` | Deep 装入事件的上下文预算 |
-| `llm.max_output_tokens` | `1200` | 单次输出 token 上限 |
+| `llm.max_output_tokens` | `1200` | Deep 上下文窗口预留的输出预算（只用于计算可用事件上下文，不会作为 `max_tokens` 发送给模型 API） |
 | `custom_prompt` | `""` | 追加到 Deep 各阶段系统提示后的补充说明 |
 
 最小配置示例见 [`examples/dreaming.yaml`](../examples/dreaming.yaml)。`dreaming.llm` 未配置或未启用时相关状态接口仍可用，
