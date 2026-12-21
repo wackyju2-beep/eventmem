@@ -484,7 +484,7 @@ class DreamingEngine:
             return self._exec_incremental_plans(
                 list(plan.get("plans") or []), str(plan.get("scope") or ""),
                 float(plan.get("now") or 0.0), plan.get("run_id"),
-                plan.get("cursor_after"),
+                plan.get("cursor_after"), plan.get("expected_cursor"),
             )
         if kind == "ops":
             return self._exec_ops(list(plan.get("ops") or []), intent_id=intent_id)
@@ -1243,6 +1243,7 @@ class DreamingEngine:
     def _apply_intents(self, intents: list[dict[str, Any]], scope: str, now: float,
                        run_id: int, *, snapshots: Optional[Mapping[str, str]] = None,
                        cursor_after: Optional[int] = None,
+                       expected_cursor: Optional[int] = None,
                        event_snapshot: Optional[Mapping[int, tuple[str, str]]] = None
                        ) -> dict[str, Any]:
         # Reconcile once more under the lock so external edits made while the
@@ -1396,14 +1397,21 @@ class DreamingEngine:
             if new_raw != originals[file]
         ]
         plan = {"type": "incremental", "plans": plans, "scope": scope, "now": now,
-                "run_id": run_id, "cursor_after": cursor_after}
+                "run_id": run_id, "cursor_after": cursor_after,
+                "expected_cursor": expected_cursor}
         return self._execute_intent(
             kind="incremental", scope=scope, files=files, plan=plan, now=now, run_id=run_id,
         )
 
     def _exec_incremental_plans(self, plans: list[dict[str, Any]], scope: str, now: float,
                                 run_id: Optional[int],
-                                cursor_after: Optional[int] = None) -> dict[str, Any]:
+                                cursor_after: Optional[int] = None,
+                                expected_cursor: Optional[int] = None) -> dict[str, Any]:
+        if expected_cursor is not None:
+            current_progress = self.store.dream_progress_get(scope)
+            if int(current_progress["cursor"]) != int(expected_cursor):
+                raise DreamConflictError("dreaming cursor advanced by another run")
+
         def check_claim_version(claim: Mapping[str, Any]) -> None:
             current = self.store.dream_claim_get(str(claim["id"]))
             if (current is None or int(current["version"]) != int(claim["version"])
@@ -1594,19 +1602,43 @@ class DreamingEngine:
             claims = self._scope_claims(scope)
             snapshots = {file: self._read_raw(scope, file) for file in self._files(scope)}
             event_snapshot = self._event_state_snapshot()
-            messages = [
-                {"role": "system", "content": self._system_prompt(scope, changes, claims)},
-                {"role": "user", "content": "Process the unprocessed changes now. Return JSON intents."},
-            ]
             counter = {"models": 0, "tools": 0}
             state = self.core.new_recall_state()
             max_models = max(1, int(getattr(self.policy.llm, "max_model_calls", 10) or 10))
             final_message: Optional[dict[str, Any]] = None
             try:
+                context_limit = int(self.policy.llm.context_tokens)
+                max_output = int(self.policy.llm.max_output_tokens)
+
+                def _incremental_tokens(subset: list[dict[str, Any]]) -> int:
+                    msgs = [
+                        {"role": "system",
+                         "content": self._system_prompt(scope, subset, claims)},
+                        {"role": "user",
+                         "content": "Process the unprocessed changes now. Return JSON intents."},
+                    ]
+                    return _est_tokens(msgs) + _est_tokens(_READ_TOOLS) + max_output
+
+                if _incremental_tokens(changes[:1]) > context_limit:
+                    raise DreamingError("dreaming context budget exceeded")
+                if _incremental_tokens(changes) > context_limit:
+                    lo, hi = 1, len(changes)
+                    while lo < hi:
+                        mid = (lo + hi + 1) // 2
+                        if _incremental_tokens(changes[:mid]) <= context_limit:
+                            lo = mid
+                        else:
+                            hi = mid - 1
+                    changes = changes[:lo]
+                max_seq = max(int(c["seq"]) for c in changes)
+                messages = [
+                    {"role": "system", "content": self._system_prompt(scope, changes, claims)},
+                    {"role": "user", "content": "Process the unprocessed changes now. Return JSON intents."},
+                ]
                 while True:
                     request_tokens = (_est_tokens(messages) + _est_tokens(_READ_TOOLS)
-                                      + int(self.policy.llm.max_output_tokens))
-                    if request_tokens > int(self.policy.llm.context_tokens):
+                                      + max_output)
+                    if request_tokens > context_limit:
                         raise DreamingError("dreaming context budget exceeded")
                     if counter["models"] >= max_models:
                         raise DreamingError("dreaming model call budget exceeded")
@@ -1628,7 +1660,8 @@ class DreamingEngine:
                 with self._locked_front():
                     applied = self._apply_intents(
                         intents, scope, now, run_id, snapshots=snapshots,
-                        cursor_after=cursor_after, event_snapshot=event_snapshot)
+                        cursor_after=cursor_after, expected_cursor=cursor,
+                        event_snapshot=event_snapshot)
                 self._finish_run(
                     run_id, now, "ok", cursor_after, model_calls=counter["models"],
                     tool_calls=counter["tools"], intent_count=len(intents),

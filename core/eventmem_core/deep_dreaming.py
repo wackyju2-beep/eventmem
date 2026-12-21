@@ -17,12 +17,14 @@ from .dreaming import (
     DreamValidationError,
     DreamingEngine,
     DreamingError,
+    DEFAULT_SECTION,
     FrontConflict,
     SUMMARY_FILE,
     USER_FILE,
     _READ_TOOLS,
     _has_correction,
     _add_item_line,
+    _heading_section,
     _parse_items,
     _remove_item_line,
     _replace_item_line,
@@ -538,47 +540,56 @@ class DeepDreamingEngine:
         return json.dumps(self._event_payload(ev, allowed_ids), ensure_ascii=False,
                           separators=(",", ":"), default=str)
 
-    def _plan_batches(self, events: list[dict[str, Any]], scope: Mapping[str, Any]) -> list[list[int]]:
-        tools_tokens = _est_tokens(_STAGE_A_TOOLS)
-        limit = int(scope["context_tokens"])
-        max_output = int(scope["max_output_tokens"])
-        wrapper = "Read this event batch independently. Return the JSON findings object.\n"
-        empty_payload = {
+    def _stage_a_payload(self, scope: Mapping[str, Any], events: list[dict[str, Any]],
+                         allowed_ids: set[int], index: int, total: int) -> dict[str, Any]:
+        return {
             "scope": self._public_scope(scope),
-            "batch": {"index": 1, "total": 1, "events": []},
+            "batch": {"index": int(index), "total": int(total),
+                      "events": [self._event_payload(ev, allowed_ids) for ev in events]},
             "custom_prompt": scope.get("custom_prompt") or "",
         }
-        empty_user = wrapper + json.dumps(empty_payload, ensure_ascii=False)
-        empty_messages = [
-            {"role": "system", "content": STAGE_A_SYSTEM},
-            {"role": "user", "content": empty_user},
-        ]
-        base_len = len(json.dumps(empty_messages, ensure_ascii=False))
-        fixed_tokens = (max(1, int(base_len / 2.5 + 0.999))
-                        + tools_tokens + max_output)
 
-        def tokens_for(delta: int) -> int:
-            # Outer JSON escapes quotes/backslashes inside the embedded payload.
-            return max(1, int((base_len + delta) / 2.5 + 0.999)) + tools_tokens + max_output
+    @staticmethod
+    def _stage_a_base_messages(scope: Mapping[str, Any], payload: Mapping[str, Any]) -> list[dict[str, Any]]:
+        wrapper = "Read this event batch independently. Return the JSON findings object.\n"
+        return [
+            {"role": "system", "content": STAGE_A_SYSTEM},
+            {"role": "user", "content": wrapper + json.dumps(payload, ensure_ascii=False)},
+        ]
+
+    @staticmethod
+    def _request_tokens(messages: list[dict[str, Any]], tools: Any, max_output: int) -> int:
+        return _est_tokens(messages) + _est_tokens(tools) + int(max_output)
+
+    def _plan_batches(self, events: list[dict[str, Any]], scope: Mapping[str, Any]) -> list[list[int]]:
+        if not events:
+            return []
+        limit = int(scope["context_tokens"])
+        allowed_ids = {int(ev["id"]) for ev in events}
+        total = len(events)
+
+        def fits(subset: list[dict[str, Any]]) -> bool:
+            payload = self._stage_a_payload(scope, subset, allowed_ids, 1, total)
+            messages = self._stage_a_base_messages(scope, payload)
+            return self._request_tokens(messages, _STAGE_A_TOOLS,
+                                        int(scope["max_output_tokens"])) <= limit
 
         batches: list[list[int]] = []
-        current: list[int] = []
-        delta = 0
-        allowed_ids = {int(ev["id"]) for ev in events}
-        for ev in events:
-            piece = json.dumps(self._event_payload(ev, allowed_ids), ensure_ascii=False)
-            encoded_len = len(json.dumps(piece, ensure_ascii=False)) - 2
-            add = encoded_len + (1 if current else 0)
-            # Keep a small margin for batch index/total digits and serialization quirks.
-            if current and tokens_for(delta + add) + 80 > limit:
-                batches.append(current)
-                current = []
-                delta = 0
-                add = encoded_len
-            current.append(int(ev["id"]))
-            delta += add
-        if current:
-            batches.append(current)
+        i = 0
+        while i < total:
+            if not fits(events[i:i + 1]):
+                batches.append([int(events[i]["id"])])
+                i += 1
+                continue
+            lo, hi = 1, total - i
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if fits(events[i:i + mid]):
+                    lo = mid
+                else:
+                    hi = mid - 1
+            batches.append([int(ev["id"]) for ev in events[i:i + lo]])
+            i += lo
         return batches
 
     def _validate_event_ids(self, raw: Any, allowed_ids: set[int], *, required: bool = False) -> list[int]:
@@ -1609,8 +1620,30 @@ class DeepDreamingEngine:
         now = _now()
         event_ids = [int(ev["id"]) for ev in events]
         batches = self._plan_batches(events, scope)
-        coverage_to = (max(float(ev.get("ts") or 0.0) for ev in events)
-                       if events else (scope.get("before_ts") if scope.get("before_ts") is not None else now))
+        scan_to = (max(float(ev.get("ts") or 0.0) for ev in events)
+                   if events else (scope.get("before_ts") if scope.get("before_ts") is not None else now))
+        previous = self._last_successful_deep(str(scope["project"]))
+        previous_coverage = None
+        if previous is not None:
+            prev_detail = previous.get("detail") or {}
+            prev_value = prev_detail.get("coverage_to_ts")
+            if prev_value is None and scope["mode"] != "since_last":
+                prev_value = previous.get("finished_ts") or previous.get("started_ts") or 0.0
+            if prev_value is not None:
+                previous_coverage = float(prev_value)
+        mode = scope.get("mode")
+        after_ts = scope.get("after_ts")
+        continuous = (mode in ("all", "since_last") or (
+            mode == "range" and (
+                previous_coverage is None
+                or after_ts is None
+                or float(after_ts) <= previous_coverage + 1e-6
+            )
+        ))
+        if continuous:
+            coverage_to = max(previous_coverage or 0.0, scan_to)
+        else:
+            coverage_to = previous_coverage if previous_coverage is not None else 0.0
         detail: dict[str, Any] = {
             "kind": "deep",
             "scope": scope,
@@ -1637,6 +1670,7 @@ class DeepDreamingEngine:
             "cancel_requested": False,
             "cancelled": False,
             "coverage_to_ts": coverage_to,
+            "scan_to_ts": scan_to,
             "model_calls_total": 0,
             "tool_calls_total": 0,
         }
@@ -1693,9 +1727,7 @@ class DeepDreamingEngine:
     def _stage_a_messages(self, scope: Mapping[str, Any], payload: dict[str, Any],
                           detail: Mapping[str, Any]) -> list[dict[str, Any]]:
         """Build a Stage A batch request, carrying traceable prior points when they fit."""
-        system = STAGE_A_SYSTEM
-        base_user = "Read this event batch independently. Return the JSON findings object.\n" + json.dumps(
-            payload, ensure_ascii=False)
+        base_messages = self._stage_a_base_messages(scope, payload)
         prior_findings: list[dict[str, Any]] = []
         prior_points: list[str] = []
         prior_questions: list[str] = []
@@ -1717,8 +1749,7 @@ class DeepDreamingEngine:
             "open_questions": prior_questions[-20:],
         }
         if not any(prior.values()):
-            return [{"role": "system", "content": system},
-                    {"role": "user", "content": base_user}]
+            return base_messages
         limit = int(scope["context_tokens"])
         while any(prior.values()):
             payload_with_prior = dict(payload)
@@ -1726,7 +1757,7 @@ class DeepDreamingEngine:
             user = ("Read this event batch independently. Prior batches are provided only as "
                     "traceable notes; re-check concrete event IDs in this batch. Return the JSON "
                     "findings object.\n" + json.dumps(payload_with_prior, ensure_ascii=False))
-            messages = [{"role": "system", "content": system},
+            messages = [{"role": "system", "content": STAGE_A_SYSTEM},
                         {"role": "user", "content": user}]
             total = (_est_tokens(messages) + _est_tokens(_STAGE_A_TOOLS)
                      + int(scope["max_output_tokens"]))
@@ -1739,8 +1770,98 @@ class DeepDreamingEngine:
                 prior["open_questions"] = prior["open_questions"][1:]
             elif prior["findings"]:
                 prior["findings"] = prior["findings"][1:]
-        return [{"role": "system", "content": system},
-                {"role": "user", "content": base_user}]
+        return base_messages
+
+    def _stage_b_documents(self, context: Mapping[str, Any],
+                           claims: list[dict[str, Any]]) -> dict[str, str]:
+        documents = dict(context.get("documents") or {})
+        if not claims:
+            return documents
+        wanted: dict[str, set[str]] = {}
+        for claim in claims:
+            key = f"{claim.get('scope')}|{claim.get('file')}"
+            wanted.setdefault(key, set()).add(str(claim.get("section") or ""))
+        out: dict[str, str] = {}
+        for key, raw in documents.items():
+            if key not in wanted:
+                continue
+            file = key.split("|", 1)[1] if "|" in key else key
+            if file == SUMMARY_FILE:
+                out[key] = str(raw)
+                continue
+            sections = wanted[key]
+            current = DEFAULT_SECTION.get(file, "context")
+            kept: list[str] = []
+            for line in str(raw).splitlines(keepends=True):
+                stripped = line.strip()
+                if stripped.startswith("#"):
+                    heading = _heading_section(stripped, file)
+                    if heading is not None:
+                        current = heading
+                        if current in sections:
+                            kept.append(line)
+                    elif current in sections:
+                        kept.append(line)
+                    continue
+                if current in sections:
+                    kept.append(line)
+            out[key] = "".join(kept)
+        return out
+
+    def _stage_b_messages(self, scope: Mapping[str, Any], context: Mapping[str, Any],
+                          claims: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        batch_context = dict(context)
+        batch_context["claims"] = list(claims)
+        batch_context["documents"] = self._stage_b_documents(context, claims)
+        findings = list(context.get("findings") or [])
+        batch_context["findings"] = findings
+        limit = int(scope["context_tokens"])
+        while True:
+            messages = [
+                {"role": "system", "content": STAGE_B_SYSTEM},
+                {"role": "user", "content": "Validate pending claims and propose any text changes. Return JSON only.\n"
+                 + json.dumps(batch_context, ensure_ascii=False)},
+            ]
+            total = self._request_tokens(messages, _READ_TOOLS,
+                                         int(scope["max_output_tokens"]))
+            if total <= limit or not batch_context["findings"]:
+                return messages
+            batch_context["findings"] = batch_context["findings"][1:]
+
+    def _plan_stage_b_batches(self, scope: Mapping[str, Any],
+                              context: Mapping[str, Any]) -> list[dict[str, Any]]:
+        claims = list(context.get("claims") or [])
+        if not claims:
+            return [{"claim_ids": [], "done": False, "data": None}]
+        limit = int(scope["context_tokens"])
+
+        def fits(part: list[dict[str, Any]]) -> bool:
+            messages = self._stage_b_messages(scope, context, part)
+            return self._request_tokens(messages, _READ_TOOLS,
+                                        int(scope["max_output_tokens"])) <= limit
+
+        batches: list[dict[str, Any]] = []
+        i = 0
+        while i < len(claims):
+            if not fits([claims[i]]):
+                batches.append({"claim_ids": [str(claims[i].get("claim_id") or claims[i].get("id"))],
+                                "done": False,
+                                "data": None})
+                i += 1
+                continue
+            lo, hi = 1, len(claims) - i
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if fits(claims[i:i + mid]):
+                    lo = mid
+                else:
+                    hi = mid - 1
+            part = claims[i:i + lo]
+            batches.append({"claim_ids": [str(c.get("claim_id") or c.get("id")) for c in part],
+                            "done": False,
+                            "data": None})
+            i += lo
+        return batches
 
     def _execute_inner(self, run_id: int) -> dict[str, Any]:
         run = self.store.dream_run_get(run_id)
@@ -1780,15 +1901,28 @@ class DeepDreamingEngine:
                     self._check_cancel(run_id)
                     batch_ids = [int(x) for x in batches[batch_index]]
                     batch_events = [event_map[eid] for eid in batch_ids if eid in event_map]
-                    if batch_events:
-                        payload = {
-                            "scope": self._public_scope(scope),
-                            "batch": {"index": batch_index + 1, "total": len(batches),
-                                      "events": [self._event_payload(ev, allowed_ids)
-                                                 for ev in batch_events]},
-                            "custom_prompt": scope.get("custom_prompt") or "",
-                        }
+                    messages: list[dict[str, Any]] = []
+                    while batch_ids and len(batch_ids) > 1:
+                        payload = self._stage_a_payload(scope, batch_events, allowed_ids,
+                                                        batch_index + 1, len(batches))
                         messages = self._stage_a_messages(scope, payload, detail)
+                        if self._request_tokens(messages, _STAGE_A_TOOLS,
+                                                int(scope["max_output_tokens"])) <= int(scope["context_tokens"]):
+                            break
+                        mid = len(batch_ids) // 2
+                        split_ids = batch_ids[:mid]
+                        rest_ids = batch_ids[mid:]
+                        rest_events = [event_map[eid] for eid in rest_ids if eid in event_map]
+                        replanned = self._plan_batches(rest_events, scope)
+                        batches[batch_index:batch_index + 1] = [split_ids] + replanned
+                        detail["batches"] = batches
+                        batch_ids = split_ids
+                        batch_events = [event_map[eid] for eid in batch_ids if eid in event_map]
+                    if batch_ids and not messages:
+                        payload = self._stage_a_payload(scope, batch_events, allowed_ids,
+                                                        batch_index + 1, len(batches))
+                        messages = self._stage_a_messages(scope, payload, detail)
+                    if batch_events:
                         data = self._complete(run_id, scope, messages, _STAGE_A_TOOLS,
                                               state, runtime, allowed_ids,
                                               allowed_names=_STAGE_A_TOOL_NAMES)
@@ -1868,12 +2002,50 @@ class DeepDreamingEngine:
                     self.base.reconcile(reconcile_scope, now, run_id)
             with self.base._locked_front():
                 context, baseline = self._build_stage_context(scope, detail)
-            b_messages = [
-                {"role": "system", "content": STAGE_B_SYSTEM},
-                {"role": "user", "content": "Validate pending claims and propose any text changes. Return JSON only.\n"
-                 + json.dumps(context, ensure_ascii=False)},
-            ]
-            b_data = self._complete(run_id, scope, b_messages, _READ_TOOLS, state, runtime, allowed_ids)
+            context_claims = list(context.get("claims") or [])
+            claims_by_id = {str(c.get("claim_id") or c.get("id")): c for c in context_claims}
+            if not detail.get("stage_b_batches"):
+                detail["stage_b_batches"] = self._plan_stage_b_batches(scope, context)
+                detail["stage_b_index"] = 0
+                detail["stage_b_verified"] = 0
+                detail["stage_b_remaining"] = len(context_claims)
+                detail["model_calls_total"] = base_models + runtime["models"]
+                detail["tool_calls_total"] = base_tools + runtime["tools"]
+                self._save_checkpoint(run_id, detail, runtime)
+            b_batches = list(detail.get("stage_b_batches") or [])
+            b_index = int(detail.get("stage_b_index") or 0)
+            while b_index < len(b_batches):
+                self._check_cancel(run_id)
+                batch = b_batches[b_index]
+                if not batch.get("done"):
+                    batch_claims = [claims_by_id[str(cid)]
+                                    for cid in (batch.get("claim_ids") or [])
+                                    if str(cid) in claims_by_id]
+                    b_messages = self._stage_b_messages(scope, context, batch_claims)
+                    b_data = self._complete(run_id, scope, b_messages, _READ_TOOLS,
+                                            state, runtime, allowed_ids)
+                    if not isinstance(b_data, Mapping):
+                        raise DreamValidationError("stage B response must be a JSON object")
+                    batch["data"] = dict(b_data)
+                    batch["done"] = True
+                b_index += 1
+                detail["stage_b_batches"] = b_batches
+                detail["stage_b_index"] = b_index
+                verified = sum(len(b.get("claim_ids") or [])
+                               for b in b_batches if b.get("done"))
+                detail["stage_b_verified"] = verified
+                detail["stage_b_remaining"] = max(0, len(context_claims) - verified)
+                detail["model_calls_total"] = base_models + runtime["models"]
+                detail["tool_calls_total"] = base_tools + runtime["tools"]
+                self._save_checkpoint(run_id, detail, runtime)
+            merged: dict[str, list[Any]] = {"verifications": [], "proposals": []}
+            for batch in b_batches:
+                data = batch.get("data") or {}
+                for key in ("verifications", "proposals"):
+                    value = data.get(key)
+                    if isinstance(value, list):
+                        merged[key].extend(value)
+            b_data = merged
             self._check_cancel(run_id)
             revision = int(detail.get("revision") or 1)
             with self.base._locked_front():

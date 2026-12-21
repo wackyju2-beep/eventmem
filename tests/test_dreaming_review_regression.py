@@ -598,6 +598,72 @@ class DreamReview(unittest.TestCase):
         self.pref_change('仅本次演示默认用英语')
         self.assertEqual(self.mem.front.user_snapshot()['text'], '- 默认用中文\n')
 
+    def fill_history(self):
+        for i in range(1200):
+            self.mem.add_event('结果', f'测试编号 {i:04} 记录某一次版本切换的原因与结果',
+                               project='alpha', ts=1000+i)
+
+    def test_41_R02_incremental_backlog_makes_progress(self):
+        for i in range(60):
+            self.mem.add_event('结果', f'编号 {i:04} 回归测试已完成',
+                               ts=1000+i, project='alpha')
+        engine = self.mem.dreaming_engine(client=fixture.ScriptedClient([[], []]))
+        results = [engine.run_scope('alpha') for _ in range(2)]
+        self.assertGreater(self.store.dream_progress_get('alpha')['cursor'], 0, results)
+
+    def test_42_R09_overlapping_incremental_runs_do_not_duplicate(self):
+        eid = self.mem.add_event('决定', '归档在本地', project='alpha')
+        item = self.new_fact(eid, '归档在本地')
+
+        def second_worker(messages, tools):
+            self.inc('alpha', [item])
+            return [item]
+
+        self.inc('alpha', second_worker)
+        self.assertEqual(self.context().count(item['text']), 1, self.context())
+
+    def test_43_R11_large_context_1200_events_still_fit(self):
+        self.fill_history()
+        observations = {}
+        for limit in (8192, 32768, 65536):
+            client = fixture.DeepFakeClient()
+            engine = deep_engine(self.mem, client=client)
+            run = engine.create_run({'current_project': 'alpha', 'context_tokens': limit,
+                                     'max_model_calls': 100, 'max_tool_calls': 0})
+            first = run['detail']['events_read']
+            if run['status'] == 'partial':
+                run = engine.resume_run(run['id'])
+            observations[limit] = (first, run['detail']['events_read'],
+                                   run['error'], len(client.calls))
+        self.assertTrue(all(v[1] == 1200 for v in observations.values()), observations)
+
+    def test_44_R12_stage_B_scales_with_active_claims(self):
+        for i in range(30):
+            self.h.seed_claims(self.mem, 'alpha', [f'长期约束 {i} 归档需要存放在本机'],
+                               ts=1000+i*20)
+        client = fixture.DeepFakeClient()
+        engine = deep_engine(self.mem, client=client)
+        run = engine.create_run({'current_project': 'alpha', 'max_model_calls': 100})
+        self.assertEqual(run['detail']['events_read'], 30)
+        if run['status'] == 'partial':
+            run = engine.resume_run(run['id'])
+        self.assertTrue(run['detail']['stage_b_done'],
+                        (run['detail']['stage'], run['error'], len(client.calls)))
+
+    def test_45_R20_range_run_does_not_hide_unread_period(self):
+        self.mem.add_event('决定', '上次完整读取', project='alpha', ts=1000)
+        engine = deep_engine(self.mem, client=fixture.DeepFakeClient())
+        first = engine.create_run({'current_project': 'alpha'})
+        self.assertEqual(first['status'], 'ok')
+        unread = self.mem.add_event('结果', '还未阅读', project='alpha', ts=1500)
+        self.mem.add_event('结果', '仅检查这一天', project='alpha', ts=2000)
+        short = engine.create_run({'current_project': 'alpha', 'mode': 'range',
+                                   'after_ts': 1999})
+        self.assertEqual(short['status'], 'ok')
+        self.assertNotIn(unread, short['detail']['event_ids'])
+        next_run = engine.create_run({'current_project': 'alpha', 'mode': 'since_last'})
+        self.assertIn(unread, next_run['detail']['event_ids'])
+
 
 if __name__ == '__main__':
     unittest.main()
