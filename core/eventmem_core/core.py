@@ -349,7 +349,8 @@ class EventMem:
                   project: Optional[str] = None, session: Optional[str] = None,
                   art_id: Optional[int] = None, art_path: Optional[str] = None,
                   extra_projects: Optional[list[str]] = None,
-                  agent: Optional[str] = None, vec: Any = None, reseat: bool = False) -> int:
+                  agent: Optional[str] = None, vec: Any = None, reseat: bool = False,
+                  viewpoint: Optional[str] = None) -> int:
         """Append one event; encodes the vector unless the caller already did.
 
         ``agent`` overrides the instance's host label for this one write (imports, backfills);
@@ -395,10 +396,14 @@ class EventMem:
                         "that differs from existing library %s; run reembed",
                         enc_sig, lib_sig,
                     )
+        write_kwargs: dict[str, Any] = {}
+        if viewpoint is not None:
+            write_kwargs["viewpoint"] = viewpoint
         event_id = self.store.add_event(
             kind, text, ts=ts, project=project, session=session,
             art_id=art_id, art_path=art_path, extra_projects=extra_projects,
             agent=self.agent if agent is None else agent, vec=vec,
+            **write_kwargs,
             **({"reseat": True} if reseat else {}),
         )
         # First vector written into a library with no signature: record what produced it.
@@ -740,3 +745,8 @@ class EventMem:
         from .nightly import CURSOR_KEY
 
         return bool(self.store.advance_meta_ts(CURSOR_KEY, float(ts)))
+
+    def dreaming_engine(self, *, client: Any = None) -> Any:
+        from .dreaming import DreamingEngine
+
+        return DreamingEngine(self, client=client)

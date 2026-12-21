@@ -112,6 +112,13 @@ class FrontMemory:
         """Mint-compatible read-only view of the per-project directory."""
         return self.root / "projects" if self.root is not None else None
 
+    @contextmanager
+    def root_lock(self):
+        """Serialize Dreaming's reconcile-read-write cycle with front-memory writes."""
+        root = self._root(create=True)
+        with _root_lock(root):
+            yield root
+
     # ------------------------------------------------------------------ paths
 
     def _require_root(self) -> Path:

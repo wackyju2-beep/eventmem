@@ -47,6 +47,7 @@ except ImportError:  # … or as a top-level module by the test scripts / direct
 
 KINDS = ("决定", "尝试", "结果", "变更", "教训")
 RELS = ("改变", "否定", "重复", "因为", "细化")
+VIEWPOINTS = ("user", "agent", "joint", "observed", "unknown")
 
 REL_CHANGE = "改变"
 REL_DENY = "否定"
@@ -401,6 +402,7 @@ class Store:
         agent: Optional[str] = None,
         vec: Optional[bytes] = None,
         reseat: bool = False,
+        viewpoint: Optional[str] = None,
     ) -> int:
         """Append one event. ``project`` must already exist (or be None/``unfiled``)."""
         if kind not in KINDS:
@@ -410,6 +412,9 @@ class Store:
             raise ValueError("event text must be non-empty")
         ts = float(ts) if ts is not None else time.time()
         art_path = (art_path or "").strip() or None
+        viewpoint = str(viewpoint or "unknown").strip().lower() or "unknown"
+        if viewpoint not in VIEWPOINTS:
+            raise ValueError(f"viewpoint must be one of {VIEWPOINTS}, got {viewpoint!r}")
 
         # 墓碑只拦「从旧消息重新抽取」这条路（src_msg 非空 = backfill/回填）；模型在当下
         # 重新写下同一句话是合法的新事件，不能因为曾经忘过就永远拒绝。
@@ -425,10 +430,10 @@ class Store:
                     extra_ids.append(xid)
 
             cur = self._db.execute(
-                "INSERT INTO events(ts, kind, text, project_id, art_id, art_path, src_msg, session, agent, vec) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO events(ts, kind, text, project_id, art_id, art_path, src_msg, session, agent, vec, viewpoint) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (ts, kind, text, pid, art_id, art_path, src_msg, session,
-                 (agent or "").strip() or None, _as_bytes(vec)),
+                 (agent or "").strip() or None, _as_bytes(vec), viewpoint),
             )
             eid = int(cur.lastrowid)
             if pid is not None:
@@ -960,6 +965,7 @@ class Store:
         project_id: Any = _KEEP,
         edited_ts: Optional[float] = None,
         vec: Any = None,
+        viewpoint: Optional[str] = None,
     ) -> bool:
         """Edit an event's text/kind/project and stamp ``edited_ts`` (rainbow highlight in the graph).
 
@@ -989,6 +995,12 @@ class Store:
         if move_project:
             sets.append("project_id = ?")
             params.append(None if project_id is None else int(project_id))
+        if viewpoint is not None:
+            viewpoint = str(viewpoint).strip().lower()
+            if viewpoint not in VIEWPOINTS:
+                raise ValueError(f"viewpoint must be one of {VIEWPOINTS}, got {viewpoint!r}")
+            sets.append("viewpoint = ?")
+            params.append(viewpoint)
         if not sets:
             return False
         if vec is not None:
@@ -1783,3 +1795,375 @@ class Store:
                 "SELECT 1 FROM tombstones WHERE sha = ?", (_sha256(text),)
             ).fetchone()
         return row is not None
+
+    # ----------------------------------------------------------- dreaming (v13)
+
+    def dream_change_cursor(self) -> int:
+        with self._lock:
+            row = self._db.execute("SELECT COALESCE(max(seq), 0) FROM dream_change_log").fetchone()
+        return int(row[0] or 0)
+
+    def dream_project_scope(self, project: Optional[str]) -> Optional[int]:
+        """Resolve a dream scope to its project id; ``None`` means unfiled/global ``*``."""
+        if not project or project == "*":
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT id FROM projects WHERE name = ?", (str(project),)).fetchone()
+        return int(row["id"]) if row is not None else None
+
+    def dream_changes_since(self, scope: str, after_seq: int = 0, limit: int = 1000) -> list[dict]:
+        """Change-log rows relevant to one scope with ``seq > after_seq``."""
+        project_id = self.dream_project_scope(scope)
+        limit = max(1, int(limit))
+        with self._lock:
+            if project_id is None:
+                rows = self._db.execute(
+                    "SELECT seq, ts, kind, event_id, project_id, payload FROM dream_change_log "
+                    "WHERE project_id IS NULL AND seq > ? ORDER BY seq ASC LIMIT ?",
+                    (int(after_seq), limit),
+                ).fetchall()
+            else:
+                rows = self._db.execute(
+                    "SELECT seq, ts, kind, event_id, project_id, payload FROM dream_change_log "
+                    "WHERE project_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+                    (project_id, int(after_seq), limit),
+                ).fetchall()
+        out: list[dict] = []
+        for r in rows:
+            payload = None
+            try:
+                payload = json.loads(r["payload"]) if r["payload"] else None
+            except (TypeError, ValueError):
+                payload = None
+            out.append({"seq": int(r["seq"]), "ts": float(r["ts"]), "kind": r["kind"],
+                        "event_id": int(r["event_id"]) if r["event_id"] is not None else None,
+                        "project_id": int(r["project_id"]) if r["project_id"] is not None else None,
+                        "payload": payload})
+        return out
+
+    def dream_scopes(self) -> list[dict]:
+        """Scopes that have change-log rows, with last seq and oldest/latest row times."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT COALESCE(p.name, '*') AS scope, max(l.seq) AS last_seq, "
+                "       min(l.ts) AS first_ts, max(l.ts) AS last_ts, count(*) AS n "
+                "FROM dream_change_log l LEFT JOIN projects p ON p.id = l.project_id "
+                "GROUP BY COALESCE(p.name, '*')"
+            ).fetchall()
+            extra = self._db.execute("SELECT scope FROM dream_progress").fetchall()
+        out = [{"scope": r["scope"], "last_seq": int(r["last_seq"]),
+                "first_ts": float(r["first_ts"]), "last_ts": float(r["last_ts"]),
+                "count": int(r["n"])} for r in rows]
+        known = {x["scope"] for x in out}
+        for r in extra:
+            if r["scope"] not in known:
+                out.append({"scope": r["scope"], "last_seq": 0, "first_ts": 0.0,
+                            "last_ts": 0.0, "count": 0})
+        return out
+
+    def dream_progress_get(self, scope: str) -> dict:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT scope, cursor, pending_since, last_run_ts, updated_ts "
+                "FROM dream_progress WHERE scope = ?", (str(scope),)
+            ).fetchone()
+        if row is None:
+            return {"scope": str(scope), "cursor": 0, "pending_since": None,
+                    "last_run_ts": None, "updated_ts": 0.0}
+        return {"scope": row["scope"], "cursor": int(row["cursor"]),
+                "pending_since": row["pending_since"], "last_run_ts": row["last_run_ts"],
+                "updated_ts": float(row["updated_ts"])}
+
+    def dream_progress_advance(self, scope: str, cursor: int, *, run_ts: float,
+                               pending_since: Optional[float] = None) -> bool:
+        """Monotone cursor advance. Never moves backwards."""
+        with self._lock:
+            current = self.dream_progress_get(scope)
+            new_cursor = max(int(current["cursor"]), int(cursor))
+            if new_cursor == current["cursor"] and current["updated_ts"]:
+                self._db.execute(
+                    "UPDATE dream_progress SET last_run_ts = ?, updated_ts = ? WHERE scope = ?",
+                    (float(run_ts), float(run_ts), str(scope)),
+                )
+                self._db.commit()
+                return False
+            self._db.execute(
+                "INSERT INTO dream_progress(scope, cursor, pending_since, last_run_ts, updated_ts) "
+                "VALUES(?,?,?,?,?) ON CONFLICT(scope) DO UPDATE SET cursor = excluded.cursor, "
+                "pending_since = excluded.pending_since, last_run_ts = excluded.last_run_ts, "
+                "updated_ts = excluded.updated_ts",
+                (str(scope), new_cursor, pending_since if pending_since is not None else current["pending_since"],
+                 float(run_ts), float(run_ts)),
+            )
+            self._db.commit()
+        return True
+
+    def dream_claim_get(self, claim_id: str) -> Optional[dict]:
+        with self._lock:
+            row = self._db.execute("SELECT * FROM dream_claims WHERE id = ?", (str(claim_id),)).fetchone()
+        return dict(row) if row is not None else None
+
+    def dream_claim_list(self, *, scope: Optional[str] = None, file: Optional[str] = None,
+                         statuses: Optional[Sequence[str]] = None,
+                         project: Optional[str] = None) -> list[dict]:
+        where: list[str] = []
+        params: list[Any] = []
+        if scope is not None:
+            where.append("scope = ?")
+            params.append(str(scope))
+        if project is not None:
+            where.append("project = ?")
+            params.append(str(project))
+        if file is not None:
+            where.append("file = ?")
+            params.append(str(file))
+        if statuses:
+            where.append(f"status IN ({_placeholders(len(statuses))})")
+            params.extend(str(s) for s in statuses)
+        sql = "SELECT * FROM dream_claims"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY created_ts ASC, id ASC"
+        with self._lock:
+            rows = self._db.execute(sql, tuple(params)).fetchall()
+        return [dict(r) for r in rows]
+
+    def dream_claim_insert(self, claim: Mapping[str, Any]) -> None:
+        cols = ("id", "scope", "project", "file", "section", "text", "text_sha", "status",
+                "version", "created_ts", "updated_ts", "confirmed_ts", "detached_ts",
+                "last_run_id", "source")
+        values = [claim.get(c) for c in cols]
+        with self._lock:
+            self._db.execute(
+                f"INSERT INTO dream_claims({', '.join(cols)}) VALUES({_placeholders(len(cols))})",
+                tuple(values),
+            )
+            self._db.commit()
+
+    def dream_claim_update(self, claim_id: str, **fields: Any) -> bool:
+        allowed = {"scope", "project", "file", "section", "text", "text_sha", "status",
+                   "version", "updated_ts", "confirmed_ts", "detached_ts", "last_run_id", "source"}
+        sets = [f"{k} = ?" for k in fields if k in allowed]
+        if not sets:
+            return False
+        params = [fields[k] for k in fields if k in allowed]
+        params.append(str(claim_id))
+        with self._lock:
+            cur = self._db.execute(
+                f"UPDATE dream_claims SET {', '.join(sets)} WHERE id = ?", tuple(params)
+            )
+            self._db.commit()
+        return cur.rowcount > 0
+
+    def dream_version_add(self, claim_id: str, version: int, text: str, status: str, *,
+                          created_ts: float, run_id: Optional[int] = None,
+                          reason: str = "", base_version: Optional[int] = None,
+                          evidence: Any = None) -> None:
+        blob = json.dumps(evidence, ensure_ascii=False, sort_keys=True) if evidence is not None else None
+        with self._lock:
+            self._db.execute(
+                "INSERT OR REPLACE INTO dream_versions(claim_id, version, text, status, created_ts, "
+                "run_id, reason, base_version, evidence) VALUES(?,?,?,?,?,?,?,?,?)",
+                (str(claim_id), int(version), str(text), str(status), float(created_ts),
+                 run_id, reason, base_version, blob),
+            )
+            self._db.commit()
+
+    def dream_versions(self, claim_id: str) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM dream_versions WHERE claim_id = ? ORDER BY version ASC, id ASC",
+                (str(claim_id),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def dream_evidence_add(self, claim_id: str, claim_version: int, event_id: int, *,
+                           run_id: Optional[int], ts: float, relation: str = "support") -> bool:
+        """Add an independent evidence link; duplicate ``(claim_id, event_id)`` is ignored."""
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT OR IGNORE INTO dream_evidence(claim_id, claim_version, event_id, run_id, ts, relation) "
+                "VALUES(?,?,?,?,?,?)",
+                (str(claim_id), int(claim_version), int(event_id), run_id, float(ts), relation),
+            )
+            self._db.commit()
+        return cur.rowcount > 0
+
+    def dream_evidence_claim(self, claim_id: str) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, claim_id, claim_version, event_id, run_id, ts, relation "
+                "FROM dream_evidence WHERE claim_id = ? ORDER BY ts ASC, id ASC",
+                (str(claim_id),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def dream_evidence_event(self, event_id: int) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, claim_id, claim_version, event_id, run_id, ts, relation "
+                "FROM dream_evidence WHERE event_id = ? ORDER BY ts ASC, id ASC",
+                (int(event_id),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def dream_change_add(self, *, idempotency_key: str, claim_id: Optional[str], run_id: Optional[int],
+                         operation: str, status: str, target_version: Optional[int] = None,
+                         evidence_ids: Any = None, reason: str = "", payload: Any = None,
+                         created_ts: Optional[float] = None) -> Optional[int]:
+        blob = json.dumps(payload, ensure_ascii=False, sort_keys=True) if payload is not None else None
+        ev = json.dumps(evidence_ids, ensure_ascii=False) if evidence_ids is not None else None
+        stamp = float(created_ts if created_ts is not None else time.time())
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT OR IGNORE INTO dream_changes(idempotency_key, claim_id, run_id, operation, "
+                "status, target_version, evidence_ids, reason, payload, created_ts) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (str(idempotency_key), claim_id, run_id, operation, status, target_version,
+                 ev, reason, blob, stamp),
+            )
+            self._db.commit()
+            if cur.rowcount:
+                return int(cur.lastrowid)
+            row = self._db.execute(
+                "SELECT id FROM dream_changes WHERE idempotency_key = ?", (str(idempotency_key),)
+            ).fetchone()
+        return int(row["id"]) if row is not None else None
+
+    def dream_changes_claim(self, claim_id: str) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM dream_changes WHERE claim_id = ? ORDER BY id ASC", (str(claim_id),)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def dream_change_get(self, change_id: int) -> Optional[dict]:
+        with self._lock:
+            row = self._db.execute("SELECT * FROM dream_changes WHERE id = ?", (int(change_id),)).fetchone()
+        return dict(row) if row is not None else None
+
+    def dream_change_resolve(self, change_id: int, status: str, *, ts: Optional[float] = None) -> bool:
+        with self._lock:
+            cur = self._db.execute(
+                "UPDATE dream_changes SET status = ?, resolved_ts = ? WHERE id = ?",
+                (str(status), float(ts if ts is not None else time.time()), int(change_id)),
+            )
+            self._db.commit()
+        return cur.rowcount > 0
+
+    def dream_run_add(self, *, started_ts: float, trigger: str, scope: str,
+                      cursor_before: int, changes_count: int) -> int:
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT INTO dream_runs(started_ts, status, trigger, scope, cursor_before, "
+                "changes_count) VALUES(?,?,?,?,?,?)",
+                (float(started_ts), "running", str(trigger), str(scope),
+                 int(cursor_before), int(changes_count)),
+            )
+            self._db.commit()
+        return int(cur.lastrowid)
+
+    def dream_run_update(self, run_id: int, **fields: Any) -> bool:
+        allowed = {"finished_ts", "status", "cursor_after", "model_calls", "tool_calls",
+                   "intent_count", "applied_count", "error", "detail"}
+        sets = [f"{k} = ?" for k in fields if k in allowed]
+        if not sets:
+            return False
+        params = [fields[k] for k in fields if k in allowed]
+        if "detail" in fields and not isinstance(fields["detail"], (str, type(None))):
+            # keep JSON-compatible detail as text
+            detail = json.dumps(fields["detail"], ensure_ascii=False, sort_keys=True, default=str)
+            params = [detail if k == "detail" else fields[k] for k in fields if k in allowed]
+        params.append(int(run_id))
+        with self._lock:
+            cur = self._db.execute(
+                f"UPDATE dream_runs SET {', '.join(sets)} WHERE id = ?", tuple(params)
+            )
+            self._db.commit()
+        return cur.rowcount > 0
+
+    def dream_run_get(self, run_id: int) -> Optional[dict]:
+        with self._lock:
+            row = self._db.execute("SELECT * FROM dream_runs WHERE id = ?", (int(run_id),)).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        try:
+            out["detail"] = json.loads(out["detail"]) if out.get("detail") else None
+        except (TypeError, ValueError):
+            pass
+        return out
+
+    def dream_runs(self, limit: int = 50) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM dream_runs ORDER BY id DESC LIMIT ?", (max(1, int(limit)),)
+            ).fetchall()
+        out: list[dict] = []
+        for r in rows:
+            item = dict(r)
+            try:
+                item["detail"] = json.loads(item["detail"]) if item.get("detail") else None
+            except (TypeError, ValueError):
+                pass
+            out.append(item)
+        return out
+
+    def dream_event_viewpoint(self, event_id: int) -> str:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT viewpoint FROM events WHERE id = ?", (int(event_id),)
+            ).fetchone()
+        return str(row["viewpoint"] or "unknown") if row is not None else "unknown"
+
+    def dream_event_in_project(self, event_id: int, project: Optional[str]) -> bool:
+        if not project or project == "*":
+            with self._lock:
+                row = self._db.execute(
+                    "SELECT 1 FROM events e WHERE e.id = ? AND e.project_id IS NULL AND NOT EXISTS "
+                    "(SELECT 1 FROM event_projects ep WHERE ep.event_id = e.id)",
+                    (int(event_id),),
+                ).fetchone()
+            return row is not None
+        pid = self.dream_project_scope(project)
+        if pid is None:
+            return False
+        with self._lock:
+            row = self._db.execute(
+                "SELECT 1 FROM events e WHERE e.id = ? AND (e.project_id = ? OR EXISTS "
+                "(SELECT 1 FROM event_projects ep WHERE ep.event_id = e.id AND ep.project_id = ?))",
+                (int(event_id), pid, pid),
+            ).fetchone()
+        return row is not None
+
+    def dream_events(self, *, project: Optional[str] = None, after_ts: Optional[float] = None,
+                     before_ts: Optional[float] = None, limit: int = 100) -> list[dict]:
+        """Read-only event browser used by the dreaming tools (newest first returned asc)."""
+        where: list[str] = []
+        params: list[Any] = []
+        if project and project != "*":
+            pid = self.dream_project_scope(project)
+            if pid is None:
+                return []
+            where.append("(e.project_id = ? OR EXISTS (SELECT 1 FROM event_projects ep "
+                         "WHERE ep.event_id = e.id AND ep.project_id = ?))")
+            params.extend([pid, pid])
+        elif project == "*":
+            where.append("e.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM event_projects ep "
+                         "WHERE ep.event_id = e.id)")
+        if after_ts is not None:
+            where.append("e.ts >= ?")
+            params.append(float(after_ts))
+        if before_ts is not None:
+            where.append("e.ts <= ?")
+            params.append(float(before_ts))
+        sql = _EVENT_SELECT + (" WHERE " + " AND ".join(where) if where else "")
+        sql += " ORDER BY e.ts DESC, e.id DESC LIMIT ?"
+        params.append(max(1, int(limit)))
+        with self._lock:
+            rows = self._db.execute(sql, tuple(params)).fetchall()
+        out = [_event_row(r) for r in rows]
+        for ev in out:
+            ev["viewpoint"] = self.dream_event_viewpoint(ev["id"])
+        out.sort(key=lambda e: (e["ts"], e["id"]))
+        return out

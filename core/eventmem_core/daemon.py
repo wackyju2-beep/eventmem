@@ -103,6 +103,7 @@ from . import worker as W
 from .archive import read_archive
 from .core import EventMem, check_vector_compat
 from .decision import from_pack
+from .dreaming import DreamValidationError, DreamingEngine
 from .embed import build_encoder
 from .front_memory import (FrontConflict, FrontMemory, FrontPartialWrite,
                            FrontStorageError, PreferencesOverBudget)
@@ -229,7 +230,8 @@ class Daemon:
     costs ~1.3 s and a remote host recalls every turn."""
 
     def __init__(self, settings: CoreSettings, *, packs_root: str = "",
-                 settings_store: Optional[Any] = None, api_token: str = "", idle_timeout: int = 0):
+                 settings_store: Optional[Any] = None, api_token: str = "", idle_timeout: int = 0,
+                 dream_client: Optional[Any] = None):
         #: *settings_store* is the adapter's ``~/.hermes/eventmem/settings.yaml`` handle: an
         #: object with ``path``, ``read() -> dict`` and ``write(mapping) -> CoreSettings``.
         #: ``None`` (tests, ``--once``) makes ``POST /api/config`` answer 501 rather than
@@ -257,6 +259,10 @@ class Daemon:
         #: 所以「reset 掉一个会话」和「同一会话同时来的两个 recall」不会打架。
         self._mem_lock = threading.RLock()
         self._mem_obj: Optional[EventMem] = None
+        self.dream_client = dream_client
+        self._dream_lock = threading.RLock()
+        self._dream_start_lock = threading.Lock()
+        self._dream_thread: Optional[threading.Thread] = None
         self._recall_states: collections.OrderedDict = collections.OrderedDict()
         self._preview_tokens: set[str] = set()
         self._backfill_plans: dict[str, Any] = {}
@@ -485,6 +491,7 @@ class Daemon:
         # Process an existing cursor gap once on daemon startup in immediate mode.
         self._event_wake.set()
         while not self._stop.is_set():
+            self._dream_tick_async()
             if self._due(poll):
                 self._event_wake.clear()
                 self._forced_run.clear()
@@ -499,6 +506,85 @@ class Daemon:
             while not self._stop.is_set() and not self._wake.is_set() and time.time() < end:
                 self._stop.wait(min(0.5, max(0.05, end - time.time())))
             self._wake.clear()
+
+    def _dream_tick_async(self) -> None:
+        """Start one non-blocking incremental Dreaming pass when enabled."""
+        if not getattr(self.settings.dreaming, "enabled", False) or self._stop.is_set():
+            return
+        with self._dream_start_lock:
+            if self._dream_thread is not None and self._dream_thread.is_alive():
+                return
+            if self._dream_lock.locked():
+                return
+
+            def worker() -> None:
+                try:
+                    with self._dream_lock:
+                        self.dream_tick()
+                except Exception as exc:  # noqa: BLE001 - dreaming must never kill the daemon
+                    _log.warning("eventmem daemon: dreaming tick failed (%s)", exc)
+
+            self._dream_thread = threading.Thread(target=worker, name="eventmem-dream", daemon=True)
+            self._dream_thread.start()
+
+    def dream_engine(self) -> DreamingEngine:
+        return DreamingEngine(self.mem(), client=self.dream_client)
+
+    def dream_tick(self, now: Optional[float] = None) -> dict[str, Any]:
+        if not getattr(self.settings.dreaming, "enabled", False):
+            return {"skipped": "disabled", "runs": []}
+        return self.dream_engine().maybe_run(now=now)
+
+    def run_dream_once(self, *, trigger: str = "manual", scope: Optional[str] = None,
+                       now: Optional[float] = None) -> dict[str, Any]:
+        with self._dream_lock:
+            return self.dream_engine().run_once(trigger=trigger, scope=scope, now=now)
+
+    def dream_route(self, method: str, tail: list[str],
+                    body: Any = None) -> tuple[int, dict[str, Any]]:
+        engine = self.dream_engine()
+        if method == "GET" and len(tail) == 2 and tail[0] == "claims":
+            claim = engine.get_claim(tail[1])
+            if claim is None:
+                return 404, {"error": "claim not found"}
+            return 200, claim
+        if method == "POST" and len(tail) == 3 and tail[0] == "claims" and tail[2] == "confirm":
+            try:
+                return 200, {"ok": True, **engine.confirm_claim(tail[1])}
+            except KeyError:
+                return 404, {"error": "claim not found"}
+            except (DreamValidationError, ValueError) as exc:
+                return 400, {"error": str(exc)}
+            except FrontConflict as exc:
+                return 409, {"error": str(exc)}
+        if method == "POST" and len(tail) == 3 and tail[0] == "claims" and tail[2] == "restore":
+            version = body.get("version") if isinstance(body, dict) else None
+            try:
+                return 200, {"ok": True, **engine.restore_claim(tail[1], version=version)}
+            except KeyError:
+                return 404, {"error": "claim not found"}
+            except (DreamValidationError, ValueError) as exc:
+                return 400, {"error": str(exc)}
+            except FrontConflict as exc:
+                return 409, {"error": str(exc)}
+        if method == "GET" and tail == ["runs"]:
+            limit = 50
+            if isinstance(body, dict) and body.get("limit"):
+                try:
+                    limit = max(1, min(200, int(body["limit"])))
+                except (TypeError, ValueError):
+                    pass
+            return 200, {"runs": engine.store.dream_runs(limit)}
+        if method == "GET" and len(tail) == 2 and tail[0] == "runs":
+            try:
+                run_id = int(tail[1])
+            except ValueError:
+                return 404, {"error": "run not found"}
+            run = engine.store.dream_run_get(run_id)
+            if run is None:
+                return 404, {"error": "run not found"}
+            return 200, run
+        return 404, {"error": "not found"}
 
     # -------------------------------------------------------------- scheduling
 
@@ -2002,6 +2088,8 @@ class Daemon:
 
         if tail[:1] == ["mem"]:
             return self.data_plane(method, tail[1:], body)
+        if tail[:1] == ["dream"]:
+            return self.dream_route(method, tail[1:], body)
 
         if method == "POST" and tail == ["restart"]:
             with self._lifecycle_lock:

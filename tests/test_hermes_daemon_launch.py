@@ -110,7 +110,8 @@ class HermesDaemonLaunchTests(unittest.TestCase):
                 os.environ.pop("HERMES_HOME", None)
                 self.assertEqual(P._resolve_eventmem_root(os_name="posix"), (root / "posixhome" / ".hermes" / "eventmem").resolve())
 
-            with patch.dict(os.environ, {"USERPROFILE": str(root / "winhome"), "HOME": str(root / "other")}, clear=False):
+            with patch.dict(os.environ, {"USERPROFILE": str(root / "winhome"), "HOME": str(root / "other")}, clear=False), \
+                    patch.dict(sys.modules, {"hermes_constants": None}):
                 os.environ.pop("EVENTMEM_ROOT", None)
                 os.environ.pop("HERMES_HOME", None)
                 self.assertEqual(P._resolve_eventmem_root(os_name="nt"), (root / "winhome" / ".hermes" / "eventmem").resolve())

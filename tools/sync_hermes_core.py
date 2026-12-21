@@ -242,6 +242,8 @@ def _core_content(name: str) -> bytes:
                 '    "DecisionPolicy",\n'
                 '    "RecallPolicy",\n'
                 '    "EmbeddingPolicy",\n'
+                '    "DreamingLLM",\n'
+                '    "DreamingPolicy",\n'
                 '    "CoreSettings",\n'
                 '    "DEFAULT_SETTINGS",\n'
                 '    "apply",\n'
@@ -259,6 +261,8 @@ def _core_content(name: str) -> bytes:
                 '    "DecisionPolicy",\n'
                 '    "RecallPolicy",\n'
                 '    "EmbeddingPolicy",\n'
+                '    "DreamingLLM",\n'
+                '    "DreamingPolicy",\n'
                 '    "CoreSettings",\n'
                 '    "DEFAULT_SETTINGS",\n'
                 '    "apply",\n'
@@ -279,6 +283,16 @@ def _core_content(name: str) -> bytes:
                 '    endpoint_path: str = "/v1/embeddings"\n'
                 '    timeout: float = 30.0\n'
                 '    send_dimensions: bool = False\n',
+            ),
+            (
+                '    path: str = "/v1/chat/completions"\n'
+                '    model: str = ""\n'
+                '    api_key: str = ""\n'
+                '    api_key_env: str = ""\n'
+                '    timeout: float = 60.0\n',
+                '    path: str = "/v1/chat/completions"\n'
+                '    model: str = ""\n'
+                '    timeout: float = 60.0\n',
             ),
             (
                 '# --------------------------------------------------------------------------- validation\n\n'

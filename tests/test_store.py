@@ -852,7 +852,7 @@ def test_clear_edges_only_touches_edges(store: Store) -> None:
 
 @case
 def test_schema_pragmas_and_idempotence(store: Store) -> None:
-    assert SCHEMA_VERSION == 12
+    assert SCHEMA_VERSION == 13
 
     conn = raw(store)
     try:

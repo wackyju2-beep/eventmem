@@ -28,6 +28,8 @@ __all__ = [
     "DecisionPolicy",
     "RecallPolicy",
     "EmbeddingPolicy",
+    "DreamingLLM",
+    "DreamingPolicy",
     "CoreSettings",
     "DEFAULT_SETTINGS",
     "apply",
@@ -165,6 +167,30 @@ class EmbeddingPolicy:
 
 
 @dataclass(frozen=True)
+class DreamingLLM:
+    """独立于判边/抽取的 OpenAI-compatible Chat Completions 配置（dreaming.llm）。"""
+
+    base_url: str = ""
+    path: str = "/v1/chat/completions"
+    model: str = ""
+    timeout: float = 60.0
+    max_model_calls: int = 10
+    max_tool_calls: int = 30
+    temperature: float = 0.2
+
+
+@dataclass(frozen=True)
+class DreamingPolicy:
+    """v0.7.0 M1：Incremental Dreaming 的触发条件与独立模型。"""
+
+    enabled: bool = False
+    events_threshold: int = 30
+    idle_minutes: float = 60.0
+    max_wait_hours: float = 24.0
+    llm: DreamingLLM = field(default_factory=DreamingLLM)
+
+
+@dataclass(frozen=True)
 class CoreSettings:
     """Everything one core instance needs.  Frozen: replace it, never mutate it."""
 
@@ -181,6 +207,7 @@ class CoreSettings:
     edges: EdgePolicy = field(default_factory=EdgePolicy)
     decision: DecisionPolicy = field(default_factory=DecisionPolicy)
     embedding: EmbeddingPolicy = field(default_factory=EmbeddingPolicy)
+    dreaming: DreamingPolicy = field(default_factory=DreamingPolicy)
     #: Optional local project front-memory root for graph metadata.
     front_memory_root: str = ""
 
@@ -440,6 +467,17 @@ def _validate(policy: Any, name: str, warn) -> None:
             except ValueError as exc:
                 warn(f"{name} HTTP 配置无效（{exc}）；用默认值")
                 return False
+    if isinstance(policy, DreamingLLM):
+        if policy.max_model_calls < 1 or policy.max_tool_calls < 0:
+            warn(f"{name}: max_model_calls 必须 ≥1、max_tool_calls 必须 ≥0；用默认值")
+            return False
+        if not math.isfinite(policy.timeout) or policy.timeout <= 0:
+            warn(f"{name}.timeout 必须 > 0；用默认值")
+            return False
+    if isinstance(policy, DreamingPolicy):
+        if policy.events_threshold < 1 or policy.idle_minutes < 0 or policy.max_wait_hours < 0:
+            warn(f"{name}: 触发阈值不能为负；用默认值")
+            return False
     return True
 
 
@@ -479,6 +517,7 @@ _POLICY_FIELDS = {
     "edges": EdgePolicy,
     "decision": DecisionPolicy,
     "embedding": EmbeddingPolicy,
+    "dreaming": DreamingPolicy,
 }
 
 
@@ -527,7 +566,19 @@ def apply(base: CoreSettings, mapping: Mapping[str, Any], *, warn=None,
         types = _field_types(cls)
         current = getattr(base, name)
         changes: dict[str, Any] = {}
+        nested_changes: dict[str, dict[str, Any]] = {}
         for key, value in values.items():
+            if name == "dreaming" and key.startswith("llm."):
+                leaf = key[4:]
+                llm_types = _field_types(DreamingLLM)
+                if leaf not in llm_types:
+                    emit(f"未知配置项 {name}.{key}（已忽略）")
+                    continue
+                try:
+                    nested_changes.setdefault("llm", {})[leaf] = coerce(llm_types[leaf], value)
+                except (TypeError, ValueError) as exc:
+                    emit(f"{name}.{key}={value!r} 无法解析（{exc}）；用默认值")
+                continue
             if key not in types:
                 emit(f"未知配置项 {name}.{key}（已忽略）")
                 continue
@@ -538,6 +589,13 @@ def apply(base: CoreSettings, mapping: Mapping[str, Any], *, warn=None,
             except (TypeError, ValueError) as exc:
                 emit(f"{name}.{key}={value!r} 无法解析（{exc}）；用默认值")
                 continue
+        if nested_changes:
+            llm_current = current.llm
+            llm_candidate = DreamingLLM(
+                **{**{f.name: getattr(llm_current, f.name) for f in fields(DreamingLLM)},
+                   **nested_changes.get("llm", {})})
+            if _validate(llm_candidate, f"{name}.llm", emit):
+                changes["llm"] = llm_candidate
         if changes:
             candidate = cls(**{**{f.name: getattr(current, f.name) for f in fields(cls)}, **changes})
             if _validate(candidate, name, emit):
@@ -570,11 +628,14 @@ def _replace(settings: CoreSettings, **changes: Any) -> CoreSettings:
 
 def describe(settings: CoreSettings) -> dict[str, Any]:
     """Plain-dict snapshot (logs, diagnostics, ``--print-settings``)."""
+    def plain(value: Any) -> Any:
+        if is_dataclass(value) and not isinstance(value, type):
+            return {g.name: plain(getattr(value, g.name)) for g in fields(value)}
+        if isinstance(value, (list, tuple)):
+            return [plain(item) for item in value]
+        return value
+
     out: dict[str, Any] = {}
     for f in fields(CoreSettings):
-        value = getattr(settings, f.name)
-        if is_dataclass(value):
-            out[f.name] = {g.name: getattr(value, g.name) for g in fields(value)}
-        else:
-            out[f.name] = value
+        out[f.name] = plain(getattr(settings, f.name))
     return out

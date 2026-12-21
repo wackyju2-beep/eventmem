@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 # ``PRAGMA`` statements are deliberately absent: journal_mode / foreign_keys are no-ops inside a
 # transaction, and executescript() commits whatever is pending. ensure_schema() sets them first.
@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS events (
   session    TEXT,
   agent      TEXT,                              -- 哪个宿主写的（hermes / dsh …），NULL = v11 之前的老事件
   vec        BLOB,                              -- float32 向量，512 维
-  edited_ts  REAL                               -- 非 NULL = 人工在可视化界面改过（彩虹高光）
+  edited_ts  REAL,                              -- 非 NULL = 人工在可视化界面改过（彩虹高光）
+  viewpoint  TEXT NOT NULL DEFAULT 'unknown'   -- v13：user / agent / joint / observed / unknown
 );
 
 -- 多对多：一个事件可以同时属于两个项目
@@ -154,6 +155,104 @@ CREATE TABLE IF NOT EXISTS tombstones (
   ts  REAL NOT NULL
 );
 
+-- v13 Dreaming M1 ---------------------------------------------------------
+-- 单调变更游标：事件/项目归属/关系新增、修改、删除都写一行；任何删除或改字段都不能只靠
+-- events 的 last_event_id 表达。seq 只增不减，项目进度按 seq 推进。
+CREATE TABLE IF NOT EXISTS dream_change_log (
+  seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts         REAL NOT NULL,
+  kind       TEXT NOT NULL,                     -- event_add/event_edit/event_forget/project_assign/edge_insert/edge_update/edge_delete
+  event_id   INTEGER,
+  project_id INTEGER,
+  payload    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS dream_runs (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_ts     REAL NOT NULL,
+  finished_ts    REAL,
+  status         TEXT NOT NULL,                 -- running/ok/skipped/error/conflict
+  trigger        TEXT NOT NULL DEFAULT '',
+  scope          TEXT NOT NULL DEFAULT '',
+  cursor_before  INTEGER NOT NULL DEFAULT 0,
+  cursor_after   INTEGER NOT NULL DEFAULT 0,
+  changes_count  INTEGER NOT NULL DEFAULT 0,
+  model_calls    INTEGER NOT NULL DEFAULT 0,
+  tool_calls     INTEGER NOT NULL DEFAULT 0,
+  intent_count   INTEGER NOT NULL DEFAULT 0,
+  applied_count  INTEGER NOT NULL DEFAULT 0,
+  error          TEXT NOT NULL DEFAULT '',
+  detail         TEXT
+);
+
+CREATE TABLE IF NOT EXISTS dream_progress (
+  scope         TEXT PRIMARY KEY,               -- 项目名，或 *（未归类/全局）
+  cursor        INTEGER NOT NULL DEFAULT 0,
+  pending_since REAL,
+  last_run_ts   REAL,
+  updated_ts    REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dream_claims (
+  id            TEXT PRIMARY KEY,
+  scope         TEXT NOT NULL,
+  project       TEXT,
+  file          TEXT NOT NULL,                  -- summary.md / context.md / user-preferences.md
+  section       TEXT NOT NULL DEFAULT '',
+  text          TEXT NOT NULL,
+  text_sha      TEXT NOT NULL,
+  status        TEXT NOT NULL,                  -- pending/human_confirmed/deep_verified/candidate/proposed/detached
+  version       INTEGER NOT NULL DEFAULT 1,
+  created_ts    REAL NOT NULL,
+  updated_ts    REAL NOT NULL,
+  confirmed_ts  REAL,
+  detached_ts   REAL,
+  last_run_id   INTEGER,
+  source        TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS dream_versions (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  claim_id    TEXT NOT NULL,
+  version     INTEGER NOT NULL,
+  text        TEXT NOT NULL,
+  status      TEXT NOT NULL,
+  created_ts  REAL NOT NULL,
+  run_id      INTEGER,
+  reason      TEXT NOT NULL DEFAULT '',
+  base_version INTEGER,
+  evidence    TEXT,
+  UNIQUE(claim_id, version)
+);
+
+-- 事件 ID → 认知版本 的反查索引，同时是证据去重表。
+CREATE TABLE IF NOT EXISTS dream_evidence (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  claim_id     TEXT NOT NULL,
+  claim_version INTEGER NOT NULL,
+  event_id     INTEGER NOT NULL,
+  run_id       INTEGER,
+  ts           REAL NOT NULL,
+  relation     TEXT NOT NULL DEFAULT 'support',
+  UNIQUE(claim_id, event_id)
+);
+
+-- 待确认/拒绝记录与幂等键。RETIRE 和受限覆写提案都落在这里，绝不静默删正文。
+CREATE TABLE IF NOT EXISTS dream_changes (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  idempotency_key TEXT UNIQUE NOT NULL,
+  claim_id        TEXT,
+  run_id          INTEGER,
+  operation       TEXT NOT NULL,
+  status          TEXT NOT NULL,                -- pending_confirmation/applied/rejected
+  target_version  INTEGER,
+  evidence_ids    TEXT,
+  reason          TEXT NOT NULL DEFAULT '',
+  payload         TEXT,
+  created_ts      REAL NOT NULL,
+  resolved_ts     REAL
+);
+
 -- 回合级待补（v3）已废弃（v5 改为回合末 auxiliary LLM 抽取）；老库重开时清掉这张表。
 DROP TABLE IF EXISTS pending_turns;
 
@@ -166,6 +265,13 @@ CREATE INDEX IF NOT EXISTS idx_edges_dst      ON edges(dst);
 CREATE INDEX IF NOT EXISTS idx_edges_src      ON edges(src);
 CREATE INDEX IF NOT EXISTS idx_pair_evals_dst ON pair_evals(dst);
 CREATE INDEX IF NOT EXISTS idx_extract_failures_ts ON extract_failures(ts);
+CREATE INDEX IF NOT EXISTS idx_dream_change_log_project ON dream_change_log(project_id, seq);
+CREATE INDEX IF NOT EXISTS idx_dream_claims_scope ON dream_claims(scope, file);
+CREATE INDEX IF NOT EXISTS idx_dream_claims_status ON dream_claims(status);
+CREATE INDEX IF NOT EXISTS idx_dream_evidence_event ON dream_evidence(event_id);
+CREATE INDEX IF NOT EXISTS idx_dream_evidence_claim ON dream_evidence(claim_id, claim_version);
+CREATE INDEX IF NOT EXISTS idx_dream_changes_claim ON dream_changes(claim_id, status);
+
 
 -- 每个事件最多一个主项目
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ep_primary
@@ -215,6 +321,69 @@ CREATE TRIGGER IF NOT EXISTS artifacts_fts_au AFTER UPDATE OF text ON artifacts 
 END;
 """
 
+DREAM_TRIGGERS = """
+CREATE TRIGGER IF NOT EXISTS dream_events_ai AFTER INSERT ON events BEGIN
+  INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
+  VALUES(new.ts, 'event_add', new.id, new.project_id,
+         json_object('kind', new.kind, 'text', new.text, 'viewpoint', new.viewpoint));
+END;
+
+CREATE TRIGGER IF NOT EXISTS dream_events_au AFTER UPDATE OF text, kind, project_id, viewpoint ON events BEGIN
+  INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
+  VALUES(COALESCE(new.edited_ts, CAST(strftime('%s','now') AS REAL)), 'event_edit', new.id, new.project_id,
+         json_object('kind', new.kind, 'text', new.text, 'viewpoint', new.viewpoint));
+  INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
+  SELECT COALESCE(new.edited_ts, CAST(strftime('%s','now') AS REAL)), 'event_edit', new.id, old.project_id,
+         json_object('kind', new.kind, 'text', new.text, 'viewpoint', new.viewpoint, 'moved_out', 1)
+  WHERE old.project_id IS NOT new.project_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS dream_events_ad AFTER DELETE ON events BEGIN
+  INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
+  VALUES(CAST(strftime('%s','now') AS REAL), 'event_forget', old.id, old.project_id,
+         json_object('kind', old.kind));
+END;
+
+CREATE TRIGGER IF NOT EXISTS dream_ep_ai AFTER INSERT ON event_projects BEGIN
+  INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
+  VALUES(CAST(strftime('%s','now') AS REAL), 'project_assign', new.event_id, new.project_id,
+         json_object('primary', new.is_primary));
+END;
+
+CREATE TRIGGER IF NOT EXISTS dream_ep_au AFTER UPDATE ON event_projects BEGIN
+  INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
+  VALUES(CAST(strftime('%s','now') AS REAL), 'project_assign', new.event_id, new.project_id,
+         json_object('primary', new.is_primary));
+END;
+
+CREATE TRIGGER IF NOT EXISTS dream_ep_ad AFTER DELETE ON event_projects BEGIN
+  INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
+  VALUES(CAST(strftime('%s','now') AS REAL), 'project_assign', old.event_id, old.project_id,
+         json_object('removed', 1));
+END;
+
+CREATE TRIGGER IF NOT EXISTS dream_edges_ai AFTER INSERT ON edges BEGIN
+  INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
+  SELECT CAST(strftime('%s','now') AS REAL), 'edge_insert', new.src, e.project_id,
+         json_object('src', new.src, 'dst', new.dst, 'rel', new.rel, 'decided_by', new.decided_by)
+  FROM events e WHERE e.id = new.src;
+END;
+
+CREATE TRIGGER IF NOT EXISTS dream_edges_au AFTER UPDATE ON edges BEGIN
+  INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
+  SELECT CAST(strftime('%s','now') AS REAL), 'edge_update', new.src, e.project_id,
+         json_object('src', new.src, 'dst', new.dst, 'rel', new.rel, 'decided_by', new.decided_by)
+  FROM events e WHERE e.id = new.src;
+END;
+
+CREATE TRIGGER IF NOT EXISTS dream_edges_ad AFTER DELETE ON edges BEGIN
+  INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
+  SELECT CAST(strftime('%s','now') AS REAL), 'edge_delete', old.src, e.project_id,
+         json_object('src', old.src, 'dst', old.dst, 'rel', old.rel)
+  FROM events e WHERE e.id = old.src;
+END;
+"""
+
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
     """Create/upgrade the schema. Safe to call on every connection open.
@@ -258,6 +427,11 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     # NULL = 拆分前的老事件（不猜、不回填——同一个 session 也可以来自任何宿主）。
     if "agent" not in event_cols:
         conn.execute("ALTER TABLE events ADD COLUMN agent TEXT")
+
+    # v13: 观点归属。旧事件不猜，统一 unknown；turn-end 抽取 prompt 本阶段不动。
+    if "viewpoint" not in event_cols:
+        conn.execute("ALTER TABLE events ADD COLUMN viewpoint TEXT NOT NULL DEFAULT 'unknown'")
+    conn.executescript(DREAM_TRIGGERS)
 
     conn.execute(
         "INSERT INTO meta(key, value) VALUES('schema_version', ?) "
