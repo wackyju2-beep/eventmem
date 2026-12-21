@@ -553,6 +553,9 @@ class DreamReview(unittest.TestCase):
         const api = async (path, body) => posts.push([path,body]);
         const refreshDreamClaims = () => {}, refreshDreamRuns = () => {};
         const refreshArchiveDataOnly = () => {}, refreshDreamingOps = () => {};
+        const refreshDreaming = async () => {}, openDreamClaimModal = () => {};
+        const $ = () => null, syncDreamClaimFilters = () => {};
+        const dreamUnavailable = false;
         """
         click = r"""
         renderDreamClaims();

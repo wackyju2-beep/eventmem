@@ -57,7 +57,8 @@ test('segment sliders expose a roving tab stop and move with the arrow keys', as
     assert.equal(group.getAttribute('role'), 'group')
     assert.equal(tab('archive').tabIndex, 0)
     assert.equal(tab('graph').tabIndex, -1)
-    assert.equal(tab('engine').tabIndex, -1)
+    assert.equal(tab('dreaming').tabIndex, -1)
+    assert.equal(tab('settings').tabIndex, -1)
     assert.equal(tab('archive').id, 'ems-tab-archive')
     assert.equal(tab('archive').getAttribute('aria-controls'), 'ems-page-archive')
     assert.ok(document.getElementById('ems-page-archive'), 'each segment points at a mounted page id')
@@ -69,16 +70,16 @@ test('segment sliders expose a roving tab stop and move with the arrow keys', as
     assert.equal(tab('archive').tabIndex, -1)
     assert.equal(document.activeElement, tab('graph'), 'focus follows the selection')
 
-    // The engine slider is a second instance with its own roving stop.
-    await click(tab('engine'))
-    const engineGroup = document.querySelector('[data-space="engine"] .ems-segments')
-    assert.ok(engineGroup, 'the engine space carries its own segment slider')
-    const engineTabs = [...engineGroup.querySelectorAll('[data-segment]')]
-    assert.equal(engineTabs.filter(button => button.tabIndex === 0).length, 1)
-    const at = engineTabs.findIndex(button => button.tabIndex === 0)
-    await key(engineGroup, 'ArrowLeft')
-    const moved = [...engineGroup.querySelectorAll('[data-segment]')].find(button => button.tabIndex === 0)
-    assert.equal(engineTabs[(at - 1 + engineTabs.length) % engineTabs.length].dataset.segment, moved.dataset.segment)
+    // The Settings slider is a second instance with its own roving stop.
+    await click(tab('settings'))
+    const settingsGroup = document.querySelector('[data-space="settings"] .ems-segments')
+    assert.ok(settingsGroup, 'the settings space carries its own segment slider')
+    const settingsTabs = [...settingsGroup.querySelectorAll('[data-segment]')]
+    assert.equal(settingsTabs.filter(button => button.tabIndex === 0).length, 1)
+    const at = settingsTabs.findIndex(button => button.tabIndex === 0)
+    await key(settingsGroup, 'ArrowLeft')
+    const moved = [...settingsGroup.querySelectorAll('[data-segment]')].find(button => button.tabIndex === 0)
+    assert.equal(settingsTabs[(at - 1 + settingsTabs.length) % settingsTabs.length].dataset.segment, moved.dataset.segment)
 
     await click(tab('archive'))
     const home = await key(group, 'Home')
@@ -87,7 +88,7 @@ test('segment sliders expose a roving tab stop and move with the arrow keys', as
     // Wrapping backwards from the first stop lands on the last one.
     const wrap = await key(group, 'ArrowLeft')
     assert.equal(wrap.defaultPrevented, true)
-    assert.equal(tab('engine').getAttribute('aria-pressed'), 'true')
+    assert.equal(tab('settings').getAttribute('aria-pressed'), 'true')
   } finally { await act(async () => root.unmount()); dom.window.close() }
 })
 
@@ -109,14 +110,15 @@ test('the slider pill measures the active segment instead of splitting the track
     }
     layout(tab('archive'), 3, 90)
     layout(tab('graph'), 97, 74)
-    layout(tab('engine'), 175, 128)
+    layout(tab('dreaming'), 175, 96)
+    layout(tab('settings'), 275, 128)
 
     await click(tab('graph'))
     assert.equal(pill.style.width, '74px', 'the pill takes the measured width of the active button')
     assert.equal(pill.style.transform, 'translate3d(97px,0,0)', 'the pill starts at the measured button edge')
-    await click(tab('engine'))
+    await click(tab('settings'))
     assert.equal(pill.style.width, '128px')
-    assert.equal(pill.style.transform, 'translate3d(175px,0,0)')
+    assert.equal(pill.style.transform, 'translate3d(275px,0,0)')
 
     // The motion specs live in the stylesheet rather than in the markup.
     assert.match(css, /\.ems-segments > i \{[^}]*transition:transform 300ms cubic-bezier\(\.22,1,\.36,1\), width 300ms/)
@@ -133,14 +135,14 @@ test('space transitions carry the direction of travel in both scroll offsets', a
   const page = name => document.querySelector(`[data-space="${name}"]`)
   try {
     // Later space: incoming page enters from the right, outgoing one leaves left.
-    await click(tab('engine'))
-    assert.equal(page('engine').style.getPropertyValue('--ems-in-x'), '12px')
+    await click(tab('settings'))
+    assert.equal(page('settings').style.getPropertyValue('--ems-in-x'), '12px')
     assert.equal(page('archive').style.getPropertyValue('--ems-out-x'), '-12px')
     // Earlier space: the same pair of keyframes reverses direction.
     await click(tab('archive'))
     assert.equal(page('archive').style.getPropertyValue('--ems-in-x'), '-12px')
-    assert.equal(page('engine').style.getPropertyValue('--ems-out-x'), '12px')
-    assert.equal(page('engine').dataset.motion, 'exit')
+    assert.equal(page('settings').style.getPropertyValue('--ems-out-x'), '12px')
+    assert.equal(page('settings').dataset.motion, 'exit')
   } finally { await act(async () => root.unmount()); dom.window.close() }
 })
 

@@ -161,11 +161,36 @@ def test_index_is_the_gui():
             check("text/html" in ctype, f"html content type, got {ctype}")
             body = raw.decode("utf-8")
             check("eventmem" in body and "调度" in body, "the page itself")
+            # Four peer spaces: Archive / Star Map / Dreaming / Settings.
+            for tab in ("archive", "graph", "dreaming", "settings"):
+                check(f'data-tab="{tab}"' in body, f"top-level tab {tab}")
+            check('id="tab-dreaming"' in body, "Dreaming gets its own page")
+            check('id="tab-settings"' in body, "Settings gets its own page")
+            check('id="tab-engine"' not in body, "old Engine page is gone")
+            check('05 / DREAMING' not in body, "Archive no longer hosts a Dreaming card")
+            check('id="tab-dreaming"' in body and '01 / REVIEW' in body and '02 / TIMELINE' in body,
+                  "Dreaming has review and timeline cards")
+            check('id="engine-dreaming-card"' in body and 'id="dreaming-advanced"' in body,
+                  "Dreaming config is inline in Settings with advanced options")
+            check('<details id="dreaming-advanced"' in body and 'open' not in body.split('<details id="dreaming-advanced"', 1)[1].split('>', 1)[0],
+                  "advanced Dreaming options start collapsed")
+            controls = re.findall(r"<(?:input|select|textarea)\b[^>]*>", body)
+            unclassed = [tag for tag in controls
+                         if "ems-input" not in tag and "ems-check-input" not in tag]
+            check(not unclassed, f"unclassified form controls: {unclassed[:3]}")
+            labels = re.findall(r"<label\b[^>]*>", body)
+            unclassed_labels = [tag for tag in labels
+                                if not any(cls in tag for cls in ("ems-label", "ems-field", "ems-check"))]
+            check(not unclassed_labels, f"unclassified labels: {unclassed_labels[:3]}")
 
             status, ctype, raw = live.get_raw("/ui/app.js")
             check_eq(status, 200, "app.js")
             check("javascript" in ctype, f"js content type, got {ctype}")
             check(b"refreshOverview" in raw, "the real script, not a stub")
+            check(b"dreamUnavailable" in raw or b"dreamMissingMessage" in raw,
+                  "Dreaming API failures are consolidated in the client")
+            check(b"dream-open-btn" in raw and b"dream-claims-filter" in raw,
+                  "Dreaming controls are wired")
 
             status, ctype, _ = live.get_raw("/style.css")
             check_eq(status, 200, "style.css")

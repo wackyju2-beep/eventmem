@@ -173,7 +173,7 @@ module.exports = `
 .ems-error {display:flex; gap:8px; align-items:center; flex-wrap:wrap; border:1px solid var(--em-border); color:var(--em-danger); border-radius:12px; padding:8px; overflow-wrap:anywhere}
 .ems-veil {position:absolute; inset:0; z-index:10; background:var(--em-overlay); display:flex; justify-content:flex-end; animation:ems-veil-in 200ms ease both}
 .ems-veil[data-leaving] {pointer-events:none; animation:ems-veil-out 180ms ease both}
-.ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-glass-bg); backdrop-filter:blur(var(--em-blur)); box-shadow:var(--em-shadow); animation:ems-dock 260ms cubic-bezier(.16,1,.3,1) both; scrollbar-color:var(--em-border-hover) transparent}
+.ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-dock 260ms cubic-bezier(.16,1,.3,1) both; scrollbar-color:var(--em-border-hover) transparent}
 .ems-drawer.wide {width:min(100%,760px)}
 .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px}
 .ems-veil.center > .ems-drawer {flex:none; height:auto; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
@@ -286,6 +286,62 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-dream-edit {display:grid; gap:4px; font-weight:600; margin-top:4px}
 .ems-dream-peek {margin-top:8px}
 .ems-dream-points {margin:6px 0 10px; padding-left:18px; display:grid; gap:4px; line-height:1.55}
+.ems-dream-wrap {width:min(100%,1330px); margin-inline:auto; display:grid; gap:12px}
+.ems-dream-top {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap}
+.ems-dream-top-actions {display:flex; align-items:center; gap:7px; flex-wrap:wrap}
+.ems-dream-capsule {display:inline-flex; align-items:center; gap:7px; border:1px solid var(--em-border); border-radius:999px; padding:5px 11px; background:var(--em-panel); color:var(--em-text-secondary); font:11px/1.4 var(--em-mono)}
+.ems-dream-capsule[data-state='ok'] {color:var(--em-success); border-color:color-mix(in srgb,var(--em-success) 42%,var(--em-border))}
+.ems-dream-capsule[data-state='warn'] {color:var(--em-warning); border-color:color-mix(in srgb,var(--em-warning) 42%,var(--em-border))}
+.ems-dream-capsule[data-state='off'] {color:var(--em-text-secondary)}
+.ems-dream-capsule[data-state='error'] {color:var(--em-danger); border-color:color-mix(in srgb,var(--em-danger) 42%,var(--em-border))}
+.ems-dream-notice {justify-content:space-between; background:var(--em-panel); margin-top:8px}
+.ems-dream-bento {grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr); align-items:start; gap:var(--ems-gap)}
+.ems-dream-filters {display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-bottom:9px}
+.ems-dream-row-actions {display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding-top:2px}
+.ems-dream-empty {border:1px dashed var(--em-border); border-radius:12px; padding:12px; text-align:center; color:var(--em-text-secondary); font-size:12px}
+.ems-dream-open {margin-left:auto; color:var(--em-text-secondary); font:11px var(--em-mono)}
+.ems-subcard {border:1px solid var(--em-border); border-radius:13px; padding:11px; background:var(--em-surface); margin:0 0 10px; min-width:0}
+.ems-subcard-head {display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:9px}
+.ems-subcard-head h3 {margin:3px 0 0; font-size:14px; line-height:1.3}
+.ems-field-label {display:block; font:600 11px/1.4 var(--em-mono); color:var(--em-text-secondary); letter-spacing:.04em; margin-bottom:5px}
+.ems-form-grid {display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); align-items:end}
+.ems-field {display:grid; gap:5px; min-width:0; font-size:12px; font-weight:600}
+.ems-field > span {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary)}
+.ems-field-wide {grid-column:1/-1}
+.ems-input {appearance:none; width:100%; min-width:0; padding:8px 10px; border:1px solid var(--em-border); border-radius:10px; background:var(--em-canvas-bg); color:var(--em-text-primary); font:13px/1.45 var(--em-mono); color-scheme:inherit}
+.ems-input::placeholder {color:var(--em-text-weak)}
+.ems-input:focus {outline:none; border-color:var(--em-border-hover); box-shadow:0 0 0 2px color-mix(in srgb,var(--em-accent) 18%,transparent)}
+.ems-textarea {resize:vertical; min-height:72px; line-height:1.55}
+.ems-check {display:flex; align-items:center; gap:8px; min-width:0; font-weight:600; cursor:pointer}
+.ems-check-wide {grid-column:1/-1}
+.ems-check-input {width:16px; height:16px; margin:0; accent-color:var(--em-primary-bg); cursor:pointer}
+.ems-form-note {margin-top:6px}
+.ems-form-actions {display:flex; justify-content:flex-end; gap:7px; flex-wrap:wrap; margin-top:10px}
+.ems-advanced {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; padding:9px 11px; background:var(--em-panel)}
+.ems-advanced summary {cursor:pointer; font-weight:600; font-size:12px}
+.ems-advanced[open] summary {margin-bottom:9px}
+.ems-dream-settings-card {margin-top:10px; background:var(--em-panel); transition:border-color 180ms,box-shadow 180ms}
+.ems-dream-settings-card[data-focused] {border-color:color-mix(in srgb,var(--em-accent) 55%,var(--em-border)); box-shadow:0 0 0 3px color-mix(in srgb,var(--em-accent) 14%,transparent)}
+.ems-dream-settings-card > .ems-error {margin:8px 0}
+.ems-service-grid {display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,.8fr); gap:12px; align-items:start}
+.ems-service-main {display:grid; gap:9px; min-width:0}
+.ems-service-side {display:grid; gap:8px; min-width:0}
+.ems-service-grid .ems-engine-state {margin-bottom:0}
+.ems-switch-row {display:flex; align-items:center; gap:9px; flex-wrap:wrap; padding:8px 10px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-surface); font-weight:600}
+.ems-switch-row .ems-dim {font-weight:400}
+.ems-pass-compact {margin-top:11px; padding-top:9px; border-top:1px solid var(--em-border)}
+.ems-pass-compact ol {list-style:none; padding:0; margin:0; display:grid; gap:4px}
+.ems-pass-compact li {display:flex; align-items:center; gap:7px; flex-wrap:wrap; padding:5px 8px; border:1px solid var(--em-border); border-radius:9px; background:var(--em-surface); font:11px/1.5 var(--em-mono)}
+.ems-pass-compact li time {color:var(--em-text-secondary)}
+.ems-pass-compact li code {margin-left:auto}
+.ems-chain-state {display:flex; align-items:center; gap:7px; flex-wrap:wrap; font-size:12px; color:var(--em-text-secondary)}
+.ems-chain-state code {font:11px var(--em-mono); background:var(--em-selected); border-radius:999px; padding:2px 7px}
+.ems-node-grid {display:grid; gap:7px; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); margin-top:9px}
+.ems-runtime-entry {display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; text-align:left; border:1px solid var(--em-border); border-radius:12px; padding:9px 11px; background:var(--em-surface); cursor:pointer; transition:transform 155ms var(--ems-ease),border-color 155ms}
+.ems-runtime-entry:hover {border-color:var(--em-border-hover); transform:translateY(-1.5px)}
+.ems-runtime-entry-main {display:grid; gap:3px; min-width:0}
+.ems-runtime-entry-meta {display:flex; align-items:center; gap:6px; flex:none; font:11px var(--em-mono)}
+@container ems-workspace (max-width:780px) {.ems-service-grid {grid-template-columns:minmax(0,1fr)}.ems-dream-bento {grid-template-columns:minmax(0,1fr)}}
 @container ems-workspace (max-width:900px) {.ems-brand {font-size:10px;letter-spacing:.06em}.ems-identity,.ems-command-actions {gap:4px}.ems-command {gap:5px}.ems-command-actions .ems-button {padding:4px 6px}.ems-theme-label {display:none}}
 @container ems-workspace (max-width:620px) {.ems-bento {grid-template-columns:minmax(0,1fr)}.ems-archive {height:auto; grid-template-rows:none}.ems-archive > :is(.ems-preferences,.ems-projects) {max-height:max(480px,calc(100dvh - 180px))}.ems-card {border-radius:14px}.ems-brand {display:none}.ems-identity > .ems-button {padding:4px 6px;font-size:10px}.ems-segments > button {padding:4px 7px}.ems-queue {max-width:110px;white-space:normal;text-align:center;line-height:1.1}.ems-kind-grid {gap:3px}.ems-kind {padding:5px}.ems-kind-name {font-size:11px;gap:3px}}
 @container ems-workspace (max-width:360px) {.ems-identity > .ems-button {white-space:normal;text-align:center;line-height:1.08}.ems-command {gap:3px}.ems-queue {font-size:9px !important}.ems-command-actions {gap:2px}}

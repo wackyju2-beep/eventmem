@@ -430,7 +430,7 @@ test('connected setup in English translates labels, hides warning when embedding
     await settle(40)
 
     // Open Engine -> Service connection drawer manually when connected.
-    const engineTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'engine')[0]
+    const engineTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'settings')[0]
     assert.ok(engineTab)
     engineTab.props.onClick()
     await settle(20)
@@ -580,10 +580,10 @@ test('DSH Models & runtime drawer in zh supports mirror selector, quick install 
     harness.mount(ConsoleComponent, { tr })
     await settle(40)
 
-    const engineTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'engine')[0]
+    const engineTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'settings')[0]
     engineTab.props.onClick()
     await settle(20)
-    const modelsBrick = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props.className || '').includes('ems-brick') && harness.textOf(n).includes('模型与运行时'))[0]
+    const modelsBrick = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props.className || '').includes('ems-runtime-entry') && harness.textOf(n).includes('本地运行时与模型管理'))[0]
     assert.ok(modelsBrick, 'Models & runtime brick renders in zh')
     modelsBrick.props.onClick()
     await settle(40)
@@ -702,10 +702,10 @@ test('DSH Models & runtime drawer in en enforces mirror/button labels, no blackl
     harness.mount(ConsoleComponent, { tr })
     await settle(40)
 
-    const engineTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'engine')[0]
+    const engineTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'settings')[0]
     engineTab.props.onClick()
     await settle(20)
-    const modelsBrick = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props.className || '').includes('ems-brick') && harness.textOf(n).includes('Models & runtime'))[0]
+    const modelsBrick = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props.className || '').includes('ems-runtime-entry') && harness.textOf(n).includes('Local runtime & models'))[0]
     assert.ok(modelsBrick, 'Models & runtime brick renders in en')
     modelsBrick.props.onClick()
     await settle(40)
@@ -799,7 +799,7 @@ test('DSH Models & runtime drawer in en enforces mirror/button labels, no blackl
     const closeBtn = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['aria-label'] === 'Close')[0]
     closeBtn.props.onClick()
     await settle(20)
-    const modelsBrick2 = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props.className || '').includes('ems-brick') && harness.textOf(n).includes('Models & runtime'))[0]
+    const modelsBrick2 = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props.className || '').includes('ems-runtime-entry') && harness.textOf(n).includes('Local runtime & models'))[0]
     modelsBrick2.props.onClick()
     await settle(30)
 
@@ -828,10 +828,10 @@ test('DSH model and backend drawers share live external templates and preserve t
     harness.mount(ConsoleComponent, { tr })
     await settle(40)
 
-    const engineTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'engine')[0]
+    const engineTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'settings')[0]
     engineTab.props.onClick()
     await settle(20)
-    const modelBrick = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props.className || '').includes('ems-brick') && harness.textOf(n).includes('Models & runtime'))[0]
+    const modelBrick = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props.className || '').includes('ems-runtime-entry') && harness.textOf(n).includes('Local runtime & models'))[0]
     assert.ok(modelBrick)
     modelBrick.props.onClick()
     await settle(40)

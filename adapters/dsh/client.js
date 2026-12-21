@@ -36,7 +36,7 @@ const eventmemTheme = (() => {
       'text-primary': '#18181b', 'text-secondary': '#52525b', 'text-weak': '#71717a',
       'primary-bg': '#18181b', 'primary-fg': '#fafafa', accent: '#52525b',
       hover: 'rgba(24, 24, 27, 0.045)', selected: 'rgba(24, 24, 27, 0.08)',
-      shadow: '0 8px 24px rgba(24, 24, 27, 0.06)', overlay: 'rgba(24, 24, 27, 0.30)',
+      shadow: '0 8px 24px rgba(24, 24, 27, 0.06)', overlay: '#f5f4f0',
       'glass-bg': 'rgba(250, 249, 246, 0.84)', blur: '12px',
       'kind-decision': '#596d83', 'kind-attempt': '#8a6c41', 'kind-result': '#4a7468',
       'kind-change': '#796683', 'kind-lesson': '#925b59',
@@ -48,7 +48,7 @@ const eventmemTheme = (() => {
       'text-primary': '#f4f4f5', 'text-secondary': '#a1a1aa', 'text-weak': '#71717a',
       'primary-bg': '#f4f4f5', 'primary-fg': '#09090b', accent: '#d4d4d8',
       hover: 'rgba(244, 244, 245, 0.055)', selected: 'rgba(244, 244, 245, 0.10)',
-      shadow: '0 8px 24px rgba(0, 0, 0, 0.28)', overlay: 'rgba(0, 0, 0, 0.52)',
+      shadow: '0 8px 24px rgba(0, 0, 0, 0.28)', overlay: '#0e0e10',
       'glass-bg': 'rgba(27, 27, 31, 0.82)', blur: '14px',
       'kind-decision': '#9baec5', 'kind-attempt': '#c5ad86', 'kind-result': '#86b1a3',
       'kind-change': '#b2a0be', 'kind-lesson': '#c39895',
@@ -418,7 +418,7 @@ const eventmemTheme = (() => {
     .ems-error {display:flex; gap:8px; align-items:center; flex-wrap:wrap; border:1px solid var(--em-border); color:var(--em-danger); border-radius:12px; padding:8px; overflow-wrap:anywhere}
     .ems-veil {position:absolute; inset:0; z-index:10; background:var(--em-overlay); display:flex; justify-content:flex-end; animation:ems-veil-in 200ms ease both}
     .ems-veil[data-leaving] {pointer-events:none; animation:ems-veil-out 180ms ease both}
-    .ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-glass-bg); backdrop-filter:blur(var(--em-blur)); box-shadow:var(--em-shadow); animation:ems-dock 260ms cubic-bezier(.16,1,.3,1) both; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-dock 260ms cubic-bezier(.16,1,.3,1) both; scrollbar-color:var(--em-border-hover) transparent}
     .ems-drawer.wide {width:min(100%,760px)}
     .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px}
     .ems-veil.center > .ems-drawer {flex:none; height:auto; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
@@ -531,6 +531,62 @@ const eventmemTheme = (() => {
     .ems-dream-edit {display:grid; gap:4px; font-weight:600; margin-top:4px}
     .ems-dream-peek {margin-top:8px}
     .ems-dream-points {margin:6px 0 10px; padding-left:18px; display:grid; gap:4px; line-height:1.55}
+    .ems-dream-wrap {width:min(100%,1330px); margin-inline:auto; display:grid; gap:12px}
+    .ems-dream-top {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap}
+    .ems-dream-top-actions {display:flex; align-items:center; gap:7px; flex-wrap:wrap}
+    .ems-dream-capsule {display:inline-flex; align-items:center; gap:7px; border:1px solid var(--em-border); border-radius:999px; padding:5px 11px; background:var(--em-panel); color:var(--em-text-secondary); font:11px/1.4 var(--em-mono)}
+    .ems-dream-capsule[data-state='ok'] {color:var(--em-success); border-color:color-mix(in srgb,var(--em-success) 42%,var(--em-border))}
+    .ems-dream-capsule[data-state='warn'] {color:var(--em-warning); border-color:color-mix(in srgb,var(--em-warning) 42%,var(--em-border))}
+    .ems-dream-capsule[data-state='off'] {color:var(--em-text-secondary)}
+    .ems-dream-capsule[data-state='error'] {color:var(--em-danger); border-color:color-mix(in srgb,var(--em-danger) 42%,var(--em-border))}
+    .ems-dream-notice {justify-content:space-between; background:var(--em-panel); margin-top:8px}
+    .ems-dream-bento {grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr); align-items:start; gap:var(--ems-gap)}
+    .ems-dream-filters {display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-bottom:9px}
+    .ems-dream-row-actions {display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding-top:2px}
+    .ems-dream-empty {border:1px dashed var(--em-border); border-radius:12px; padding:12px; text-align:center; color:var(--em-text-secondary); font-size:12px}
+    .ems-dream-open {margin-left:auto; color:var(--em-text-secondary); font:11px var(--em-mono)}
+    .ems-subcard {border:1px solid var(--em-border); border-radius:13px; padding:11px; background:var(--em-surface); margin:0 0 10px; min-width:0}
+    .ems-subcard-head {display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:9px}
+    .ems-subcard-head h3 {margin:3px 0 0; font-size:14px; line-height:1.3}
+    .ems-field-label {display:block; font:600 11px/1.4 var(--em-mono); color:var(--em-text-secondary); letter-spacing:.04em; margin-bottom:5px}
+    .ems-form-grid {display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); align-items:end}
+    .ems-field {display:grid; gap:5px; min-width:0; font-size:12px; font-weight:600}
+    .ems-field > span {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary)}
+    .ems-field-wide {grid-column:1/-1}
+    .ems-input {appearance:none; width:100%; min-width:0; padding:8px 10px; border:1px solid var(--em-border); border-radius:10px; background:var(--em-canvas-bg); color:var(--em-text-primary); font:13px/1.45 var(--em-mono); color-scheme:inherit}
+    .ems-input::placeholder {color:var(--em-text-weak)}
+    .ems-input:focus {outline:none; border-color:var(--em-border-hover); box-shadow:0 0 0 2px color-mix(in srgb,var(--em-accent) 18%,transparent)}
+    .ems-textarea {resize:vertical; min-height:72px; line-height:1.55}
+    .ems-check {display:flex; align-items:center; gap:8px; min-width:0; font-weight:600; cursor:pointer}
+    .ems-check-wide {grid-column:1/-1}
+    .ems-check-input {width:16px; height:16px; margin:0; accent-color:var(--em-primary-bg); cursor:pointer}
+    .ems-form-note {margin-top:6px}
+    .ems-form-actions {display:flex; justify-content:flex-end; gap:7px; flex-wrap:wrap; margin-top:10px}
+    .ems-advanced {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; padding:9px 11px; background:var(--em-panel)}
+    .ems-advanced summary {cursor:pointer; font-weight:600; font-size:12px}
+    .ems-advanced[open] summary {margin-bottom:9px}
+    .ems-dream-settings-card {margin-top:10px; background:var(--em-panel); transition:border-color 180ms,box-shadow 180ms}
+    .ems-dream-settings-card[data-focused] {border-color:color-mix(in srgb,var(--em-accent) 55%,var(--em-border)); box-shadow:0 0 0 3px color-mix(in srgb,var(--em-accent) 14%,transparent)}
+    .ems-dream-settings-card > .ems-error {margin:8px 0}
+    .ems-service-grid {display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,.8fr); gap:12px; align-items:start}
+    .ems-service-main {display:grid; gap:9px; min-width:0}
+    .ems-service-side {display:grid; gap:8px; min-width:0}
+    .ems-service-grid .ems-engine-state {margin-bottom:0}
+    .ems-switch-row {display:flex; align-items:center; gap:9px; flex-wrap:wrap; padding:8px 10px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-surface); font-weight:600}
+    .ems-switch-row .ems-dim {font-weight:400}
+    .ems-pass-compact {margin-top:11px; padding-top:9px; border-top:1px solid var(--em-border)}
+    .ems-pass-compact ol {list-style:none; padding:0; margin:0; display:grid; gap:4px}
+    .ems-pass-compact li {display:flex; align-items:center; gap:7px; flex-wrap:wrap; padding:5px 8px; border:1px solid var(--em-border); border-radius:9px; background:var(--em-surface); font:11px/1.5 var(--em-mono)}
+    .ems-pass-compact li time {color:var(--em-text-secondary)}
+    .ems-pass-compact li code {margin-left:auto}
+    .ems-chain-state {display:flex; align-items:center; gap:7px; flex-wrap:wrap; font-size:12px; color:var(--em-text-secondary)}
+    .ems-chain-state code {font:11px var(--em-mono); background:var(--em-selected); border-radius:999px; padding:2px 7px}
+    .ems-node-grid {display:grid; gap:7px; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); margin-top:9px}
+    .ems-runtime-entry {display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; text-align:left; border:1px solid var(--em-border); border-radius:12px; padding:9px 11px; background:var(--em-surface); cursor:pointer; transition:transform 155ms var(--ems-ease),border-color 155ms}
+    .ems-runtime-entry:hover {border-color:var(--em-border-hover); transform:translateY(-1.5px)}
+    .ems-runtime-entry-main {display:grid; gap:3px; min-width:0}
+    .ems-runtime-entry-meta {display:flex; align-items:center; gap:6px; flex:none; font:11px var(--em-mono)}
+    @container ems-workspace (max-width:780px) {.ems-service-grid {grid-template-columns:minmax(0,1fr)}.ems-dream-bento {grid-template-columns:minmax(0,1fr)}}
     @container ems-workspace (max-width:900px) {.ems-brand {font-size:10px;letter-spacing:.06em}.ems-identity,.ems-command-actions {gap:4px}.ems-command {gap:5px}.ems-command-actions .ems-button {padding:4px 6px}.ems-theme-label {display:none}}
     @container ems-workspace (max-width:620px) {.ems-bento {grid-template-columns:minmax(0,1fr)}.ems-archive {height:auto; grid-template-rows:none}.ems-archive > :is(.ems-preferences,.ems-projects) {max-height:max(480px,calc(100dvh - 180px))}.ems-card {border-radius:14px}.ems-brand {display:none}.ems-identity > .ems-button {padding:4px 6px;font-size:10px}.ems-segments > button {padding:4px 7px}.ems-queue {max-width:110px;white-space:normal;text-align:center;line-height:1.1}.ems-kind-grid {gap:3px}.ems-kind {padding:5px}.ems-kind-name {font-size:11px;gap:3px}}
     @container ems-workspace (max-width:360px) {.ems-identity > .ems-button {white-space:normal;text-align:center;line-height:1.08}.ems-command {gap:3px}.ems-queue {font-size:9px !important}.ems-command-actions {gap:2px}}
@@ -547,16 +603,15 @@ const eventmemTheme = (() => {
     const { KINDS } = require('./tokens')
 
     const EN = {
-      档案:'Archive', 星图:'Star chart', 引擎:'Engine', 关闭:'Close', 返回:'Back', 常驻用户偏好与画像:'Standing preferences & profile', 全部:'All',
+      档案:'Archive', 星图:'Star chart', 梦境:'Dreaming', 设置:'Settings', 关闭:'Close', 返回:'Back', 常驻用户偏好与画像:'Standing preferences & profile', 全部:'All',
       常驻偏好:'Preferences', 项目档案:'Project archive', 记忆脉搏:'Memory pulse', 原子总数:'Atoms', 有效边数:'Edges', 已判对数:'Judged pairs',
       会话活动:'Session activity', 会话记录:'Sessions', '按事件聚合的会话时间范围，并非会话摘要。':'Session ranges derived from events, not summaries.',
-      未分类:'Uncategorized', '此文件未设置逐条确认时间或事件溯源。':'This file has no per-entry confirmation timestamps or event provenance.',
+      未分类:'Uncategorized', '没有逐条记录确认时间。':'This file has no per-entry confirmation timestamps or event provenance.',
       '档案文件更新时间':'Archive file modified', '未配置前置记忆目录。':'No front-memory directory is configured.', '暂无可读取的常驻偏好。':'No readable standing preferences.',
       '档案计入次要归属；星图按主项目显示星体。':'Archive counts secondary memberships; the chart groups stars by primary project.',
       '暂无项目':'No projects', '暂无项目简介':'No project description', '暂无项目基本信息':'No project context', '暂无会话活动':'No session activity',
       '在星图中探索 →':'Explore in star chart →', 最近活跃:'Last active', 创建时间:'Created', 未活跃:'No activity', 项目基本信息:'Project context', 项目简介:'Project description',
       事件:'Events', 活跃:'Active', 归档:'Archived', 'kind 分布':'Kind distribution', 决定:'Decision', 尝试:'Attempt', 结果:'Result', 变更:'Change', 教训:'Lesson',
-      运行控制:'Run controls', 实时日志:'Live logs', 调度脉冲:'Schedule pulse', 硬件控制舱:'Hardware bay', '最近几轮 pass':'Recent passes', 本进程日志:'Process log',
       当前轮:'This pass', 上次使用:'Last used', 待判事件:'Pending events', 待判对数:'Pairs remaining', 自动调度:'Schedule', 空闲:'Idle', 运行中:'Running', 已暂停:'Paused',
       等待计算:'Calculating', 已判:'Judged', 边:'edges', 对:'pairs', 完成:'Completed', '暂无运行记录':'No passes yet', '已在队列中':'Queued',
       后端链路:'Backend chain', 后端:'Backend', 模型:'Model', 模型与运行时:'Models & runtime', 连接:'Connection', '服务连接':'Service connection', '连接测试':'Test connection',
@@ -614,9 +669,7 @@ const eventmemTheme = (() => {
       '相关的记忆会自动串起来，下次聊天就能找回最有用的前因后果。':'Related memories are linked so the assistant can find the most useful context next time you chat.',
       '管理你的长期习惯':'Manage your lasting preferences',
       '这里存着你希望助手一直遵守的习惯、称呼和工作规矩，每次对话都会用到。':'Save what you want the assistant to remember in every chat, from what to call you to how you like to work.',
-      '这里存着你希望助手一直遵守的习惯、称呼和工作规矩，每次对话都会用到。Dreaming 会在后台整理常驻偏好与项目上下文，新结果立即生效并等待验证。':'Save what you want the assistant to remember in every chat, from what to call you to how you like to work. Dreaming organizes standing preferences and project context in the background; new results take effect immediately and await verification.',
       '点「新增」补充一条，点「删除」移除过时的习惯。切到「会话活动」可看最近聊过的会话。':'Choose “Add” to set a preference or “Delete” to remove outdated ones. Open “Session activity” to see your recent sessions.',
-      '点「新增」补充一条，点「删除」移除过时的习惯；在「增量梦境」卡片可查看待验证条目、确认版本或恢复旧版。切到「会话活动」可看最近聊过的会话。':'Choose “Add” to set a preference or “Delete” to remove outdated ones. In the Incremental Dreaming card you can inspect pending claims, confirm versions, or restore older ones. Open “Session activity” to see your recent sessions.',
       '按项目整理记忆':'Keep memories organized by project',
       '不同主题的对话会分到对应的项目卡片里，就像整理好的文件夹。':'Chats on different topics are grouped into project cards, like tidy folders.',
       '打开项目卡片可修改简介；点「在星图中探索」翻看这个项目的历史记录和来龙去脉。':'Open a project card to edit its description. Choose “Explore in star chart” to browse its past memories and see how they connect.',
@@ -627,17 +680,14 @@ const eventmemTheme = (() => {
       '安装或更换本地模型':'Install or change local models',
       '刚装好时可以按关键词搜索。装好本地模型后，搜索能理解意思，记忆之间也能自动连起来。':'You can already search by keyword. Local models let search understand meaning and automatically link related memories.',
       '在模型面板选择一键安装推荐组合':'Open “Models & runtime” and click “Install Recommended Bundle” to get semantic search and automatic memory linking ready out of the box. Power users can also connect LM Studio, local servers, or remote APIs in “Backend chain”.',
-      '点「模型与运行时」，选「一键安装推荐组合」。下载慢可切换到国内镜像。也可以在「后端链路」接入 LM Studio、本地服务或远程 API。Dreaming 的「配置增量」可为自动整理和深度整理单独配置一个 OpenAI-compatible 模型。':'Open “Models & runtime” and click “Install Recommended Bundle”. Switch to a China mirror if downloads are slow. You can also connect LM Studio, a local service, or a remote API in “Backend chain”. Dreaming’s “Incremental settings” can use a separate OpenAI-compatible model for automatic and deep runs.',
       '准备就绪':'You’re ready to go',
       '随时可以点右上角的「指南」再看一遍。现在要先配置模型，还是先随便逛逛？':'Open “Guide” at the top any time to see this again. Set up your models now or take a look around first.',
-      '随时可以点右上角的「指南」再看一遍。在「引擎 → 增量梦境」或「档案 → 增量梦境」可管理整理配置、待验证条目、深度整理运行与待确认提案。现在要先配置模型，还是先随便逛逛？':'Open “Guide” at the top any time to see this again. Use “Engine → Incremental Dreaming” or “Archive → Incremental Dreaming” to manage settings, pending claims, deep runs, and proposed changes. Set up your models now, or take a look around first.',
       '立即打开模型配置':'Open model setup now', '先自己逛逛':'Explore on my own', '先连接记忆服务':'Connect the memory service',
       '在本机搜索和整理记忆':'Search and organize memories on this device',
-      增量梦境:'Incremental dreaming', 深度梦境:'Deep Dreaming', 配置增量:'Incremental settings', 立即深度整理:'Run Deep Dreaming', 无需配置:'Not configured',
       已启用:'Enabled', 已关闭:'Disabled', 模型已配置:'Model configured', 未配置独立模型:'Independent model is not configured',
       增量游标:'Incremental cursor', 变更:'Changes', 最早等待:'Oldest wait', 上次运行:'Last run', 待验证:'Pending verification',
       候选假设:'Candidate hypothesis', 待确认提案:'Proposed change', 已人工确认:'Human confirmed', 深度已验证:'Deep verified', 已脱离:'Detached',
-      全部状态:'All statuses', 全部项目:'All projects', 暂无认知条目:'No claims yet', 全局偏好:'Global preferences', 认知条目:'Claim',
+      项目:'Project', 全部状态:'All statuses', 全部项目:'All projects', 暂无认知条目:'No claims yet', 全局偏好:'Global preferences', 认知条目:'Claim',
       版本历史:'Version history', 证据:'Evidence', 变更记录:'Change log', 确认:'Confirm', 恢复:'Restore',
       恢复到最近确认版本:'Restore latest confirmed', 确认此版本:'Confirm this version', 恢复此版本:'Restore this version', 已确认:'Confirmed', 已恢复:'Restored',
       操作失败:'Operation failed', 更新时间:'Updated', 当前版本:'Current', 点击查看事件:'View event', 事件原文:'Event content',
@@ -653,23 +703,55 @@ const eventmemTheme = (() => {
       跨项目只读检索:'Cross-project read-only retrieval', 允许修改当前项目:'Allow current project writes', 自定义提示:'Custom prompt',
       '可选：补充本次整理的重点（最多 8000 字）':'Optional focus for this run (up to 8000 characters)', 估算中:'Estimating…', 预计读取事件:'Events to read',
       预计批次:'Estimated batches', 工具调用预算:'Tool call budget', '预计 token':'Estimated tokens', 开始运行:'Start run', 刷新估算:'Refresh estimate',
-      开始失败:'Start failed', 配置增量梦境:'Incremental Dreaming settings', 自动整理已开启:'Automatic dreaming enabled',
       累计变化阈值:'Changes before a run', '空闲触发（分钟）':'Idle trigger (minutes)', '最长等待（小时）':'Max wait (hours)', 自定义提示词:'Custom prompt',
       独立模型:'Independent model', 接口路径:'API path', 模型名:'Model name', APIKey环境变量:'API key environment variable', '超时（秒）':'Timeout (seconds)',
       温度:'Temperature', 每次模型调用上限:'Max model calls', 每次工具调用上限:'Max tool calls', '上下文 token':'Context tokens', '最大输出 token':'Max output tokens',
       保存配置:'Save settings', 'API key 只从环境变量读取，不在此保存明文。':'The API key is read from the environment variable only; no secret is stored here.',
-      '深度复用同一独立模型配置。':'Deep runs reuse this independent model configuration.', 增量队列:'Incremental queue', 项目:'Project', 游标:'Cursor',
       暂无待处理的变更:'No pending changes', 查看:'Open', 审核状态:'Review status', 文件:'File', 分区:'Section', 版本:'Version', 内容:'Content', 理由:'Reason',
       深度运行:'Deep runs', 运行类型:'Kind', 触发:'Trigger', 范围:'Scope', 待处理:'Open', 拒绝:'Reject', 编辑提案:'Edit proposal',
       '第 {n} 版':'Version {n}', 正在运行:'Running', 已部分完成:'Partial', 已成功:'Completed', 未处理:'Unprocessed',
-      '点击条目查看版本、证据与变更记录。':'Open a claim to see versions, evidence, and its change log.',
-      '增量只修改真正变化的条目；重复证据只补充去重后的引用，不会自我验证。':'Incremental dreaming only changes entries that actually differ; repeated evidence is deduplicated and never self-verifies.',
       '历史深度运行':'Deep run history', '刷新列表':'Refresh list',
-      '增量修改会先生效并等待验证；这里可以确认或恢复到已确认版本。':'Incremental changes are live immediately and await verification; confirm or restore a confirmed version here.',
       暂无证据:'No evidence yet', 暂无变更记录:'No change log yet', 没有待处理的提案:'No open proposals', 进度:'Progress',
       需要人工复核:'Needs human review', 发送追问:'Send follow-up', '配置项必须是数字。':'Settings must be numbers.',
       已更新:'Updated', 已应用:'Applied', 已开始深度整理:'Deep Dreaming started',
-      展开:'Expand', '增量梦境在后台整理常驻偏好与项目上下文；展开后可查看待验证条目、深度整理运行与待确认提案。':'Dreaming organizes standing preferences and project context in the background. Expand to review pending claims, deep runs, and proposed changes.',
+      // Top-level spaces and Dreaming review/history
+      待审核:'Review', 整理记录:'Run history', 待确认:'Pending review', 待决定:'To decide', 全部待审:'All pending',
+      '自动整理已开启':'Auto organize on', '已是最新':'Up to date', '条待整理':'to organize', '自动整理已关闭':'Auto organize off', '未配置模型':'Model not configured',
+      条待审核:'to review', 目标项目:'Project', 改动内容:'Change', 来源事件:'Source events', 暂无来源事件:'No source events', 详情:'Details',
+      暂无待审核条目:'Nothing to review.', 暂无整理记录:'No runs yet.', 自动整理:'Auto organize', 深度整理:'Deep organize',
+      整理详情:'Run details', 待确认或待决定:'Pending / to decide', 全部待审项:'All pending', '待确认 / 待决定':'Pending / to decide',
+      '当前后台服务尚未启用梦境接口，请重启或更新后台服务。':'The background service does not expose Dreaming yet. Restart or update it and try again.',
+      '梦境数据加载失败':'Could not load Dreaming data', '后台梦境接口未启用':'Dreaming service unavailable',
+      开始深度整理:'Start deep organize', 整理设置:'Organize settings', 运行与配置:'Run & settings', 实时日志:'Live logs', 服务与调度:'Service & schedule',
+      模型与后端:'Models & backends', 关系判边:'Edge judgments', 本地运行时与模型管理:'Local runtime & models', 当前生效链路:'Active chain',
+      暂无节点:'No nodes', 未选择:'None', 运行时就绪:'Runtime ready', 运行时未就绪:'Runtime not ready', 运行时与模型文件:'Runtime and model files',
+      历史重算:'Recalculate history', '最近几轮':'Recent passes', 服务连接:'Service connection', 自动调度:'Auto schedule',
+      已暂停自动调度:'Auto schedule paused', 已开启自动调度:'Auto schedule on', 已开始处理:'Started', 已有任务在运行:'A run is already in progress',
+      梦境整理:'Dreaming', 高级选项:'Advanced options', '关注方向（可选）':'Focus (optional)', 预算预估:'Budget estimate',
+      开始深度整理:'Start deep organize', 保存:'Save', '只填写环境变量名，不保存密钥。':'Environment variable name only; no secret is stored.',
+      'Base URL':'Base URL', 模型名:'Model name', 'API Key 环境变量':'API key env var', 接口路径:'API path', 触发阈值:'Trigger threshold',
+      空闲分钟:'Idle minutes', '最长等待（小时）':'Max wait (hours)', '超时（秒）':'Timeout (seconds)', 温度:'Temperature',
+      每次模型调用上限:'Max model calls', 每次工具调用上限:'Max tool calls', '上下文 token':'Context tokens', '最大输出 token':'Max output tokens',
+      自定义提示词:'Custom prompt', 保存设置:'Save settings', 未保存:'Unsaved', 已是最新状态:'Up to date',
+      '档案：记住你的习惯与项目':'Archive: your habits and projects',
+      '这里存放你的长期偏好和每个项目的背景，每次聊天都会自动参考。':'Your standing preferences and each project’s background live here, ready for every chat.',
+      '点「新增」补充习惯；打开项目卡片可修改简介；点「在星图中探索」查看项目脉络。':'Choose “Add” to save a preference, open a project card to edit its summary, or explore the project in the star chart.',
+      '星图：看看记忆怎么连起来':'Star chart: see how memories connect',
+      '每个光点是一条记忆，连线表示它们互相关联，点开就能看原文和前因后果。':'Each point is a memory. Lines connect related memories; open one to read it and see what led to it.',
+      '左键拖动画布平移，滚轮缩放；点光点在右侧看详情，点错连的线可删除。':'Left-drag an empty area to pan and scroll to zoom. Select a point to read its details; select an incorrect line to remove it.',
+      '梦境：让记忆自己整理':'Dreaming: let memory organize itself',
+      '后台会定时整理偏好和项目内容，改动先放进「待审核」，你确认后才算数。':'Background runs tidy preferences and project notes. Changes wait in Review until you confirm them.',
+      '在这里确认或恢复条目；点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。':'Confirm or restore entries here. Choose “Start deep organize” for a full pass on one project, or “Organize settings” to configure the model.',
+      '设置：连接模型与服务':'Settings: connect models and services',
+      '在这里管理整理设置、模型后端与记忆预算，也能查看实时日志。':'Manage Dreaming settings, model backends, and memory budgets here, and read live logs.',
+      '先到「模型与后端」配置梦境整理或接入本地模型；下载慢可切换国内镜像。':'Configure Dreaming or connect a local model under “Models & backends”. Switch to a local mirror if downloads are slow.',
+      '梦境整理设置':'Dreaming settings', '打开设置':'Open settings',
+      '自动整理与深度整理共用这套模型':'Automatic and deep organization share this model',
+      已触发立即处理:'Immediate run started', 立即处理失败:'Immediate run failed', 未配置:'Not configured',
+      '已暂停，后台不会自动整理':'Paused — no background organization', 按计划自动整理:'Runs on schedule',
+      最近运行:'Recent runs', '本机运行时与已下载模型':'Local runtimes and downloaded models',
+      '重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。':'Restart the eventmem service? It will be briefly unavailable while in-flight work finishes.',
+      '暂时无法读取审核条目':'Could not load review items', '暂时无法读取整理记录':'Could not load runs',
 
     }
     const KIND_NAMES = { decision:'决定', attempt:'尝试', result:'结果', change:'变更', lesson:'教训' }
@@ -791,25 +873,18 @@ const eventmemTheme = (() => {
 
     const ONBOARDING_KEY = 'eventmem.onboarding.v1'
     const TOUR = [
-      { title:'欢迎来到记忆后台', cards:[
-        ['自动记下对话重点', '聊过的重要决定、资料和背景会按时间存成一条条记忆，不会互相覆盖。'],
-        ['习惯通用，项目分开', '你的长期习惯到哪都有效，每个项目的讨论各自整理，不会串台。'],
-        ['越用越懂你', '相关的记忆会自动串起来，下次聊天就能找回最有用的前因后果。'],
-      ] },
-      { space:'archive', target:'preferences', title:'管理你的长期习惯',
-        lead:'这里存着你希望助手一直遵守的习惯、称呼和工作规矩，每次对话都会用到。Dreaming 会在后台整理常驻偏好与项目上下文，新结果立即生效并等待验证。',
-        tip:'点「新增」补充一条，点「删除」移除过时的习惯；在「增量梦境」卡片可查看待验证条目、确认版本或恢复旧版。切到「会话活动」可看最近聊过的会话。' },
-      { space:'archive', target:'projects', title:'按项目整理记忆',
-        lead:'不同主题的对话会分到对应的项目卡片里，就像整理好的文件夹。',
-        tip:'打开项目卡片可修改简介；点「在星图中探索」翻看这个项目的历史记录和来龙去脉。' },
-      { space:'graph', target:'graph-canvas', title:'在星图里翻看记忆脉络',
-        lead:'每个光点都是一条记忆，连线表示它们有关联，例如一条记忆补充或更新了另一条。',
-        tip:'左键拖动空白处可平移，滚轮可缩放。点光点在右侧看原文和相关记忆；点错连的线可在右侧删掉。' },
-      { space:'engine', target:'models-runtime', title:'安装或更换本地模型',
-        lead:'刚装好时可以按关键词搜索。装好本地模型后，搜索能理解意思，记忆之间也能自动连起来。',
-        tip:'在模型面板选择一键安装推荐组合',
-        zhTip:'点「模型与运行时」，选「一键安装推荐组合」。下载慢可切换到国内镜像。也可以在「后端链路」接入 LM Studio、本地服务或远程 API。Dreaming 的「配置增量」可为自动整理和深度整理单独配置一个 OpenAI-compatible 模型。' },
-      { space:'engine', title:'准备就绪', lead:'随时可以点右上角的「指南」再看一遍。在「引擎 → 增量梦境」或「档案 → 增量梦境」可管理整理配置、待验证条目、深度整理运行与待确认提案。现在要先配置模型，还是先随便逛逛？' },
+      { space:'archive', target:'preferences', title:'档案：记住你的习惯与项目',
+        lead:'这里存放你的长期偏好和每个项目的背景，每次聊天都会自动参考。',
+        tip:'点「新增」补充习惯；打开项目卡片可修改简介；点「在星图中探索」查看项目脉络。' },
+      { space:'graph', target:'graph-canvas', title:'星图：看看记忆怎么连起来',
+        lead:'每个光点是一条记忆，连线表示它们互相关联，点开就能看原文和前因后果。',
+        tip:'左键拖动画布平移，滚轮缩放；点光点在右侧看详情，点错连的线可删除。' },
+      { space:'dreaming', target:'dream-review', title:'梦境：让记忆自己整理',
+        lead:'后台会定时整理偏好和项目内容，改动先放进「待审核」，你确认后才算数。',
+        tip:'在这里确认或恢复条目；点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。' },
+      { space:'settings', target:'models-runtime', title:'设置：连接模型与服务',
+        lead:'在这里管理整理设置、模型后端与记忆预算，也能查看实时日志。',
+        tip:'先到「模型与后端」配置梦境整理或接入本地模型；下载慢可切换国内镜像。' },
     ]
 
     function intersectTourRects(a, b) {
@@ -863,7 +938,7 @@ const eventmemTheme = (() => {
         return new Intl.RelativeTimeFormat(loc, { numeric:'auto' }).format(Math.trunc(delta / seconds), unit)
       }
       function useResource(api, path, version = '', interval = 0) {
-        const [view, setView] = useState({ data:null, error:'', loading:true })
+        const [view, setView] = useState({ data:null, error:'', status:0, loading:true })
         const [revision, setRevision] = useState(0)
         const reload = useCallback(() => setRevision(n => n + 1), [])
         useEffect(() => {
@@ -872,8 +947,13 @@ const eventmemTheme = (() => {
             if (live) setView(previous => previous.loading ? previous : { ...previous, loading:true })
             try {
               const data = await api(path)
-              if (live) setView({ data, error:'', loading:false })
-            } catch (error) { if (live) setView(previous => ({ ...previous, error:String(error.message || error), loading:false })) }
+              if (live) setView({ data, error:'', status:0, loading:false })
+            } catch (error) {
+              if (live) setView(previous => ({
+                ...previous, error:String(error.message || error),
+                status:Number(error?.status || error?.statusCode || 0), loading:false,
+              }))
+            }
             if (live && interval) timer = setTimeout(load, interval)
           }
           load()
@@ -1008,6 +1088,28 @@ const eventmemTheme = (() => {
       function ErrorLine({ view, t }) {
         return view.error ? h('div', { className:'ems-error', role:'alert' }, h('span', null, view.error), button(t('重试'), { onClick:view.reload })) : null
       }
+      function dreamUnavailable(view) {
+        if (!view?.error) return false
+        if ([404, 405, 501, 503].includes(Number(view.status))) return true
+        return /\b(404|405|501|503)\b|not[ _-]?found|unavailable|未启用|无法访问|no route/i.test(String(view.error))
+      }
+      function dreamErrorText(error, t) {
+        const view = { status:Number(error?.status || error?.statusCode || 0), error:String(error?.message || error) }
+        return dreamUnavailable(view)
+          ? t('当前后台服务尚未启用梦境接口，请重启或更新后台服务。')
+          : `${t('梦境数据加载失败')}：${String(error?.message || error)}`
+      }
+      function DreamNotice({ views, t, retry, forcedUnavailable }) {
+        const errored = views.filter(view => view?.error)
+        if (!errored.length) return null
+        const unavailable = forcedUnavailable || errored.some(dreamUnavailable)
+        const detail = errored.find(view => !dreamUnavailable(view))?.error
+        const text = unavailable
+          ? t('当前后台服务尚未启用梦境接口，请重启或更新后台服务。')
+          : `${t('梦境数据加载失败')}：${detail || errored[0].error}`
+        return h('div', { className:'ems-dream-notice ems-error', role:'alert', 'data-state':unavailable ? 'unavailable' : 'error' },
+          h('span', null, text), button(t('重试'), { onClick:retry }))
+      }
       function Pulse({ stats, t, locale, jump }) {
         const [hot, setHot] = useState(null)
         const entries = kindShares(stats?.kinds)
@@ -1046,7 +1148,7 @@ const eventmemTheme = (() => {
         return h(React.Fragment, null,
           fileTime ? dim(fileTime) : null,
           editing ? h('div', { className:'ems-edit' },
-            h('label', null, t('Markdown 正文'), h('textarea', { value:draft, onChange:e => setDraft(e.target.value), disabled:busy, rows:8, spellCheck:false })),
+            h('label', { className:'ems-field ems-field-wide' }, t('Markdown 正文'), h('textarea', { className:'ems-input ems-textarea', value:draft, onChange:e => setDraft(e.target.value), disabled:busy, rows:8, spellCheck:false })),
             dim(t('偏好修改不涉及向量。')),
             error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
             h('div', { className:'ems-edit-actions' },
@@ -1056,7 +1158,7 @@ const eventmemTheme = (() => {
               h('div', { className:'ems-edit-actions' },
                 button(t('删除'), { className:'ems-button ems-pref-danger', onClick:remove }),
                 button(t('编辑'), { onClick:() => setEditing(true) }))),
-          dim(t('此文件未设置逐条确认时间或事件溯源。')))
+          dim(t('没有逐条记录确认时间。')))
       }
       function AddPreference({ api, t, original, anchor, category, close, done }) {
         const [draft, setDraft] = useState('')
@@ -1074,8 +1176,8 @@ const eventmemTheme = (() => {
           finally { setBusy(false) }
         }
         return h('div', { className:'ems-edit ems-add' },
-          h('label', null, t('常驻偏好'), h('textarea', {
-            value:draft, onChange:e => setDraft(e.target.value), disabled:busy, rows:4, spellCheck:false, placeholder:t('一条一行'),
+          h('label', { className:'ems-field ems-field-wide' }, t('常驻偏好'), h('textarea', {
+            className:'ems-input ems-textarea', value:draft, onChange:e => setDraft(e.target.value), disabled:busy, rows:4, spellCheck:false, placeholder:t('一条一行'),
           })),
           category === null ? null : dim(`${t('新增到')} · ${category || t('未分类')}`),
           dim(t('偏好修改不涉及向量。')),
@@ -1155,8 +1257,8 @@ const eventmemTheme = (() => {
         return h(React.Fragment, null,
           h('div', { className:'ems-chips' }, dim(`${t('创建时间')} · ${guardDate(p.created_ts, locale)}`), dim(`${t('最近活跃')} · ${guardDate(p.last, locale)}`), dim(`${number(p.events, locale)} ${t('事件')}`), dim(t(p.status === 'active' ? '活跃' : p.status === 'archived' ? '归档' : p.status))),
           editing ? h('div', { className:'ems-edit' },
-            h('label', null, t('项目简介'), h('textarea', { value:summary, onChange:e => setSummary(e.target.value), disabled:busy, rows:3, spellCheck:false })),
-            h('label', null, t('项目基本信息'), h('textarea', { value:context, onChange:e => setContext(e.target.value), disabled:busy, rows:12, spellCheck:false })),
+            h('label', { className:'ems-field ems-field-wide' }, t('项目简介'), h('textarea', { className:'ems-input ems-textarea', value:summary, onChange:e => setSummary(e.target.value), disabled:busy, rows:3, spellCheck:false })),
+            h('label', { className:'ems-field ems-field-wide' }, t('项目基本信息'), h('textarea', { className:'ems-input ems-textarea', value:context, onChange:e => setContext(e.target.value), disabled:busy, rows:12, spellCheck:false })),
             dim(t('偏好与项目基本信息不涉及向量；保存简介后会重算简介向量，不重算事件向量。')),
             error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
             h('div', { className:'ems-edit-actions' },
@@ -1173,7 +1275,7 @@ const eventmemTheme = (() => {
         const archive = useResource(api, 'mem/archive', version)
         const stats = useResource(api, 'stats', version, 5000)
         const [layer, setLayer] = useState('preferences')
-        useLayoutEffect(() => { if (tourStep === 2) setLayer('preferences') }, [tourStep])
+        useLayoutEffect(() => { if (tourStep === 1) setLayer('preferences') }, [tourStep])
         const [category, setCategory] = useState(null)
         const [detail, setDetail] = useState(null)
         const detailRef = useRef(detail)
@@ -1210,8 +1312,8 @@ const eventmemTheme = (() => {
         const notes = useMemo(() => preferenceNotes(preferences?.text), [preferences?.text])
         const archiveReady = Boolean(data) && !archive.loading && !archive.error
         // Samples stand in for an empty archive, never for real content the parser could not read.
-        const showPrefsExample = tourStep === 2 && layer === 'preferences' && archiveReady && notes.length === 0 && !rawPrefsText.trim()
-        const showProjectsExample = tourStep === 3 && archiveReady && projects.length === 0
+        const showPrefsExample = tourStep === 1 && layer === 'preferences' && archiveReady && notes.length === 0 && !rawPrefsText.trim()
+        const showProjectsExample = tourStep === 1 && archiveReady && projects.length === 0
         const cats = [...new Set(notes.map(note => note.category))]
         const visibleNotes = notes.filter(note => category === null || !cats.includes(category) || note.category === category)
         const original = preferences?.text ?? ''
@@ -1258,7 +1360,7 @@ const eventmemTheme = (() => {
                       setSavedMessage(''); setDetail({note, original, fileTime})
                     },
                   }, h('small', null, note.category || t('未分类')), h('span', null, note.text)),
-                  selecting ? h('input', { type:'checkbox', className:'ems-pref-check', checked:selection.ids.includes(note.id),
+                  selecting ? h('input', { type:'checkbox', className:'ems-pref-check ems-check-input', checked:selection.ids.includes(note.id),
                     'aria-label':`${t('勾选要删除的偏好')} · ${note.text.slice(0, 60)}`, onChange:() => toggleNote(note.id) }) : null))
                   : h(React.Fragment, null,
                     showPrefsExample ? SAMPLE_PREFS.map(([cat, text], idx) => h('div', {
@@ -1267,7 +1369,7 @@ const eventmemTheme = (() => {
                     // The empty notice stays visible beside the example so the real state is never hidden.
                     data ? dim(t(preferences?.configured ? '暂无可读取的常驻偏好。' : '未配置前置记忆目录。'), { className:'ems-dim ems-example-note' })
                       : dim(archive.error ? '—' : t('载入中')))))
-              : h(React.Fragment, null, dim(t('按事件聚合的会话时间范围，并非会话摘要。')),
+              : h(React.Fragment, null,
                 h('div', { className:'ems-note-stack', tabIndex:data?.sessions?.length ? 0 : undefined, 'aria-label':t('会话记录') }, data?.sessions?.length ? data.sessions.map(session => h('div', { className:'ems-session', key:session.id },
                   h('strong', { title:session.id }, session.id), h('span', null, `${number(session.count, locale)} ${t('事件')}`), dim(`${guardDate(session.first, locale)} → ${guardDate(session.last, locale)}`))) : dim(t('暂无会话活动'))))),
           h(Card, { label:'02 / PROJECTS', title:t('项目档案'), nth:1, className:'ems-projects', tour:'projects', action:button(t('刷新'), { onClick:archive.reload }) },
@@ -1280,7 +1382,6 @@ const eventmemTheme = (() => {
               }, h('span', { className:'ems-project-title' }, h('strong', null, t(name)), h('span', { className:'ems-example-head' }, h('span', { className:'ems-example-badge' }, t('示例')), h('b', { title:t('事件') }, number(count, locale)))),
                 dim(t(desc)), h('small', null, `${number(count, locale)} ${t('事件')}`))))
               : dim(data ? t('暂无项目') : archive.error ? '—' : t('载入中'))),
-          h(DreamingCard, { api, t, locale, version, projects, notify, lazy: true }),
           h(Pulse, { stats:stats.data, t, locale, jump }))),
           detail && !removing ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), eyebrow:p ? '02 / PROJECTS' : '01 / PREFERENCES', closeLabel:t('关闭'), close, busy:editor.busy }, dismiss =>
             p ? h(ProjectDetail, { project:p, api, t, locale, editState, close:dismiss, saved:message => dismiss(() => saved(detail, message)), jump:target => dismiss(() => { setDetail(null); jump(target) }) })
@@ -1332,7 +1433,7 @@ const eventmemTheme = (() => {
           try {
             await api(`dream/claims/${claimId}/${path}`, body || {})
             notify(t(message)); view.reload(); if (onChanged) onChanged()
-          } catch (error) { setActionError(String(error.message || error)) }
+          } catch (error) { setActionError(dreamErrorText(error, t)) }
           finally { setBusy(false) }
         }
         const peekEvent = async id => {
@@ -1342,7 +1443,7 @@ const eventmemTheme = (() => {
         }
         return h(Dialog, { title:t('条目详情'), eyebrow:'DREAMING / CLAIM', wide:true, closeLabel:t('关闭'), close, busy }, () =>
           h(React.Fragment, null,
-            h(ErrorLine, { view, t }),
+            h(DreamNotice, { views:[view], t, retry:view.reload }),
             actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
             claim ? h(React.Fragment, null,
               h('div', { className:'ems-chips' },
@@ -1350,12 +1451,9 @@ const eventmemTheme = (() => {
                 dim(`${claim.scope}${claim.project ? ` · ${claim.project}` : ''} · ${claim.file}${claim.section ? ` / ${claim.section}` : ''}`, { className:'ems-dim ems-mono' }),
                 dim(`${t('版本')} ${claim.version}`, { className:'ems-dim ems-mono' })),
               h('div', { className:'ems-dream-text', 'data-dream-claim-text':claim.id }, claim.text || '—'),
-              dim(claim.status === 'pending'
-                ? t('增量修改会先生效并等待验证；这里可以确认或恢复到已确认版本。')
-                : t('点击条目查看版本、证据与变更记录。')),
               h('div', { className:'ems-edit-actions' },
                 ['pending', 'candidate', 'proposed'].includes(claim.status)
-                  ? button(t('确认此版本'), { className:'ems-button strong', disabled:busy, onClick:() => runAction('confirm', { version:claim.version }, '已确认') }) : null,
+                  ? button(t('确认此版本'), { className:'ems-button strong', disabled:busy, 'data-claim-confirm':'', onClick:() => runAction('confirm', { version:claim.version }, '已确认') }) : null,
                 button(t('恢复到最近确认版本'), { disabled:busy, onClick:() => runAction('restore', {}, '已恢复') })),
               h('h3', null, t('版本历史')),
               h('div', { className:'ems-dream-list' }, (data.versions || []).slice().reverse().map(version => h('div', { className:'ems-dream-row', key:`${version.claim_id || claim.id}:${version.version}` },
@@ -1491,22 +1589,22 @@ const eventmemTheme = (() => {
               open.length ? h(React.Fragment, null, h('h3', null, `${t('待处理提案')} · ${open.length}`),
                 dim(t('未勾选的项目将按拒绝处理。')),
                 h('div', { className:'ems-dream-proposals' }, open.map(proposal => h('div', { className:'ems-dream-proposal', key:proposal.claim_id },
-                  h('label', { className:'ems-dream-check' },
-                    h('input', { type:'checkbox', checked:selected[proposal.claim_id] !== false, disabled:busy,
+                  h('label', { className:'ems-check ems-dream-check' },
+                    h('input', { type:'checkbox', className:'ems-check-input', checked:selected[proposal.claim_id] !== false, disabled:busy,
                       onChange:event => setSelected(previous => ({ ...previous, [proposal.claim_id]:event.target.checked })) }),
                     h('span', null, h('b', null, proposal.operation || 'MODIFY'), ' · ', proposal.claim_id)),
                   dim(`${proposal.scope || proposal.project || '*'} / ${proposal.file || '—'}${proposal.section ? ` / ${proposal.section}` : ''}${proposal.requires_human_review ? ` · ${t('需要人工复核')}` : ''}${proposal.review_reason ? ` · ${proposal.review_reason}` : ''}`),
                   proposal.diff ? h('pre', { className:'ems-dream-diff' }, proposal.diff) : null,
                   proposal.reason ? dim(proposal.reason) : null,
-                  h('label', { className:'ems-dream-edit' }, t('编辑提案'),
-                    h('textarea', { value:edits[proposal.claim_id] ?? proposal.new_text ?? '', disabled:busy, rows:3, spellCheck:false,
+                  h('label', { className:'ems-field ems-dream-edit' }, t('编辑提案'),
+                    h('textarea', { className:'ems-input ems-textarea', value:edits[proposal.claim_id] ?? proposal.new_text ?? '', disabled:busy, rows:3, spellCheck:false,
                       onChange:event => setEdits(previous => ({ ...previous, [proposal.claim_id]:event.target.value })) })),
                   dim((proposal.support_ids || []).map(id => `#${id}`).join(' '), { className:'ems-dim ems-mono' })))),
                 h('div', { className:'ems-edit-actions' },
                   button(t('应用决策'), { className:'ems-button strong', disabled:busy, onClick:applyDecisions }))) : null,
               showFollowup ? h(React.Fragment, null, h('h3', null, t('后续追问')),
-                h('label', { className:'ems-dream-edit' }, t('追问内容'),
-                  h('textarea', { value:followup, disabled:busy, rows:3, maxLength:4000, placeholder:t('可选：补充本次整理的重点（最多 8000 字）'), onChange:event => setFollowup(event.target.value) })),
+                h('label', { className:'ems-field ems-dream-edit' }, t('追问内容'),
+                  h('textarea', { className:'ems-input ems-textarea', value:followup, disabled:busy, rows:3, maxLength:4000, placeholder:t('可选：补充本次整理的重点（最多 8000 字）'), onChange:event => setFollowup(event.target.value) })),
                 h('div', { className:'ems-edit-actions' },
                   button(t('发送追问'), { className:'ems-button strong', disabled:busy || !followup.trim(), onClick:() => { const question = followup.trim(); setFollowup(''); return post('followup', { revision:detail.revision || 1, question }, '追问已完成') } }))) : null,
               (detail.followups || []).length ? h(React.Fragment, null, h('h3', null, t('后续追问')),
@@ -1514,8 +1612,116 @@ const eventmemTheme = (() => {
                   h('div', { className:'ems-dream-row-text' }, item.question || '—'),
                   dim(item.answer || '', { className:'ems-dim' }))))) : null)))
       }
-      function DreamConfigDialog({ api, t, notify, close }) {
-        const view = useResource(api, 'config')
+      function DreamingPage({ api, t, locale, version, projects, notify, openSettings }) {
+        const statusView = useResource(api, 'dream/status', version, 5000)
+        const configView = useResource(api, 'config', version)
+        const archiveView = useResource(api, 'mem/archive', version)
+        const [tick, setTick] = useState(0)
+        const [deepOpen, setDeepOpen] = useState(false)
+        const [runId, setRunId] = useState(null)
+        const [claimId, setClaimId] = useState(null)
+        const [claimStatus, setClaimStatus] = useState('open')
+        const [projectFilter, setProjectFilter] = useState('all')
+        const [busyClaim, setBusyClaim] = useState('')
+        const [actionError, setActionError] = useState('')
+        const data = statusView.data
+        const dream = configView.data?.effective?.dreaming
+        const scopes = data?.scopes || []
+        const runsView = useResource(api, 'dream/runs?limit=20', `${version}:${tick}`, 5000)
+        const runs = runsView.data?.runs || []
+        const claimQuery = `dream/claims?limit=200${claimStatus === 'open' ? '&status=pending,candidate,proposed' : claimStatus === 'all' ? '' : `&status=${encodeURIComponent(claimStatus)}`}${projectFilter !== 'all' ? `&project=${encodeURIComponent(projectFilter)}` : ''}`
+        const claimsView = useResource(api, claimQuery, `${version}:${tick}`, 5000)
+        const claims = claimsView.data?.claims || []
+        const projectNames = (projects || archiveView.data?.projects || []).map(p => typeof p === 'string' ? p : p.name).filter(Boolean)
+        const dreamViews = [statusView, configView, runsView, claimsView]
+        const unavailable = dreamViews.some(dreamUnavailable)
+        const pendingChanges = scopes.reduce((sum, scope) => sum + (Number(scope.pending_changes) || 0), 0)
+        const pendingClaims = claims.length
+        const capsule = unavailable ? t('后台梦境接口未启用')
+          : !data ? t('连接中…')
+          : !data.llm_configured ? t('未配置模型')
+          : dream?.enabled === false ? t('自动整理已关闭')
+          : pendingChanges > 0 ? `${pendingChanges} ${t('条待整理')}`
+          : pendingClaims > 0 ? `${pendingClaims} ${t('条待审核')}`
+          : `${t('自动整理已开启')} · ${t('已是最新')}`
+        const capsuleState = unavailable ? 'error' : !data ? 'loading' : !data.llm_configured ? 'warn'
+          : dream?.enabled === false ? 'off' : (pendingChanges > 0 || pendingClaims > 0) ? 'warn' : 'ok'
+        const refresh = () => { statusView.reload(); configView.reload(); runsView.reload(); claimsView.reload() }
+        const reloadAll = () => { setTick(n => n + 1); statusView.reload(); runsView.reload() }
+        const actClaim = async (claim, action) => {
+          setActionError(''); setBusyClaim(`${claim.id}:${action}`)
+          try {
+            const body = action === 'confirm' ? { version:claim.version } : {}
+            await api(`dream/claims/${claim.id}/${action}`, body)
+            notify(t(action === 'confirm' ? '已确认' : '已恢复'))
+            reloadAll()
+          } catch (error) { setActionError(dreamErrorText(error, t)) }
+          finally { setBusyClaim('') }
+        }
+        return h(React.Fragment, null,
+          h('div', { className:'ems-scroll' }, h('div', { className:'ems-dream-wrap' },
+            h('div', { className:'ems-dream-top' },
+              h('span', { className:'ems-dream-capsule', 'data-state':capsuleState, role:'status' },
+                statusDot(capsuleState === 'ok'), capsule),
+              h('div', { className:'ems-dream-top-actions' },
+                button(t('开始深度整理'), { className:'ems-button strong', 'data-dream-start':'', onClick:() => setDeepOpen(true) }),
+                button(t('整理设置'), { 'data-dream-settings':'', onClick: () => openSettings?.() }))),
+            h(DreamNotice, { views:dreamViews, t, retry:refresh, forcedUnavailable:unavailable }),
+            h('div', { className:'ems-bento ems-dream-bento' },
+              h(Card, { label:'01 / REVIEW', title:t('待审核'), nth:0, className:'ems-dream-review', tour:'dream-review',
+                action:button(t('刷新'), { onClick:refresh }) },
+                actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
+                h('div', { className:'ems-dream-filters' },
+                  h(Select, { label:t('审核状态'), value:claimStatus, onChange:value => { setActionError(''); setClaimStatus(value) }, options:[
+                    { value:'open', label:t('待确认 / 待决定') },
+                    { value:'all', label:t('全部') },
+                    ...Object.entries(CLAIM_STATUS_LABELS).map(([value, label]) => ({ value, label:t(label) })),
+                  ] }),
+                  h(Select, { label:t('项目'), value:projectFilter, onChange:value => { setActionError(''); setProjectFilter(value) }, options:[
+                    { value:'all', label:t('全部项目') }, { value:'*', label:t('全局偏好') },
+                    ...projectNames.map(name => ({ value:name, label:name })),
+                  ] })),
+                claims.length ? h('div', { className:'ems-dream-list ems-dream-review-list' }, claims.map(claim => {
+                  const target = claim.scope === '*' ? t('全局偏好') : (claim.project || claim.scope || t('项目'))
+                  const place = claim.file ? `${claim.project || claim.scope || t('项目')} / ${claim.file}${claim.section ? ` / ${claim.section}` : ''}` : target
+                  const evidence = (claim.evidence || []).map(item => `#${item.event_id}`).filter(label => label !== '#undefined')
+                  const reviewable = ['pending', 'candidate', 'proposed'].includes(claim.status)
+                  return h('div', { key:claim.id, className:'ems-dream-row ems-dream-claim ems-dream-claim-row', 'data-claim-id':claim.id },
+                    h('div', { className:'ems-dream-row-main' },
+                      h(DreamStatus, { status:claim.status, t }),
+                      h('strong', null, target),
+                      h('span', { className:'ems-dim ems-mono' }, place),
+                      dim(guardDate(claim.updated_ts, locale), { className:'ems-dim ems-mono' })),
+                    h('div', { className:'ems-dream-row-text', 'data-dream-claim-text':claim.id }, claim.text || ''),
+                    h('div', { className:'ems-dream-row-foot' },
+                      dim(`${t('来源事件')} · ${evidence.length ? evidence.join(' ') : t('暂无来源事件')}`, { className:'ems-dim ems-mono' }),
+                      dim(`${t('版本')} v${claim.version}`, { className:'ems-dim ems-mono' })),
+                    h('div', { className:'ems-dream-row-actions' },
+                      button(t('确认'), { className:'ems-button strong', disabled:Boolean(busyClaim) || !reviewable, 'data-claim-confirm':'', onClick:() => actClaim(claim, 'confirm') }),
+                      button(t('详情'), { 'data-claim-action':'details', onClick:() => { setActionError(''); setClaimId(claim.id) } }),
+                      button(t('恢复'), { disabled:Boolean(busyClaim), 'data-claim-action':'restore', onClick:() => actClaim(claim, 'restore') })))
+                })) : h('div', { className:'ems-dream-empty' }, t(claimsView.loading ? '载入中' : '暂无待审核条目'))),
+              h(Card, { label:'02 / TIMELINE', title:t('整理记录'), nth:1, className:'ems-dream-history' },
+                runs.length ? h('div', { className:'ems-dream-list ems-dream-run-list' }, runs.map(run => {
+                  const deep = run.kind === 'deep'
+                  const applied = run.detail?.applied_count
+                  const scope = run.scope === '*' ? t('全局偏好') : (run.scope || t('未选择'))
+                  return h('button', { key:run.id, type:'button', className:'ems-dream-row ems-dream-run', 'data-run-id':run.id, 'data-run-kind':deep ? 'deep' : 'incremental', onClick:() => setRunId(run.id) },
+                    h('div', { className:'ems-dream-row-main' },
+                      h('span', { className:'ems-dream-status', 'data-status':run.status }, t(RUN_STATUS_LABELS[run.status] || run.status)),
+                      h('strong', null, deep ? t('深度整理') : t('自动整理')),
+                      dim(`${scope} · ${guardDate(run.started_ts, locale)}`, { className:'ems-dim ems-mono' }),
+                      h('span', { className:'ems-dream-open' }, t('详情'), ' →')),
+                    h('div', { className:'ems-dream-row-foot' },
+                      run.error ? dim(run.error, { className:'ems-dim' }) : null,
+                      applied !== undefined ? dim(`${t('已应用')} ${applied}`, { className:'ems-dim ems-mono' }) : null))
+                })) : h('div', { className:'ems-dream-empty' }, t(runsView.loading ? '载入中' : '暂无整理记录')))))),
+          deepOpen ? h(DeepDreamDialog, { api, t, locale, notify, projects:projectNames, close:() => setDeepOpen(false), done:id => { setDeepOpen(false); setRunId(id); reloadAll() } }) : null,
+          runId ? h(DeepRunDialog, { runId, api, t, locale, notify, close:() => { setRunId(null); refresh() }, onChanged:() => { reloadAll() } }) : null,
+          claimId ? h(ClaimDialog, { claimId, api, t, locale, notify, close:() => setClaimId(null), onChanged:() => { reloadAll(); notify(t('已更新')) } }) : null)
+      }
+      function DreamSettings({ api, t, notify, version }) {
+        const view = useResource(api, 'config', version)
         const [form, setForm] = useState(null)
         const [busy, setBusy] = useState(false)
         const [error, setError] = useState('')
@@ -1538,14 +1744,13 @@ const eventmemTheme = (() => {
           setError('')
           const numbers = ['events_threshold', 'idle_minutes', 'max_wait_hours']
           const llmNumbers = ['timeout', 'temperature', 'max_model_calls', 'max_tool_calls', 'context_tokens', 'max_output_tokens']
-          const dreaming = { ...form }
+          const dreaming = { ...form, llm:{ ...form.llm } }
           for (const key of numbers) {
             const value = Number(form[key])
             if (!Number.isFinite(value) || value < 0) { setError(t('配置项必须是数字。')); return }
             dreaming[key] = value
           }
           dreaming.events_threshold = Math.max(1, Math.round(dreaming.events_threshold))
-          dreaming.llm = { ...form.llm }
           for (const key of llmNumbers) {
             const value = Number(form.llm[key])
             if (!Number.isFinite(value) || value < 0) { setError(t('配置项必须是数字。')); return }
@@ -1554,149 +1759,61 @@ const eventmemTheme = (() => {
           setBusy(true)
           try {
             await api('config', { dreaming })
-            notify(t('已保存')); close()
+            notify(t('已保存')); view.reload()
           } catch (e) { setError(`${t('保存失败')}：${String(e.message || e)}`) }
           finally { setBusy(false) }
         }
-        return h(Dialog, { title:t('配置增量梦境'), eyebrow:'DREAMING / SETTINGS', wide:true, closeLabel:t('关闭'), close, busy }, () =>
-          h(React.Fragment, null,
-            h(ErrorLine, { view, t }),
-            !form ? dim(view.error ? '—' : t('载入中')) : h(React.Fragment, null,
-              h('label', { className:'ems-dream-field ems-dream-toggle' },
-                h('input', { type:'checkbox', checked:form.enabled, onChange:event => field('enabled', event.target.checked) }), t('自动整理已开启')),
-              h('div', { className:'ems-dream-fields' },
-                h('label', null, t('累计变化阈值'), h('input', { type:'number', min:1, step:1, value:form.events_threshold, onChange:event => field('events_threshold', event.target.value) })),
-                h('label', null, t('空闲触发（分钟）'), h('input', { type:'number', min:0, step:1, value:form.idle_minutes, onChange:event => field('idle_minutes', event.target.value) })),
-                h('label', null, t('最长等待（小时）'), h('input', { type:'number', min:0, step:1, value:form.max_wait_hours, onChange:event => field('max_wait_hours', event.target.value) })),
-                h('label', { className:'ems-dream-wide' }, t('自定义提示词'), h('textarea', { rows:3, maxLength:8000, value:form.custom_prompt, onChange:event => field('custom_prompt', event.target.value), spellCheck:false }))),
-              h('h3', null, t('独立模型')),
-              dim(t('深度复用同一独立模型配置。')),
-              h('div', { className:'ems-dream-fields' },
-                h('label', null, 'Base URL', h('input', { type:'url', value:form.llm.base_url, placeholder:'http://127.0.0.1:1234', onChange:event => llmField('base_url', event.target.value) })),
-                h('label', null, t('接口路径'), h('input', { value:form.llm.path, onChange:event => llmField('path', event.target.value) })),
-                h('label', null, t('模型名'), h('input', { value:form.llm.model, onChange:event => llmField('model', event.target.value) })),
-                h('label', null, t('APIKey环境变量'), h('input', { value:form.llm.api_key_env, placeholder:'DREAMING_API_KEY', onChange:event => llmField('api_key_env', event.target.value) })),
-                h('label', null, t('超时（秒）'), h('input', { type:'number', min:1, step:1, value:form.llm.timeout, onChange:event => llmField('timeout', event.target.value) })),
-                h('label', null, t('温度'), h('input', { type:'number', min:0, max:2, step:0.1, value:form.llm.temperature, onChange:event => llmField('temperature', event.target.value) })),
-                h('label', null, t('每次模型调用上限'), h('input', { type:'number', min:1, step:1, value:form.llm.max_model_calls, onChange:event => llmField('max_model_calls', event.target.value) })),
-                h('label', null, t('每次工具调用上限'), h('input', { type:'number', min:0, step:1, value:form.llm.max_tool_calls, onChange:event => llmField('max_tool_calls', event.target.value) })),
-                h('label', null, t('上下文 token'), h('input', { type:'number', min:512, step:1, value:form.llm.context_tokens, onChange:event => llmField('context_tokens', event.target.value) })),
-                h('label', null, t('最大输出 token'), h('input', { type:'number', min:64, step:1, value:form.llm.max_output_tokens, onChange:event => llmField('max_output_tokens', event.target.value) }))),
-              dim(t('API key 只从环境变量读取，不在此保存明文。')),
-              error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
-              h('div', { className:'ems-edit-actions' },
-                button(t('取消'), { disabled:busy, onClick:close }),
-                button(t(busy ? '保存中' : '保存配置'), { className:'ems-button strong', disabled:busy, onClick:save })))))
-      }
-      function DreamingCard(props) {
-        const { t, lazy } = props
-        const [open, setOpen] = useState(!lazy)
-        if (!open) {
-          return h('div', { className:'ems-card ems-dream ems-full ems-dream-collapsed' },
-            h('div', { className:'ems-card-head' },
-              h('div', { className:'ems-card-title' }, h('span', { className:'ems-card-label' }, '05 / DREAMING'), h('h3', null, t('增量梦境'))),
-              button(t('展开'), { className:'ems-button', onClick:() => setOpen(true) })),
-            dim(t('增量梦境在后台整理常驻偏好与项目上下文；展开后可查看待验证条目、深度整理运行与待确认提案。')))
-        }
-        return h(DreamingCardInner, props)
-      }
-      function DreamingCardInner({ api, t, locale, version, projects, notify }) {
-        const statusView = useResource(api, 'dream/status', version, 5000)
-        const configView = useResource(api, 'config', version)
-        const archiveView = useResource(api, 'mem/archive', version)
-        const [settingsOpen, setSettingsOpen] = useState(false)
-        const [deepOpen, setDeepOpen] = useState(false)
-        const [runId, setRunId] = useState(null)
-        const [tick, setTick] = useState(0)
-        const [listError, setListError] = useState('')
-        const data = statusView.data
-        const dream = configView.data?.effective?.dreaming
-        const scopes = data?.scopes || []
-        const runsView = useResource(api, 'dream/runs?limit=20', `${version}:${tick}`, 5000)
-        const runs = runsView.data?.runs || []
-        const [claimStatus, setClaimStatus] = useState('open')
-        const [projectFilter, setProjectFilter] = useState('all')
-        const claimQuery = `dream/claims?limit=200${claimStatus === 'open' ? '&status=pending,candidate,proposed' : claimStatus === 'all' ? '' : `&status=${encodeURIComponent(claimStatus)}`}${projectFilter !== 'all' ? `&project=${encodeURIComponent(projectFilter)}` : ''}`
-        const claimsView = useResource(api, claimQuery, `${version}:${tick}`, 5000)
-        const claims = claimsView.data?.claims || []
-        const [claimId, setClaimId] = useState(null)
-        const changed = () => { setTick(n => n + 1); statusView.reload(); claimsView.reload(); runsView.reload(); notify(t('已更新')) }
-        const projectNames = (projects || archiveView.data?.projects || []).map(p => typeof p === 'string' ? p : p.name)
-        const refresh = () => { statusView.reload(); claimsView.reload(); runsView.reload(); configView.reload() }
-        return h(React.Fragment, null,
-          h(Card, { label:'05 / DREAMING', title:t('增量梦境'), nth:5, className:'ems-dream ems-full',
-            action:h('div', { className:'ems-chips' },
-              button(t('配置增量'), { onClick:() => setSettingsOpen(true) }),
-              button(t('立即深度整理'), { className:'ems-button strong', onClick:() => setDeepOpen(true) })) },
-            h(ErrorLine, { view:statusView, t }), h(ErrorLine, { view:configView, t }), h(ErrorLine, { view:runsView, t }), h(ErrorLine, { view:claimsView, t }),
-            h('div', { className:'ems-chips' },
-              h('span', { className:'ems-dream-status', 'data-status':dream?.enabled ? 'enabled' : 'disabled' }, t(dream?.enabled ? '已启用' : '已关闭')),
-              h('span', { className:'ems-dream-status', 'data-status':data?.llm_configured ? 'enabled' : 'disabled' }, t(data?.llm_configured ? '模型已配置' : '未配置独立模型')),
-              dim(`${t('独立模型')} · ${dream?.llm?.model || '—'}`, { className:'ems-dim ems-mono' }),
-              dim(`${t('累计变化阈值')} ${dream?.events_threshold ?? '—'} · ${t('空闲触发（分钟）')} ${dream?.idle_minutes ?? '—'} · ${t('最长等待（小时）')} ${dream?.max_wait_hours ?? '—'}`, { className:'ems-dim ems-mono' })),
-            dim(t('增量只修改真正变化的条目；重复证据只补充去重后的引用，不会自我验证。')),
-            h('h3', null, t('增量队列')),
-            scopes.length ? h('div', { className:'ems-dream-table', role:'table', 'aria-label':t('增量队列') },
-              h('div', { className:'ems-dream-table-head', role:'row' },
-                h('span', null, t('项目')), h('span', null, t('游标')), h('span', null, t('变更')), h('span', null, t('最早等待')), h('span', null, t('上次运行')), h('span', null, t('待验证'))),
-              scopes.map(scope => h('div', { className:'ems-dream-table-row', role:'row', key:scope.scope },
-                h('strong', null, scope.scope === '*' ? t('全局偏好') : scope.scope),
-                h('span', { className:'ems-mono' }, number(scope.cursor, locale)),
-                h('span', { className:'ems-mono' }, number(scope.pending_changes, locale)),
-                h('span', { className:'ems-mono' }, scope.oldest_change_ts ? guardDate(scope.oldest_change_ts, locale) : '—'),
-                h('span', { className:'ems-mono' }, scope.last_run_ts ? guardDate(scope.last_run_ts, locale) : t('未运行')),
-                h('span', { className:'ems-mono' }, `${number(scope.pending_claims || 0, locale)} / ${number(scope.candidate_claims || 0, locale)} / ${number(scope.proposed_claims || 0, locale)}`)))) : dim(t('暂无待处理的变更')),
-            h('div', { className:'ems-dream-bar' },
-              h('h3', null, t('认知条目')),
-              h('div', { className:'ems-chips' },
-                h(Select, { label:t('全部状态'), value:claimStatus, onChange:setClaimStatus, options:[
-                  { value:'open', label:`${t('待验证')} / ${t('待确认提案')}` },
-                  { value:'all', label:t('全部状态') },
-                  ...Object.entries(CLAIM_STATUS_LABELS).map(([value, label]) => ({ value, label:t(label) })),
-                ] }),
-                h(Select, { label:t('项目'), value:projectFilter, onChange:setProjectFilter, options:[
-                  { value:'all', label:t('全部项目') }, { value:'*', label:t('全局偏好') },
-                  ...projectNames.map(name => ({ value:name, label:name })),
-                ] }),
-                button(t('刷新'), { onClick:refresh }))),
-            claims.length ? h('div', { className:'ems-dream-list' }, claims.map(claim => h('button', {
-              key:claim.id, type:'button', className:'ems-dream-row ems-dream-claim', onClick:() => setClaimId(claim.id),
-            },
-              h('div', { className:'ems-dream-row-main' },
-                h(DreamStatus, { status:claim.status, t }),
-                h('span', { className:'ems-dim ems-mono' }, `${claim.scope} · ${claim.file}${claim.section ? ` / ${claim.section}` : ''} · v${claim.version}`),
-                dim(guardDate(claim.updated_ts, locale), { className:'ems-dim ems-mono' })),
-              h('div', { className:'ems-dream-row-text' }, claim.text || '—'),
-              h('div', { className:'ems-dream-row-foot' },
-                dim(`${(claim.evidence || []).length} ${t('证据')}`, { className:'ems-dim ems-mono' }),
-                dim(t('点击条目查看版本、证据与变更记录。'))))))
-              : h('div', { className:'ems-dim' }, t(claimsView.error ? '—' : claimsView.loading ? '载入中' : '暂无认知条目')),
-            h('h3', null, t('历史深度运行')),
-            runs.length ? h('div', { className:'ems-dream-list' }, runs.map(run => h('div', { className:'ems-dream-row ems-dream-run', key:run.id },
-              h('div', { className:'ems-dream-row-main' },
-                h('span', { className:'ems-dream-status', 'data-status':run.status }, t(RUN_STATUS_LABELS[run.status] || run.status)),
-                h('strong', null, `#${run.id}`),
-                dim(`${run.kind || 'incremental'} · ${run.scope || '*'} · ${run.trigger || ''}`, { className:'ems-dim ems-mono' }),
-                dim(guardDate(run.started_ts, locale), { className:'ems-dim ems-mono' }),
-                run.kind === 'deep' ? button(t('查看'), { onClick:() => setRunId(run.id) }) : null),
-              run.error ? dim(run.error, { className:'ems-dim' }) : null,
-              run.kind !== 'deep' && run.detail?.applied_count !== undefined ? dim(`${t('已应用')} ${run.detail.applied_count}`, { className:'ems-dim ems-mono' }) : null)))
-              : h('div', { className:'ems-dim' }, t(runsView.error ? '—' : runsView.loading ? '载入中' : '暂无运行'))),
-          settingsOpen ? h(DreamConfigDialog, { api, t, notify, close:() => setSettingsOpen(false) }) : null,
-          deepOpen ? h(DeepDreamDialog, { api, t, locale, notify, projects:projectNames, close:() => setDeepOpen(false), done:id => { setDeepOpen(false); setRunId(id); changed() } }) : null,
-          runId ? h(DeepRunDialog, { runId, api, t, locale, notify, close:() => { setRunId(null); refresh() }, onChanged:() => { setTick(n => n + 1); refresh() } }) : null,
-          claimId ? h(ClaimDialog, { claimId, api, t, locale, notify, close:() => setClaimId(null), onChanged:changed }) : null)
+        const inputField = (key, label, value, change, attrs = {}) => h('label', { key, className:`ems-field${attrs.wide ? ' ems-field-wide' : ''}` },
+          h('span', null, label),
+          h('input', { className:'ems-input', type:attrs.type || 'text', value:value ?? '', disabled:busy,
+            ...(attrs.min !== undefined ? { min:attrs.min } : {}), ...(attrs.max !== undefined ? { max:attrs.max } : {}),
+            ...(attrs.step !== undefined ? { step:attrs.step } : {}), ...(attrs.placeholder ? { placeholder:attrs.placeholder } : {}),
+            onChange:event => change(event.target.value) }))
+        return h('section', { className:'ems-subcard ems-dream-settings-card', 'data-settings-section':'dreaming' },
+          h('div', { className:'ems-subcard-head' },
+            h('div', null, h('div', { className:'ems-kicker' }, 'DREAMING'), h('h3', null, t('梦境整理'))),
+            h('span', { className:'ems-dim' }, t('自动整理与深度整理共用这套模型'))),
+          h(DreamNotice, { views:[view], t, retry:view.reload }),
+          !form ? (view.error ? null : dim(t('载入中'))) : h(React.Fragment, null,
+            h('div', { className:'ems-form-grid' },
+              h('label', { className:'ems-check ems-check-wide' },
+                h('input', { type:'checkbox', className:'ems-check-input', checked:form.enabled, disabled:busy, onChange:event => field('enabled', event.target.checked) }),
+                h('span', null, t('自动整理'))),
+              inputField('base_url', 'Base URL', form.llm.base_url, value => llmField('base_url', value), { type:'url', placeholder:'http://127.0.0.1:1234' }),
+              inputField('model', t('模型名'), form.llm.model, value => llmField('model', value)),
+              inputField('api_key_env', t('API Key 环境变量'), form.llm.api_key_env, value => llmField('api_key_env', value), { placeholder:'DREAMING_API_KEY' })),
+            dim(t('只填写环境变量名，不保存密钥。'), { className:'ems-dim ems-form-note' }),
+            h('details', { className:'ems-advanced ems-dream-advanced' },
+              h('summary', null, t('高级选项')),
+              h('div', { className:'ems-form-grid' },
+                inputField('path', t('接口路径'), form.llm.path, value => llmField('path', value)),
+                inputField('events_threshold', t('触发阈值'), form.events_threshold, value => field('events_threshold', value), { type:'number', min:1, step:1 }),
+                inputField('idle_minutes', t('空闲分钟'), form.idle_minutes, value => field('idle_minutes', value), { type:'number', min:0, step:1 }),
+                inputField('max_wait_hours', t('最长等待（小时）'), form.max_wait_hours, value => field('max_wait_hours', value), { type:'number', min:0, step:1 }),
+                inputField('timeout', t('超时（秒）'), form.llm.timeout, value => llmField('timeout', value), { type:'number', min:1, step:1 }),
+                inputField('temperature', t('温度'), form.llm.temperature, value => llmField('temperature', value), { type:'number', min:0, max:2, step:0.1 }),
+                inputField('max_model_calls', t('每次模型调用上限'), form.llm.max_model_calls, value => llmField('max_model_calls', value), { type:'number', min:1, step:1 }),
+                inputField('max_tool_calls', t('每次工具调用上限'), form.llm.max_tool_calls, value => llmField('max_tool_calls', value), { type:'number', min:0, step:1 }),
+                inputField('context_tokens', t('上下文 token'), form.llm.context_tokens, value => llmField('context_tokens', value), { type:'number', min:512, step:1 }),
+                inputField('max_output_tokens', t('最大输出 token'), form.llm.max_output_tokens, value => llmField('max_output_tokens', value), { type:'number', min:64, step:1 }),
+                h('label', { key:'custom_prompt', className:'ems-field ems-field-wide' },
+                  h('span', null, t('自定义提示词')),
+                  h('textarea', { className:'ems-input ems-textarea', rows:3, maxLength:8000, value:form.custom_prompt, disabled:busy, spellCheck:false, onChange:event => field('custom_prompt', event.target.value) })))),
+            error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
+            h('div', { className:'ems-form-actions' },
+              button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save }))))
       }
       function DeepDreamDialog({ api, t, locale, notify, projects, close, done }) {
-        const [form, setForm] = useState({ project:'*', mode:'all', after:'', before:'', allowGlobal:true, crossRead:false, modifyCurrent:true, prompt:'', maxModelCalls:10, maxToolCalls:30, contextTokens:8192, maxOutputTokens:1200 })
+        const [form, setForm] = useState({ project:'*', mode:'all', after:'', before:'', prompt:'' })
         const [estimate, setEstimate] = useState(null)
         const [error, setError] = useState('')
+        const [unavailableApi, setUnavailableApi] = useState(false)
         const [busy, setBusy] = useState(false)
         const [estimating, setEstimating] = useState(false)
         const input = () => {
-          const body = { project:form.project, mode:form.mode, allow_global_prefs:form.allowGlobal, cross_project_read:form.crossRead,
-            modify_current_project:form.modifyCurrent, max_model_calls:Number(form.maxModelCalls) || 0, max_tool_calls:Number(form.maxToolCalls) || 0,
-            context_tokens:Number(form.contextTokens) || 0, max_output_tokens:Number(form.maxOutputTokens) || 0 }
+          const body = { project:form.project, mode:form.mode, allow_global_prefs:form.project === '*',
+            cross_project_read:false, modify_current_project:true,
+            max_model_calls:10, max_tool_calls:30, context_tokens:8192, max_output_tokens:1200 }
           if (form.mode === 'range') {
             const after = localTs(form.after); const before = localTs(form.before)
             if (after !== undefined) body.after_ts = after
@@ -1712,8 +1829,14 @@ const eventmemTheme = (() => {
             setEstimating(true); setError('')
             try {
               const result = await api('dream/estimate', JSON.parse(estimateBody))
-              if (live) setEstimate(result)
-            } catch (e) { if (live) { setEstimate(null); setError(String(e.message || e)) } }
+              if (live) { setEstimate(result); setUnavailableApi(false) }
+            } catch (e) {
+              if (live) {
+                setEstimate(null)
+                setUnavailableApi(dreamUnavailable({ error:e }))
+                setError(dreamErrorText(e, t))
+              }
+            }
             finally { if (live) setEstimating(false) }
           }, 400)
           return () => { live = false; clearTimeout(timer) }
@@ -1724,39 +1847,32 @@ const eventmemTheme = (() => {
           try {
             const run = await api('dream/runs', input())
             notify(t('已开始深度整理')); done(run.id)
-          } catch (e) { setError(`${t('开始失败')}：${String(e.message || e)}`) }
+          } catch (e) { setError(dreamErrorText(e, t)) }
           finally { setBusy(false) }
         }
-        const unavailable = Boolean(estimate) && estimate.available === false
+        const unavailable = (Boolean(estimate) && estimate.available === false) || unavailableApi
         return h(Dialog, { title:t('开始深度整理'), eyebrow:'DREAMING / DEEP', wide:true, closeLabel:t('关闭'), close, busy }, () =>
           h(React.Fragment, null,
-            h('div', { className:'ems-dream-fields' },
-              h('label', null, t('分析项目'),
-                h(Select, { label:t('分析项目'), value:form.project, onChange:value => setForm(previous => ({ ...previous, project:value, allowGlobal:value === '*' })), options:[
+            h('div', { className:'ems-form-grid ems-dream-fields' },
+              h('label', { className:'ems-field' }, h('span', null, t('分析项目')),
+                h(Select, { label:t('分析项目'), value:form.project, onChange:value => field('project', value), options:[
                   { value:'*', label:t('全部项目') }, ...projects.map(name => ({ value:name, label:name }))] })),
-              h('label', null, t('分析范围'),
+              h('label', { className:'ems-field' }, h('span', null, t('分析范围')),
                 h(Select, { label:t('分析范围'), value:form.mode, onChange:value => field('mode', value), options:[
                   { value:'all', label:t('全部历史') },
                   { value:'since_last', label:t('最近成功之后'), disabled:estimate?.has_previous === false },
                   { value:'range', label:t('时间范围') }] })),
-              form.mode === 'range' ? h('label', null, t('开始时间'), h('input', { type:'datetime-local', value:form.after, onChange:event => field('after', event.target.value) })) : null,
-              form.mode === 'range' ? h('label', null, t('结束时间'), h('input', { type:'datetime-local', value:form.before, onChange:event => field('before', event.target.value) })) : null,
-              h('label', { className:'ems-dream-wide' }, t('自定义提示'),
-                h('textarea', { rows:3, maxLength:8000, value:form.prompt, placeholder:t('可选：补充本次整理的重点（最多 8000 字）'), onChange:event => field('prompt', event.target.value), spellCheck:false }))),
-            h('div', { className:'ems-dream-flags' },
-              h('label', null, h('input', { type:'checkbox', checked:form.allowGlobal, onChange:event => field('allowGlobal', event.target.checked) }), t('允许写入全局偏好')),
-              h('label', null, h('input', { type:'checkbox', checked:form.crossRead, onChange:event => field('crossRead', event.target.checked) }), t('跨项目只读检索')),
-              h('label', null, h('input', { type:'checkbox', checked:form.modifyCurrent, onChange:event => field('modifyCurrent', event.target.checked) }), t('允许修改当前项目'))),
-            h('details', { className:'ems-dream-advanced' },
-              h('summary', null, t('工具调用预算')),
-              h('div', { className:'ems-dream-fields' },
-                h('label', null, t('每次模型调用上限'), h('input', { type:'number', min:1, value:form.maxModelCalls, onChange:event => field('maxModelCalls', event.target.value) })),
-                h('label', null, t('每次工具调用上限'), h('input', { type:'number', min:0, value:form.maxToolCalls, onChange:event => field('maxToolCalls', event.target.value) })),
-                h('label', null, t('上下文 token'), h('input', { type:'number', min:512, value:form.contextTokens, onChange:event => field('contextTokens', event.target.value) })),
-                h('label', null, t('最大输出 token'), h('input', { type:'number', min:64, value:form.maxOutputTokens, onChange:event => field('maxOutputTokens', event.target.value) })))),
+              form.mode === 'range' ? h('label', { className:'ems-field' }, h('span', null, t('开始时间')),
+                h('input', { className:'ems-input', type:'datetime-local', value:form.after, onChange:event => field('after', event.target.value) })) : null,
+              form.mode === 'range' ? h('label', { className:'ems-field' }, h('span', null, t('结束时间')),
+                h('input', { className:'ems-input', type:'datetime-local', value:form.before, onChange:event => field('before', event.target.value) })) : null,
+              h('label', { className:'ems-field ems-field-wide' }, h('span', null, t('关注方向（可选）')),
+                h('textarea', { className:'ems-input ems-textarea', rows:3, maxLength:8000, value:form.prompt,
+                  placeholder:t('可选：补充本次整理的重点（最多 8000 字）'), onChange:event => field('prompt', event.target.value), spellCheck:false }))),
             error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
-            h('div', { className:'ems-dream-estimate' },
-              dim(estimating ? t('估算中') : estimate ? `${t('预计读取事件')} ${number(estimate.events_count || 0, locale)} · ${t('预计批次')} ${number(estimate.estimated_batches || 0, locale)} · ${t('模型调用')} ${number(estimate.estimated_model_calls || 0, locale)} · ${t('工具调用预算')} ${number(estimate.max_tool_calls || 0, locale)} · ${t('预计 token')} ${number(estimate.estimated_input_tokens || 0, locale)}` : '—'),
+            h('div', { className:'ems-dream-estimate', 'data-dream-estimate':'' },
+              h('span', { className:'ems-field-label' }, t('预算预估')),
+              dim(estimating ? t('估算中') : estimate ? `${t('预计读取事件')} ${number(estimate.events_count || 0, locale)} · ${t('预计批次')} ${number(estimate.estimated_batches || 0, locale)} · ${t('模型调用')} ${number(estimate.estimated_model_calls || 0, locale)} · ${t('工具调用预算')} ${number(estimate.max_tool_calls || 0, locale)} · ${t('预计 token')} ${number(estimate.estimated_input_tokens || 0, locale)}` : t('载入中')),
               estimate?.error ? dim(estimate.error, { className:'ems-dim' }) : null,
               estimate && estimate.no_previous ? dim(t('不允许（无历史成功运行）'), { className:'ems-dim' }) : null),
             h('div', { className:'ems-edit-actions' },
@@ -1773,10 +1889,10 @@ const eventmemTheme = (() => {
         const logs = view.data?.logs || []
         const filtered = logs.filter(row => (!level || row.level === level) && (!needle || `${row.level} ${row.name} ${row.message}`.toLocaleLowerCase().includes(needle)))
         useEffect(() => { if (follow && area.current) area.current.scrollTop = area.current.scrollHeight }, [view.data, level, query, follow])
-        return h(Card, { label:'04 / TERMINAL', title:t('本进程日志'), className:'ems-terminal' },
+        return h(Card, { label:'LOGS', title:t('实时日志'), className:'ems-terminal' },
           h(ErrorLine, { view, t }),
           h('div', { className:'ems-terminal-tools' }, h('div', { className:'ems-chips', role:'group', 'aria-label':t('日志级别') }, ['',...LOG_LEVELS].map(name => button(name || t('全部'), { key:name, 'aria-pressed':level === name, onClick:() => setLevel(name) }))),
-            h('input', { type:'search', value:query, onChange:e => setQuery(e.target.value), placeholder:t('搜索日志'), 'aria-label':t('搜索日志') }),
+            h('input', { className:'ems-input', type:'search', value:query, onChange:e => setQuery(e.target.value), placeholder:t('搜索日志'), 'aria-label':t('搜索日志') }),
             button(t('跟随最新'), { 'aria-pressed':follow, onClick:() => setFollow(!follow) }), button(t('刷新'), { onClick:view.reload })),
           h('div', { className:'ems-terminal-screen', ref:area, tabIndex:0, 'aria-label':t('实时日志') }, filtered.length ? filtered.map((row, index) => h('div', { key:`${row.ts}:${index}`, 'data-level':row.level },
             h('time', null, guardDate(row.ts, locale)), h('b', null, row.level), h('span', null, `${row.name || ''}  ${row.message || ''}`)))
@@ -1824,13 +1940,13 @@ const eventmemTheme = (() => {
           } catch (error) { setError(`${t('保存失败')}：${String(error.message || error)}`) }
           finally { setBusy(false) }
         }
-        return h(Card, { label:'04 / BUDGET', title:t('记忆预算'), nth:3, className:'ems-budget ems-full',
+        return h(Card, { label:'03 / BUDGET', title:t('记忆预算'), nth:2, className:'ems-budget ems-full',
           action:h('div', { className:'ems-chips' }, dim(dirty ? t('有未保存的预算改动') : t('预算与生效值一致'))) },
           h(ErrorLine, { view:config, t }),
           dim(t('只保存修改过的预算。')),
-          h('div', { className:'ems-budget-grid' }, BUDGETS.map(([key, label, unit, min, fallback]) => h('label', { key, className:'ems-budget-field' },
+          h('div', { className:'ems-budget-grid' }, BUDGETS.map(([key, label, unit, min, fallback]) => h('label', { key, className:'ems-field ems-budget-field' },
             h('span', null, t(label)),
-            h('input', { type:'number', min, step:1, inputMode:'numeric', 'data-budget':key, value:value(key, fallback), disabled:busy,
+            h('input', { className:'ems-input', type:'number', min, step:1, inputMode:'numeric', 'data-budget':key, value:value(key, fallback), disabled:busy,
               onChange:e => setEdits(previous => ({ ...previous, [key]:e.target.value })),
               onInput:e => setEdits(previous => ({ ...previous, [key]:e.target.value })) }),
             dim(`${t(unit)}${recall[key] === undefined ? ` · ${t('默认值')}` : ''}`)))),
@@ -1838,18 +1954,22 @@ const eventmemTheme = (() => {
           h('div', { className:'ems-edit-actions' },
             button(t('保存预算'), { className:'ems-button strong', disabled:busy || !dirty || !config.data || config.data.writable === false, onClick:save })))
       }
-      function Engine({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, openFirst, requestView }) {
+      function SettingsSpace({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, openFirst, requestView, focusDreaming }) {
         const [sub, setSub] = useState('control')
         const [drawer, setDrawer] = useState(openFirst || null)
         useEffect(() => { if (requestView) { setSub('control'); setDrawer(requestView.id ? requestView : null) } }, [requestView])
-        return h('div', { className:`ems-engine${sub === 'logs' ? ' logs' : ''}` },
-          h('div', { className:'ems-engine-switch' }, h(Segments, { entries:[['control',t('运行控制')],['logs',t('实时日志')]], value:sub, change:setSub, label:t('引擎') })),
-          sub === 'logs' ? h(Logs, { api, locale, t }) : h(EngineControls, { api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer }))
+        useEffect(() => { if (focusDreaming) setSub('control') }, [focusDreaming])
+        return h('div', { className:`ems-engine ems-settings${sub === 'logs' ? ' logs' : ''}` },
+          h('div', { className:'ems-engine-switch' }, h(Segments, { entries:[['control',t('运行与配置')],['logs',t('实时日志')]], value:sub, change:setSub, label:t('设置') })),
+          sub === 'logs' ? h(Logs, { api, locale, t }) : h(SettingsControls, { api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer, focusDreaming }))
       }
-      function EngineControls({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer }) {
+      function SettingsControls({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer, focusDreaming }) {
         const stats = useResource(api, 'stats', version, 5000)
         const hardware = useResource(api, 'models', version)
         const [busy, setBusy] = useState(false)
+        const [pauseLocal, setPauseLocal] = useState(null)
+        const [actionError, setActionError] = useState('')
+        const dreamRef = useRef(null)
         const packs = status?.backends || []
         const runs = status?.runs || []
         const live = status?.live, schedule = status?.schedule
@@ -1858,40 +1978,97 @@ const eventmemTheme = (() => {
         const last = [...runs].reverse().find(run => run.backend)
         const active = live?.backend || last?.backend
         const failures = stats.data?.failures
+        const paused = pauseLocal ?? Boolean(status?.paused)
+        const modelCount = (hardware.data?.models || []).length
+        useEffect(() => { setPauseLocal(null) }, [status?.paused])
+        useEffect(() => {
+          if (!focusDreaming) return undefined
+          const timer = setTimeout(() => {
+            const node = dreamRef.current
+            node?.scrollIntoView?.({ block:'center', behavior:'smooth' })
+            node?.setAttribute('data-focused', '')
+            node?.querySelector('input, button, textarea, select')?.focus?.({ preventScroll:true })
+          }, 80)
+          return () => clearTimeout(timer)
+        }, [focusDreaming])
         const act = async (name, text) => {
-          setBusy(true)
+          setBusy(true); setActionError('')
           try { await api(name, {}); notify(t(text)); stats.reload() }
-          catch (error) { notify(String(error.message || error), 'err') }
+          catch (error) { setActionError(String(error.message || error)) }
           finally { setBusy(false) }
         }
-        const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, 'data-tour':id === 'models' ? 'models-runtime' : undefined, onClick:() => setDrawer({ id, title, ...extra }) },
+        const togglePause = async () => {
+          const next = !paused
+          setBusy(true); setActionError('')
+          try {
+            const result = await api('pause', { paused:next })
+            setPauseLocal(Boolean(result?.paused ?? next))
+            notify(t(next ? '自动调度已暂停' : '自动调度已恢复'))
+            stats.reload()
+          } catch (error) { setActionError(String(error.message || error)) }
+          finally { setBusy(false) }
+        }
+        const runNow = async () => {
+          setBusy(true); setActionError('')
+          try {
+            await api('run-once', {})
+            notify(t('已触发立即处理'))
+            stats.reload()
+          } catch (error) { setActionError(`${t('立即处理失败')}：${String(error.message || error)}`) }
+          finally { setBusy(false) }
+        }
+        const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, onClick:() => setDrawer({ id, title, ...extra }) },
           h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
         return h(React.Fragment, null, h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-engine-grid' },
-          h(Card, { label:'01 / SCHEDULER', title:t('调度脉冲'), className:'ems-runtime', action:button(t('配置与历史重算'), { onClick:() => setDrawer({id:'schedule',title:t('配置与历史重算')}) }) },
-            h('div', { className:'ems-engine-state' }, statusDot(Boolean(status) && !status.paused, Boolean(live)), t(!status ? '未连接' : status.paused ? '已暂停' : status.busy ? '运行中' : '空闲'), active ? h('code', null, active) : null, active ? dim(t(live ? '当前轮' : '上次使用')) : null, lifecycleLabel ? h('span', { className:'ems-dim ems-lifecycle', 'data-lifecycle':lifecycle.mode }, lifecycleLabel) : null),
-            h('div', { className:'ems-metrics' },
-              h('div', null, h('strong', null, number(status?.cursor?.events, locale)), dim(t('待判事件'))),
-              h('div', null, h('strong', null, live ? typeof live.pairs_planned === 'number' ? number(Math.max(0, live.pairs_planned - (live.pairs || 0)), locale) : '…' : '—'), dim(t('待判对数'))),
-              h('div', null, h('strong', null, schedule?.mode ? t(SCHEDULE_NAMES[schedule.mode] || schedule.mode) : '—'), dim(`${t('自动调度')}${schedule?.mode === 'interval' ? ` · ${schedule.poll_seconds}s` : ['daily','weekly'].includes(schedule?.mode) ? ` · ${schedule.at}` : ''}`))),
-            live ? dim(`${number(live.event_index, locale)}/${number(live.events_total, locale)} ${t('事件')} · ${t('已判')} ${number(live.pairs, locale)} ${t('对')} / ${number(live.edges, locale)} ${t('边')}`, { className:'ems-dim ems-mono' }) : null,
-            !queuePending ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { onClick:queue, disabled:queued || !health }) : null),
-          h(Card, { label:'02 / HARDWARE', title:t('硬件控制舱'), className:'ems-hardware', nth:1 },
-            h(ErrorLine, { view:hardware, t }), h('div', { className:'ems-hardware-grid' },
-              brick('connection','LINK', t('服务连接'), t(health ? '已配置' : '未连接'), Boolean(health)),
-              brick('backends','CHAIN', t('后端链路'), `${packs.filter(pack => pack.in_chain).length} / ${packs.length}`, false),
-              ...packs.map(pack => brick(`pack:${pack.name}`,'NODE', pack.name, [pack.protocol, pack.model].filter(Boolean).join(' · ') || pack.kind, pack.name === live?.backend || pack.running === true, { pack })),
-              brick('models','RUNTIME', t('模型与运行时'), t('在本机搜索和整理记忆'), Boolean(hardware.data?.llama?.build || hardware.data?.embedding?.ready)),
-              ...(hardware.data?.models || []).map(model => brick(`asset:${model.repo}/${model.file}`,'GGUF', model.file, model.repo, packs.some(pack => pack.in_chain && pack.weights && pack.weights.replace(/\\/g, '/').endsWith(`/${model.file}`)), { model })))),
-          h(Card, { label:'03 / ACTIVITY', title:t('最近几轮 pass'), className:'ems-activity', nth:2 }, runs.length ? h('ol', null, [...runs].reverse().map((run, index) => h('li', { key:`${run.ts}:${index}` },
-            statusDot(!run.skipped), h('time', null, guardDate(run.ts, locale)), dim(run.skipped || t('完成')), h('span', { className:'ems-pass-pairs' }, `${number(run.pairs, locale)} ${t('对')}`), h('span', { 'aria-hidden':true }, '→'), h('span', { className:'ems-pass-edges' }, `${number(run.edges, locale)} ${t('边')}`), h('code', null, run.backend || '—')))) : dim(t('暂无运行记录'))),
+          h(Card, { label:'01 / SERVICE', title:t('服务与调度'), nth:0, className:'ems-service ems-full',
+            action:h('div', { className:'ems-chips' },
+              button(t('立即处理'), { disabled:busy || !health, onClick:runNow }),
+              button(t('配置与历史重算'), { onClick:() => setDrawer({ id:'schedule', title:t('配置与历史重算') }) })) },
+            h(ErrorLine, { view:stats, t }),
+            actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
+            h('div', { className:'ems-service-grid' },
+              h('div', { className:'ems-service-main' },
+                h('div', { className:'ems-engine-state' }, statusDot(Boolean(status) && !paused, Boolean(live)), t(!status ? '未连接' : paused ? '已暂停' : status.busy ? '运行中' : '空闲'), active ? h('code', null, active) : null, active ? dim(t(live ? '当前轮' : '上次使用')) : null, lifecycleLabel ? h('span', { className:'ems-dim ems-lifecycle', 'data-lifecycle':lifecycle.mode }, lifecycleLabel) : null),
+                h('div', { className:'ems-metrics' },
+                  h('div', null, h('strong', null, number(status?.cursor?.events, locale)), dim(t('待判事件'))),
+                  h('div', null, h('strong', null, live ? typeof live.pairs_planned === 'number' ? number(Math.max(0, live.pairs_planned - (live.pairs || 0)), locale) : '…' : '0'), dim(t('待判对数'))),
+                  h('div', null, h('strong', null, schedule?.mode ? t(SCHEDULE_NAMES[schedule.mode] || schedule.mode) : t('未配置')), dim(`${t('自动调度')}${schedule?.mode === 'interval' ? ` · ${schedule.poll_seconds}s` : ['daily','weekly'].includes(schedule?.mode) ? ` · ${schedule.at}` : ''}`))),
+                h('label', { className:'ems-check ems-switch-row' },
+                  h('input', { type:'checkbox', role:'switch', className:'ems-check-input', 'aria-label':t('自动调度'), checked:!paused, disabled:busy || !status, onChange:togglePause }),
+                  h('span', null, t('自动调度')),
+                  dim(paused ? t('已暂停，后台不会自动整理') : t('按计划自动整理'))),
+                live ? dim(`${number(live.event_index, locale)}/${number(live.events_total, locale)} ${t('事件')} · ${t('已判')} ${number(live.pairs, locale)} ${t('对')} / ${number(live.edges, locale)} ${t('边')}`, { className:'ems-dim ems-mono' }) : null,
+                !queuePending ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { onClick:queue, disabled:queued || !health }) : null),
+              h('div', { className:'ems-service-side' },
+                brick('connection', 'LINK', t('服务连接'), t(health ? '已配置' : '未连接'), Boolean(health)))),
+            runs.length ? h('div', { className:'ems-pass-compact' },
+              h('div', { className:'ems-field-label' }, t('最近运行')),
+              h('ol', null, [...runs].reverse().slice(0, 5).map((run, index) => h('li', { key:`${run.ts}:${index}` },
+                statusDot(!run.skipped), h('time', null, guardDate(run.ts, locale)), dim(run.skipped || t('完成')),
+                h('span', { className:'ems-pass-pairs' }, `${number(run.pairs, locale)} ${t('对')}`), h('span', { 'aria-hidden':true }, '→'),
+                h('span', { className:'ems-pass-edges' }, `${number(run.edges, locale)} ${t('边')}`), h('code', null, run.backend || '—'))))) : dim(t('暂无运行记录'))),
+          h(Card, { label:'02 / MODELS', title:t('模型与后端'), nth:1, className:'ems-models ems-hardware ems-full', tour:'models-runtime' },
+            h(ErrorLine, { view:hardware, t }),
+            h('section', { className:'ems-subcard ems-route' },
+              h('div', { className:'ems-subcard-head' },
+                h('div', null, h('div', { className:'ems-kicker' }, 'ROUTING'), h('h3', null, t('关系判边'))),
+                h('div', { className:'ems-chain-state' }, statusDot(Boolean(active)), h('span', null, t('当前生效链路')),
+                  h('code', null, active || t('未选择')), active ? dim(t(live ? '当前轮' : '上次使用')) : null)),
+              h('div', { className:'ems-node-grid' },
+                brick('backends', 'CHAIN', t('后端链路'), `${packs.filter(pack => pack.in_chain).length} / ${packs.length}`, false),
+                ...packs.map(pack => brick(`pack:${pack.name}`, 'NODE', pack.name, [pack.protocol, pack.model].filter(Boolean).join(' · ') || pack.kind, pack.name === live?.backend || pack.running === true, { pack }))),
+              h('button', { type:'button', className:'ems-runtime-entry', onClick:() => setDrawer({ id:'models', title:t('本地运行时与模型管理') }) },
+                h('span', { className:'ems-runtime-entry-main' }, h('strong', null, t('本地运行时与模型管理')), dim(t('本机运行时与已下载模型'))),
+                h('span', { className:'ems-runtime-entry-meta' }, statusDot(Boolean(hardware.data?.llama?.build || hardware.data?.embedding?.ready)), dim(`GGUF ${modelCount}`, { className:'ems-dim ems-mono' })))),
+            h('div', { ref:dreamRef }, h(DreamSettings, { api, t, notify, version }))),
           h(BudgetCard, { api, t, locale, version, notify }),
-          h(DreamingCard, { api, t, locale, version, notify }),
-          failures?.count ? h(Card, { label:'06 / EXTRACTION', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:5, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
+          failures?.count ? h(Card, { label:'04 / EXTRACTION', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:3, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
             dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null)),
-          drawer ? h(Dialog, { title:drawer.title, eyebrow:'ENGINE / CONTROL', wide:true, closeLabel:t('关闭'), close:() => { setDrawer(null); hardware.reload() } },
+          drawer ? h(Dialog, { title:drawer.title, eyebrow:'SETTINGS / CONTROL', wide:true, closeLabel:t('关闭'), close: () => { setDrawer(null); hardware.reload(); stats.reload() } },
             renderControl(drawer), drawer.id === 'schedule' ? h('div', { className:'ems-history' }, h('div', null, button(t('清空连边并重跑'), { 'aria-expanded':drawer.confirm || false, disabled:busy || !health, onClick:() => setDrawer({ ...drawer, confirm:true }) })),
               drawer.confirm ? h('div', { className:'ems-error' }, t('确认清空全部边和判过的对？删除后不可恢复。'), button(t('返回'), { onClick:() => setDrawer({ ...drawer, confirm:false }) }), button(t('清空连边并重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '连边数据已清空，游标已归零。'); setDrawer({ ...drawer, confirm:false }) } })) : null) : null) : null)
       }
+
       const specularTargets = '.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project'
       function useProjectionPointer() {
         const root = useRef(null)
@@ -1980,7 +2157,7 @@ const eventmemTheme = (() => {
           node.scrollTop = 0
           const active = node.ownerDocument.activeElement
           if (!node.contains(active) || active.disabled) {
-            const primary = node.querySelector('[data-ems-onboarding-action="engine"], [data-ems-onboarding-action="next"]')
+            const primary = node.querySelector('[data-ems-onboarding-action="settings"], [data-ems-onboarding-action="next"]')
             ;(primary || node).focus({ preventScroll:true })
           }
         }, [step])
@@ -2079,7 +2256,7 @@ const eventmemTheme = (() => {
             h('footer', { className:'ems-onboarding-actions' },
               last ? action('finish', '先自己逛逛', close) : action('skip', '跳过引导', close),
               h('div', null, action('prev', '上一步', () => move(-1), { disabled:step === 1 }),
-                last ? action('engine', connected ? '立即打开模型配置' : '先连接记忆服务', openModels, { className:'ems-button strong' })
+                last ? action('settings', connected ? '立即打开模型配置' : '先连接记忆服务', openModels, { className:'ems-button strong' })
                   : action('next', '下一步', () => move(1), { className:'ems-button strong' })))))
       }
       function ConsoleSpaces({ api, t:translate, language, host, mode, cycleTheme, health, offline, status, restart, restartPending, restartState, shutdown, shutdownPending, shutdownState, shutdownRequested = false, notify, renderControl, renderGraph, setupNeeded, configVersion, onboardingReady = false }) {
@@ -2091,6 +2268,7 @@ const eventmemTheme = (() => {
         const projection = useProjectionPointer()
         const [intent, setIntent] = useState(null)
         const [requested, setRequested] = useState(null)
+        const [focusDreaming, setFocusDreaming] = useState(null)
         const [popped, setPopped] = useState(false)
         const [confirmRestart, setConfirmRestart] = useState(false)
         const [confirmShutdown, setConfirmShutdown] = useState(false)
@@ -2152,7 +2330,7 @@ const eventmemTheme = (() => {
         useEffect(() => {
           if (!setupNeeded || autoSetup.current || stopping) return
           autoSetup.current = true
-          setSpace('engine')
+          setSpace('settings')
           setRequested({ id:'connection', title:t('服务连接') })
         }, [setupNeeded, stopping])
         useEffect(() => {
@@ -2167,28 +2345,33 @@ const eventmemTheme = (() => {
           if (key !== space) {
             const view = projection.root.current?.ownerDocument.defaultView
             const reduced = view?.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-            const order = ['archive', 'graph', 'engine']
+            const order = ['archive', 'graph', 'dreaming', 'settings']
             setTransition(!animate || reduced ? null : { from:space, to:key, direction:order.indexOf(key) > order.indexOf(space) ? 1 : -1 })
             setSpace(key)
           }
           if (key === 'graph') setGraphSeen(true)
-          if (key !== 'engine') setRequested(null)
+          if (key !== 'settings') { setRequested(null); setFocusDreaming(null) }
         }
         const goToTourStep = step => {
           const destination = TOUR[step - 1]?.space
           if (destination) choose(destination, false)
           if (destination === 'graph') setIntent({ tour:true, locale, seq:++serial.current })
           else setIntent(current => current?.tour ? null : current)
-          if (destination === 'engine') setRequested({ id:null })
+          if (destination === 'settings') setRequested({ id:null })
+          if (destination !== 'settings') setFocusDreaming(null)
           setTourStep(step)
         }
         const configureFromGuide = () => {
           closeGuide()
-          choose('engine', false)
-          setRequested(onboardingReady ? { id:'models', title:t('模型与运行时') } : { id:'connection', title:t('服务连接') })
+          choose('settings', false)
+          setRequested(onboardingReady ? { id:'models', title:t('本地运行时与模型管理') } : { id:'connection', title:t('服务连接') })
+        }
+        const openDreamSettings = () => {
+          choose('settings', false)
+          setFocusDreaming({ seq:++serial.current })
         }
         const finishMotion = (key, event) => {
-          // In archive/engine the scroll surfaces, not the dialog ancestor, animate.
+          // In archive/settings the scroll surfaces, not the dialog ancestor, animate.
           if (event.target.closest?.('[data-space]') !== event.currentTarget) return
           setTransition(current => {
             if (!current) return current
@@ -2229,7 +2412,7 @@ const eventmemTheme = (() => {
                 h('div', { className:'ems-health-actions' },
                   button(t('重启服务'), { onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmRestart(true) }, disabled:offline || !health?.instance_id || restartPending || stopping }),
                   button(t('停止服务'), { className:'ems-button ems-pref-danger', onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmShutdown(true) }, disabled:offline || !health || restartPending || stopping }))) : null),
-            h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['engine',t('引擎')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation, controls:true }),
+            h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['dreaming',t('梦境')],['settings',t('设置')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation, controls:true }),
             h('div', { className:'ems-command-actions' },
               queuePending || queued ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { className:'ems-button strong ems-queue', disabled:queueBusy || queued || offline, onClick:queue }) : null,
               button(t('指南'), { 'data-ems-onboarding-open':'', onClick:openGuide }),
@@ -2248,8 +2431,10 @@ const eventmemTheme = (() => {
             space === 'archive' || transition?.from === 'archive' ? h('div', { ...pageProps('archive'), className:'ems-space-page' },
               h(Archive, { api, t, locale, version:health?.instance_id, jump, tourStep, notify })) : null,
             graphSeen ? h('div', { ...pageProps('graph'), className:'ems-space-page ems-atlas' }, renderGraph(intent?.tour ? { ...intent, locale } : intent)) : null,
-            space === 'engine' || transition?.from === 'engine' ? h('div', { ...pageProps('engine'), className:'ems-space-page' },
-              h(Engine, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested })) : null))
+            space === 'dreaming' || transition?.from === 'dreaming' ? h('div', { ...pageProps('dreaming'), className:'ems-space-page' },
+              h(DreamingPage, { api, t, locale, version:`${health?.instance_id}:${configVersion}`, notify, openSettings:openDreamSettings })) : null,
+            space === 'settings' || transition?.from === 'settings' ? h('div', { ...pageProps('settings'), className:'ems-space-page' },
+              h(SettingsSpace, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested, focusDreaming })) : null))
       }
       function Select({ label, value, options, onChange, disabled }) {
         const root = useRef(null), toggle = useRef(null), menu = useRef(null)
@@ -2274,7 +2459,7 @@ const eventmemTheme = (() => {
         }
         const current = options.find(option => option.value === value)
         return h('div', { ref:root, className:'ems-select', onKeyDown:keys, onBlur:event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) } },
-          button(h(React.Fragment, null, current?.label || '—', h('span', { 'aria-hidden':true }, '▾')), { ref:toggle, disabled, 'aria-expanded':open, 'aria-label':label ? `${label}: ${current?.label || '—'}` : undefined, onClick:() => setOpen(!open) }),
+          button(h(React.Fragment, null, current?.label || '', h('span', { 'aria-hidden':true }, '▾')), { ref:toggle, disabled, 'aria-expanded':open, 'aria-label':label ? `${label}: ${current?.label || ''}` : undefined, onClick:() => setOpen(!open) }),
           open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label }, options.map(option => button(option.label, { key:option.value, 'aria-pressed':option.value === value, disabled:option.disabled, onClick:() => { onChange(option.value); close() } }))) : null)
       }
       return { ConsoleSpaces, Dialog, Select }

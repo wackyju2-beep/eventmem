@@ -29,7 +29,7 @@ const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString(isEn() ? "en-US" :
 const UI_EN = {
   "概览": "Overview",
   "档案": "Archive",
-  "星图": "Star chart",
+  "星图": "Star Chart",
   "引擎": "Engine",
   "后端": "Backends",
   "调度": "Schedule",
@@ -173,6 +173,7 @@ const UI_EN = {
   "服务地址": "Service URL",
   "模型名称": "Model name",
   "API Key 环境变量（本地服务可留空）": "API key env var (optional for local services)",
+  "API Key 环境变量": "API key environment variable",
   "创建后端": "Create backend",
   "按模板生成服务配置；勾选自动启用后会将其加入后端链路。":
     "Generates a backend configuration from the template and enables it in the chain if checked.",
@@ -190,6 +191,71 @@ const UI_EN = {
   "停止 eventmem 服务？服务会先处理完正在进行的工作，然后退出，且不会自动重新启动。":
     "Stop the eventmem service? In-flight work will finish first, then the service exits and will not restart automatically.",
   "服务已停止": "Service stopped",
+  "梦境": "Dreaming",
+  "设置": "Settings",
+  "用户偏好": "User preferences",
+  "项目记忆": "Project memory",
+  "记忆脉搏": "Memory pulse",
+  "事件、判边与最近几轮自动整理的实时概况":
+    "Live overview of events, edge judging and recent automatic passes",
+  "分布、最近记录与连边数据": "Distributions, recent records and edge data",
+  "模型在后台整理零散记忆，产出的认知条目由你审核后生效。":
+    "The model organizes scattered memories in the background; produced insight items take effect after your review.",
+  "整理设置": "Organize settings",
+  "开始深度整理": "Start deep organize",
+  "重试": "Retry",
+  "待审核": "Pending review",
+  "全部项目": "All projects",
+  "整理记录": "Run history",
+  "点击任意一条查看详情、审阅或恢复":
+    "Click any item to view details, review or restore",
+  "运行与配置": "Service & configuration",
+  "实时日志": "Live logs",
+  "设置保存后立即生效，无需重启服务":
+    "Settings take effect immediately after saving; no restart needed.",
+  "服务与调度": "Service and schedule",
+  "立即处理一轮": "Run one pass now",
+  "暂停全部判断": "Pause all judging",
+  "模型与后端": "Models and backends",
+  "本地运行时与模型管理": "Local runtime & models",
+  "关系判边": "Relation judging",
+  "已安装后端与本地模型": "Installed backends and local models",
+  "本地运行时与模型管理（高级）": "Local runtime & models (advanced)",
+  "梦境整理": "Dreaming organizer",
+  "启用自动整理": "Enable automatic organization",
+  "模型名": "Model name",
+  "高级选项": "Advanced options",
+  "接口路径": "API path",
+  "触发阈值（新增事件数）": "Trigger threshold (new events)",
+  "超时（秒）": "Timeout (s)",
+  "单次模型调用上限": "Max model calls per pass",
+  "单次工具调用上限": "Max tool calls per pass",
+  "上下文预算（token）": "Context budget (tokens)",
+  "自定义补充提示词（可选）": "Custom extra prompt (optional)",
+  "保存梦境整理配置": "Save Dreaming settings",
+  "梦境整理使用独立模型配置，不改变判边或抽取模型；保存后立即生效，无需重启。":
+    "Dreaming uses a separate model config and does not change the edge-judging or extraction model; changes apply immediately after saving, no restart needed.",
+  "记忆预算": "Memory budget",
+  "控制每次注入对话的长期记忆规模":
+    "Controls how much long-term memory is injected into each conversation",
+  "用户偏好字符预算": "User preference character budget",
+  "注入 token 预算": "Injected token budget",
+  "决策骨架字符预算": "Decision skeleton character budget",
+  "项目上下文预算": "Project context budget",
+  "保存记忆预算": "Save memory budget",
+  "模型只读探索指定范围，输出建议后按安全规则自动应用，其余进入待审核。":
+    "The model explores the selected scope read-only, applies suggestions that pass safety rules, and sends the rest to pending review.",
+  "项目范围": "Project scope",
+  "整理范围": "Scope",
+  "开始时间": "Started",
+  "结束时间": "Finished",
+  "补充说明（可选）": "Note (optional)",
+  "高级选项（预算与权限）": "Advanced options (budget and permissions)",
+  "模型调用上限": "Max model calls",
+  "允许修改全局偏好": "Allow editing global preferences",
+  "允许只读跨项目": "Allow read-only cross-project access",
+  "允许修改当前项目": "Allow editing current project",
+  "估算范围": "Estimated scope",
 };
 
 const KIND_EN = {
@@ -254,28 +320,38 @@ async function api(path, body, retried = false) {
 
 /* ------------------------------------------------------------------ tabs */
 
-const TABS = ["overview", "archive", "graph", "engine", "backends", "schedule", "logs"];
-let activeTab = "overview";
+const TABS = ["archive", "graph", "dreaming", "settings"];
+let activeTab = "archive";
+let settingsSubTab = "runtime";
+const LEGACY_TAB_ALIASES = {
+  overview: "archive",
+  dream: "dreaming",
+  engine: "settings",
+  backends: "settings",
+  schedule: "settings",
+  logs: "settings",
+  models: "settings",
+};
 
 function isModelsPanelOpen() {
-  return Boolean($("models-panel-details")?.open || $("tab-models")?.classList.contains("on"));
+  return Boolean($("models-panel-details")?.open || $("models-panel-inner")?.classList.contains("on"));
 }
 
 function syncModelsPanelChrome() {
   const details = $("models-panel-details");
-  const inner = $("tab-models");
+  const inner = $("models-panel-inner");
   const open = Boolean(details?.open);
   if (inner) inner.classList.toggle("on", open);
   const btn = $("engine-open-models-btn");
   if (btn) {
     btn.setAttribute("aria-expanded", open ? "true" : "false");
-    btn.textContent = open ? t("收起模型配置", "Hide model setup") : t("打开模型配置", "Open model setup");
+    btn.textContent = open ? t("收起本地运行时与模型管理", "Hide local runtime & models") : t("本地运行时与模型管理", "Local runtime & models");
   }
 }
 
 function setModelsPanelOpen(open, { scroll = false, focus = false } = {}) {
   const details = $("models-panel-details");
-  const inner = $("tab-models");
+  const inner = $("models-panel-inner");
   if (details) details.open = Boolean(open);
   if (inner) inner.classList.toggle("on", Boolean(open));
   syncModelsPanelChrome();
@@ -293,9 +369,24 @@ function setModelsPanelOpen(open, { scroll = false, focus = false } = {}) {
   }
 }
 
+function applySettingsSubtab(name) {
+  settingsSubTab = name === "logs" ? "logs" : "runtime";
+  const runtimePane = $("settings-runtime-pane");
+  const logsPane = $("settings-logs-pane");
+  if (runtimePane) runtimePane.hidden = settingsSubTab !== "runtime";
+  if (logsPane) logsPane.hidden = settingsSubTab !== "logs";
+  document.querySelectorAll("[data-settings-tab]").forEach((b) => {
+    const on = b.dataset.settingsTab === settingsSubTab;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  if (settingsSubTab === "logs") refreshLogs().catch((e) => toast(e.message, "err"));
+}
+
 function showTab(name) {
-  const isModelsAlias = name === "models";
-  const target = isModelsAlias ? "engine" : (TABS.includes(name) ? name : "overview");
+  const requested = String(name || "");
+  const isModelsAlias = requested === "models";
+  const target = TABS.includes(requested) ? requested : (LEGACY_TAB_ALIASES[requested] || "archive");
   activeTab = target;
   for (const tab of TABS) {
     const sec = $("tab-" + tab);
@@ -303,14 +394,19 @@ function showTab(name) {
     const navBtn = document.querySelector(`nav button[data-tab="${tab}"]`);
     if (navBtn) navBtn.classList.toggle("on", tab === target);
   }
-  if (target !== "schedule") {
+  if (target === "settings") {
+    applySettingsSubtab(requested === "logs" ? "logs" : "runtime");
+  }
+  if (!(target === "settings" && settingsSubTab === "runtime")) {
     backfillGeneration++;
     clearTimeout(backfillTimer);
     backfillTimer = null;
   }
   if (isModelsAlias) {
     setModelsPanelOpen(true);
-    location.hash = "models";
+    location.hash = "settings";
+  } else if (target === "dreaming") {
+    location.hash = "dreaming";
   } else {
     location.hash = target;
   }
@@ -319,19 +415,34 @@ function showTab(name) {
 
 function refresh(name) {
   const fn = {
-    overview: refreshOverview,
     archive: refreshArchive,
     graph: refreshGraph,
-    engine: refreshModels,
-    backends: refreshBackends,
-    schedule: refreshSchedule,
-    logs: refreshLogs,
+    dreaming: refreshDreaming,
+    settings: refreshSettings,
   }[name];
   if (fn) fn().catch((e) => toast(e.message, "err"));
 }
 
+async function refreshSettings() {
+  await Promise.all([
+    refreshModels().catch((e) => toast(e.message, "err")),
+    refreshBackends().catch((e) => toast(e.message, "err")),
+    refreshSchedule().catch((e) => toast(e.message, "err")),
+  ]);
+  if (settingsSubTab === "logs") refreshLogs().catch((e) => toast(e.message, "err"));
+}
+
 document.querySelectorAll("nav button").forEach((b) => {
   b.onclick = () => showTab(b.dataset.tab);
+});
+document.querySelectorAll("[data-settings-tab]").forEach((b) => {
+  b.onclick = () => {
+    applySettingsSubtab(b.dataset.settingsTab);
+    if (b.dataset.settingsTab === "runtime" && activeTab === "settings") {
+      refreshSchedule().catch((e) => toast(e.message, "err"));
+      refreshBackfillStatus();
+    }
+  };
 });
 
 if ($("models-panel-details")) {
@@ -347,7 +458,11 @@ if ($("engine-open-models-btn")) {
   };
 }
 if ($("engine-open-backends-btn")) {
-  $("engine-open-backends-btn").onclick = () => showTab("backends");
+  $("engine-open-backends-btn").onclick = () => {
+    const el = $("chain-editor");
+    if (!el) return;
+    try { el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { if (el.scrollIntoView) el.scrollIntoView(); }
+  };
 }
 
 /* ------------------------------------------------------------------ health */
@@ -423,10 +538,15 @@ async function refreshHealth() {
     $("db").textContent = h.db;
     $("restart").disabled = Boolean(restartPending || shutdownPending || shutdownRequested);
     if ($("shutdown")) $("shutdown").disabled = Boolean(restartPending || shutdownPending || shutdownRequested);
+    if ($("settings-link-status")) {
+      $("settings-link-status").textContent = shutdownRequested
+        ? t("服务已停止", "Service stopped")
+        : t(`已连接 daemon · schema ${h.schema} · pid ${h.pid} · 数据库 ${h.db}`, `Connected · schema ${h.schema} · pid ${h.pid} · db ${h.db}`);
+    }
     renderEngineLifecycle(lastStatusData, h);
     if (restartPending && h.instance_id && h.instance_id !== restartPending) {
       finishRestart(t("服务已重启", "Service restarted"));
-      refresh("overview");
+      refresh("archive");
     }
     // Stop feedback clears only when a genuinely new process answers health.
     if (shutdownRequested && (shutdownInstanceId ? h.instance_id && h.instance_id !== shutdownInstanceId : sawShutdownOffline)) {
@@ -448,6 +568,11 @@ async function refreshHealth() {
     $("health").className = "pill bad";
     $("restart").disabled = true;
     if ($("shutdown")) $("shutdown").disabled = true;
+    if ($("settings-link-status")) {
+      $("settings-link-status").textContent = shutdownRequested
+        ? t("服务已停止", "Service stopped")
+        : t("无法连接 daemon，请检查服务是否在运行。", "Cannot reach the daemon. Check that the service is running.");
+    }
   }
 }
 
@@ -563,7 +688,7 @@ $("pause-toggle").onclick = async () => {
       ? t("已暂停：这一轮停下后不再自动开新的一轮", "Paused: no new round starts after this one")
       : t("已继续：按调度恢复", "Resumed: schedule is active"), "ok");
     paintPause(Boolean(r.paused));
-    refresh("overview");
+    refresh("archive");
   } catch (e) {
     toast(e.message, "err");
   } finally {
@@ -674,7 +799,7 @@ async function refreshOverview() {
     if (chainEmpty) parts.push(t("尚未启用自动整理 / 判断后端", "No auto-organization / judge backend is enabled"));
     if ($("overview-setup-msg")) {
       $("overview-setup-msg").textContent = parts.length
-        ? parts.join(isEn() ? "; " : "；") + t("。建议前往「引擎」打开模型快速配置。", ". Open Engine → Model setup to configure.")
+        ? parts.join(isEn() ? "; " : "；") + t("。建议前往「设置」打开模型快速配置。", ". Open Settings → Model setup to configure.")
         : "";
     }
   }
@@ -696,7 +821,7 @@ $("notice-clear").onclick = async () => {
   try {
     const r = await api("/api/notices/clear", {});
     toast(isEn() ? `Cleared ${r.cleared ?? 0} notice(s)` : `已清除 ${r.cleared ?? 0} 条警告`, "ok");
-    refresh("overview");
+    refresh("archive");
   } catch (e) {
     toast(e.message, "err");
   }
@@ -712,7 +837,7 @@ $("edges-clear").onclick = async () => {
     $("edges-msg").textContent = isEn()
       ? `Cleared ${r.edges} edges and ${r.pairs} pair records; cursor reset.`
       : `已清空 ${r.edges} 条边、${r.pairs} 对判定记录；游标归零，下一轮从头重判`;
-    refresh("overview");
+    refresh("archive");
   } catch (e) {
     $("edges-msg").textContent = "";
     toast(e.message, "err");
@@ -930,8 +1055,8 @@ function renderArchive() {
   const projects = archiveData?.projects || [];
   const archiveReady = Boolean(archiveData) && !archiveLoading && !archiveError;
   const rawPrefsText = typeof prefs?.text === "string" ? prefs.text : "";
-  const showPrefsExample = onboardingOpen && onboardingStep === 1 && archiveLayer === "preferences" && archiveReady && archivePrefNotes.length === 0 && !rawPrefsText.trim();
-  const showProjectsExample = onboardingOpen && onboardingStep === 2 && archiveReady && projects.length === 0;
+  const showPrefsExample = onboardingOpen && onboardingStep === 0 && archiveLayer === "preferences" && archiveReady && archivePrefNotes.length === 0 && !rawPrefsText.trim();
+  const showProjectsExample = onboardingOpen && onboardingStep === 0 && archiveReady && projects.length === 0;
   const SAMPLE_PREFS = [
     [t("工作习惯", "Work style"), t("结论先行，回复尽量精简直接", "Lead with the conclusion; keep replies concise")],
     [t("代码风格", "Code style"), t("脚本和工具默认优先使用 Python", "Default to Python for scripts and tooling")],
@@ -964,7 +1089,7 @@ function renderArchive() {
             <small>${esc(note.category || t("未分类", "Uncategorized"))}</small>
             <span>${esc(note.text)}</span>
           </button>
-          ${archiveSelecting ? `<input type="checkbox" class="pref-check" data-note-check="${note.id}" aria-label="${esc(t("勾选删除", "Select for deletion"))}"${checked}>` : ""}
+          ${archiveSelecting ? `<input type="checkbox" class="pref-check ems-check-input" data-note-check="${note.id}" aria-label="${esc(t("勾选删除", "Select for deletion"))}"${checked}>` : ""}
         </div>`;
       }).join("");
 
@@ -1051,8 +1176,8 @@ function openPreferenceModal(note, original) {
     body.innerHTML = `
       <div class="archive-doc" id="pref-view-text">${esc(note.text)}</div>
       <div id="pref-edit-wrap" style="display:none">
-        <label for="pref-edit-input">${esc(t("偏好内容", "Preference text"))}</label>
-        <textarea id="pref-edit-input" rows="4" style="min-height:90px">${esc(note.text.replace(/\r\n|\r/g, "\n"))}</textarea>
+        <label class="ems-label" for="pref-edit-input">${esc(t("偏好内容", "Preference text"))}</label>
+        <textarea id="pref-edit-input" class="ems-input" rows="4" style="min-height:90px">${esc(note.text.replace(/\r\n|\r/g, "\n"))}</textarea>
       </div>
       <div class="archive-error" id="pref-modal-err" style="display:none"></div>
       <div class="acts" style="margin-top:10px">
@@ -1117,8 +1242,8 @@ function openAddPreferenceModal() {
       : `<div class="sub" style="margin-bottom:6px">${esc(t("新增到分区", "Adding to section"))}: ${esc(archiveCategory || t("未分类", "Uncategorized"))}</div>`;
     body.innerHTML = `
       ${targetSec}
-      <label for="pref-add-input">${esc(t("偏好内容（单行非空文本）", "Preference (single non-empty line)"))}</label>
-      <input id="pref-add-input" placeholder="${esc(t("例如：回复优先给出可执行命令", "e.g. Prefer concise bullet summaries"))}">
+      <label class="ems-label" for="pref-add-input">${esc(t("偏好内容（单行非空文本）", "Preference (single non-empty line)"))}</label>
+      <input id="pref-add-input" class="ems-input" placeholder="${esc(t("例如：回复优先给出可执行命令", "e.g. Prefer concise bullet summaries"))}">
       <div class="hint">${esc(t("偏好修改仅写入前置档案，不重算向量。", "Updating preferences writes the archive file without re-embedding."))}</div>
       <div class="archive-error" id="pref-add-err" style="display:none"></div>
       <div class="acts" style="margin-top:12px">
@@ -1171,16 +1296,16 @@ function openProjectModal(project) {
         <span class="sub">${esc(t("最近活跃", "Active"))}: ${esc(when(project.last))}</span>
       </div>
       <div id="proj-view-pane">
-        <label>${esc(t("项目简介", "Project description"))}</label>
+        <label class="ems-label">${esc(t("项目简介", "Project description"))}</label>
         <div class="archive-doc">${esc(project.summary || project.description || t("暂无项目简介", "No project description"))}</div>
-        <label>${esc(t("项目基本信息", "Project context"))}</label>
+        <label class="ems-label">${esc(t("项目基本信息", "Project context"))}</label>
         <div class="archive-doc">${esc(project.context || project.intro || t("暂无项目基本信息", "No project context"))}</div>
       </div>
       <div id="proj-edit-pane" style="display:none">
-        <label for="proj-edit-summary">${esc(t("项目简介（单行非空，最多 240 字）", "Description (single non-empty line, max 240 chars)"))}</label>
-        <input id="proj-edit-summary" value="${esc(origSummary.replace(/\r\n|\r/g, "\n"))}">
-        <label for="proj-edit-context">${esc(t("项目基本信息", "Project context"))}</label>
-        <textarea id="proj-edit-context" rows="8" style="min-height:140px">${esc(origContext.replace(/\r\n|\r/g, "\n"))}</textarea>
+        <label class="ems-label" for="proj-edit-summary">${esc(t("项目简介（单行非空，最多 240 字）", "Description (single non-empty line, max 240 chars)"))}</label>
+        <input id="proj-edit-summary" class="ems-input" value="${esc(origSummary.replace(/\r\n|\r/g, "\n"))}">
+        <label class="ems-label" for="proj-edit-context">${esc(t("项目基本信息", "Project context"))}</label>
+        <textarea id="proj-edit-context" class="ems-input" rows="8" style="min-height:140px">${esc(origContext.replace(/\r\n|\r/g, "\n"))}</textarea>
       </div>
       <div class="archive-error" id="proj-modal-err" style="display:none"></div>
       <div class="acts" style="margin-top:12px;justify-content:space-between">
@@ -1256,27 +1381,11 @@ async function refreshArchive() {
     archiveLoading = false;
   }
   renderArchive();
-  await Promise.all([refreshDreamRuns(), refreshDreamClaims(), refreshDreamingOps()]);
-  renderDreamingOps();
 }
 
 if ($("archive-layer-prefs")) $("archive-layer-prefs").onclick = () => setArchiveLayer("preferences");
 if ($("archive-layer-sessions")) $("archive-layer-sessions").onclick = () => setArchiveLayer("sessions");
 if ($("archive-refresh")) $("archive-refresh").onclick = () => refreshArchive();
-if ($("dream-claims-filter")) {
-  $("dream-claims-filter").onchange = () => {
-    dreamClaimFilter = $("dream-claims-filter").value || "all";
-    refreshDreamClaims();
-  };
-}
-if ($("dream-claims-refresh")) $("dream-claims-refresh").onclick = () => refreshDreamClaims();
-if ($("engine-dream-claims-filter")) {
-  $("engine-dream-claims-filter").onchange = () => {
-    dreamClaimFilter = $("engine-dream-claims-filter").value || "all";
-    refreshDreamClaims();
-  };
-}
-if ($("engine-dream-claims-refresh")) $("engine-dream-claims-refresh").onclick = () => refreshDreamClaims();
 if ($("archive-pref-add")) $("archive-pref-add").onclick = openAddPreferenceModal;
 if ($("archive-pref-delete")) {
   $("archive-pref-delete").onclick = () => {
@@ -1328,7 +1437,64 @@ let dreamClaims = [];
 let dreamClaimsLoading = false;
 let dreamClaimsError = "";
 let dreamClaimsPromise = null;
-let dreamClaimFilter = "all";
+let dreamClaimFilter = "open";
+let dreamProjectFilter = "";
+let dreamUnavailable = false;
+let dreamRequestError = false;
+let dreamLastError = "";
+let dreamRefreshPromise = null;
+
+function isDreamMissingError(err) {
+  const status = Number(err?.status ?? err?.data?.status ?? 0);
+  const msg = String(err?.message || err || "");
+  return status === 404 || /\b404\b/.test(msg) || /not found/i.test(msg);
+}
+
+function noteDreamError(err) {
+  if (isDreamMissingError(err)) dreamUnavailable = true;
+  else dreamRequestError = true;
+  dreamLastError = String(err?.message || err || "");
+}
+
+function hideDreamError() {
+  const box = $("dream-error");
+  if (box) box.style.display = "none";
+}
+
+function showDreamError(message) {
+  const box = $("dream-error");
+  const text = $("dream-error-text");
+  if (text) text.textContent = message;
+  if (box) box.style.display = "";
+}
+
+function dreamMissingMessage() {
+  return t(
+    "当前后台服务尚未启用梦境接口，请重启或更新后台服务",
+    "Dreaming endpoints are not enabled in the running service yet — restart or update the background service."
+  );
+}
+
+async function refreshDreaming() {
+  if (dreamRefreshPromise) return dreamRefreshPromise;
+  dreamRefreshPromise = (async () => {
+    dreamUnavailable = false;
+    dreamRequestError = false;
+    dreamLastError = "";
+    hideDreamError();
+    await refreshArchiveDataOnly();
+    const cfg = await api("/api/config").catch(() => null);
+    if (cfg) lastConfigData = cfg;
+    renderDreamProjects();
+    await Promise.all([refreshDreamRuns(), refreshDreamClaims(), refreshDreamingOps()]);
+    if (dreamUnavailable) showDreamError(dreamMissingMessage());
+    else if (dreamRequestError) showDreamError(dreamLastError || t("梦境数据加载失败，请重试。", "Failed to load Dreaming data; please retry."));
+    renderDreamPanel();
+    renderDreamClaims();
+    renderDreamingOps();
+  })().finally(() => { dreamRefreshPromise = null; });
+  return dreamRefreshPromise;
+}
 
 function dreamStatusLabel(status) {
   return {
@@ -1407,7 +1573,7 @@ function dreamTriggerLabel(trigger) {
 
 function dreamDiffBlock(diff, title) {
   if (!diff) return "";
-  return `<label>${esc(title || t("差异", "Diff"))}</label><pre class="dream-diff">${esc(String(diff))}</pre>`;
+  return `<label class="ems-label">${esc(title || t("差异", "Diff"))}</label><pre class="dream-diff">${esc(String(diff))}</pre>`;
 }
 
 function dreamScopeLabel(scope) {
@@ -1466,6 +1632,12 @@ function renderDreamPanel() {
   const panel = $("dream-run-panel");
   if (!panel) return;
   const pill = $("dream-status-pill");
+  if (dreamUnavailable) {
+    if (pill) { pill.textContent = "—"; pill.className = "pill"; }
+    if ($("dream-cancel-btn")) $("dream-cancel-btn").style.display = "none";
+    panel.innerHTML = `<div class="sub">${esc(t("梦境数据暂不可用。", "Dreaming data is unavailable."))}</div>`;
+    return;
+  }
   const active = dreamActiveRunId
     ? dreamRuns.find((r) => r.id === dreamActiveRunId) || dreamCurrentRun
     : null;
@@ -1478,7 +1650,8 @@ function renderDreamPanel() {
       : ["running", "paused", "partial"].includes(status) ? "warn" : "");
   }
   if (!shown) {
-    panel.innerHTML = `<div class="sub">${esc(t("还没有 Deep Dreaming 运行记录。", "No Deep Dreaming run yet."))}</div>`;
+    if ($("dream-cancel-btn")) $("dream-cancel-btn").style.display = "none";
+    panel.innerHTML = `<div class="sub">${esc(t("还没有深度整理运行记录。", "No deep run yet."))}</div>`;
     return;
   }
   const d = shown.detail || {};
@@ -1492,6 +1665,7 @@ function renderDreamPanel() {
   const total = Number(d.events_total || 0);
   const read = Number(d.events_read || 0);
   const busy = ["running", "paused"].includes(shown.status);
+  if ($("dream-cancel-btn")) $("dream-cancel-btn").style.display = busy ? "" : "none";
   const options = dreamRuns.slice(0, 12).map((r) =>
     `<option value="${r.id}"${r.id === shown.id ? " selected" : ""}>#${r.id} · ${esc(dreamStatusLabel(r.status))} · ${esc(when(r.started_ts))}</option>`
   ).join("");
@@ -1501,7 +1675,7 @@ function renderDreamPanel() {
       <span class="sub">${esc(dreamScopeLabel(d.scope || { project: shown.scope }))}</span>
       <span class="sub">${esc(when(shown.started_ts))}</span>
       <span class="spacer"></span>
-      ${dreamRuns.length > 1 ? `<select id="dream-run-select" style="width:auto;max-width:240px">${options}</select>` : ""}
+      ${dreamRuns.length > 1 ? `<select id="dream-run-select" class="ems-input" style="width:auto;max-width:240px">${options}</select>` : ""}
     </div>
     <div class="dream-summary-grid">
       <div class="setup-box"><div class="sub">${esc(t("事件", "Events"))}</div><strong>${read} / ${total}</strong></div>
@@ -1548,7 +1722,7 @@ function renderDreamPanel() {
         try {
           await api(`/api/dream/runs/${shown.id}/rollback`, { idempotency_key: dreamIdem("rollback") });
           toast(t("已回滚", "Rolled back"), "ok");
-          await refreshArchive();
+          await refreshDreaming();
         } catch (e) { toast(String(e.message || e), "err"); btn.disabled = false; }
       }
     };
@@ -1569,7 +1743,8 @@ async function refreshDreamRuns() {
       dreamCurrentRun = dreamRuns[0] || null;
     }
   } catch (e) {
-    if (panel) panel.innerHTML = `<div class="archive-error">${esc(String(e.message || e))}</div>`;
+    noteDreamError(e);
+    renderDreamPanel();
     renderDreamingOps();
     return;
   }
@@ -1579,8 +1754,8 @@ async function refreshDreamRuns() {
 
 let dreamingOps = null;
 
-const DREAM_CLAIM_LISTS = ["dream-claims-list", "engine-dream-claims"];
-const DREAM_CLAIM_FILTERS = ["dream-claims-filter", "engine-dream-claims-filter"];
+const DREAM_CLAIM_LISTS = ["dream-claims-list"];
+const DREAM_CLAIM_FILTERS = ["dream-claims-filter"];
 
 function dreamClaimContainers() {
   return DREAM_CLAIM_LISTS.map($).filter(Boolean);
@@ -1593,22 +1768,38 @@ function syncDreamClaimFilters() {
   });
 }
 
+function renderDreamProjects() {
+  const sel = $("dream-claims-project");
+  if (!sel) return;
+  const names = (archiveData?.projects || []).map((p) => p.name).filter(Boolean);
+  if (dreamProjectFilter && !names.includes(dreamProjectFilter)) dreamProjectFilter = "";
+  const current = dreamProjectFilter;
+  sel.innerHTML = `<option value="">${esc(t("全部项目", "All projects"))}</option>`
+    + names.map((n) => `<option value="${esc(n)}"${n === current ? " selected" : ""}>${esc(n)}</option>`).join("");
+  sel.value = current;
+}
+
 async function refreshDreamClaims() {
   const containers = dreamClaimContainers();
   if (!containers.length) return;
   if (dreamClaimsPromise) return dreamClaimsPromise;
   dreamClaimsPromise = (async () => {
     try {
-      const q = dreamClaimFilter && dreamClaimFilter !== "all"
-        ? `?status=${encodeURIComponent(dreamClaimFilter)}&limit=200`
-        : "?limit=200";
+      const params = new URLSearchParams();
+      if (dreamClaimFilter === "open") params.set("status", "pending,candidate,proposed");
+      else if (dreamClaimFilter && dreamClaimFilter !== "all") params.set("status", dreamClaimFilter);
+      if (dreamProjectFilter) params.set("project", dreamProjectFilter);
+      params.set("limit", "200");
+      const q = `?${params.toString()}`;
       const r = await api(`/api/dream/claims${q}`);
       dreamClaims = Array.isArray(r.claims) ? r.claims : [];
       dreamClaimsError = "";
+      if (dreamUnavailable) { dreamUnavailable = false; hideDreamError(); }
       syncDreamClaimFilters();
     } catch (e) {
       dreamClaims = [];
-      dreamClaimsError = String(e.message || e);
+      noteDreamError(e);
+      dreamClaimsError = dreamUnavailable ? "" : String(e.message || e);
     }
     renderDreamClaims();
   })().finally(() => { dreamClaimsPromise = null; });
@@ -1618,11 +1809,14 @@ async function refreshDreamClaims() {
 function renderDreamClaims() {
   const containers = dreamClaimContainers();
   if (!containers.length) return;
-  const html = dreamClaimsError
-    ? `<div class="archive-error">${esc(dreamClaimsError)}</div>`
-    : !dreamClaims.length
-      ? `<div class="sub">${esc(t("当前筛选下没有认知条目。", "No claims match this filter."))}</div>`
-      : dreamClaims.map((claim) => {
+  if ($("dream-claims-count")) $("dream-claims-count").textContent = String(dreamClaims.length);
+  const html = dreamUnavailable
+    ? `<div class="sub">${esc(t("梦境数据暂不可用。", "Dreaming data is unavailable."))}</div>`
+    : dreamClaimsError
+      ? `<div class="archive-error">${esc(dreamClaimsError)}</div>`
+      : !dreamClaims.length
+        ? `<div class="sub dream-empty">${esc(t("当前没有待审核条目。", "No claims waiting for review."))}</div>`
+        : dreamClaims.map((claim) => {
         const status = String(claim.status || "");
         const scope = String(claim.scope || "*");
         const statusPill = `<span class="pill ${dreamClaimStatusTone(status)}">${esc(dreamClaimStatusLabel(status))}</span>`;
@@ -1667,7 +1861,7 @@ function renderDreamClaims() {
               : {};
             await api(`/api/dream/claims/${encodeURIComponent(claimId)}/${action}`, body);
             toast(action === "confirm" ? t("已确认条目", "Claim confirmed") : t("已恢复条目", "Claim restored"), "ok");
-            await Promise.all([refreshDreamClaims(), refreshDreamRuns(), refreshArchiveDataOnly(), refreshDreamingOps()]);
+            await refreshDreaming();
           } catch (e) {
             const diff = e.data && e.data.latest_diff ? `\n${e.data.latest_diff}` : "";
             toast(String(e.message || e) + diff, "err");
@@ -1702,12 +1896,12 @@ function openDreamClaimModal(claimId) {
           <span class="sub">${esc(c.id || claimId)}</span>
           <span class="sub">v${esc(c.version ?? "—")}</span>
         </div>
-        <label>${esc(t("当前文本", "Current text"))}</label>
+        <label class="ems-label">${esc(t("当前文本", "Current text"))}</label>
         <div class="archive-doc">${esc(c.text || "")}</div>
         <div class="sub" style="margin:8px 0">${esc(t("指纹", "Fingerprint"))}: ${esc(c.text_sha || "—")}</div>
-        <label>${esc(t("证据", "Evidence"))} (${evidence.length})</label>
+        <label class="ems-label">${esc(t("证据", "Evidence"))} (${evidence.length})</label>
         <div class="dream-evidence" id="dream-claim-evidence">${evidence.length ? "" : `<div class="sub">—</div>`}</div>
-        <label style="margin-top:10px">${esc(t("版本历史", "Version history"))} (${versions.length})</label>
+        <label class="ems-label" style="margin-top:10px">${esc(t("版本历史", "Version history"))} (${versions.length})</label>
         <div class="dream-claim-versions">${versions.slice().reverse().map((v) => `
           <div class="dream-claim-version">
             <div class="row" style="gap:8px;flex-wrap:wrap">
@@ -1720,7 +1914,7 @@ function openDreamClaimModal(claimId) {
             <div style="margin-top:4px">${esc(v.text || "")}</div>
             ${v.reason ? `<div class="sub">${esc(v.reason)}</div>` : ""}
           </div>`).join("") || `<div class="sub">—</div>`}</div>
-        <label style="margin-top:10px">${esc(t("变更记录", "Changes"))} (${changes.length})</label>
+        <label class="ems-label" style="margin-top:10px">${esc(t("变更记录", "Changes"))} (${changes.length})</label>
         <div class="dream-claim-changes">${changes.slice().reverse().map((ch) => `
           <div class="dream-evidence-item">
             <strong>${esc(dreamOperationLabel(ch.operation))}</strong>
@@ -1752,7 +1946,7 @@ function openDreamClaimModal(claimId) {
           try {
             await api(`/api/dream/claims/${encodeURIComponent(claimId)}/restore`, { version });
             toast(t("已恢复版本", "Version restored"), "ok");
-            await Promise.all([load(), refreshDreamClaims(), refreshDreamRuns(), refreshArchiveDataOnly(), refreshDreamingOps()]);
+            await Promise.all([load(), refreshDreaming()]);
           } catch (e) {
             showErr(String(e.message || e));
             btn.disabled = false;
@@ -1765,57 +1959,57 @@ function openDreamClaimModal(claimId) {
 }
 
 async function refreshDreamingOps() {
-  if (!$("engine-dream-queue") && !$("engine-dream-history")) return;
   try {
     dreamingOps = await api("/api/dream/status");
   } catch (e) {
-    dreamingOps = { error: String(e.message || e) };
+    noteDreamError(e);
+    dreamingOps = null;
+    renderDreamingOps();
+    return;
   }
   renderDreamingOps();
 }
 
 function renderDreamingOps() {
-  const queueEl = $("engine-dream-queue");
-  const historyEl = $("engine-dream-history");
+  const queueEl = $("dream-ops-queue");
+  const listEl = $("dream-ops-list");
   if (queueEl) {
-    if (!dreamingOps) {
-      queueEl.innerHTML = `<div class="sub">—</div>`;
-    } else if (dreamingOps.error) {
-      queueEl.innerHTML = `<div class="archive-error">${esc(dreamingOps.error)}</div>`;
+    if (dreamUnavailable) {
+      queueEl.textContent = t("梦境数据暂不可用。", "Dreaming data is unavailable.");
+    } else if (!dreamingOps) {
+      queueEl.textContent = "—";
     } else {
       const scopes = Array.isArray(dreamingOps.scopes) ? dreamingOps.scopes : [];
       const statusLine = `${dreamingOps.enabled ? t("已启用", "Enabled") : t("未启用", "Disabled")} · ${dreamingOps.llm_configured ? t("模型已配置", "LLM configured") : t("模型未配置", "LLM not configured")}`;
-      queueEl.innerHTML = `
-        <div class="sub" style="margin-bottom:6px">${esc(statusLine)}</div>
-        ${scopes.length ? scopes.map((sc) => {
-          const due = sc.due ? dreamTriggerLabel(sc.due) : t("未到期", "Not due");
-          return `<div class="dream-op-row">
-            <strong>${esc(sc.scope === "*" ? t("全局", "Global") : sc.scope)}</strong>
-            <span class="sub">${esc(t("待处理变化", "Pending changes"))} ${Number(sc.pending_changes || 0)}</span>
-            <span class="sub">${esc(t("游标", "Cursor"))} ${Number(sc.cursor || 0)}</span>
-            <span class="pill ${sc.due ? "warn" : ""}">${esc(due)}</span>
-            <div class="sub" style="width:100%">${esc(t("最早变化", "Oldest"))}: ${sc.oldest_change_ts ? esc(when(sc.oldest_change_ts)) : "—"} · ${esc(t("最近运行", "Last run"))}: ${sc.last_run_ts ? esc(when(sc.last_run_ts)) : "—"} · ${esc(t("待验证 / 候选 / 提案", "Pending / candidates / proposed"))}: ${Number(sc.pending_claims || 0)} / ${Number(sc.candidate_claims || 0)} / ${Number(sc.proposed_claims || 0)}</div>
-          </div>`;
-        }).join("") : `<div class="sub">${esc(t("还没有增量队列记录。", "No incremental queue entries yet."))}</div>`}`;
+      const pending = scopes.reduce((sum, sc) => sum + Number(sc.pending_changes || 0), 0);
+      const due = scopes.filter((sc) => sc.due).map((sc) => sc.scope === "*" ? t("全局", "Global") : sc.scope);
+      const parts = [statusLine, t(`待处理变化 ${pending}`, `Pending changes ${pending}`)];
+      if (due.length) parts.push(t(`已到期：${due.join("、")}`, `Due: ${due.join(", ")}`));
+      queueEl.textContent = parts.join(" · ");
     }
   }
-  if (historyEl) {
-    const runs = dreamAllRuns.slice(0, 10);
-    historyEl.innerHTML = runs.length ? runs.map((r) => `
-      <button type="button" class="dream-op-run" data-open-dream-run="${esc(r.id)}" data-run-kind="${esc(r.kind || "incremental")}">
-        <strong>#${esc(r.id)}</strong>
-        <span class="sub">${esc(r.kind === "deep" ? "Deep" : "Incremental")}</span>
-        <span class="pill ${r.status === "ok" ? "ok" : ["error", "cancelled"].includes(r.status) ? "bad" : "warn"}">${esc(dreamStatusLabel(r.status))}</span>
-        <span class="sub">${esc(dreamScopeLabel(r.detail?.scope || { project: r.scope }))} · ${esc(when(r.started_ts))}</span>
-      </button>`).join("") : `<div class="sub">${esc(t("还没有 Dreaming 运行记录。", "No Dreaming run yet."))}</div>`;
-    historyEl.querySelectorAll("[data-open-dream-run]").forEach((btn) => {
-      btn.onclick = () => {
-        const id = Number(btn.dataset.openDreamRun);
-        if (btn.dataset.runKind === "deep") openDreamRunModal(id);
-        else openIncrementalRunModal(id);
-      };
-    });
+  if (!listEl) return;
+  if (dreamUnavailable) {
+    listEl.innerHTML = `<div class="sub">${esc(t("梦境数据暂不可用。", "Dreaming data is unavailable."))}</div>`;
+    return;
   }
+  const runs = dreamAllRuns.slice(0, 30);
+  listEl.innerHTML = runs.length ? runs.map((r) => `
+    <button type="button" class="dream-op-run" data-open-dream-run="${esc(r.id)}" data-run-kind="${esc(r.kind || "incremental")}">
+      <strong>#${esc(r.id)}</strong>
+      <span class="pill">${esc(r.kind === "deep" ? t("深度", "Deep") : t("自动", "Auto"))}</span>
+      <span class="pill ${r.status === "ok" ? "ok" : ["error", "cancelled"].includes(r.status) ? "bad" : "warn"}">${esc(dreamStatusLabel(r.status))}</span>
+      <span class="sub">${esc(dreamScopeLabel(r.detail?.scope || { project: r.scope }))} · ${esc(when(r.started_ts))}</span>
+      <span class="spacer"></span>
+      <span class="sub">${esc(t("已读", "Read"))} ${Number(r.detail?.events_read || 0)}/${Number(r.detail?.events_total || 0)} · ${esc(t("模型", "Model"))} ${Number(r.detail?.model_calls_total || 0)}</span>
+    </button>`).join("") : `<div class="sub dream-empty">${esc(t("还没有整理记录。", "No runs yet."))}</div>`;
+  listEl.querySelectorAll("[data-open-dream-run]").forEach((btn) => {
+    btn.onclick = () => {
+      const id = Number(btn.dataset.openDreamRun);
+      if (btn.dataset.runKind === "deep") openDreamRunModal(id);
+      else openIncrementalRunModal(id);
+    };
+  });
 }
 
 async function startDreamRun(payload) {
@@ -1863,7 +2057,7 @@ async function startDreamRun(payload) {
       toast(t("Deep Dreaming 已结束：", "Deep Dreaming finished: ") + dreamStatusLabel(run.status), "err");
     }
     await refreshDreamRuns();
-    await refreshArchive();
+    await refreshDreaming();
   } catch (e) {
     done = true;
     stopDreamPoll();
@@ -1879,153 +2073,127 @@ async function startDreamRun(payload) {
   }
 }
 
+function dreamCfgHasDeepHistory(project) {
+  return dreamRuns.some((r) =>
+    r.kind === "deep" && r.status === "ok" && String(r.scope ?? "") === String(project ?? "*")
+  );
+}
+
+function dreamCfgShowErr(msg) {
+  const el = $("dream-cfg-err");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.style.display = msg ? "" : "none";
+}
+
+function dreamCfgSyncScope() {
+  const projectEl = $("dream-cfg-project");
+  const modeEl = $("dream-cfg-mode");
+  if (!projectEl || !modeEl) return;
+  const sinceOpt = modeEl.querySelector('option[value="since_last"]');
+  const allowed = dreamCfgHasDeepHistory(projectEl.value || "*");
+  if (sinceOpt) sinceOpt.disabled = !allowed;
+  if (!allowed && modeEl.value === "since_last") modeEl.value = "all";
+  const isRange = modeEl.value === "range";
+  if ($("dream-cfg-after-field")) $("dream-cfg-after-field").hidden = !isRange;
+  if ($("dream-cfg-before-field")) $("dream-cfg-before-field").hidden = !isRange;
+}
+
+function dreamCfgPayload() {
+  const project = $("dream-cfg-project")?.value || "*";
+  const mode = $("dream-cfg-mode")?.value || "all";
+  const payload = { current_project: project, mode };
+  const after = localInputToTs($("dream-cfg-after")?.value);
+  const before = localInputToTs($("dream-cfg-before")?.value);
+  if (mode === "range") {
+    if (after != null) payload.after_ts = after;
+    if (before != null) payload.before_ts = before;
+  }
+  if ($("dream-cfg-global")?.checked) payload.allow_global_prefs = true;
+  if ($("dream-cfg-cross")?.checked) payload.cross_project_read = true;
+  if ($("dream-cfg-current") && !$("dream-cfg-current").checked) payload.modify_current_project = false;
+  payload.max_model_calls = Number($("dream-cfg-max-model")?.value);
+  payload.max_tool_calls = Number($("dream-cfg-max-tool")?.value);
+  payload.context_tokens = Number($("dream-cfg-context")?.value);
+  payload.max_output_tokens = Number($("dream-cfg-output")?.value);
+  const prompt = $("dream-cfg-prompt")?.value.trim();
+  if (prompt) payload.custom_prompt = prompt;
+  return payload;
+}
+
+async function estimateDreamRun() {
+  const btn = $("dream-cfg-estimate-btn");
+  if (btn) btn.disabled = true;
+  dreamCfgShowErr("");
+  try {
+    const est = await api("/api/dream/estimate", dreamCfgPayload());
+    const box = $("dream-cfg-estimate");
+    if (box) {
+      box.style.display = "";
+      const perProject = Object.entries(est.events_by_project || {})
+        .map(([name, count]) => `${name}: ${count}`).join(" · ") || "—";
+      const availability = est.available === false
+        ? `\n${t("不可用：", "Unavailable: ")}${est.error || (est.llm_configured === false ? t("未配置独立模型", "LLM not configured") : t("Dreaming 未启用", "Dreaming disabled"))}`
+        : "";
+      box.textContent = t(
+        `预计事件：${est.events_count ?? 0} 条（${perProject}）\n预计输入：约 ${est.input_tokens ?? 0} tokens，预计批次：${est.estimated_batches ?? 0}（各批条数 ${(est.events_per_batch || []).join("/") || "—"}）\n预计模型调用：${est.estimated_model_calls ?? "—"} / ${est.max_model_calls ?? "—"}，工具调用上限：${est.max_tool_calls ?? "—"}\n上下文预算：${est.context_tokens ?? "—"}，单次输出：${est.max_output_tokens ?? "—"}${est.mode === "since_last" ? `\n上次成功运行：${est.has_previous ? `#${est.previous_run_id ?? "—"}` : t("无", "none")}` : ""}${availability}`,
+        `Events: ${est.events_count ?? 0} (${perProject})\nInput: ~${est.input_tokens ?? 0} tokens, batches: ${est.estimated_batches ?? 0} (${(est.events_per_batch || []).join("/") || "—"} events each)\nModel calls: ${est.estimated_model_calls ?? "—"} / ${est.max_model_calls ?? "—"}, tool budget: ${est.max_tool_calls ?? "—"}\nContext budget: ${est.context_tokens ?? "—"}, max output: ${est.max_output_tokens ?? "—"}${est.mode === "since_last" ? `\nPrevious successful run: ${est.has_previous ? `#${est.previous_run_id ?? "—"}` : "none"}` : ""}${availability}`
+      );
+    }
+  } catch (e) {
+    dreamCfgShowErr(String(e.message || e));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function closeDreamConfigModal() {
+  const modal = $("dream-launch-modal");
+  if (!modal || modal.hidden) return;
+  modal.classList.remove("on");
+  modal.hidden = true;
+  modal.setAttribute("aria-hidden", "true");
+}
+
 function openDreamConfigModal(seed = {}) {
   const s = seed || {};
+  const modal = $("dream-launch-modal");
+  const projectEl = $("dream-cfg-project");
+  if (!modal || !projectEl) return;
   const llm = lastConfigData?.effective?.dreaming?.llm || {};
   const projects = (archiveData?.projects || []).map((p) => p.name);
   if (s.project && s.project !== "*" && !projects.includes(s.project)) projects.unshift(s.project);
-  const currentProject = s.project || archiveData?.projects?.[0]?.name || "*";
+  const currentProject = s.project || "*";
   const targets = Array.isArray(s.modifiable_targets) ? s.modifiable_targets : [];
   const allowGlobal = Boolean(s.allow_global_prefs || targets.includes("global") || currentProject === "*");
   const crossRead = Boolean(s.cross_project_read);
   const modifyCurrent = !(s.project === currentProject && targets.length && !targets.includes(`project:${currentProject}`));
-  const hasDeepHistory = (project) => dreamRuns.some((r) =>
-    r.kind === "deep" && r.status === "ok" && String(r.scope ?? "") === String(project ?? "*")
-  );
-  const sinceLastAllowed = hasDeepHistory(currentProject);
+  const sinceLastAllowed = dreamCfgHasDeepHistory(currentProject);
   const initialMode = (s.mode === "since_last" && !sinceLastAllowed) ? "all" : (s.mode || "all");
-  const initialRange = initialMode === "range";
-  openArchiveModal(t("Deep Dreaming 范围与预算", "Deep Dreaming scope & budget"), (body) => {
-    body.innerHTML = `
-      <div class="sub" style="margin-bottom:10px">${esc(t("模型只读探索指定范围，输出建议后按安全规则自动应用或进入审阅队列。", "The model reads the selected scope and produces proposals that auto-apply safely or enter the review queue."))}</div>
-      <div class="dream-field-grid">
-        <div>
-          <label for="dream-cfg-project">${esc(t("项目范围", "Project scope"))}</label>
-          <select id="dream-cfg-project">
-            <option value="*"${currentProject === "*" ? " selected" : ""}>${esc(t("全部项目", "All projects"))}</option>
-            ${projects.map((name) => `<option value="${esc(name)}"${name === currentProject ? " selected" : ""}>${esc(name)}</option>`).join("")}
-          </select>
-        </div>
-        <div>
-          <label for="dream-cfg-mode">${esc(t("时间范围", "Time scope"))}</label>
-          <select id="dream-cfg-mode">
-            <option value="all"${initialMode === "all" ? " selected" : ""}>${esc(t("全部历史", "All history"))}</option>
-            <option value="range"${initialMode === "range" ? " selected" : ""}>${esc(t("自定义时间范围", "Custom time range"))}</option>
-            <option value="since_last"${initialMode === "since_last" ? " selected" : ""}${sinceLastAllowed ? "" : " disabled"}>${esc(t("上次成功运行以来（首次无历史时不可用）", "Since last successful run (unavailable without history)"))}</option>
-          </select>
-        </div>
-        <div>
-          <label for="dream-cfg-after">${esc(t("开始时间", "Start time"))}</label>
-          <input id="dream-cfg-after" type="datetime-local" value="${esc(tsToLocalInput(s.after_ts))}"${initialRange ? "" : " disabled"}>
-        </div>
-        <div>
-          <label for="dream-cfg-before">${esc(t("结束时间", "End time"))}</label>
-          <input id="dream-cfg-before" type="datetime-local" value="${esc(tsToLocalInput(s.before_ts))}"${initialRange ? "" : " disabled"}>
-        </div>
-      </div>
-      <div class="dream-field-grid" style="margin-top:8px">
-        <div>
-          <label for="dream-cfg-max-model">${esc(t("模型调用上限", "Model call budget"))}</label>
-          <input id="dream-cfg-max-model" type="number" min="1" value="${esc(s.max_model_calls ?? llm.max_model_calls ?? 10)}">
-        </div>
-        <div>
-          <label for="dream-cfg-max-tool">${esc(t("工具调用上限", "Tool call budget"))}</label>
-          <input id="dream-cfg-max-tool" type="number" min="0" value="${esc(s.max_tool_calls ?? llm.max_tool_calls ?? 30)}">
-        </div>
-        <div>
-          <label for="dream-cfg-context">${esc(t("上下文预算（token）", "Context tokens"))}</label>
-          <input id="dream-cfg-context" type="number" min="512" value="${esc(s.context_tokens ?? llm.context_tokens ?? 8192)}">
-        </div>
-        <div>
-          <label for="dream-cfg-output">${esc(t("单次输出上限（token）", "Max output tokens"))}</label>
-          <input id="dream-cfg-output" type="number" min="64" value="${esc(s.max_output_tokens ?? llm.max_output_tokens ?? 1200)}">
-        </div>
-      </div>
-      <div class="dream-radio-row" style="margin-top:10px">
-        <label><input type="checkbox" id="dream-cfg-global"${allowGlobal ? " checked" : ""}> ${esc(t("允许修改全局偏好", "Allow global preferences"))}</label>
-        <label><input type="checkbox" id="dream-cfg-cross"${crossRead ? " checked" : ""}> ${esc(t("允许只读跨项目", "Allow read-only cross-project"))}</label>
-        <label><input type="checkbox" id="dream-cfg-current"${modifyCurrent ? " checked" : ""}> ${esc(t("允许修改当前项目", "Allow editing current project"))}</label>
-      </div>
-      <div style="margin-top:10px">
-        <label for="dream-cfg-prompt">${esc(t("自定义补充提示词", "Custom prompt (optional)"))}</label>
-        <textarea id="dream-cfg-prompt" rows="3" maxlength="8000" style="min-height:74px">${esc(s.custom_prompt || lastConfigData?.effective?.dreaming?.custom_prompt || "")}</textarea>
-      </div>
-      <div class="hint">${esc(t("全局偏好修改始终进入人工审阅；删除、合并、拆分与存疑假设也会进入审阅队列。", "Global preference edits always require review; delete, merge, split and uncertain hypotheses also enter the review queue."))}</div>
-      <div class="archive-error" id="dream-cfg-err" style="display:none"></div>
-      <div class="archive-doc" id="dream-cfg-estimate" style="display:none"></div>
-      <div class="acts" style="margin-top:12px">
-        <button type="button" class="btn" id="dream-cfg-cancel">${esc(t("取消", "Cancel"))}</button>
-        <button type="button" class="btn" id="dream-cfg-estimate-btn">${esc(t("估算", "Estimate"))}</button>
-        <button type="button" class="btn primary" id="dream-cfg-start">${esc(t("开始运行", "Start run"))}</button>
-      </div>`;
-    const errEl = body.querySelector("#dream-cfg-err");
-    const showErr = (msg) => { errEl.textContent = msg || ""; errEl.style.display = msg ? "" : "none"; };
-    const projectEl = body.querySelector("#dream-cfg-project");
-    const modeEl = body.querySelector("#dream-cfg-mode");
-    const afterEl = body.querySelector("#dream-cfg-after");
-    const beforeEl = body.querySelector("#dream-cfg-before");
-    const sinceOpt = modeEl.querySelector('option[value="since_last"]');
-    const syncScopeControls = () => {
-      const allowed = hasDeepHistory(projectEl.value || "*");
-      if (sinceOpt) sinceOpt.disabled = !allowed;
-      if (!allowed && modeEl.value === "since_last") modeEl.value = "all";
-      const isRange = modeEl.value === "range";
-      if (afterEl) afterEl.disabled = !isRange;
-      if (beforeEl) beforeEl.disabled = !isRange;
-    };
-    projectEl.onchange = syncScopeControls;
-    modeEl.onchange = syncScopeControls;
-    syncScopeControls();
-    const payloadOf = () => {
-      const project = body.querySelector("#dream-cfg-project").value || "*";
-      const mode = body.querySelector("#dream-cfg-mode").value || "all";
-      const payload = { current_project: project, mode };
-      const after = localInputToTs(body.querySelector("#dream-cfg-after").value);
-      const before = localInputToTs(body.querySelector("#dream-cfg-before").value);
-      if (mode === "range") {
-        if (after != null) payload.after_ts = after;
-        if (before != null) payload.before_ts = before;
-      }
-      if (body.querySelector("#dream-cfg-global").checked) payload.allow_global_prefs = true;
-      if (body.querySelector("#dream-cfg-cross").checked) payload.cross_project_read = true;
-      if (!body.querySelector("#dream-cfg-current").checked) payload.modify_current_project = false;
-      payload.max_model_calls = Number(body.querySelector("#dream-cfg-max-model").value);
-      payload.max_tool_calls = Number(body.querySelector("#dream-cfg-max-tool").value);
-      payload.context_tokens = Number(body.querySelector("#dream-cfg-context").value);
-      payload.max_output_tokens = Number(body.querySelector("#dream-cfg-output").value);
-      const prompt = body.querySelector("#dream-cfg-prompt").value.trim();
-      if (prompt) payload.custom_prompt = prompt;
-      return payload;
-    };
-    body.querySelector("#dream-cfg-cancel").onclick = closeArchiveModal;
-    body.querySelector("#dream-cfg-estimate-btn").onclick = async () => {
-      const btn = body.querySelector("#dream-cfg-estimate-btn");
-      btn.disabled = true;
-      showErr("");
-      try {
-        const est = await api("/api/dream/estimate", payloadOf());
-        const box = body.querySelector("#dream-cfg-estimate");
-        box.style.display = "";
-        const perProject = Object.entries(est.events_by_project || {})
-          .map(([name, count]) => `${name}: ${count}`).join(" · ") || "—";
-        const availability = est.available === false
-          ? `\n${t("不可用：", "Unavailable: ")}${est.error || (est.llm_configured === false ? t("未配置独立模型", "LLM not configured") : t("Dreaming 未启用", "Dreaming disabled"))}`
-          : "";
-        box.textContent = t(
-          `预计事件：${est.events_count ?? 0} 条（${perProject}）\n预计输入：约 ${est.input_tokens ?? 0} tokens，预计批次：${est.estimated_batches ?? 0}（各批条数 ${(est.events_per_batch || []).join("/") || "—"}）\n预计模型调用：${est.estimated_model_calls ?? "—"} / ${est.max_model_calls ?? "—"}，工具调用上限：${est.max_tool_calls ?? "—"}\n上下文预算：${est.context_tokens ?? "—"}，单次输出：${est.max_output_tokens ?? "—"}${est.mode === "since_last" ? `\n上次成功运行：${est.has_previous ? `#${est.previous_run_id ?? "—"}` : t("无", "none")}` : ""}${availability}`,
-          `Events: ${est.events_count ?? 0} (${perProject})\nInput: ~${est.input_tokens ?? 0} tokens, batches: ${est.estimated_batches ?? 0} (${(est.events_per_batch || []).join("/") || "—"} events each)\nModel calls: ${est.estimated_model_calls ?? "—"} / ${est.max_model_calls ?? "—"}, tool budget: ${est.max_tool_calls ?? "—"}\nContext budget: ${est.context_tokens ?? "—"}, max output: ${est.max_output_tokens ?? "—"}${est.mode === "since_last" ? `\nPrevious successful run: ${est.has_previous ? `#${est.previous_run_id ?? "—"}` : "none"}` : ""}${availability}`
-        );
-      } catch (e) { showErr(String(e.message || e)); }
-      finally { btn.disabled = false; }
-    };
-    body.querySelector("#dream-cfg-start").onclick = () => {
-      showErr("");
-      let payload;
-      try { payload = payloadOf(); } catch (e) { showErr(String(e.message || e)); return; }
-      closeArchiveModal();
-      startDreamRun(payload);
-    };
-  });
+  projectEl.innerHTML = `<option value="*">${esc(t("全部项目", "All projects"))}</option>`
+    + projects.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("");
+  projectEl.value = currentProject;
+  $("dream-cfg-mode").value = initialMode;
+  $("dream-cfg-after").value = tsToLocalInput(s.after_ts);
+  $("dream-cfg-before").value = tsToLocalInput(s.before_ts);
+  $("dream-cfg-prompt").value = s.custom_prompt || lastConfigData?.effective?.dreaming?.custom_prompt || "";
+  $("dream-cfg-max-model").value = s.max_model_calls ?? llm.max_model_calls ?? 10;
+  $("dream-cfg-max-tool").value = s.max_tool_calls ?? llm.max_tool_calls ?? 30;
+  $("dream-cfg-context").value = s.context_tokens ?? llm.context_tokens ?? 8192;
+  $("dream-cfg-output").value = s.max_output_tokens ?? llm.max_output_tokens ?? 1200;
+  $("dream-cfg-global").checked = allowGlobal;
+  $("dream-cfg-cross").checked = crossRead;
+  $("dream-cfg-current").checked = modifyCurrent;
+  if ($("dream-cfg-advanced")) $("dream-cfg-advanced").open = false;
+  dreamCfgShowErr("");
+  const estBox = $("dream-cfg-estimate");
+  if (estBox) { estBox.style.display = "none"; estBox.textContent = ""; }
+  dreamCfgSyncScope();
+  modal.hidden = false;
+  modal.removeAttribute("aria-hidden");
+  modal.classList.add("on");
+  const dialog = $("dream-launch-dialog");
+  if (dialog && typeof dialog.focus === "function") dialog.focus();
 }
 
 async function dreamLoadEventExcerpts(ids) {
@@ -2078,12 +2246,12 @@ function openDreamReviewDialog(run, proposal) {
       </div>
       ${proposal.requires_human_review ? `<div class="hint" style="margin:0 0 8px">${esc(t("需要人工审阅：", "Human review required: "))}${esc(proposal.review_reason || proposal.operation)}</div>` : ""}
       ${proposal.reason ? `<div class="sub" style="margin-bottom:8px">${esc(t("理由", "Reason"))}: ${esc(proposal.reason)}</div>` : ""}
-      ${proposal.old_text ? `<label>${esc(t("原文本", "Current text"))}</label><div class="archive-doc dream-proposal-old">${esc(proposal.old_text)}</div>` : ""}
+      ${proposal.old_text ? `<label class="ems-label">${esc(t("原文本", "Current text"))}</label><div class="archive-doc dream-proposal-old">${esc(proposal.old_text)}</div>` : ""}
       ${dreamDiffBlock(proposal.diff)}
       ${Array.isArray(proposal.merge_claim_ids) && proposal.merge_claim_ids.length ? `<div class="sub" style="margin-bottom:8px">${esc(t("合并来源", "Merge sources"))}: ${esc(proposal.merge_claim_ids.join(", "))}</div>` : ""}
       ${Array.isArray(proposal.parts) && proposal.parts.length ? `<div class="sub" style="margin-bottom:8px">${esc(t("拆分条目", "Split parts"))}: ${esc(proposal.parts.join(" | "))}</div>` : ""}
-      <label for="dream-review-text">${esc(t("接受后的文本（可编辑；删除操作留空即删除）", "Text after accepting (editable; leave empty to delete)"))}</label>
-      <textarea id="dream-review-text" rows="5" style="min-height:110px">${esc(String(editableDefault).replace(/\r\n|\r/g, "\n"))}</textarea>
+      <label class="ems-label" for="dream-review-text">${esc(t("接受后的文本（可编辑；删除操作留空即删除）", "Text after accepting (editable; leave empty to delete)"))}</label>
+      <textarea id="dream-review-text" class="ems-input" rows="5" style="min-height:110px">${esc(String(editableDefault).replace(/\r\n|\r/g, "\n"))}</textarea>
       <div class="dream-evidence" id="dream-review-evidence" style="margin-top:8px"><div class="sub">${esc(t("证据载入中…", "Loading evidence…"))}</div></div>
       <div class="archive-error" id="dream-review-err" style="display:none"></div>
       <pre class="dream-diff dream-conflict-diff" id="dream-review-conflict" style="display:none"></pre>
@@ -2171,10 +2339,10 @@ function openIncrementalRunModal(runId) {
           <span class="sub">${esc(run.kind === "deep" ? "Deep" : "Incremental")} · ${esc(when(run.started_ts))}</span>
           ${run.trigger ? `<span class="sub">${esc(run.trigger)}</span>` : ""}
         </div>
-        <label>${esc(t("范围", "Scope"))}</label>
+        <label class="ems-label">${esc(t("范围", "Scope"))}</label>
         <div>${esc(dreamScopeLabel(d.scope || { project: run.scope }))}</div>
-        ${run.error ? `<label style="margin-top:8px">${esc(t("错误", "Error"))}</label><div class="archive-error">${esc(run.error)}</div>` : ""}
-        <label style="margin-top:8px">${esc(t("运行详情", "Run detail"))}</label>
+        ${run.error ? `<label class="ems-label" style="margin-top:8px">${esc(t("错误", "Error"))}</label><div class="archive-error">${esc(run.error)}</div>` : ""}
+        <label class="ems-label" style="margin-top:8px">${esc(t("运行详情", "Run detail"))}</label>
         <pre class="dream-diff">${esc(JSON.stringify(d, null, 2))}</pre>`;
     }).catch((e) => {
       body.innerHTML = `<div class="archive-error">${esc(String(e.message || e))}</div>`;
@@ -2218,7 +2386,7 @@ function openDreamRunModal(runId) {
       const renderProposal = (p) => `
           <div class="dream-proposal" data-proposal-id="${esc(p.claim_id || "")}">
             <div class="dream-proposal-head">
-              ${p.status === "open" ? `<input type="checkbox" class="dream-proposal-check" data-proposal-check="${esc(p.claim_id || "")}" aria-label="选择提案">` : ""}
+              ${p.status === "open" ? `<input type="checkbox" class="dream-proposal-check ems-check-input" data-proposal-check="${esc(p.claim_id || "")}" aria-label="选择提案">` : ""}
               <strong>${esc(dreamOperationLabel(p.operation))} · ${esc(p.file || "")}</strong>
               <span class="pill ${p.status === "open" ? "warn" : p.status === "applied" ? "ok" : p.status === "rejected" ? "bad" : ""}">${esc(dreamProposalStatusLabel(p.status))}</span>
               <span class="sub">${esc(p.scope === "*" ? t("全局", "Global") : p.scope)} / ${esc(p.section || "summary")}</span>
@@ -2280,7 +2448,7 @@ function openDreamRunModal(runId) {
         <h3 style="margin:10px 0 6px;font-size:14px">${esc(t("修改提案", "Change proposals"))} (${proposals.length})</h3>
         <div id="dream-run-proposals">${proposals.length ? proposals.map(renderProposal).join("") : `<div class="sub">${esc(t("本轮没有产生提案。", "No proposals in this run."))}</div>`}</div>
         ${openCount > 0 ? `<div class="dream-actions" style="margin-top:8px">
-          <label style="margin:0"><input type="checkbox" id="dream-select-all" style="width:auto"> ${esc(t("全选", "Select all"))}</label>
+          <label class="ems-check" style="margin:0"><input type="checkbox" id="dream-select-all" class="ems-check-input" style="width:auto"> ${esc(t("全选", "Select all"))}</label>
           <button type="button" class="btn primary" id="dream-batch-accept-selected">${esc(t("接受所选", "Accept selected"))}</button>
           <button type="button" class="btn" id="dream-batch-accept-all">${esc(t("接受全部", "Accept all"))}</button>
           <button type="button" class="btn danger" id="dream-batch-reject-selected">${esc(t("拒绝所选", "Reject selected"))}</button>
@@ -2418,8 +2586,8 @@ function openDreamFollowupDialog(run) {
         `Current revision: rev ${revision} · Baseline fingerprint: ${d.baseline_fp ? String(d.baseline_fp).slice(0, 12) : "—"} · Open proposals: ${openProposals.length}. Follow-up creates a new proposal revision.`
       ))}</div>
       ${history.length ? `<div class="archive-doc">${history.map((f) => `${esc(t("问", "Q"))}: ${esc(f.question || "")}\n${esc(t("答", "A"))}: ${esc(f.answer || "—")}`).join("\n\n")}</div>` : ""}
-      <label for="dream-followup-question">${esc(t("追问内容", "Follow-up question"))}</label>
-      <textarea id="dream-followup-question" rows="4" style="min-height:90px" placeholder="${esc(t("例如：请重点核对最近一次纠正是否互相矛盾", "e.g. Check whether the latest corrections conflict"))}"></textarea>
+      <label class="ems-label" for="dream-followup-question">${esc(t("追问内容", "Follow-up question"))}</label>
+      <textarea id="dream-followup-question" class="ems-input" rows="4" style="min-height:90px" placeholder="${esc(t("例如：请重点核对最近一次纠正是否互相矛盾", "e.g. Check whether the latest corrections conflict"))}"></textarea>
       <div class="archive-error" id="dream-followup-err" style="display:none"></div>
       <div class="acts" style="margin-top:12px">
         <button type="button" class="btn" id="dream-followup-cancel">${esc(t("取消", "Cancel"))}</button>
@@ -2485,6 +2653,7 @@ function renderDreamingConfig(cfg) {
   set("dreaming-max-wait", d.max_wait_hours);
   set("dreaming-timeout", llm.timeout);
   set("dreaming-base-url", llm.base_url);
+  set("dreaming-path", llm.path || "/v1/chat/completions");
   set("dreaming-model", llm.model);
   set("dreaming-api-key-env", llm.api_key_env);
   set("dreaming-temperature", llm.temperature);
@@ -2510,7 +2679,7 @@ if ($("engine-dreaming-card") && $("dreaming-save-btn")) {
         custom_prompt: $("dreaming-custom-prompt").value.trim(),
         llm: {
           base_url: $("dreaming-base-url").value.trim(),
-          path: oldLlm.path || "/v1/chat/completions",
+          path: ($("dreaming-path")?.value.trim()) || oldLlm.path || "/v1/chat/completions",
           model: $("dreaming-model").value.trim(),
           api_key_env: $("dreaming-api-key-env").value.trim(),
           timeout: Math.max(1, num("dreaming-timeout")),
@@ -2541,6 +2710,59 @@ if ($("engine-dreaming-card") && $("dreaming-save-btn")) {
 }
 
 if ($("dream-open-btn")) $("dream-open-btn").onclick = () => openDreamConfigModal({});
+if ($("dream-settings-btn")) {
+  $("dream-settings-btn").onclick = () => {
+    showTab("settings");
+    const card = $("engine-dreaming-card");
+    if (card && typeof card.scrollIntoView === "function") {
+      setTimeout(() => { try { card.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { card.scrollIntoView(); } }, 60);
+    }
+  };
+}
+if ($("dream-error-retry")) $("dream-error-retry").onclick = () => refreshDreaming();
+if ($("dream-claims-filter")) {
+  $("dream-claims-filter").onchange = () => {
+    dreamClaimFilter = $("dream-claims-filter").value || "open";
+    refreshDreamClaims();
+  };
+}
+if ($("dream-claims-project")) {
+  $("dream-claims-project").onchange = () => {
+    dreamProjectFilter = $("dream-claims-project").value || "";
+    refreshDreamClaims();
+  };
+}
+if ($("dream-claims-refresh")) $("dream-claims-refresh").onclick = () => refreshDreaming();
+if ($("dream-cfg-cancel")) $("dream-cfg-cancel").onclick = closeDreamConfigModal;
+if ($("dream-launch-close")) $("dream-launch-close").onclick = closeDreamConfigModal;
+if ($("dream-cfg-estimate-btn")) $("dream-cfg-estimate-btn").onclick = estimateDreamRun;
+if ($("dream-cfg-project")) $("dream-cfg-project").onchange = () => {
+  const g = $("dream-cfg-global");
+  if (g) g.checked = ($("dream-cfg-project").value || "*") === "*";
+  dreamCfgSyncScope();
+};
+if ($("dream-cfg-mode")) $("dream-cfg-mode").onchange = dreamCfgSyncScope;
+if ($("dream-cfg-start")) {
+  $("dream-cfg-start").onclick = () => {
+    dreamCfgShowErr("");
+    let payload;
+    try { payload = dreamCfgPayload(); } catch (e) { dreamCfgShowErr(String(e.message || e)); return; }
+    closeDreamConfigModal();
+    startDreamRun(payload);
+  };
+}
+if ($("dream-launch-modal")) {
+  $("dream-launch-modal").addEventListener("click", (e) => {
+    if (e.target === $("dream-launch-modal")) closeDreamConfigModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    const modal = $("dream-launch-modal");
+    if (e.key === "Escape" && modal && !modal.hidden) {
+      e.preventDefault();
+      closeDreamConfigModal();
+    }
+  });
+}
 if ($("dream-cancel-btn")) {
   $("dream-cancel-btn").onclick = async () => {
     if (!dreamActiveRunId) return;
@@ -2794,7 +3016,7 @@ function drawGraph() {
   }
   const statusEl = $("graph-status");
   const wrapEl = $("graph-canvas-wrap");
-  const showTourExample = onboardingOpen && onboardingStep === 3
+  const showTourExample = onboardingOpen && onboardingStep === 1
     && Boolean(graphState.data) && !graphState.loading && !graphState.error && graphState.nodes.length === 0;
   let tourOverlay = $("graph-tour-empty");
   if (showTourExample && wrapEl) {
@@ -3017,7 +3239,7 @@ async function selectGraphNode(id) {
       : `<div class="sub">${esc(t("暂无关联边", "No connected edges"))}</div>`;
 
     const artBlock = detail?.artifact
-      ? `<div><label>${esc(t("关联材料", "Artifact"))}</label><div class="archive-doc">${esc(detail.artifact)}</div></div>`
+      ? `<div><label class="ems-label">${esc(t("关联材料", "Artifact"))}</label><div class="archive-doc">${esc(detail.artifact)}</div></div>`
       : "";
 
     body.innerHTML = `
@@ -3029,7 +3251,7 @@ async function selectGraphNode(id) {
       <div class="archive-doc">${esc(node.text)}</div>
       ${artBlock}
       <div>
-        <label style="margin-top:4px">${esc(t("关联关系边", "Connected edges"))} (${connected.length})</label>
+        <label class="ems-label" style="margin-top:4px">${esc(t("关联关系边", "Connected edges"))} (${connected.length})</label>
         <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px">${edgesHtml}</div>
       </div>`;
     body.querySelectorAll("button[data-edge-key]").forEach((btn) => {
@@ -3074,13 +3296,13 @@ function selectGraphEdge(edge) {
       <span class="pill">${esc(byText)}</span>
     </div>
     <div>
-      <label>#${edge.src} (${esc(t("后一条", "Source"))})</label>
+      <label class="ems-label">#${edge.src} (${esc(t("后一条", "Source"))})</label>
       <button type="button" class="graph-edge-item" data-jump-node="${edge.src}">
         <span>${esc(srcNode?.text || "")}</span>
       </button>
     </div>
     <div>
-      <label>#${edge.dst} (${esc(t("前一条", "Target"))})</label>
+      <label class="ems-label">#${edge.dst} (${esc(t("前一条", "Target"))})</label>
       <button type="button" class="graph-edge-item" data-jump-node="${edge.dst}">
         <span>${esc(dstNode?.text || "")}</span>
       </button>
@@ -3447,7 +3669,7 @@ function renderPacks(dir) {
         ${p.license ? " · " + esc(p.license) : ""}
       </div>
       <details style="margin-top:8px"><summary class="sub" style="cursor:pointer">config.yaml</summary>
-        <textarea spellcheck="false" data-cfg="1">${esc(p.config || "")}</textarea>
+        <textarea class="ems-input" spellcheck="false" data-cfg="1">${esc(p.config || "")}</textarea>
         <div class="row" style="margin-top:8px"><button class="btn primary" data-act="save">${esc(t("保存", "Save"))}</button>
           <span class="hint" style="margin:0">${esc(t("保存的就是这份文件本身，注释会原样留下。", "Saves this file directly while preserving comments."))}</span></div>
       </details>`;
@@ -3593,6 +3815,7 @@ const DOMESTIC_SOURCE = "https://hf-mirror.com";
 let jobTimer = null;
 let lastModelsData = null;
 let lastConfigData = null;
+const recallBudgetBaseline = {};
 let mirrorCatalog = {};
 let geekSeeded = false;
 let pendingAutoActivate = "";
@@ -3779,7 +4002,7 @@ function renderQuickSetup(m, cfg, stData) {
     if (decPreset.repo && $("inst-repo").value === "ggml-org/lev-GGUF") $("inst-repo").value = decPreset.repo;
     if (decPreset.quant && $("inst-quant").value === "Q4_K_M") $("inst-quant").value = decPreset.quant;
   }
-  if (onboardingOpen && activeTab === "engine") scheduleSpotlightReposition();
+  if (onboardingOpen && activeTab === "settings") scheduleSpotlightReposition();
 }
 
 async function refreshModels() {
@@ -3795,8 +4018,22 @@ async function refreshModels() {
   syncMirrors(m?.presets?.mirrors);
   renderQuickSetup(m, cfg, stData);
   renderDreamingConfig(cfg);
-  await Promise.all([refreshDreamRuns(), refreshDreamClaims()]);
-  await refreshDreamingOps();
+  const mb = cfg?.effective?.recall || {};
+  const recallFields = {
+    "recall-user-preferences-chars": mb.user_preferences_chars ?? 3000,
+    "recall-budget-tokens": mb.budget_tokens ?? 600,
+    "recall-skeleton-budget": mb.skeleton_budget ?? 850,
+    "recall-project-context-chars": mb.project_context_chars ?? 4000,
+  };
+  for (const [id, val] of Object.entries(recallFields)) {
+    const el = $(id);
+    if (!el) continue;
+    // Keep unsaved edits: only refresh inputs still showing the last server-rendered value.
+    if (recallBudgetBaseline[id] === undefined || el.value === recallBudgetBaseline[id]) {
+      el.value = val;
+      recallBudgetBaseline[id] = String(el.value);
+    }
+  }
 
   const llama = m.llama || {};
   $("llama-line").innerHTML = llama.build
@@ -3875,7 +4112,7 @@ async function refreshAfterJob() {
     refreshModels().catch(() => {}),
     refreshHealth().catch(() => {}),
     refreshBackends().catch(() => {}),
-    refreshOverview().catch(() => {}),
+    refreshArchive().catch(() => {}),
   ]);
 }
 
@@ -4003,7 +4240,7 @@ let schedulePreviews = {};
 let backfillTimer = null;
 let backfillGeneration = 0;
 let lastBackfill = null;
-const scheduleSection = $("tab-schedule");
+const scheduleSection = $("schedule-tiers");
 const marginField = $("f-margin").parentElement;
 const acceptCard = document.createElement("div");
 acceptCard.className = "card";
@@ -4013,7 +4250,7 @@ acceptCard.innerHTML = `<h2 data-st="关系接受条件">关系接受条件</h2>
   <span class="hint" style="margin:0" data-st="保存后，从下一轮 pass 起的连边一律按这里的 margin 与最低置信度判定；已有边不动（要改历史就用下面的重校准预览）。"></span></div>`;
 scheduleSection.append(acceptCard);
 const recentField = document.createElement("div");
-recentField.innerHTML = `<label data-st="Tier2 · 同会话近期事件数"></label><input id="f-recent" type="number" min="0" step="1" value="3">`;
+recentField.innerHTML = `<label class="ems-label" data-st="Tier2 · 同会话近期事件数"></label><input id="f-recent" class="ems-input" type="number" min="0" step="1" value="3">`;
 $("f-session").parentElement.after(recentField);
 const saveHint = document.createElement("p"); saveHint.className = "hint";
 saveHint.setAttribute("data-st", "保存未来设置会同时保存候选数量和关系规则；历史操作不会保存未来设置。");
@@ -4022,7 +4259,7 @@ $("accept-fields").append(marginField);
 marginField.querySelector("label").setAttribute("data-st", "全局 margin");
 for (const [key, label] of SCHEDULE_ACCEPT.slice(1)) {
   const div = document.createElement("div");
-  div.innerHTML = `<label data-st="${esc(label)}">${esc(label)}</label><input id="f-${key}" type="number" min="0" max="1" step="0.01" value="0">`;
+  div.innerHTML = `<label class="ems-label" data-st="${esc(label)}">${esc(label)}</label><input id="f-${key}" class="ems-input" type="number" min="0" max="1" step="0.01" value="0">`;
   $("accept-fields").append(div);
 }
 const historyCard = document.createElement("div");
@@ -4031,7 +4268,7 @@ historyCard.style.marginTop = "14px";
 historyCard.innerHTML = `<h2 data-st="历史关系重校准">历史关系重校准</h2>
   <p class="hint" data-st="只重判已有概率的关系；无法使用的记录会跳过。预览不会修改历史。"></p>
   <p class="hint" data-st="历史概率格式有歧义，模型来源未知。部分后端输出条件概率，但不能假设其他后端相同。默认跳过条件形式；仅在确认后勾选，选择只影响条件形式的记录。"></p>
-  <label><input type="checkbox" id="recal-conditional"> <span data-st="将条件形式的历史概率按条件概率处理"></span></label>
+  <label class="ems-check"><input type="checkbox" id="recal-conditional" class="ems-check-input"> <span data-st="将条件形式的历史概率按条件概率处理"></span></label>
   <div class="row"><button class="btn" id="recal-preview" data-st="预览历史"></button><button class="btn" id="recal-apply" data-st="应用历史重校准" disabled></button></div><pre id="recal-result"></pre>
   <h2 data-st="历史候选补算">历史候选补算</h2>
   <p class="hint" data-st="重新选择历史候选需要 Jev 模型判定；耗时和成本不确定。预览不会启动任务。"></p>
@@ -4092,6 +4329,21 @@ async function refreshSchedule() {
   $("f-schedule-weekday").value = String(e.schedule_weekday ?? 0);
   $("sched-file").textContent = scheduleCfg.file || t("（无配置文件）", "(no config file)");
   updateCost();
+  const st = await api("/api/status").catch(() => null);
+  if (st) {
+    lastStatusData = st;
+    paintPause(Boolean(st.paused));
+  }
+  if ($("settings-schedule-status")) {
+    const mode = ({
+      immediate: t("新事件到达立即执行", "immediate on new events"),
+      interval: t(`每 ${e.poll_seconds ?? 60} 秒检查`, `check every ${e.poll_seconds ?? 60}s`),
+      daily: t(`每天 ${e.schedule_at ?? "03:30"}`, `daily ${e.schedule_at ?? "03:30"}`),
+      weekly: t(`每周第 ${Number(e.schedule_weekday ?? 0) + 1} 天 ${e.schedule_at ?? "03:30"}`, `weekly day ${Number(e.schedule_weekday ?? 0) + 1} ${e.schedule_at ?? "03:30"}`),
+      off: t("关闭自动运行（只用按钮）", "auto run off (buttons only)"),
+    })[e.schedule || "interval"] || String(e.schedule);
+    $("settings-schedule-status").textContent = t(`自动运行：${mode}`, `Auto: ${mode}`);
+  }
   await refreshBackfillStatus();
 }
 
@@ -4183,10 +4435,14 @@ async function refreshBackfillStatus() {
   const generation = ++backfillGeneration;
   try {
     const status = await api("/api/status");
-    if (generation !== backfillGeneration || !$("tab-schedule").classList.contains("on")) return;
+    if (generation !== backfillGeneration || !scheduleVisible()) return;
     renderBackfill(status.backfill);
     if (["running", "pending"].includes(status.backfill?.state)) backfillTimer = setTimeout(refreshBackfillStatus, 5000);
-  } catch (e) { if ($("tab-schedule").classList.contains("on")) toast(e.message, "err"); }
+  } catch (e) { if (scheduleVisible()) toast(e.message, "err"); }
+}
+
+function scheduleVisible() {
+  return activeTab === "settings" && settingsSubTab === "runtime";
 }
 
 const candidateEdges = (edges) => Object.fromEntries(Object.entries(edges).filter(([key]) => !SCHEDULE_ACCEPT.some(([name]) => name === key) && key !== "poll_seconds"));
@@ -4247,6 +4503,69 @@ async function refreshLogs() {
 
 $("log-refresh").onclick = () => refreshLogs().catch((e) => toast(e.message, "err"));
 
+if ($("run-once")) {
+  $("run-once").onclick = async () => {
+    const btn = $("run-once");
+    const msg = $("run-once-msg");
+    btn.disabled = true;
+    if (msg) msg.textContent = t("已提交，正在处理…", "Submitted; working…");
+    try {
+      const r = await api("/api/run-once", {});
+      if (msg) msg.textContent = r?.skipped ? t(`已跳过：${r.skipped}`, `Skipped: ${r.skipped}`) : t("已触发一轮处理", "Pass triggered");
+      toast(t("已触发一轮处理", "Pass triggered"), "ok");
+      setTimeout(() => {
+        refreshHealth();
+        if (activeTab === "archive") refreshArchive().catch(() => {});
+        if (activeTab === "settings") refreshSettings();
+      }, 2500);
+    } catch (e) {
+      if (msg) msg.textContent = String(e.message || e);
+      toast(String(e.message || e), "err");
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+
+if ($("memory-budget-save-btn")) {
+  $("memory-budget-save-btn").onclick = async () => {
+    const btn = $("memory-budget-save-btn");
+    const msg = $("memory-budget-msg");
+    const num = (id, min) => Math.max(min, Math.round(Number($(id)?.value)));
+    btn.disabled = true;
+    if (msg) msg.textContent = t("保存中…", "Saving…");
+    try {
+      const saved = await api("/api/config", {
+        recall: {
+          user_preferences_chars: num("recall-user-preferences-chars", 1),
+          budget_tokens: num("recall-budget-tokens", 100),
+          skeleton_budget: num("recall-skeleton-budget", 100),
+          project_context_chars: num("recall-project-context-chars", 1),
+        },
+      });
+      lastConfigData = saved;
+      const savedRecall = {
+        "recall-user-preferences-chars": saved.effective?.recall?.user_preferences_chars,
+        "recall-budget-tokens": saved.effective?.recall?.budget_tokens,
+        "recall-skeleton-budget": saved.effective?.recall?.skeleton_budget,
+        "recall-project-context-chars": saved.effective?.recall?.project_context_chars,
+      };
+      for (const [id, val] of Object.entries(savedRecall)) {
+        if (!$(id)) continue;
+        $(id).value = val ?? "";
+        recallBudgetBaseline[id] = String($(id).value);
+      }
+      if (msg) msg.textContent = t("已保存并生效", "Saved and applied");
+      toast(t("记忆预算已保存", "Memory budget saved"), "ok");
+    } catch (e) {
+      if (msg) msg.textContent = String(e.message || e);
+      toast(String(e.message || e), "err");
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+
 /* ------------------------------------------------------------------ language sync */
 
 function applyLanguage(nextLang) {
@@ -4278,8 +4597,20 @@ function applyLanguage(nextLang) {
   if ($("onboarding-skip")) $("onboarding-skip").textContent = t("跳过", "Skip");
   if ($("onboarding-prev")) $("onboarding-prev").textContent = t("上一步", "Back");
   if ($("onboarding-next")) $("onboarding-next").textContent = t("下一步", "Next");
-  if ($("onboarding-engine")) $("onboarding-engine").textContent = t("立即打开模型配置", "Open model setup now");
+  if ($("onboarding-settings")) $("onboarding-settings").textContent = t("立即打开设置", "Open settings now");
   if ($("onboarding-finish")) $("onboarding-finish").textContent = t("先自己逛逛", "Explore on my own");
+  const en = uiLang === "en";
+  const ph = (id, zh, enText) => { if ($(id)) $(id).placeholder = en ? enText : zh; };
+  ph("graph-search-input", "搜索记忆或输入 #12", "Search memories or enter #12");
+  ph("dreaming-model", "例如 qwen2.5-7b-instruct", "e.g. qwen2.5-7b-instruct");
+  ph("dreaming-custom-prompt", "可选：追加到梦境整理各阶段系统提示后的补充说明", "Optional: appended after the system prompt in every Dreaming stage");
+  ph("dream-cfg-prompt", "例如：重点关注项目决策与未闭环教训", "e.g. focus on project decisions and open lessons");
+  ph("tpl-name", "例如 lmstudio / startlux / typesafe", "e.g. lmstudio / startlux / typesafe");
+  ph("tpl-model", "例如 lev / jev-latest", "e.g. lev / jev-latest");
+  ph("tpl-key-env", "例如 TYPESAFE_API_KEY / OPENAI_API_KEY", "e.g. TYPESAFE_API_KEY / OPENAI_API_KEY");
+  if ($("dream-claims-project")) $("dream-claims-project").setAttribute("aria-label", t("按项目筛选", "Filter by project"));
+  if ($("dream-claims-filter")) $("dream-claims-filter").setAttribute("aria-label", t("筛选状态", "Filter by status"));
+  if ($("graph-inspector")) $("graph-inspector").setAttribute("aria-label", t("节点与关系详情", "Node and relation details"));
   if ($("health") && !$("health").classList.contains("ok")) {
     $("health").textContent = $("health").classList.contains("bad")
       ? t("daemon 不可达", "Service unreachable")
@@ -4295,7 +4626,12 @@ function applyLanguage(nextLang) {
   renderChain();
   renderArchive();
   renderDreamPanel();
+  renderDreamingOps();
   renderDreamingConfig(lastConfigData);
+  if ($("dream-error") && $("dream-error").style.display !== "none") {
+    if ($("dream-error-text")) $("dream-error-text").textContent = dreamUnavailable ? dreamMissingMessage() : (dreamLastError || t("梦境数据加载失败，请重试。", "Failed to load Dreaming data; please retry."));
+  }
+  if ($("engine-dreaming-badge")) renderDreamingConfig(lastConfigData);
   renderGraphControls();
   if (activeTab === "graph") drawGraph();
   if (onboardingOpen) renderOnboardingStep();
@@ -4325,152 +4661,32 @@ const ONBOARDING_KEY = "eventmem.onboarding.v1";
 
 const ONBOARDING_STEPS = [
   {
-    tab: null,
-    target: null,
-    zh: {
-      title: "欢迎使用 eventmem",
-      lead: "把对话里的关键信息，沉淀成可检索、可关联的长期记忆",
-      render: () => `
-        <div class="onboarding-flow">
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">01</span>
-            <div>
-              <h3>单独保存重要讨论记录</h3>
-              <p>把讨论中的关键决定、尝试、结果、变更与教训独立记录下来，保留完整时间线，不覆写原始事实。</p>
-            </div>
-          </div>
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">02</span>
-            <div>
-              <h3>全局习惯与项目档案分开管理</h3>
-              <p>跨项目生效的个人偏好单独存放在常驻偏好中；各个项目的简介、上下文与事件各自独立归档。</p>
-            </div>
-          </div>
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">03</span>
-            <div>
-              <h3>关联记忆辅助后续检索</h3>
-              <p>后台在记忆之间建立语义关系，检索时结合关键词、语义向量与关联记忆共同召回相关上下文。Dreaming 会自动整理常驻偏好与项目上下文，新条目立即生效并等待验证，可在档案与引擎的「增量梦境」卡片回查版本或确认。</p>
-            </div>
-          </div>
-        </div>`,
-    },
-    en: {
-      title: "Welcome to eventmem",
-      lead: "Turn key conversation takeaways into structured, connected long-term memory",
-      render: () => `
-        <div class="onboarding-flow">
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">01</span>
-            <div>
-              <h3>Save important discussion notes separately</h3>
-              <p>Capture key decisions, attempts, results, changes, and lessons as separate append-only notes without overwriting history.</p>
-            </div>
-          </div>
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">02</span>
-            <div>
-              <h3>Separate global habits from project archives</h3>
-              <p>Keep cross-project personal habits in standing preferences while each project keeps its own summary, context, and records.</p>
-            </div>
-          </div>
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">03</span>
-            <div>
-              <h3>Related memories aid retrieval</h3>
-              <p>Background links connect related notes so recall surfaces relevant context beyond exact keyword matches. Dreaming organizes standing preferences and project context in the background; new claims take effect immediately and await verification, and can be reviewed in the Incremental Dreaming card in Archive or Engine.</p>
-            </div>
-          </div>
-        </div>`,
-    },
-  },
-  {
     tab: "archive",
     target: '[data-tour="preferences"]',
     zh: {
-      title: "档案 #01 · 常驻偏好与会话活动",
-      lead: "管理跨项目生效的长期偏好，或查看近期会话活动",
+      title: "档案：记住你的习惯与项目",
+      lead: "这里存放你的长期偏好和每个项目的背景，每次聊天都会自动参考。",
       render: () => `
         <div class="onboarding-flow">
           <div class="onboarding-step-card">
-            <span class="onboarding-num">01</span>
+            <span class="onboarding-num">TIP</span>
             <div>
-              <h3>新增、编辑与删除偏好</h3>
-              <p>点「新增」添加一条常驻偏好，点击任意条目可查看或修改；点「删除」勾选条目后确认移除。</p>
-            </div>
-          </div>
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">02</span>
-            <div>
-              <h3>分区筛选与会话活动</h3>
-              <p>有多个标题分区时可按标签筛选；切换到「会话活动」可查看近期会话的时间范围与事件条数。</p>
+              <h3>小提示</h3>
+              <p>点「新增」补充习惯；打开项目卡片可修改简介；点「在星图中探索」查看项目脉络。</p>
             </div>
           </div>
         </div>`,
     },
     en: {
-      title: "Archive #01 · Long-Term Preferences",
-      lead: "Manage cross-project preferences and inspect recent session activity",
+      title: "Archive: your habits and projects",
+      lead: "Your standing preferences and each project’s background live here, ready for every chat.",
       render: () => `
         <div class="onboarding-flow">
           <div class="onboarding-step-card">
-            <span class="onboarding-num">01</span>
+            <span class="onboarding-num">TIP</span>
             <div>
-              <h3>Add, edit, and delete preferences</h3>
-              <p>Use Add to append a standing preference, click any entry to view or edit it, or click Delete to select and remove items.</p>
-            </div>
-          </div>
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">02</span>
-            <div>
-              <h3>Sections &amp; session activity</h3>
-              <p>Filter by section chips when headings exist, or switch to Session activity to inspect recent session ranges and event counts.</p>
-            </div>
-          </div>
-        </div>`,
-    },
-  },
-  {
-    tab: "archive",
-    target: '[data-tour="projects"]',
-    zh: {
-      title: "档案 #02 · 项目档案",
-      lead: "查看各项目记录、编辑简介与上下文，并直达星图",
-      render: () => `
-        <div class="onboarding-flow">
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">01</span>
-            <div>
-              <h3>打开与编辑项目记录</h3>
-              <p>点击项目卡片查看事件数量、活跃时间、项目简介与基本信息；点「编辑」可安全更新并保存。</p>
-            </div>
-          </div>
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">02</span>
-            <div>
-              <h3>在星图中探索</h3>
-              <p>在项目详情中点击「在星图中探索 →」，即可直接切换到星图并聚焦该项目的记忆节点与关系边。</p>
-            </div>
-          </div>
-        </div>`,
-    },
-    en: {
-      title: "Archive #02 · Projects",
-      lead: "Open project records, edit summaries and context, or jump to the chart",
-      render: () => `
-        <div class="onboarding-flow">
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">01</span>
-            <div>
-              <h3>Open &amp; edit project records</h3>
-              <p>Click any project card to inspect event counts, activity timestamps, description, and context, then choose Edit to update safely.</p>
-            </div>
-          </div>
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">02</span>
-            <div>
-              <h3>Explore in star chart</h3>
-              <p>Click Explore in star chart → inside a project card to jump straight to the Star Chart filtered to that project.</p>
+              <h3>Tip</h3>
+              <p>Choose “Add” to save a preference, open a project card to edit its summary, or explore the project in the star chart.</p>
             </div>
           </div>
         </div>`,
@@ -4480,115 +4696,93 @@ const ONBOARDING_STEPS = [
     tab: "graph",
     target: '[data-tour="graph-canvas"]',
     zh: {
-      title: "星图画布",
-      lead: "在交互式星图画布中浏览记忆节点、详情与关系边",
-      render: () => `
-        <div class="onboarding-kbd-list">
-          <div class="onboarding-kbd-row"><kbd>拖动空白处</kbd><span>平移星图画布</span></div>
-          <div class="onboarding-kbd-row"><kbd>滚轮</kbd><span>缩放查看项目聚落与连边</span></div>
-          <div class="onboarding-kbd-row"><kbd>点击节点</kbd><span>在侧栏查看正文与上下游关联边</span></div>
-          <div class="onboarding-kbd-row"><kbd>点击连边</kbd><span>查看关系详情，并可删除误判边</span></div>
-        </div>`,
-    },
-    en: {
-      title: "Star Chart Canvas",
-      lead: "Explore memory nodes, full details, and semantic edges interactively",
-      render: () => `
-        <div class="onboarding-kbd-list">
-          <div class="onboarding-kbd-row"><kbd>Drag empty space</kbd><span>Pan across the canvas</span></div>
-          <div class="onboarding-kbd-row"><kbd>Scroll wheel</kbd><span>Zoom in and out across clusters</span></div>
-          <div class="onboarding-kbd-row"><kbd>Click a node</kbd><span>Open event details and connected edges</span></div>
-          <div class="onboarding-kbd-row"><kbd>Click an edge</kbd><span>Inspect relation details or remove an edge</span></div>
-        </div>`,
-    },
-  },
-  {
-    tab: "engine",
-    target: '[data-tour="models-runtime"]',
-    zh: {
-      title: "引擎 · 模型与运行时",
-      lead: "默认支持关键词检索；配置模型即可开启语义搜索与自动整理",
+      title: "星图：看看记忆怎么连起来",
+      lead: "每个光点是一条记忆，连线表示它们互相关联，点开就能看原文和前因后果。",
       render: () => `
         <div class="onboarding-flow">
           <div class="onboarding-step-card">
-            <span class="onboarding-num">01</span>
+            <span class="onboarding-num">TIP</span>
             <div>
-              <h3>默认关键词检索 → 一键推荐组合</h3>
-              <p>开箱默认使用关键词检索；点击「一键安装推荐组合」即可启用语义搜索与自动整理，装完即用无需重启，国内网络可选国内镜像源。</p>
-            </div>
-          </div>
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">02</span>
-            <div>
-              <h3>后端链路接入外部服务</h3>
-              <p>也可在「后端」页接入 LM Studio、本机独立服务或远程 API，并按顺序设置自动回退。「增量梦境」卡片可单独配置 OpenAI-compatible 模型，用于增量整理、深度整理与历史回查。</p>
+              <h3>小提示</h3>
+              <p>左键拖动画布平移，滚轮缩放；点光点在右侧看详情，点错连的线可删除。</p>
             </div>
           </div>
         </div>`,
     },
     en: {
-      title: "Engine · Models & Runtime",
-      lead: "Keyword search works by default; add models for semantic search and auto-organization",
+      title: "Star chart: see how memories connect",
+      lead: "Each point is a memory. Lines connect related memories; open one to read it and see what led to it.",
       render: () => `
         <div class="onboarding-flow">
           <div class="onboarding-step-card">
-            <span class="onboarding-num">01</span>
+            <span class="onboarding-num">TIP</span>
             <div>
-              <h3>Keywords by default → Recommended bundle</h3>
-              <p>Keyword search is ready out of the box. Click Install Recommended Bundle to enable semantic search and automatic organization without restarting.</p>
-            </div>
-          </div>
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">02</span>
-            <div>
-              <h3>Backend chain for external services</h3>
-              <p>Connect LM Studio, a local service, or a remote API in Backends with ordered automatic fallback. The Incremental Dreaming card can configure a separate OpenAI-compatible model for incremental runs, deep runs, and history review.</p>
+              <h3>Tip</h3>
+              <p>Left-drag an empty area to pan and scroll to zoom. Select a point to read its details; select an incorrect line to remove it.</p>
             </div>
           </div>
         </div>`,
     },
   },
   {
-    tab: "engine",
-    target: null,
+    tab: "dreaming",
+    target: '[data-tour="dreaming"]',
     zh: {
-      title: "准备就绪",
-      lead: "你可以现在打开模型配置完成安装，或先自由浏览各个页面",
+      title: "梦境：让记忆自己整理",
+      lead: "后台会定时整理偏好和项目内容，改动先放进「待审核」，你确认后才算数。",
       render: () => `
         <div class="onboarding-flow">
           <div class="onboarding-step-card">
-            <span class="onboarding-num">01</span>
+            <span class="onboarding-num">TIP</span>
             <div>
-              <h3>立即打开模型配置</h3>
-              <p>直接展开当前引擎页的模型配置面板，一键安装推荐组合、只装语义搜索模型或查看高级选项。</p>
-            </div>
-          </div>
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">02</span>
-            <div>
-              <h3>随时重新打开指南</h3>
-              <p>先自己逛逛也不会迷路，随时点击顶部的「指南」即可从头查看本引导。在「增量梦境」卡片可启动深度整理、查看待确认提案，并在运行历史中回滚已应用的改动。</p>
+              <h3>小提示</h3>
+              <p>在这里确认或恢复条目；点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。</p>
             </div>
           </div>
         </div>`,
     },
     en: {
-      title: "All set to begin",
-      lead: "Open model setup right now or explore eventmem on your own",
+      title: "Dreaming: let memory organize itself",
+      lead: "Background runs tidy preferences and project notes. Changes wait in Review until you confirm them.",
       render: () => `
         <div class="onboarding-flow">
           <div class="onboarding-step-card">
-            <span class="onboarding-num">01</span>
+            <span class="onboarding-num">TIP</span>
             <div>
-              <h3>Open model setup now</h3>
-              <p>Opens the Model Setup panel right here on Engine so you can install the Recommended Bundle or Search Model Only.</p>
+              <h3>Tip</h3>
+              <p>Confirm or restore entries here. Choose “Start deep organize” for a full pass on one project, or “Organize settings” to configure the model.</p>
             </div>
           </div>
+        </div>`,
+    },
+  },
+  {
+    tab: "settings",
+    target: '[data-tour="settings-models"]',
+    zh: {
+      title: "设置：连接模型与服务",
+      lead: "在这里管理整理设置、模型后端与记忆预算，也能查看实时日志。",
+      render: () => `
+        <div class="onboarding-flow">
           <div class="onboarding-step-card">
-            <span class="onboarding-num">02</span>
+            <span class="onboarding-num">TIP</span>
             <div>
-              <h3>Reopen anytime</h3>
-              <p>Choose Explore on my own to close this tour; you can reopen Guide anytime from the top bar. The Incremental Dreaming card starts deep runs, shows proposed changes awaiting confirmation, and lets you roll back applied changes from run history.</p>
+              <h3>小提示</h3>
+              <p>先到「模型与后端」配置梦境整理或接入本地模型；下载慢可切换国内镜像。</p>
+            </div>
+          </div>
+        </div>`,
+    },
+    en: {
+      title: "Settings: connect models and services",
+      lead: "Manage Dreaming settings, model backends, and memory budgets here, and read live logs.",
+      render: () => `
+        <div class="onboarding-flow">
+          <div class="onboarding-step-card">
+            <span class="onboarding-num">TIP</span>
+            <div>
+              <h3>Tip</h3>
+              <p>Configure Dreaming or connect a local model under “Models &amp; backends”. Switch to a local mirror if downloads are slow.</p>
             </div>
           </div>
         </div>`,
@@ -4772,7 +4966,7 @@ function renderOnboardingStep({ switchTab = true } = {}) {
   if (switchTab && spec.tab && activeTab !== spec.tab) {
     showTab(spec.tab);
   }
-  if (switchTab && step === 1 && archiveLayer !== "preferences") setArchiveLayer("preferences");
+  if (switchTab && step === 0 && archiveLayer !== "preferences") setArchiveLayer("preferences");
   if (archiveData) renderArchive();
   if (graphState.data) drawGraph();
 
@@ -4801,18 +4995,18 @@ function renderOnboardingStep({ switchTab = true } = {}) {
 
   const prevBtn = $("onboarding-prev");
   const nextBtn = $("onboarding-next");
-  const engineBtn = $("onboarding-engine");
+  const settingsBtn = $("onboarding-settings");
   const finishBtn = $("onboarding-finish");
 
   if (prevBtn) prevBtn.disabled = isFirst;
   if (nextBtn) nextBtn.hidden = isLast;
-  if (engineBtn) engineBtn.hidden = !isLast;
+  if (settingsBtn) settingsBtn.hidden = !isLast;
   if (finishBtn) finishBtn.hidden = !isLast;
 
   const dialog = $("onboarding-dialog");
   if (onboardingOpen && dialog?.contains(previous)) {
     if (previous !== dialog && (previous.hidden || previous.disabled)) {
-      const targetBtn = isLast ? engineBtn : nextBtn;
+      const targetBtn = isLast ? settingsBtn : nextBtn;
       if (targetBtn && !targetBtn.hidden && !targetBtn.disabled) targetBtn.focus();
       else dialog.focus();
     }
@@ -4902,7 +5096,7 @@ function openOnboarding(step = 0) {
   dialog.focus();
 }
 
-function closeOnboarding({ openModelsPanel = false } = {}) {
+function closeOnboarding({ openSettings = false } = {}) {
   const backdrop = $("onboarding-modal");
   const dialog = $("onboarding-dialog");
   const spot = $("onboarding-spotlight");
@@ -4919,9 +5113,12 @@ function closeOnboarding({ openModelsPanel = false } = {}) {
   }
   const prev = onboardingPrevFocus;
   onboardingPrevFocus = null;
-  if (openModelsPanel) {
-    showTab("engine");
-    setModelsPanelOpen(true, { scroll: true, focus: true });
+  if (openSettings) {
+    showTab("settings");
+    const card = $("engine-dreaming-card");
+    if (card && typeof card.scrollIntoView === "function") {
+      setTimeout(() => { try { card.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { card.scrollIntoView(); } }, 80);
+    }
     return;
   }
   if (prev && prev !== document.body && prev.isConnected && !backdrop?.contains(prev) && typeof prev.focus === "function") {
@@ -4964,8 +5161,8 @@ if ($("onboarding-next")) {
   };
 }
 if ($("onboarding-finish")) $("onboarding-finish").onclick = () => { if (onboardingOpen) dismissOnboarding(); };
-if ($("onboarding-engine")) {
-  $("onboarding-engine").onclick = () => { if (onboardingOpen) dismissOnboarding({ openModelsPanel: true }); };
+if ($("onboarding-settings")) {
+  $("onboarding-settings").onclick = () => { if (onboardingOpen) dismissOnboarding({ openSettings: true }); };
 }
 document.querySelectorAll("[data-ems-onboarding-step]").forEach((dot) => {
   dot.onclick = () => {
@@ -4982,15 +5179,18 @@ window.setUiLanguage = (lang) => { manualLangOverride = true; applyLanguage(lang
 
 async function tick() {
   refreshHealth();
-  if ($("log-follow")?.checked && $("tab-logs")?.classList.contains("on")) refreshLogs();
-  if ($("tab-overview")?.classList.contains("on")) {
-    try { await refreshOverview(); } catch (e) { toast(e.message, "err"); }
+  const onLogs = activeTab === "settings" && settingsSubTab === "logs";
+  if ($("log-follow")?.checked && onLogs) refreshLogs().catch(() => {});
+  if (activeTab === "archive") {
+    try { await refreshArchive(); } catch (e) { toast(e.message, "err"); }
+  } else if (activeTab === "dreaming") {
+    try { await refreshDreaming(); } catch (e) { toast(e.message, "err"); }
   }
-  setTimeout(tick, $("tab-overview")?.classList.contains("on") ? overviewDelay : 5000);
+  setTimeout(tick, activeTab === "archive" ? overviewDelay : 5000);
 }
 tick();
 
 applyLanguage(uiLang);
 refreshHealth();
-showTab(location.hash.replace("#", "") || "overview");
+showTab(location.hash.replace("#", "") || "archive");
 maybeAutoOpenOnboarding();

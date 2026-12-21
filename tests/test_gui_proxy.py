@@ -262,13 +262,14 @@ def test_the_page_works_under_both_roots():
 
 @case
 def test_the_panel_is_the_full_console():
-    """The native desktop host mounts the shared three spaces and real transport."""
+    """The native desktop host mounts the shared four spaces and real transport."""
     text = DESKTOP_JS.read_text(encoding="utf-8")
     check("jsx('iframe'" not in text, "no iframe: a file:// origin cannot resolve /api/…")
     check("jsx(ConsoleSpaces," in text and "ctx.rest(`/api/${path}`" in text,
           "the host mounts the shared console with the dashboard transport")
-    check("entries:[['archive'" in text and "['graph',t('星图')],['engine',t('引擎')]" in text,
-          "only Archive, Star chart and Engine are top-level spaces")
+    check("entries:[['archive'" in text
+          and "['graph',t('星图')],['dreaming',t('梦境')],['settings',t('设置')]" in text,
+          "Archive, Star chart, Dreaming and Settings are the four top-level spaces")
     check("api('switch', {})" in text, "the queue action still requests a pass")
     for endpoint in ("mem/archive", "stats", "logs", "models"):
         check(f"useResource(api, '{endpoint}'" in text, f"the shared console reads {endpoint}")

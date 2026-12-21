@@ -8,7 +8,7 @@ const { createSpaces } = require('../shared/theme/spaces')
 const deps = process.env.EVENTMEM_TEST_NODE_MODULES
 const load = name => require(deps ? path.join(deps, name) : name)
 
-test('all four budget edits post exact keys and survive a fresh engine load', async () => {
+test('all four budget edits post exact keys and survive a fresh settings load', async () => {
   const { JSDOM } = load('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url:'http://localhost/', pretendToBeVisual:true })
   global.window = dom.window; global.document = dom.window.document
@@ -36,7 +36,7 @@ test('all four budget edits post exact keys and survive a fresh engine load', as
   const getValues = () => Object.fromEntries(Object.keys(target).map(key => [key, Number(field(key).value)]))
   try {
     await act(async () => root.render(React.createElement(ConsoleSpaces, { api, t:x => x, host:'test', mode:'paper', health:{ instance_id:'isolated' }, status:{}, renderGraph:() => null, renderControl:() => null, cycleTheme:()=>{}, restart:()=>{}, notify:msg=>messages.push(msg), configVersion:0 })))
-    await click(tab('engine'))
+    await click(tab('settings'))
     assert.deepEqual(getValues(), current)
     for (const [key, value] of Object.entries(target)) await act(async () => {
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(field(key), String(value))
@@ -48,7 +48,7 @@ test('all four budget edits post exact keys and survive a fresh engine load', as
     assert.deepEqual(calls, [{ recall:target }])
     assert.deepEqual(getValues(), target)
     assert.ok(messages.includes('已保存'))
-    await click(tab('archive')); await click(tab('engine'))
+    await click(tab('archive')); await click(tab('settings'))
     assert.deepEqual(getValues(), target, 'new component reads persisted effective values rather than local draft')
     assert.equal(calls.length, 1)
   } finally { await act(async () => root.unmount()); dom.window.close() }

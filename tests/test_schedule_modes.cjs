@@ -151,12 +151,12 @@ async function bootDsh(initialEdges) {
   try {
     await act(async () => { root.render(React.createElement(Console, { tr: text => text })) })
     await tick(250)
-    await click(byText(document, '.ems-command button', '引擎'))
+    await click(byText(document, '.ems-command button', '设置'))
     await tick(150)
-    const control = byText(document, '.ems-engine-switch button', '运行控制')
+    const control = byText(document, '.ems-engine-switch button', '运行与配置')
     if (control) await click(control)
     await tick(150)
-    await click(byText(document, '.ems-runtime button', '配置与历史重算'))
+    await click(byText(document, '.ems-service button', '配置与历史重算'))
     await tick(250)
     assert.ok(dshCard(), '自动运行 card is rendered')
   } catch (error) {
@@ -324,9 +324,9 @@ async function bootHermes(initialEdges) {
   try {
     await act(async () => { root.render(page.render()) })
     await tick(300)
-    await click(byText(document, '.ems-command button', '引擎'))
+    await click(byText(document, '.ems-command button', '设置'))
     await tick(200)
-    await click(byText(document, '.ems-runtime button', '配置与历史重算'))
+    await click(byText(document, '.ems-service button', '配置与历史重算'))
     await tick(300)
     assert.ok(hermesCard(), 'Hermes 自动运行 card is rendered')
   } catch (error) {

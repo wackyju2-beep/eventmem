@@ -1,5 +1,5 @@
 // Offline jsdom contract & interaction tests for standalone Web Spotlight tour,
-// Archive, Star Chart, and Engine/Model localization.
+// Archive, Star Chart, Settings, and Engine/Model localization (4-tab shell).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -45,6 +45,44 @@ const DEFAULT_MODELS = {
     },
   },
 };
+
+function defaultDreaming() {
+  return {
+    enabled: false,
+    events_threshold: 50,
+    idle_minutes: 60,
+    max_wait_hours: 12,
+    custom_prompt: '',
+    llm: {
+      base_url: 'http://127.0.0.1:1234',
+      path: '/v1/chat/completions',
+      model: 'lev',
+      api_key_env: '',
+      timeout: 60,
+      temperature: 0.2,
+      max_model_calls: 40,
+      max_tool_calls: 80,
+      context_tokens: 8192,
+      max_output_tokens: 2048,
+    },
+  };
+}
+
+function defaultConfig() {
+  return {
+    effective: {
+      decision: { backends: [] },
+      edges: {},
+      recall: {
+        user_preferences_chars: 3000,
+        budget_tokens: 600,
+        skeleton_budget: 850,
+        project_context_chars: 4000,
+      },
+      dreaming: defaultDreaming(),
+    },
+  };
+}
 
 function defaultArchive() {
   return {
@@ -106,6 +144,10 @@ function mountApp({
   hangGraph = false,
   archiveError = '',
   graphError = '',
+  dreamClaims = [],
+  dreamRuns = [],
+  dreamStatusData = null,
+  dream404 = false,
 } = {}) {
   const dom = new JSDOM(HTML, { url, runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
@@ -119,6 +161,10 @@ function mountApp({
   let currentHangArchive = hangArchive;
   let currentHangGraph = hangGraph;
   let currentOnShutdown = onShutdown;
+  let currentClaims = structuredClone(dreamClaims);
+  let currentRuns = structuredClone(dreamRuns);
+  let currentDreamStatus = structuredClone(dreamStatusData);
+  const currentConfig = defaultConfig();
 
   if (token) {
     window.sessionStorage.setItem('eventmem.token', token);
@@ -158,7 +204,19 @@ function mountApp({
       return { ok: true, json: async () => ({ ok: true, stopping: true }) };
     }
     if (u.includes('api/config')) {
-      return { ok: true, json: async () => ({ effective: { decision: { backends: [] }, edges: {} } }) };
+      if (opts.method === 'POST' && body) {
+        if (body.dreaming) {
+          currentConfig.effective.dreaming = {
+            ...currentConfig.effective.dreaming,
+            ...body.dreaming,
+            llm: { ...currentConfig.effective.dreaming.llm, ...(body.dreaming.llm || {}) },
+          };
+        }
+        if (body.recall) currentConfig.effective.recall = { ...currentConfig.effective.recall, ...body.recall };
+        if (body.edges) currentConfig.effective.edges = { ...currentConfig.effective.edges, ...body.edges };
+        if (body.decision) currentConfig.effective.decision = { ...currentConfig.effective.decision, ...body.decision };
+      }
+      return { ok: true, json: async () => structuredClone(currentConfig) };
     }
     if (u.includes('api/stats')) {
       return { ok: true, json: async () => ({ events: 2, edges: 1, pairs: 1, kinds: { '决定': 1, '结果': 1 }, projects: [] }) };
@@ -174,6 +232,42 @@ function mountApp({
     }
     if (u.includes('api/packs')) {
       return { ok: true, json: async () => ({ packs: [], dir: '/tmp/packs' }) };
+    }
+    if (u.includes('api/dream')) {
+      if (dream404) return { ok: false, status: 404, json: async () => ({ error: 'not found' }) };
+      if (u.includes('api/dream/claims/') && opts.method === 'POST') {
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+      if (u.includes('api/dream/claims/') && !u.includes('?')) {
+        const id = decodeURIComponent(u.split('api/dream/claims/')[1].split('?')[0]);
+        const claim = currentClaims.find((c) => c.id === id);
+        return { ok: Boolean(claim), status: claim ? 200 : 404, json: async () => claim || { error: 'not found' } };
+      }
+      if (u.includes('api/dream/claims')) {
+        const status = new URL('http://x/' + u).searchParams.get('status');
+        const list = status ? currentClaims.filter((c) => c.status === status) : currentClaims;
+        return { ok: true, json: async () => ({ claims: structuredClone(list) }) };
+      }
+      if (u.includes('api/dream/runs/')) {
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+      if (u.includes('api/dream/runs')) {
+        if (opts.method === 'POST') {
+          const run = { id: 9, kind: 'deep', status: 'running', scope: body?.scope?.project || '*', detail: { scope: body?.scope || {}, events_total: 10, events_read: 0 } };
+          currentRuns = [run, ...currentRuns];
+          return { ok: true, json: async () => structuredClone(run) };
+        }
+        return { ok: true, json: async () => ({ runs: structuredClone(currentRuns) }) };
+      }
+      if (u.includes('api/dream/status')) {
+        return {
+          ok: true,
+          json: async () => structuredClone(currentDreamStatus || {
+            enabled: false, llm_configured: false, scopes: [], last_run: null,
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ ok: true }) };
     }
     if (u.includes('api/mem/archive')) {
       if (currentHangArchive) return new Promise(() => {});
@@ -247,15 +341,23 @@ function mountApp({
   };
 }
 
-test('CSS uses responsive spotlight and overlay layout rules', () => {
+test('CSS uses opaque modal/overlay surfaces, responsive spotlight, and unified ems form classes', () => {
+  assert.match(STYLE_CSS, /\[hidden\]\s*\{[^}]*display:\s*none\s*!important/);
+  assert.match(STYLE_CSS, /\.modal-backdrop\s*\{[^}]*background:\s*var\(--bg\)/);
+  assert.doesNotMatch(STYLE_CSS, /\.modal-backdrop\s*\{[^}]*rgba\(0,\s*0,\s*0,\s*\.55\)/);
   assert.match(STYLE_CSS, /\.onboarding-layer\s*\{[^}]*position:\s*fixed/);
   assert.match(STYLE_CSS, /\.onboarding-spotlight\s*\{[^}]*position:\s*fixed/);
+  assert.match(STYLE_CSS, /\.onboarding-spotlight\s*\{[^}]*9999px\s+var\(--bg\)/);
   assert.match(STYLE_CSS, /\.modal\.modal-onboarding\s*\{[^}]*width:\s*min\(42rem,\s*100%\)/);
   assert.match(STYLE_CSS, /max-height:\s*calc\(100vh\s*-\s*32px\)/);
   assert.match(STYLE_CSS, /\.modal\.modal-onboarding\s*\{[^}]*overflow-y:\s*auto/);
+  for (const cls of ['ems-form-grid', 'ems-field', 'ems-label', 'ems-input', 'ems-check', 'ems-error', 'ems-form-actions']) {
+    assert.match(STYLE_CSS, new RegExp(`\\.${cls}\\s*\\{`), `missing .${cls} rule`);
+  }
+  assert.match(STYLE_CSS, /\.modal\.modal-dream-launch\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*32px\)/);
 });
 
-test('6-step Spotlight tour auto-opens without blocking on optional APIs, switches real tabs, and targets distinct data-tour elements', async (t) => {
+test('4-step Spotlight tour auto-opens without blocking on optional APIs, switches real tabs, and targets distinct data-tour elements', async (t) => {
   const app = mountApp({ hangOptionalApis: true });
   t.after(() => app.close());
 
@@ -266,82 +368,95 @@ test('6-step Spotlight tour auto-opens without blocking on optional APIs, switch
   assert.equal(dialog.getAttribute('aria-modal'), 'true');
   assert.ok(dialog.contains(app.window.document.activeElement));
 
+  // Top navigation is exactly the four tabs; Dreaming/Backends/Schedule/Logs are no longer top level.
+  const navTabs = app.all('nav button[data-tab]').map((b) => b.dataset.tab);
+  assert.deepEqual(navTabs, ['archive', 'graph', 'dreaming', 'settings']);
+  for (const old of ['engine', 'backends', 'schedule', 'logs', 'overview']) {
+    assert.equal(app.el(`nav button[data-tab="${old}"]`), null, `old top-level tab ${old} must be gone`);
+  }
+  assert.equal(app.el('#archive-dreaming'), null, 'Archive must no longer host a Dreaming card');
+  assert.equal(app.el('#archive-pulse-card').querySelector('#dream-claims-list'), null);
+
   assert.deepEqual(
     app.all('[data-ems-onboarding-step]').map((b) => b.dataset.emsOnboardingStep),
-    ['1', '2', '3', '4', '5', '6'],
+    ['1', '2', '3', '4'],
   );
-  for (const action of ['close', 'skip', 'prev', 'next', 'finish', 'engine']) {
+  for (const action of ['close', 'skip', 'prev', 'next', 'finish', 'settings']) {
     assert.ok(app.el(`[data-ems-onboarding-action="${action}"]`), `missing action ${action}`);
   }
+  assert.equal(app.el('[data-ems-onboarding-action="engine"]'), null, 'old Engine tour action is gone');
 
-  // Step 1: centered welcome cards
-  assert.equal(app.el('#onboarding-count').textContent, '01 / 06');
+  // Step 1: centered welcome, plain product copy (title + lead + one tip card)
+  assert.equal(app.el('#onboarding-count').textContent, '01 / 04');
   assert.equal(backdrop.classList.contains('is-centered'), true);
   assert.equal(app.el('#onboarding-spotlight').hidden, true);
-  assert.equal(app.all('#onboarding-body .onboarding-step-card').length, 3);
-  assert.match(app.el('#onboarding-body').textContent, /单独保存重要讨论记录/);
-  assert.match(app.el('#onboarding-body').textContent, /全局习惯与项目档案分开管理/);
-  assert.match(app.el('#onboarding-body').textContent, /关联记忆辅助后续检索/);
+  assert.equal(app.all('#onboarding-body .onboarding-step-card').length, 1);
+  assert.equal(app.el('#onboarding-title').textContent, '档案：记住你的习惯与项目');
+  assert.equal(app.el('#onboarding-lead').textContent, '这里存放你的长期偏好和每个项目的背景，每次聊天都会自动参考。');
+  assert.match(app.el('#onboarding-body').textContent, /点「新增」补充习惯；打开项目卡片可修改简介；点「在星图中探索」查看项目脉络。/);
   assert.equal(app.el('[data-ems-onboarding-action="prev"]').disabled, true);
+  assert.equal(app.el('#tab-archive').classList.contains('on'), true);
 
   // Bounded ArrowLeft
   app.key('ArrowLeft');
-  assert.equal(app.el('#onboarding-count').textContent, '01 / 06');
+  assert.equal(app.el('#onboarding-count').textContent, '01 / 04');
 
-  // Step 2: switches to Archive tab, targets [data-tour="preferences"]
+  // Step 2: switches to Star Chart tab, targets [data-tour="graph-canvas"]
   app.key('ArrowRight');
-  assert.equal(app.el('#onboarding-count').textContent, '02 / 06');
-  assert.equal(app.el('#tab-archive').classList.contains('on'), true);
-  assert.equal(app.el('nav button[data-tab="archive"]').classList.contains('on'), true);
-  assert.ok(app.el('[data-tour="preferences"]'));
-  assert.match(app.el('#onboarding-body').textContent, /常驻偏好/);
-  assert.match(app.el('#onboarding-body').textContent, /会话活动/);
-
-  // Step 3: Archive tab, targets [data-tour="projects"]
-  app.key('ArrowRight');
-  assert.equal(app.el('#onboarding-count').textContent, '03 / 06');
-  assert.equal(app.el('#tab-archive').classList.contains('on'), true);
-  assert.ok(app.el('[data-tour="projects"]'));
-  assert.match(app.el('#onboarding-body').textContent, /在星图中探索 →/);
-
-  // Step 4: switches to Star Chart tab, targets [data-tour="graph-canvas"]
-  app.key('ArrowRight');
-  assert.equal(app.el('#onboarding-count').textContent, '04 / 06');
+  assert.equal(app.el('#onboarding-count').textContent, '02 / 04');
   assert.equal(app.el('#tab-graph').classList.contains('on'), true);
   assert.equal(app.el('nav button[data-tab="graph"]').classList.contains('on'), true);
   assert.ok(app.el('[data-tour="graph-canvas"]'));
-  assert.ok(app.all('#onboarding-body kbd').length >= 4);
-  assert.match(app.el('#onboarding-body').textContent, /拖动空白处/);
-  assert.match(app.el('#onboarding-body').textContent, /滚轮/);
-  assert.match(app.el('#onboarding-body').textContent, /删除误判边/);
+  assert.equal(app.el('#onboarding-title').textContent, '星图：看看记忆怎么连起来');
+  assert.equal(app.el('#onboarding-lead').textContent, '每个光点是一条记忆，连线表示它们互相关联，点开就能看原文和前因后果。');
+  assert.match(app.el('#onboarding-body').textContent, /左键拖动画布平移，滚轮缩放；点光点在右侧看详情，点错连的线可删除。/);
 
-  // Step 5: switches to Engine tab, targets [data-tour="models-runtime"]
+  // Step 3: switches to Dreaming tab, targets [data-tour="dreaming"]
   app.key('ArrowRight');
-  assert.equal(app.el('#onboarding-count').textContent, '05 / 06');
-  assert.equal(app.el('#tab-engine').classList.contains('on'), true);
-  assert.equal(app.el('nav button[data-tab="engine"]').classList.contains('on'), true);
-  assert.ok(app.el('[data-tour="models-runtime"]'));
-  assert.match(app.el('#onboarding-body').textContent, /关键词检索/);
-  assert.match(app.el('#onboarding-body').textContent, /一键安装推荐组合/);
-  assert.match(app.el('#onboarding-body').textContent, /国内镜像源/);
-  assert.match(app.el('#onboarding-body').textContent, /LM Studio/);
+  assert.equal(app.el('#onboarding-count').textContent, '03 / 04');
+  assert.equal(app.el('#tab-dreaming').classList.contains('on'), true);
+  assert.equal(app.el('nav button[data-tab="dreaming"]').classList.contains('on'), true);
+  assert.ok(app.el('[data-tour="dreaming"]'));
+  assert.ok(app.el('#dream-claims-card'));
+  assert.ok(app.el('#dream-ops-card'));
+  assert.equal(app.el('#onboarding-title').textContent, '梦境：让记忆自己整理');
+  assert.equal(app.el('#onboarding-lead').textContent, '后台会定时整理偏好和项目内容，改动先放进「待审核」，你确认后才算数。');
+  assert.match(app.el('#onboarding-body').textContent, /在这里确认或恢复条目；点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。/);
 
-  // Step 6: Engine finishing CTAs
+  // Step 4: switches to Settings tab, targets [data-tour="settings-models"]
   app.key('ArrowRight');
-  assert.equal(app.el('#onboarding-count').textContent, '06 / 06');
+  assert.equal(app.el('#onboarding-count').textContent, '04 / 04');
+  assert.equal(app.el('#tab-settings').classList.contains('on'), true);
+  assert.equal(app.el('nav button[data-tab="settings"]').classList.contains('on'), true);
+  assert.ok(app.el('[data-tour="settings-models"]'));
+  assert.ok(app.el('#engine-dreaming-card'));
+  assert.ok(app.el('#memory-budget-card'));
+  assert.equal(app.el('#onboarding-title').textContent, '设置：连接模型与服务');
+  assert.equal(app.el('#onboarding-lead').textContent, '在这里管理整理设置、模型后端与记忆预算，也能查看实时日志。');
+  assert.match(app.el('#onboarding-body').textContent, /先到「模型与后端」配置梦境整理或接入本地模型；下载慢可切换国内镜像。/);
   assert.equal(app.el('[data-ems-onboarding-action="next"]').hidden, true);
-  assert.equal(app.el('[data-ems-onboarding-action="engine"]').hidden, false);
+  assert.equal(app.el('[data-ems-onboarding-action="settings"]').hidden, false);
+
+  // No step may use technical jargon; each step is 1 title + 1 lead + 1 tip card.
+  const jargon = /引擎|判定引擎|一阶邻居|阈值|修正版本|base_url|api_key_env|decision\.backends/;
+  for (let s = 1; s <= 4; s++) {
+    app.el(`[data-ems-onboarding-step="${s}"]`).click();
+    const txt = `${app.el('#onboarding-title').textContent}\n${app.el('#onboarding-lead').textContent}\n${app.el('#onboarding-body').textContent}`;
+    assert.doesNotMatch(txt, jargon, `Step ${s} must stay plain product copy`);
+    assert.equal(app.all('#onboarding-body .onboarding-step-card').length, 1, `Step ${s} renders one tip card`);
+  }
+  app.el('[data-ems-onboarding-step="4"]').click();
   assert.equal(app.el('[data-ems-onboarding-action="finish"]').hidden, false);
 
   // Bounded ArrowRight
   app.key('ArrowRight');
-  assert.equal(app.el('#onboarding-count').textContent, '06 / 06');
+  assert.equal(app.el('#onboarding-count').textContent, '04 / 04');
   assert.equal(app.isOpen(), true);
 
   // Dot click jumps back to Step 2
   app.el('[data-ems-onboarding-step="2"]').click();
-  assert.equal(app.el('#onboarding-count').textContent, '02 / 06');
-  assert.equal(app.el('#tab-archive').classList.contains('on'), true);
+  assert.equal(app.el('#onboarding-count').textContent, '02 / 04');
+  assert.equal(app.el('#tab-graph').classList.contains('on'), true);
 });
 
 test('Spotlight positioning avoids overlap, trims full-viewport highlight, scrolls target, and handles resize', async (t) => {
@@ -363,9 +478,9 @@ test('Spotlight positioning avoids overlap, trims full-viewport highlight, scrol
   const dialog = app.el('#onboarding-dialog');
   dialog.getBoundingClientRect = () => ({ left: 0, top: 0, right: 380, bottom: 280, width: 380, height: 280 });
 
-  // Open on step 2 (offscreen target triggers scrollIntoView)
+  // Open on step 1 (Archive; offscreen preferences target triggers scrollIntoView)
   app.el('[data-ems-onboarding-open]').click();
-  app.el('[data-ems-onboarding-step="2"]').click();
+  app.el('[data-ems-onboarding-step="1"]').click();
   assert.equal(scrolled, true);
 
   // Now simulate target in view after scroll
@@ -380,8 +495,8 @@ test('Spotlight positioning avoids overlap, trims full-viewport highlight, scrol
   const dLeft = parseInt(dialog.style.left, 10);
   assert.ok(dLeft >= sLeft + sWidth, `dialog left (${dLeft}) should not overlap spotlight right (${sLeft + sWidth})`);
 
-  // Step 4: full-viewport graph-canvas gets trimmed so spotlight + dialog never overlap
-  app.el('[data-ems-onboarding-step="4"]').click();
+  // Step 2: full-viewport graph-canvas gets trimmed so spotlight + dialog never overlap
+  app.el('[data-ems-onboarding-step="2"]').click();
   const gsWidth = parseInt(spot.style.width, 10);
   const gsLeft = parseInt(spot.style.left, 10);
   const gdLeft = parseInt(dialog.style.left, 10);
@@ -414,10 +529,9 @@ test('Spotlight positioning avoids overlap, trims full-viewport highlight, scrol
   assert.ok(phone.dialog.maxHeight < 290, 'scrollable card fits in free strip');
   assert.ok(phone.dialog.top >= phone.highlight.top + phone.highlight.height || phone.dialog.top + phone.dialog.maxHeight <= phone.highlight.top);
   assert.ok(phone.dialog.top + phone.dialog.maxHeight <= 520);
-
 });
 
-test('Tab trap, Escape focus restore, all dismissal paths, and Step 6 opens model panel', async (t) => {
+test('Tab trap, Escape focus restore, all dismissal paths, and Step 4 opens Settings', async (t) => {
   const app = mountApp({ seen: true });
   t.after(() => app.close());
 
@@ -457,7 +571,7 @@ test('Tab trap, Escape focus restore, all dismissal paths, and Step 6 opens mode
       bd.dispatchEvent(new inst.window.MouseEvent('click', { bubbles: true }));
     }
     if (mode === 'finish') {
-      inst.el('[data-ems-onboarding-step="6"]').click();
+      inst.el('[data-ems-onboarding-step="4"]').click();
       inst.el('[data-ems-onboarding-action="finish"]').click();
     }
     assert.equal(inst.isOpen(), false, `${mode} closes`);
@@ -465,31 +579,46 @@ test('Tab trap, Escape focus restore, all dismissal paths, and Step 6 opens mode
     await inst.close();
   }
 
-  // Step 6 primary CTA ("Open model setup now") closes tour and actually opens Model panel
-  const step6 = mountApp();
-  t.after(() => step6.close());
-  await step6.tick(20);
-  step6.el('[data-ems-onboarding-step="6"]').click();
-  assert.equal(step6.el('#models-panel-details').open, false);
-  step6.el('[data-ems-onboarding-action="engine"]').click();
-  assert.equal(step6.isOpen(), false);
-  assert.equal(step6.window.localStorage.getItem(KEY), 'done');
-  assert.equal(step6.el('#tab-engine').classList.contains('on'), true);
-  assert.equal(step6.el('nav button[data-tab="engine"]').classList.contains('on'), true);
-  assert.equal(step6.el('#models-panel-details').open, true, 'Step 6 CTA opens model panel');
-  assert.equal(step6.el('#tab-models').classList.contains('on'), true);
-  assert.equal(step6.el('#engine-open-models-btn').getAttribute('aria-expanded'), 'true');
+  // Step 4 primary CTA ("Open settings now") closes the tour and switches to Settings
+  const step4 = mountApp();
+  t.after(() => step4.close());
+  await step4.tick(20);
+  step4.el('[data-ems-onboarding-step="4"]').click();
+  assert.equal(step4.el('#tab-settings').classList.contains('on'), true);
+  assert.equal(step4.el('#models-panel-details').open, false);
+  step4.el('[data-ems-onboarding-action="settings"]').click();
+  assert.equal(step4.isOpen(), false);
+  assert.equal(step4.window.localStorage.getItem(KEY), 'done');
+  assert.equal(step4.el('#tab-settings').classList.contains('on'), true);
+  assert.equal(step4.el('nav button[data-tab="settings"]').classList.contains('on'), true);
+  assert.equal(step4.window.location.hash, '#settings');
+  assert.ok(step4.el('#engine-dreaming-card'), 'Settings hosts Dreaming config');
+  assert.ok(step4.el('#settings-service-card'), 'Settings hosts service/schedule controls');
+  assert.ok(step4.el('#memory-budget-card'), 'Settings hosts memory budget');
+  // Live logs live under Settings sub-tabs, not a top-level tab
+  assert.ok(step4.el('#settings-tab-logs'));
+  assert.equal(step4.el('#settings-logs-pane').hidden, true);
+  step4.el('#settings-tab-logs').click();
+  assert.equal(step4.el('#settings-logs-pane').hidden, false);
+  assert.equal(step4.el('#settings-runtime-pane').hidden, true);
+  step4.el('#settings-tab-runtime').click();
+  assert.equal(step4.el('#settings-logs-pane').hidden, true);
+  assert.equal(step4.el('#settings-runtime-pane').hidden, false);
 });
 
-test('English localization: 6 bilingual steps, mirror choices, button labels, and no disallowed parameter names or China mirror hints', async (t) => {
+test('English localization: 4 bilingual steps, settings sub-tabs, mirror choices, button labels, and no disallowed names or China mirror hints', async (t) => {
   const app = mountApp({ lang: 'en' });
   t.after(() => app.close());
   await app.tick(25);
 
   assert.equal(app.isOpen(), true);
   assert.equal(app.window.document.documentElement.lang, 'en');
+  assert.deepEqual(
+    app.all('nav button[data-tab]').map((b) => b.textContent.trim()),
+    ['Archive', 'Star Chart', 'Dreaming', 'Settings'],
+  );
 
-  // Verify English 6 steps and check zero disallowed terms across all steps
+  // Verify English 4 steps and check zero disallowed terms across all steps
   const disallowed = [
     /\brecommended\b/,
     /\bembedding_only\b/,
@@ -506,7 +635,7 @@ test('English localization: 6 bilingual steps, mirror choices, button labels, an
   ];
 
   const stepTexts = [];
-  for (let s = 1; s <= 6; s++) {
+  for (let s = 1; s <= 4; s++) {
     app.el(`[data-ems-onboarding-step="${s}"]`).click();
     const txt = `${app.el('#onboarding-title').textContent}\n${app.el('#onboarding-lead').textContent}\n${app.el('#onboarding-body').textContent}`;
     stepTexts.push(txt);
@@ -514,22 +643,32 @@ test('English localization: 6 bilingual steps, mirror choices, button labels, an
       assert.doesNotMatch(txt, pat, `Step ${s} EN must not contain ${pat}`);
     }
   }
-  assert.match(stepTexts[0], /Save important discussion notes separately/);
-  assert.match(stepTexts[0], /Separate global habits from project archives/);
-  assert.match(stepTexts[0], /Related memories aid retrieval/);
-  assert.match(stepTexts[1], /Long-Term Preferences/);
-  assert.match(stepTexts[2], /Explore in star chart/);
-  assert.match(stepTexts[3], /Star Chart Canvas/);
-  assert.match(stepTexts[4], /Keyword search is active by default|Keyword search works/);
-  assert.match(stepTexts[4], /Install Recommended Bundle/);
-  assert.match(stepTexts[4], /LM Studio/);
-  assert.match(app.el('[data-ems-onboarding-action="engine"]').textContent, /Open model setup now/);
+  assert.match(stepTexts[0], /Archive: your habits and projects/);
+  assert.match(stepTexts[0], /standing preferences and each project/);
+  assert.match(stepTexts[0], /Choose “Add” to save a preference/);
+  assert.match(stepTexts[1], /Star chart: see how memories connect/);
+  assert.match(stepTexts[1], /Each point is a memory/);
+  assert.match(stepTexts[1], /Left-drag an empty area to pan/);
+  assert.match(stepTexts[2], /Dreaming: let memory organize itself/);
+  assert.match(stepTexts[2], /Background runs tidy preferences and project notes/);
+  assert.match(stepTexts[2], /Start deep organize/);
+  assert.match(stepTexts[3], /Settings: connect models and services/);
+  assert.match(stepTexts[3], /Models & backends/);
+  assert.match(stepTexts[3], /local mirror if downloads are slow/);
+  const plainEn = /\b(engine|judge|judging|threshold|neighbou?r)\b/i;
+  for (let s = 0; s < stepTexts.length; s++) {
+    assert.doesNotMatch(stepTexts[s], plainEn, `Step ${s + 1} EN must stay plain product copy`);
+  }
+  assert.match(app.el('[data-ems-onboarding-action="settings"]').textContent, /Open settings now/);
   assert.match(app.el('[data-ems-onboarding-action="finish"]').textContent, /Explore on my own/);
 
-  // Open model panel and verify mirror options, labels, and disallowed strings in EN
-  app.el('[data-ems-onboarding-action="engine"]').click();
+  // Open Settings, then the local runtime & model panel: verify mirror options, labels, and disallowed strings
+  app.el('[data-ems-onboarding-action="settings"]').click();
+  await app.tick(25);
+  app.window.showTab('models');
   await app.tick(25);
 
+  assert.equal(app.el('#models-panel-details').open, true);
   const mirrorOpts = app.all('#qs-mirror option').map((o) => o.textContent.trim());
   assert.deepEqual(mirrorOpts, ['Hugging Face (Default)', 'Custom mirror URL']);
   assert.doesNotMatch(app.el('#qs-mirror-custom').placeholder, /hf-mirror/i);
@@ -538,13 +677,13 @@ test('English localization: 6 bilingual steps, mirror choices, button labels, an
   assert.equal(app.el('#qs-btn-embedding').textContent.trim(), 'Install Search Model Only');
   assert.match(app.el('#qs-explain').textContent, /~3\.6 GB/);
   assert.match(app.el('#qs-explain').textContent, /~0\.6 GB/);
-  assert.match(app.el('#tab-engine').textContent, /Enable automatically/);
+  assert.match(app.el('#tab-settings').textContent, /Enable automatically/);
   assert.ok(app.el('#geek-advanced'), 'advanced options preserved');
   assert.ok(app.el('#tpl-kind option[value="lmstudio"]'), 'external templates preserved');
 
-  const visibleEngineText = app.el('#tab-engine').textContent;
+  const visibleSettingsText = app.el('#tab-settings').textContent;
   for (const pat of disallowed) {
-    assert.doesNotMatch(visibleEngineText, pat, `Engine UI EN must not contain ${pat}`);
+    assert.doesNotMatch(visibleSettingsText, pat, `Settings UI EN must not contain ${pat}`);
   }
 
   // Verify Chinese mode restores 3 mirror choices and Chinese bundle labels
@@ -559,7 +698,7 @@ test('English localization: 6 bilingual steps, mirror choices, button labels, an
   assert.equal(zhApp.el('#qs-btn-embedding').textContent.trim(), '只装语义搜索模型');
 });
 
-test('Archive tab performs authenticated add/delete preferences, session activity, project edit, and explore-in-chart', async (t) => {
+test('Archive tab performs authenticated add/delete preferences, session activity, project edit, explore-in-chart, and hosts no Dreaming UI', async (t) => {
   const app = mountApp({ seen: true, token: 'secret-tok' });
   t.after(() => app.close());
 
@@ -574,6 +713,8 @@ test('Archive tab performs authenticated add/delete preferences, session activit
   // Preferences rendered & section chips present
   assert.equal(app.all('#archive-pref-list .pref-item').length, 2);
   assert.ok(app.all('#archive-pref-cats .chip').length >= 3);
+  assert.equal(app.el('#archive-dreaming'), null);
+  assert.equal(app.el('#dream-claims-card').closest('#tab-archive'), null);
 
   // Add preference
   app.el('#archive-pref-add').click();
@@ -664,7 +805,7 @@ test('Star Chart tab loads real graph, pans on blank drag, zooms on wheel, inspe
   assert.match(app.el('#graph-stats').textContent, /2 节点 · 0 边/);
 });
 
-test('blocked localStorage auto-opens once without crashing and Guide always reopens from step 1', async (t) => {
+test('blocked localStorage auto-opens once without crashing and Guide always reopens from step 1; legacy hashes land on 4 tabs', async (t) => {
   const app = mountApp({ blockStorage: true });
   t.after(() => app.close());
 
@@ -674,13 +815,25 @@ test('blocked localStorage auto-opens once without crashing and Guide always reo
 
   await app.window.refreshHealth();
   app.window.showTab('backends');
+  assert.equal(app.el('#tab-settings').classList.contains('on'), true);
+  assert.equal(app.el('nav button[data-tab="settings"]').classList.contains('on'), true);
+  app.window.showTab('schedule');
+  assert.equal(app.el('#tab-settings').classList.contains('on'), true);
+  app.window.showTab('logs');
+  assert.equal(app.el('#tab-settings').classList.contains('on'), true);
+  assert.equal(app.el('#settings-logs-pane').hidden, false);
   app.window.showTab('overview');
+  assert.equal(app.el('#tab-archive').classList.contains('on'), true);
+  app.window.showTab('engine');
+  assert.equal(app.el('#tab-settings').classList.contains('on'), true);
+  app.window.showTab('dream');
+  assert.equal(app.el('#tab-dreaming').classList.contains('on'), true);
   app.window.maybeAutoOpenOnboarding();
   assert.equal(app.isOpen(), false);
 
   app.el('[data-ems-onboarding-open]').click();
   assert.equal(app.isOpen(), true);
-  assert.equal(app.el('#onboarding-count').textContent, '01 / 06');
+  assert.equal(app.el('#onboarding-count').textContent, '01 / 04');
 });
 
 for (const lang of ['zh', 'en']) {
@@ -726,7 +879,7 @@ for (const lang of ['zh', 'en']) {
     await app.tick(25);
     assert.equal(badge.hidden, true);
     assert.equal(badge.textContent, '');
-    assert.doesNotMatch(app.el('#tab-engine').textContent, /Always-on|On-demand|常驻运行|按需运行/);
+    assert.doesNotMatch(app.el('#tab-settings').textContent, /Always-on|On-demand|常驻运行|按需运行/);
   });
 
   test(`Web UI (${lang}): Stop service modal cancel/Escape, confirm POST /api/shutdown, error feedback, never relaunches`, async (t) => {
@@ -801,10 +954,13 @@ for (const lang of ['zh', 'en']) {
     t.after(() => app.close());
     await app.tick(25);
 
-    assert.equal(app.el('[data-tour-example]'), null);
+    // Auto-opened on Step 1 with empty data -> examples are visible right away
+    assert.equal(app.all('[data-tour-example="preferences"]').length, 2);
+    assert.equal(app.all('[data-tour-example="projects"]').length, 2);
+    assert.equal(app.el('[data-tour-example="graph"]'), null);
 
-    // Step 2: two read-only sample prefs (concise first & default Python)
-    app.el('[data-ems-onboarding-step="2"]').click();
+    // Step 1 (Archive): two read-only sample prefs (concise first & default Python) + two sample project cards
+    app.el('[data-ems-onboarding-step="1"]').click();
     await app.tick(25);
     const prefExamples = app.all('[data-tour-example="preferences"]');
     assert.equal(prefExamples.length, 2);
@@ -819,10 +975,6 @@ for (const lang of ['zh', 'en']) {
     prefExamples[0].click();
     assert.equal(app.fetchCalls.some((c) => c.url.includes('api/mem/front/preferences') && c.method === 'POST'), false);
 
-    // Step 3: Step 2 removed, two sample project cards shown
-    app.el('[data-ems-onboarding-step="3"]').click();
-    await app.tick(25);
-    assert.equal(app.el('[data-tour-example="preferences"]'), null);
     const projExamples = app.all('[data-tour-example="projects"]');
     assert.equal(projExamples.length, 2);
     for (const card of projExamples) {
@@ -832,14 +984,15 @@ for (const lang of ['zh', 'en']) {
       assert.match(card.textContent, /\d+/);
     }
 
-    // Real data appears while on Step 3 -> example removed immediately
+    // Real data appears while on Step 1 -> both examples removed immediately
     app.setArchive(defaultArchive());
     app.el('#archive-refresh').click();
     await app.tick(25);
-    assert.equal(app.el('[data-tour-example="projects"]'), null, 'real data removes Step 3 examples');
+    assert.equal(app.el('[data-tour-example="projects"]'), null, 'real data removes project examples');
+    assert.equal(app.el('[data-tour-example="preferences"]'), null, 'real prefs remove preference examples');
 
-    // Step 4: real empty canvas overlay with themed SVG and localized hint
-    app.el('[data-ems-onboarding-step="4"]').click();
+    // Step 2 (Star Chart): empty canvas overlay with themed SVG and localized hint
+    app.el('[data-ems-onboarding-step="2"]').click();
     await app.tick(25);
     const graphOverlay = app.el('[data-tour-example="graph"]');
     assert.ok(graphOverlay);
@@ -850,17 +1003,17 @@ for (const lang of ['zh', 'en']) {
     assert.ok(circles.length >= 4 && circles.length <= 5);
     assert.ok(lines.length >= 4);
 
-    // Real graph data appears while on Step 4 -> overlay removed immediately
+    // Real graph data appears while on Step 2 -> overlay removed immediately
     app.setGraph(defaultGraph());
     app.el('#graph-refresh').click();
     await app.tick(25);
-    assert.equal(app.el('[data-tour-example="graph"]'), null, 'real graph removes Step 4 overlay');
+    assert.equal(app.el('[data-tour-example="graph"]'), null, 'real graph removes graph overlay');
 
-    // Also verify closing removes Step 4 overlay when graph is empty
+    // Empty graph restores the overlay while the guide is on that step; closing removes it immediately
     app.setGraph(emptyGraph);
     app.el('#graph-refresh').click();
     await app.tick(25);
-    assert.ok(app.el('[data-tour-example="graph"]'));
+    assert.ok(app.el('[data-tour-example="graph"]'), 'empty graph restores the overlay on the graph step');
     app.el('[data-ems-onboarding-action="close"]').click();
     assert.equal(app.el('[data-tour-example]'), null, 'closing guide removes overlay immediately');
   });
@@ -870,7 +1023,7 @@ for (const lang of ['zh', 'en']) {
     const app = mountApp({ lang, archiveData: emptyArchive, graphData: { events: [], edges: [], pairs: [], positions: [], projects: [] } });
     t.after(() => app.close());
     await app.tick(25);
-    app.el('[data-ems-onboarding-step="2"]').click();
+    app.el('[data-ems-onboarding-step="1"]').click();
     await app.tick(25);
     assert.equal(app.all('[data-tour-example="preferences"]').length, 2);
     const notice = app.el('#archive-pref-list .sub');
@@ -882,26 +1035,24 @@ for (const lang of ['zh', 'en']) {
   test(`Web UI (${lang}): Spotlight examples stay hidden when loading, errored, or graph is merely filtered`, async (t) => {
     const loadingApp = mountApp({ lang, hangArchive: true, hangGraph: true });
     t.after(() => loadingApp.close());
-    loadingApp.el('[data-ems-onboarding-step="2"]').click();
+    loadingApp.el('[data-ems-onboarding-step="1"]').click();
     await loadingApp.tick(15);
     assert.equal(loadingApp.el('[data-tour-example="preferences"]'), null);
-    loadingApp.el('[data-ems-onboarding-step="3"]').click();
-    await loadingApp.tick(15);
     assert.equal(loadingApp.el('[data-tour-example="projects"]'), null);
-    loadingApp.el('[data-ems-onboarding-step="4"]').click();
+    loadingApp.el('[data-ems-onboarding-step="2"]').click();
     await loadingApp.tick(15);
     assert.equal(loadingApp.el('[data-tour-example="graph"]'), null);
 
     const errApp = mountApp({ lang, archiveError: 'archive down', graphError: 'graph down' });
     t.after(() => errApp.close());
-    errApp.el('[data-ems-onboarding-step="2"]').click();
+    errApp.el('[data-ems-onboarding-step="1"]').click();
     await errApp.tick(25);
     assert.equal(errApp.el('[data-tour-example="preferences"]'), null);
-    errApp.el('[data-ems-onboarding-step="4"]').click();
+    errApp.el('[data-ems-onboarding-step="2"]').click();
     await errApp.tick(25);
     assert.equal(errApp.el('[data-tour-example="graph"]'), null);
 
-    // Filtered empty graph (real events > 0, filtered to 0 visible nodes) -> NO Step 4 overlay
+    // Filtered empty graph (real events > 0, filtered to 0 visible nodes) -> NO Step 2 overlay
     const filteredApp = mountApp({ lang, seen: true });
     t.after(() => filteredApp.close());
     filteredApp.window.showTab('graph');
@@ -911,7 +1062,7 @@ for (const lang of ['zh', 'en']) {
     await filteredApp.tick(25);
     assert.match(filteredApp.el('#graph-stats').textContent, /^0 /);
     filteredApp.el('[data-ems-onboarding-open]').click();
-    filteredApp.el('[data-ems-onboarding-step="4"]').click();
+    filteredApp.el('[data-ems-onboarding-step="2"]').click();
     await filteredApp.tick(25);
     assert.equal(filteredApp.el('[data-tour-example="graph"]'), null, 'filtered empty graph must NOT show example');
   });

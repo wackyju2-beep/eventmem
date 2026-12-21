@@ -11,13 +11,10 @@
 <header id="app-header">
   <h1>eventmem <small id="db">—</small></h1>
   <nav aria-label="主导航">
-    <button data-tab="overview" class="on" data-i18n="概览">概览</button>
-    <button data-tab="archive" data-i18n="档案">档案</button>
+    <button data-tab="archive" class="on" data-i18n="档案">档案</button>
     <button data-tab="graph" data-i18n="星图">星图</button>
-    <button data-tab="engine" data-i18n="引擎">引擎</button>
-    <button data-tab="backends" data-i18n="后端">后端</button>
-    <button data-tab="schedule" data-i18n="调度">调度</button>
-    <button data-tab="logs" data-i18n="日志">日志</button>
+    <button data-tab="dreaming" data-i18n="梦境">梦境</button>
+    <button data-tab="settings" data-i18n="设置">设置</button>
   </nav>
   <div class="spacer"></div>
   <span class="pill" id="health">连接中…</span>
@@ -26,13 +23,14 @@
   <button class="btn ghost" id="onboarding-open" type="button" data-ems-onboarding-open data-i18n="指南">指南</button>
   <button class="btn" id="restart" data-i18n="重启服务">重启服务</button>
   <button class="btn danger" id="shutdown" data-i18n="停止服务">停止服务</button>
-  <button class="btn danger" id="pause-toggle" data-paused="0" title="暂停后不再自动开新一轮，直到点继续">暂停全部判断</button>
 </header>
 
 <main>
 
-<!-- ------------------------------------------------------------------ 概览 -->
-<section id="tab-overview" class="on">
+<!-- ------------------------------------------------------------------ 档案 -->
+<section id="tab-archive" class="on">
+  <div class="sub archive-status-msg" id="archive-status" role="status" style="display:none;margin-bottom:10px"></div>
+
   <div class="card setup-urgent" id="overview-setup-banner" style="display:none;margin-bottom:14px">
     <div class="row">
       <div>
@@ -44,64 +42,12 @@
     </div>
   </div>
 
-  <div class="grid c3" style="margin-bottom:14px">
-    <div class="card"><h2 data-i18n="事件">事件</h2><div class="big flip" id="n-events">—</div>
-      <div class="sub" id="n-newest">—</div></div>
-    <div class="card"><h2 data-i18n="边 / 已判对">边 / 已判对</h2><div class="big flip" id="n-edges">—</div>
-      <div class="sub" id="n-pairs">—</div></div>
-    <div class="card"><h2 data-i18n="待判">待判</h2><div class="big flip" id="n-pending">—</div>
-      <div class="sub" id="n-pending-sub">—</div></div>
-  </div>
-
-  <div class="card" id="notice-card" style="display:none;margin-top:14px">
-    <h2><span data-i18n="回合记忆抽取失败">回合记忆抽取失败</span> <span class="sub" id="notice-count"></span>
-      <button class="btn" id="notice-clear" style="float:right" data-i18n="清除">清除</button></h2>
-    <div class="sub" data-i18n="这些回合没有写进任何记忆：抽取模型没给出可用的 0–3 条事件，系统不会再用机械摘要兜底。修好模型后点「清除」。">这些回合没有写进任何记忆：抽取模型没给出可用的 0–3 条事件，系统不会再用机械摘要兜底。修好模型后点「清除」。</div>
-    <table id="notices"><tbody></tbody></table>
-  </div>
-
-  <div class="grid c2">
-    <div class="card">
-      <h2 data-i18n="kind 分布">kind 分布</h2>
-      <table id="kinds"><tbody></tbody></table>
-    </div>
-    <div class="card">
-      <h2 data-i18n="项目（按事件数）">项目（按事件数）</h2>
-      <table id="projects"><tbody></tbody></table>
-    </div>
-  </div>
-
-  <div class="card" style="margin-top:14px">
-    <h2 data-i18n="最近几轮 pass">最近几轮 pass</h2>
-    <table id="runs"><tbody></tbody></table>
-    <div class="hint" data-i18n="一轮 pass 只处理游标之后的积压事件；一对判定约 6–12 秒（CPU 小主机）。">一轮 pass 只处理游标之后的积压事件；一对判定约 6–12 秒（CPU 小主机）。</div>
-  </div>
-
-  <div class="card" style="margin-top:14px">
-    <h2 data-i18n="连边数据">连边数据</h2>
-    <div class="sub" data-i18n="清空会删掉全部边和「判过的对」并把游标归零：下一轮 pass 从最早的事件重新判。只删边没用——判过的对留在已判记录里，重跑会全部跳过。">清空会删掉全部边和「判过的对」并把游标归零：下一轮 pass 从最早的事件重新判。只删边没用——判过的对留在已判记录里，重跑会全部跳过。</div>
-    <div class="row" style="margin-top:10px">
-      <button class="btn danger" id="edges-clear" data-i18n="清空连边并重跑">清空连边并重跑</button>
-      <span class="sub" id="edges-msg"></span>
-    </div>
-  </div>
-
-  <div class="card" style="margin-top:14px">
-    <h2 data-i18n="后端链路">后端链路</h2>
-    <div class="chainline" id="chain-overview"></div>
-    <div class="hint" data-i18n="顺序即回退顺序：一轮开始时逐项探活，第一个活着的负责整轮。">顺序即回退顺序：一轮开始时逐项探活，第一个活着的负责整轮。</div>
-  </div>
-</section>
-
-<!-- ------------------------------------------------------------------ 档案 -->
-<section id="tab-archive">
-  <div class="sub archive-status-msg" id="archive-status" role="status" style="display:none;margin-bottom:10px"></div>
   <div class="grid c2 archive-grid">
     <div class="card archive-card" id="archive-preferences-card" data-tour="preferences">
       <div class="row" style="margin-bottom:10px">
         <div>
           <div class="archive-kicker">01 / PREFERENCES</div>
-          <h2 id="archive-pref-title" style="margin:2px 0 0" data-i18n="常驻偏好与画像">常驻偏好与画像</h2>
+          <h2 id="archive-pref-title" style="margin:2px 0 0" data-i18n="用户偏好">常驻偏好与画像</h2>
         </div>
         <div class="spacer"></div>
         <div class="seg-switch" role="group" aria-label="档案视图切换" style="margin:0">
@@ -128,7 +74,6 @@
       </div>
 
       <div id="archive-sessions-pane" style="display:none">
-        <div class="sub" style="margin-bottom:8px" data-i18n="按事件聚合的近期会话时间范围与条数。">按事件聚合的近期会话时间范围与条数。</div>
         <div class="archive-list" id="archive-session-list"></div>
       </div>
     </div>
@@ -137,7 +82,7 @@
       <div class="row" style="margin-bottom:10px">
         <div>
           <div class="archive-kicker">02 / PROJECTS</div>
-          <h2 style="margin:2px 0 0" data-i18n="项目档案">项目档案</h2>
+          <h2 style="margin:2px 0 0" data-i18n="项目记忆">项目档案</h2>
         </div>
         <div class="spacer"></div>
         <button type="button" class="btn ghost" id="archive-refresh" data-i18n="刷新">刷新</button>
@@ -146,42 +91,60 @@
     </div>
   </div>
 
-  <div class="card dreaming-card" id="archive-dream-card" style="margin-top:14px">
+  <div class="card pulse-card" id="archive-pulse-card" data-tour="pulse" style="margin-top:14px">
     <div class="row" style="margin-bottom:10px">
       <div>
-        <div class="archive-kicker">03 / DEEP DREAMING</div>
-        <h2 style="margin:2px 0 0" data-i18n="深度梦境整理">Deep Dreaming</h2>
+        <div class="archive-kicker">03 / PULSE</div>
+        <h2 style="margin:2px 0 0" data-i18n="记忆脉搏">记忆脉搏</h2>
       </div>
-      <span class="pill" id="dream-status-pill">—</span>
       <div class="spacer"></div>
-      <button type="button" class="btn" id="dream-cancel-btn" style="display:none" data-i18n="取消本轮">Cancel run</button>
-      <button type="button" class="btn primary" id="dream-open-btn" data-i18n="开始 Deep Dreaming">Run Deep Dreaming</button>
     </div>
-    <div id="dream-progress-wrap" style="display:none;margin-bottom:10px">
-      <div class="bar"><i id="dream-progress-bar" style="width:0%"></i></div>
-      <div class="sub" id="dream-progress-text" style="margin-top:6px">—</div>
+    <div class="pulse-stats">
+      <div class="pulse-stat"><div class="sub" data-i18n="事件">事件</div><div class="big flip" id="n-events">—</div><div class="sub" id="n-newest">—</div></div>
+      <div class="pulse-stat"><div class="sub" data-i18n="边 / 已判对">边 / 已判对</div><div class="big flip" id="n-edges">—</div><div class="sub" id="n-pairs">—</div></div>
+      <div class="pulse-stat"><div class="sub" data-i18n="待判">待判</div><div class="big flip" id="n-pending">—</div><div class="sub" id="n-pending-sub">—</div></div>
     </div>
-    <div id="dream-run-panel"><div class="sub" data-i18n="载入中…">Loading…</div></div>
-    <div id="dream-claims-wrap" style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
-      <div class="row" style="gap:8px;margin-bottom:8px;flex-wrap:wrap">
-        <div>
-          <div class="archive-kicker">CLAIMS</div>
-          <h3 style="margin:2px 0 0;font-size:14px" data-i18n="认知条目与审核状态">认知条目与审核状态</h3>
-        </div>
+
+    <div class="card pulse-notice" id="notice-card" style="display:none;margin-top:12px">
+      <div class="row">
+        <h2 style="margin:0"><span data-i18n="回合记忆抽取失败">回合记忆抽取失败</span> <span class="sub" id="notice-count"></span></h2>
         <div class="spacer"></div>
-        <select id="dream-claims-filter" style="width:auto;max-width:190px" aria-label="筛选状态">
-          <option value="all" data-i18n="全部状态">全部状态</option>
-          <option value="pending" data-i18n="待验证">待验证</option>
-          <option value="candidate" data-i18n="候选假设">候选假设</option>
-          <option value="proposed" data-i18n="待确认提案">待确认提案</option>
-          <option value="human_confirmed" data-i18n="人工确认">人工确认</option>
-          <option value="deep_verified" data-i18n="深度验证">深度验证</option>
-          <option value="detached" data-i18n="已脱离">已脱离</option>
-        </select>
-        <button type="button" class="btn ghost" id="dream-claims-refresh" data-i18n="刷新">刷新</button>
+        <button class="btn ghost" id="notice-clear" data-i18n="清除">清除</button>
       </div>
-      <div id="dream-claims-list"><div class="sub" data-i18n="载入中…">Loading…</div></div>
+      <div class="sub" style="margin-top:6px" data-i18n="这些回合没有写进任何记忆。修好抽取模型后点「清除」。">这些回合没有写进任何记忆。修好抽取模型后点「清除」。</div>
+      <table id="notices"><tbody></tbody></table>
     </div>
+
+    <details class="advanced pulse-details" id="pulse-details" style="margin-top:12px">
+      <summary data-i18n="分布、最近记录与连边数据">分布、最近记录与连边数据</summary>
+      <div class="grid c2" style="margin-top:10px">
+        <div>
+          <h3 data-i18n="kind 分布">kind 分布</h3>
+          <table id="kinds"><tbody></tbody></table>
+        </div>
+        <div>
+          <h3 data-i18n="项目（按事件数）">项目（按事件数）</h3>
+          <table id="projects"><tbody></tbody></table>
+        </div>
+      </div>
+      <div style="margin-top:12px">
+        <h3 data-i18n="最近几轮 pass">最近几轮 pass</h3>
+        <table id="runs"><tbody></tbody></table>
+        <div class="hint" data-i18n="一轮 pass 只处理游标之后的积压事件；一对判定约 6–12 秒（CPU 小主机）。">一轮 pass 只处理游标之后的积压事件；一对判定约 6–12 秒（CPU 小主机）。</div>
+      </div>
+      <div style="margin-top:12px">
+        <h3 data-i18n="后端链路">后端链路</h3>
+        <div class="chainline" id="chain-overview"></div>
+        <div class="hint" data-i18n="顺序即回退顺序：一轮开始时逐项探活，第一个活着的负责整轮。">顺序即回退顺序：一轮开始时逐项探活，第一个活着的负责整轮。</div>
+      </div>
+      <div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
+        <div class="sub" data-i18n="清空全部边和已判对，游标归零；下一轮会从头重判。">清空全部边和已判对，游标归零；下一轮会从头重判。</div>
+        <div class="row" style="margin-top:8px">
+          <button class="btn danger" id="edges-clear" data-i18n="清空连边并重跑">清空连边并重跑</button>
+          <span class="sub" id="edges-msg"></span>
+        </div>
+      </div>
+    </details>
   </div>
 </section>
 
@@ -190,17 +153,17 @@
   <div class="card graph-toolbar" style="margin-bottom:12px">
     <div class="row" style="gap:10px">
       <div style="min-width:160px">
-        <label for="graph-filter-project" style="margin:0 0 4px" data-i18n="项目筛选">项目筛选</label>
-        <select id="graph-filter-project"></select>
+        <label class="ems-label" for="graph-filter-project" style="margin:0 0 4px" data-i18n="项目筛选">项目筛选</label>
+        <select id="graph-filter-project" class="ems-input"></select>
       </div>
       <div style="min-width:140px">
-        <label for="graph-filter-rel" style="margin:0 0 4px" data-i18n="关系筛选">关系筛选</label>
-        <select id="graph-filter-rel"></select>
+        <label class="ems-label" for="graph-filter-rel" style="margin:0 0 4px" data-i18n="关系筛选">关系筛选</label>
+        <select id="graph-filter-rel" class="ems-input"></select>
       </div>
       <form id="graph-search-form" class="row grow" style="align-items:flex-end;gap:6px">
         <div class="grow">
-          <label for="graph-search-input" style="margin:0 0 4px" data-i18n="检索或 #编号">检索或 #编号</label>
-          <input id="graph-search-input" type="search" placeholder="搜索记忆或输入 #12">
+          <label class="ems-label" for="graph-search-input" style="margin:0 0 4px" data-i18n="检索或 #编号">检索或 #编号</label>
+          <input id="graph-search-input" class="ems-input" type="search" placeholder="搜索记忆或输入 #12">
         </div>
         <button type="submit" class="btn" id="graph-search-btn" data-i18n="检索">检索</button>
         <button type="button" class="btn ghost" id="graph-search-clear" style="display:none" data-i18n="清除">清除</button>
@@ -232,416 +195,488 @@
   </div>
 </section>
 
-<!-- ------------------------------------------------------------------ 引擎与模型 -->
-<section id="tab-engine">
-  <div class="card" id="engine-models-card" data-tour="models-runtime" style="margin-bottom:14px">
-    <div class="row" style="margin-bottom:10px">
-      <div>
-        <div class="archive-kicker">ENGINE / MODELS &amp; RUNTIME</div>
-        <h2 style="margin:2px 0 0" data-i18n="模型与运行时">模型与运行时</h2>
-      </div>
-      <span class="pill" id="engine-readiness-badge">检查中…</span>
-      <span class="pill" id="engine-lifecycle-badge" hidden></span>
+<!-- ------------------------------------------------------------------ 梦境 -->
+<section id="tab-dreaming">
+  <div class="card dream-hero" id="dream-hero-card" data-tour="dreaming">
+    <div class="row dream-bar" style="flex-wrap:wrap;gap:8px;align-items:center">
+      <span class="pill" id="dream-status-pill">—</span>
       <div class="spacer"></div>
-      <button type="button" class="btn primary" id="engine-open-models-btn" aria-expanded="false" aria-controls="models-panel-details" data-i18n="打开模型配置">打开模型配置</button>
-      <button type="button" class="btn" id="engine-open-backends-btn" data-i18n="配置后端链路">配置后端链路</button>
-    </div>
-
-    <div class="setup-status engine-status-grid">
-      <div class="setup-box">
-        <div class="row">
-          <strong data-i18n="语义搜索模型">语义搜索模型</strong>
-          <span class="pill" id="engine-embed-status">—</span>
-        </div>
-        <div class="setup-detail" id="engine-embed-detail">—</div>
-      </div>
-      <div class="setup-box">
-        <div class="row">
-          <strong data-i18n="自动整理与后端链路">自动整理与后端链路</strong>
-          <span class="pill" id="engine-decision-status">—</span>
-        </div>
-        <div class="setup-detail" id="engine-decision-detail">—</div>
-      </div>
-      <div class="setup-box">
-        <div class="row">
-          <strong data-i18n="本地运行时">本地运行时</strong>
-          <span class="pill" id="engine-runtime-status">—</span>
-        </div>
-        <div class="setup-detail" id="engine-runtime-detail">—</div>
+      <div class="row" style="flex-wrap:wrap">
+        <button type="button" class="btn" id="dream-settings-btn" data-i18n="整理设置">整理设置</button>
+        <button type="button" class="btn" id="dream-cancel-btn" style="display:none" data-i18n="取消本轮">取消本轮</button>
+        <button type="button" class="btn primary" id="dream-open-btn" data-i18n="开始深度整理">开始深度整理</button>
       </div>
     </div>
-
-    <div class="setup-notes" id="engine-summary-note">
-      默认已支持关键词检索；安装推荐组合可开启语义搜索与自动记忆整理（无需重启），也可在「后端」页接入 LM Studio、本地服务或远程 API。
+    <div class="archive-error ems-error" id="dream-error" role="alert" style="display:none;margin-top:8px">
+      <span id="dream-error-text"></span>
+      <button type="button" class="btn" id="dream-error-retry" style="margin-left:8px" data-i18n="重试">重试</button>
     </div>
+    <div id="dream-progress-wrap" style="display:none;margin-top:8px">
+      <div class="bar"><i id="dream-progress-bar" style="width:0%"></i></div>
+      <div class="sub" id="dream-progress-text" style="margin-top:6px">—</div>
+    </div>
+    <div id="dream-run-panel" style="margin-top:8px"><div class="sub" data-i18n="载入中…">Loading…</div></div>
   </div>
 
-  <div class="card" id="engine-dreaming-card" style="margin-bottom:14px">
+  <div class="card" id="dream-claims-card" style="margin-top:14px">
+    <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
+      <div>
+        <div class="archive-kicker">01 / REVIEW</div>
+        <h2 style="margin:2px 0 0"><span data-i18n="待审核">待审核</span> <span class="pill" id="dream-claims-count">0</span></h2>
+      </div>
+      <div class="spacer"></div>
+      <select id="dream-claims-project" class="ems-input" style="width:auto;max-width:180px" aria-label="按项目筛选">
+        <option value="" data-i18n="全部项目">全部项目</option>
+      </select>
+      <select id="dream-claims-filter" class="ems-input" style="width:auto;max-width:170px" aria-label="筛选状态">
+        <option value="open" selected data-i18n="待确认 / 待决定">待确认 / 待决定</option>
+        <option value="all" data-i18n="全部状态">全部状态</option>
+        <option value="pending" data-i18n="待审核">待审核</option>
+        <option value="candidate" data-i18n="候选假设">候选假设</option>
+        <option value="proposed" data-i18n="待确认提案">待确认提案</option>
+        <option value="human_confirmed" data-i18n="人工确认">人工确认</option>
+        <option value="deep_verified" data-i18n="深度验证">深度验证</option>
+        <option value="detached" data-i18n="已脱离">已脱离</option>
+      </select>
+      <button type="button" class="btn ghost" id="dream-claims-refresh" data-i18n="刷新">刷新</button>
+    </div>
+    <div id="dream-claims-list"><div class="sub" data-i18n="载入中…">Loading…</div></div>
+  </div>
+
+  <div class="card" id="dream-ops-card" style="margin-top:14px">
     <div class="row" style="margin-bottom:10px">
       <div>
-        <div class="archive-kicker">ENGINE / DREAMING</div>
-        <h2 style="margin:2px 0 0" data-i18n="梦境整理配置">Dreaming configuration</h2>
+        <div class="archive-kicker">02 / TIMELINE</div>
+        <h2 style="margin:2px 0 0" data-i18n="整理记录">整理记录</h2>
       </div>
-      <span class="pill" id="engine-dreaming-badge">—</span>
+      <div class="spacer"></div>
     </div>
-    <div class="sub" id="engine-dreaming-summary" style="margin-bottom:10px">—</div>
-    <div class="grid c2" style="gap:10px">
-      <div>
-        <label for="dreaming-enabled" class="row" style="gap:6px;margin-bottom:8px">
-          <input type="checkbox" id="dreaming-enabled" style="width:auto">
-          <span data-i18n="启用 Incremental Dreaming">Enable Incremental Dreaming</span>
-        </label>
-        <div class="grid c2" style="gap:8px">
-          <div>
-            <label for="dreaming-threshold" data-i18n="新增变化阈值">Events threshold</label>
-            <input id="dreaming-threshold" type="number" min="1">
-          </div>
-          <div>
-            <label for="dreaming-idle" data-i18n="空闲触发（分钟）">Idle trigger (minutes)</label>
-            <input id="dreaming-idle" type="number" min="0" step="1">
-          </div>
-          <div>
-            <label for="dreaming-max-wait" data-i18n="最长等待（小时）">Max wait (hours)</label>
-            <input id="dreaming-max-wait" type="number" min="0" step="0.5">
-          </div>
-          <div>
-            <label for="dreaming-timeout" data-i18n="LLM 超时（秒）">LLM timeout (s)</label>
-            <input id="dreaming-timeout" type="number" min="1" step="1">
-          </div>
-        </div>
-      </div>
-      <div>
-        <div class="grid c2" style="gap:8px">
-          <div>
-            <label for="dreaming-base-url">Base URL</label>
-            <input id="dreaming-base-url" placeholder="http://127.0.0.1:1234/v1/chat/completions">
-          </div>
-          <div>
-            <label for="dreaming-model" data-i18n="模型名称">Model</label>
-            <input id="dreaming-model">
-          </div>
-          <div>
-            <label for="dreaming-api-key-env">API Key Env</label>
-            <input id="dreaming-api-key-env" placeholder="DREAMING_API_KEY">
-          </div>
-          <div>
-            <label for="dreaming-temperature" data-i18n="温度">Temperature</label>
-            <input id="dreaming-temperature" type="number" min="0" max="2" step="0.1">
-          </div>
-        </div>
-      </div>
+    <div class="sub" id="dream-ops-queue" style="margin-bottom:8px"></div>
+    <div id="dream-ops-list"><div class="sub" data-i18n="载入中…">Loading…</div></div>
+  </div>
+</section>
+
+<!-- ------------------------------------------------------------------ 设置 -->
+<section id="tab-settings">
+  <div class="row settings-head" style="margin-bottom:12px;align-items:center">
+    <div class="seg-switch settings-subtabs" role="tablist" aria-label="设置分区">
+      <button type="button" id="settings-tab-runtime" class="on" data-settings-tab="runtime" role="tab" aria-selected="true" data-i18n="运行与配置">运行与配置</button>
+      <button type="button" id="settings-tab-logs" data-settings-tab="logs" role="tab" aria-selected="false" data-i18n="实时日志">实时日志</button>
     </div>
-    <div class="grid c2" style="gap:10px;margin-top:10px">
-      <div class="grid c2" style="gap:8px">
-        <div>
-          <label for="dreaming-max-model-calls" data-i18n="Deep 模型调用上限">Deep model call budget</label>
-          <input id="dreaming-max-model-calls" type="number" min="1">
-        </div>
-        <div>
-          <label for="dreaming-max-tool-calls" data-i18n="工具调用上限">Tool call budget</label>
-          <input id="dreaming-max-tool-calls" type="number" min="0">
-        </div>
-        <div>
-          <label for="dreaming-context-tokens" data-i18n="Deep 上下文预算（token）">Deep context tokens</label>
-          <input id="dreaming-context-tokens" type="number" min="512">
-        </div>
-        <div>
-          <label for="dreaming-max-output-tokens" data-i18n="单次输出上限（token）">Max output tokens</label>
-          <input id="dreaming-max-output-tokens" type="number" min="64">
-        </div>
-      </div>
-      <div>
-        <label for="dreaming-custom-prompt" data-i18n="Deep 自定义补充提示词">Deep custom prompt</label>
-        <textarea id="dreaming-custom-prompt" rows="4" style="min-height:92px" placeholder="可选：追加到 Deep Dreaming 各阶段系统提示后的补充说明"></textarea>
-      </div>
-    </div>
-    <div class="row" style="margin-top:10px">
-      <button type="button" class="btn primary" id="dreaming-save-btn" data-i18n="保存 Dreaming 配置">Save Dreaming settings</button>
-      <span class="sub" id="dreaming-save-msg"></span>
-    </div>
-    <div class="hint" data-i18n="Dreaming 使用独立模型配置，不改变判边或抽取模型；保存后立即生效，无需重启。">
-      Dreaming uses its own model configuration and applies without restarting.
-    </div>
-    <div class="grid c2" style="gap:12px;margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
-      <div>
-        <div class="archive-kicker">INCREMENTAL QUEUE</div>
-        <div id="engine-dream-queue" style="margin-top:6px"><div class="sub">—</div></div>
-      </div>
-      <div>
-        <div class="archive-kicker">RECENT RUNS</div>
-        <div id="engine-dream-history" style="margin-top:6px"><div class="sub">—</div></div>
-      </div>
-    </div>
-    <div style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
-      <div class="row" style="gap:8px;margin-bottom:8px;flex-wrap:wrap">
-        <div>
-          <div class="archive-kicker">CLAIMS</div>
-          <h3 style="margin:2px 0 0;font-size:14px" data-i18n="认知条目与审核状态">Cognitive claims and review status</h3>
-        </div>
-        <div class="spacer"></div>
-        <select id="engine-dream-claims-filter" style="width:auto;max-width:190px" aria-label="筛选状态">
-          <option value="all" data-i18n="全部状态">全部状态</option>
-          <option value="pending" data-i18n="待验证">待验证</option>
-          <option value="candidate" data-i18n="候选假设">候选假设</option>
-          <option value="proposed" data-i18n="待确认提案">待确认提案</option>
-          <option value="human_confirmed" data-i18n="人工确认">人工确认</option>
-          <option value="deep_verified" data-i18n="深度验证">深度验证</option>
-          <option value="detached" data-i18n="已脱离">已脱离</option>
-        </select>
-        <button type="button" class="btn ghost" id="engine-dream-claims-refresh" data-i18n="刷新">刷新</button>
-      </div>
-      <div id="engine-dream-claims"><div class="sub" data-i18n="载入中…">Loading…</div></div>
-    </div>
+    <div class="spacer"></div>
   </div>
 
-  <details class="card models-panel-details" id="models-panel-details">
-    <summary id="models-panel-summary" data-i18n="模型安装与高级配置">模型安装与高级配置</summary>
-    <div id="tab-models" class="models-panel-inner">
-      <div class="card" id="quick-setup-card" style="margin-bottom:14px">
-        <div class="row" style="margin-bottom:10px">
-          <h2 style="margin:0" data-i18n="模型快速配置">模型快速配置</h2>
-          <span class="pill" id="qs-badge">检查中…</span>
+  <div id="settings-runtime-pane">
+    <div id="settings-schedule">
+      <div class="card" id="settings-service-card" data-tour="settings-service">
+        <div class="row" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+          <div>
+            <div class="archive-kicker">01 / SERVICE</div>
+            <h2 style="margin:2px 0 0" data-i18n="服务与调度">服务与调度</h2>
+          </div>
+          <span class="pill" id="engine-lifecycle-badge" hidden></span>
           <div class="spacer"></div>
+          <button type="button" class="btn" id="run-once" data-i18n="立即处理一轮">立即处理一轮</button>
         </div>
-
-        <div class="setup-status">
-          <div class="setup-box">
-            <div class="row">
-              <strong data-i18n="Qwen3-0.6B ONNX 语义搜索模型">Qwen3-0.6B ONNX 语义搜索模型</strong>
-              <span class="pill" id="qs-embed-status">—</span>
-            </div>
-            <div class="setup-detail" id="qs-embed-detail">—</div>
-          </div>
-          <div class="setup-box">
-            <div class="row">
-              <strong data-i18n="自动整理与关系判断">自动整理与关系判断</strong>
-              <span class="pill" id="qs-decision-status">—</span>
-            </div>
-            <div class="setup-detail" id="qs-decision-detail">—</div>
-          </div>
-        </div>
-
-        <div class="row" style="align-items:flex-end">
-          <div style="min-width:240px;flex:1">
-            <label for="qs-mirror" style="margin-top:0" data-i18n="下载来源">下载来源</label>
-            <select id="qs-mirror">
-              <option value="official">Hugging Face 官方 (https://huggingface.co)</option>
-              <option value="hf-mirror">HF-Mirror 国内镜像 (https://hf-mirror.com)</option>
-              <option value="__custom__">自定义镜像 URL</option>
-            </select>
-          </div>
-          <div id="qs-mirror-custom-wrap" style="min-width:240px;flex:1.2;display:none">
-            <label for="qs-mirror-custom" style="margin-top:0" data-i18n="自定义镜像地址">自定义镜像地址</label>
-            <input id="qs-mirror-custom" placeholder="https://...">
-          </div>
-        </div>
-
-        <div class="setup-notes" id="qs-explain">
-          <div data-i18n="安装方案说明：">安装方案说明：</div>
-          <ul>
-            <li id="qs-note-bundle"><b>一键安装推荐组合</b>（约 3.6 GB）：语义搜索 + 自动整理，装完直接生效，无需重启。</li>
-            <li id="qs-note-search"><b>只装语义搜索模型</b>（约 0.6 GB）：仅装 Qwen3-0.6B 向量模型，适合低配置设备或搭配外部判断服务。</li>
-          </ul>
-        </div>
-
-        <div class="row" style="margin-top:12px">
-          <span id="qs-legacy" class="sub" hidden data-i18n="请升级后台服务以启用一键安装。">请升级后台服务以启用一键安装。</span>
-          <button class="btn primary" id="qs-btn-recommended" disabled data-i18n="一键安装推荐组合">一键安装推荐组合</button>
-          <button class="btn" id="qs-btn-embedding" disabled data-i18n="只装语义搜索模型">只装语义搜索模型</button>
-        </div>
-
-        <div style="margin-top:12px" id="job-panel" role="region" aria-label="模型下载与安装进度" aria-live="polite">
-          <div class="row">
-            <span class="pill" id="job-step" style="display:none"></span>
-            <span class="sub" id="job-phase">空闲</span>
-            <code id="job-file" style="display:none"></code>
-            <div class="spacer"></div>
-            <span class="sub" id="job-num"></span>
-          </div>
-          <div class="bar" style="margin-top:6px" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="job-progressbar"><i id="job-bar" style="width:0%"></i></div>
+        <div class="sub" id="settings-link-status">—</div>
+        <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px">
+          <button class="btn danger" id="pause-toggle" data-paused="0" title="暂停后不再自动开新一轮，直到点继续" data-i18n="暂停全部判断">暂停全部判断</button>
+          <span class="sub" id="settings-schedule-status">—</span>
+          <span class="sub" id="run-once-msg"></span>
         </div>
       </div>
 
-      <div class="grid c2">
-        <div class="card">
-          <h2 data-i18n="运行时">运行时</h2>
-          <div id="llama-line" class="meta">—</div>
-          <div class="hint" id="llama-hint">按本机硬件自动选包，路径记在本地运行时配置中。</div>
+      <div id="schedule-tiers">
+        <div class="card" style="margin-top:14px">
+          <h2>预设（每轮问多少对）</h2>
+          <div class="row">
+            <button class="btn" data-preset="light">轻</button>
+            <button class="btn" data-preset="normal">标准（默认）</button>
+            <button class="btn" data-preset="deep">深</button>
+            <div class="spacer"></div>
+            <span class="sub" id="cost">—</span>
+          </div>
+          <div class="hint">Tier1 = 全局向量近邻；Tier2 = 同会话近期 + 未闭环教训 + 决策骨架；Tier3 = 跨项目。</div>
         </div>
-        <div class="card">
-          <h2 data-i18n="已装模型">已装模型</h2>
-          <div id="embed-line" class="sub" style="margin-bottom:8px"></div>
-          <table id="model-table"><tbody></tbody></table>
+
+        <div class="card" style="margin-top:14px">
+          <h2>Tier 明细</h2>
+          <div class="grid c3">
+            <div><label class="ems-label">Tier1 · 向量近邻 top-k</label><input id="f-heads" class="ems-input" type="number" min="1"></div>
+            <div><label class="ems-label">Tier1 · 余弦下限</label><input id="f-cos" class="ems-input" type="number" step="0.05" min="0" max="1"></div>
+            <div><label class="ems-label">Tier1 · 写边 margin</label><input id="f-margin" class="ems-input" type="number" step="0.01" min="0" max="1"></div>
+            <div><label class="ems-label">Tier2 · 同会话最近 top-k</label><input id="f-session" class="ems-input" type="number" min="1"></div>
+            <div><label class="ems-label">Tier2 · 未闭环教训</label><input id="f-lessons" class="ems-input" type="number" min="0"></div>
+            <div><label class="ems-label">Tier2 · 决策骨架</label><input id="f-skeleton" class="ems-input" type="number" min="0"></div>
+            <div><label class="ems-label">Tier3 · 跨项目 top-k</label><input id="f-cross" class="ems-input" type="number" min="1"></div>
+            <div><label class="ems-label">Tier3 · 余弦下限</label><input id="f-crosscos" class="ems-input" type="number" step="0.05" min="0" max="1"></div>
+            <div><label class="ems-label" data-i18n="自动运行">自动运行</label>
+              <select id="f-schedule" class="ems-input">
+                <option value="immediate" data-st="新事件到达后立即执行">新事件到达后立即执行</option>
+                <option value="interval" data-st="每 N 分钟检查一次（有新事件才跑）">每 N 分钟检查一次（有新事件才跑）</option>
+                <option value="daily" data-st="每天固定时间">每天固定时间</option>
+                <option value="weekly" data-st="每周固定一天">每周固定一天</option>
+                <option value="off" data-st="关闭自动运行（只用按钮）">关闭自动运行（只用按钮）</option>
+              </select></div>
+            <div><label class="ems-label" data-i18n="时间（HH:MM，每天/每周）">时间（HH:MM，每天/每周）</label><input id="f-schedule-at" class="ems-input" type="time" value="03:30"></div>
+            <div><label class="ems-label" data-i18n="星期（仅每周）">星期（仅每周）</label>
+              <select id="f-schedule-weekday" class="ems-input">
+                <option value="0">周一</option><option value="1">周二</option><option value="2">周三</option>
+                <option value="3">周四</option><option value="4">周五</option><option value="5">周六</option>
+                <option value="6">周日</option>
+              </select></div>
+            <div><label class="ems-label">轮询间隔（秒，仅每 N 分钟）</label><input id="f-poll" class="ems-input" type="number" min="5"></div>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn primary" id="sched-save">保存</button>
+            <button class="btn ghost" id="sched-reset">全部恢复默认</button>
+            <span class="hint" style="margin:0" id="sched-file">—</span>
+          </div>
         </div>
       </div>
+    </div>
 
-      <div class="card" style="margin-top:14px">
-        <details class="advanced" id="geek-advanced">
-          <summary data-i18n="极客 / 高级选项（自定义仓库与量化、运行时地址、独立安装）">极客 / 高级选项（自定义仓库与量化、运行时地址、独立安装）</summary>
-          <div class="row">
-            <div class="grow"><label data-i18n="后端名">后端名</label><input id="inst-name" value="lev"></div>
-            <div class="grow"><label>Hugging Face repo</label><input id="inst-repo" value="ggml-org/lev-GGUF"></div>
-            <div style="min-width:120px"><label data-i18n="量化">量化</label><input id="inst-quant" value="Q4_K_M"></div>
+    <div class="card" id="engine-models-card" data-tour="settings-models" style="margin-top:14px">
+      <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
+        <div>
+          <div class="archive-kicker">02 / MODELS &amp; BACKENDS</div>
+          <h2 style="margin:2px 0 0" data-i18n="模型与后端">模型与后端</h2>
+        </div>
+        <span class="pill" id="engine-readiness-badge">检查中…</span>
+        <div class="spacer"></div>
+        <button type="button" class="btn" id="engine-open-models-btn" aria-expanded="false" aria-controls="models-panel-details" data-i18n="本地运行时与模型管理">本地运行时与模型管理</button>
+      </div>
+
+      <div class="ems-subcard ems-decision-group" id="engine-decision-group">
+        <div class="row" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+          <h3 class="ems-section-title" data-i18n="关系判边">关系判边</h3>
+          <span class="pill" id="engine-decision-status">—</span>
+          <span class="sub" id="engine-decision-detail">—</span>
+          <div class="spacer"></div>
+          <button type="button" class="btn ghost" id="engine-open-backends-btn" data-i18n="配置后端链路">配置后端链路</button>
+        </div>
+
+        <div class="ems-field">
+          <label class="ems-label" data-i18n="链路顺序">链路顺序</label>
+          <div class="chainline" id="chain-editor"></div>
+        </div>
+        <div class="row" style="margin-top:8px;flex-wrap:wrap">
+          <select id="chain-add" class="ems-input grow"></select>
+          <button class="btn" id="chain-add-btn" data-i18n="加到末尾">加到末尾</button>
+          <button class="btn primary" id="chain-save" data-i18n="保存链路">保存链路</button>
+        </div>
+        <div class="hint" data-i18n="顺序即回退顺序：空链路将仅使用默认单端点配置。">顺序即回退顺序：空链路将仅使用默认单端点配置。</div>
+
+        <details class="advanced" id="backends-new-details" style="margin-top:10px">
+          <summary data-i18n="新建后端">新建后端</summary>
+          <div class="seg-switch" role="group" aria-label="新建后端方式">
+            <button type="button" id="new-mode-tpl" class="on" data-i18n="外部服务模板">外部服务模板</button>
+            <button type="button" id="new-mode-raw" data-i18n="手写配置文件">手写配置文件</button>
           </div>
-          <div style="margin-top:8px">
-            <label for="inst-llama-url" data-i18n="自定义 llama.cpp 下载地址（留空则按硬件自动匹配）">自定义 llama.cpp 下载地址（留空则按硬件自动匹配）</label>
-            <input id="inst-llama-url" placeholder="https://github.com/ggml-org/llama.cpp/releases/download/...">
+
+          <div id="new-tpl-pane">
+            <div class="ems-form-grid" style="margin-top:10px">
+              <div class="ems-field">
+                <label class="ems-label" for="tpl-kind" data-i18n="服务模板">服务模板</label>
+                <select id="tpl-kind" class="ems-input">
+                  <option value="lmstudio">lmstudio · LM Studio 本地服务</option>
+                  <option value="local-judge">local-judge · 本机独立 Judge 服务</option>
+                  <option value="startlux">startlux · StartLux 4B Instant</option>
+                  <option value="typesafe">typesafe · TypeSafe Cloud</option>
+                  <option value="openai-compatible">openai-compatible · OpenAI Decisions 兼容</option>
+                </select>
+              </div>
+              <div class="ems-field">
+                <label class="ems-label" for="tpl-name" data-i18n="后端名称">后端名称</label>
+                <input id="tpl-name" class="ems-input" value="lmstudio" placeholder="例如 lmstudio / startlux / typesafe">
+              </div>
+              <div class="ems-field">
+                <label class="ems-label" for="tpl-url" data-i18n="服务地址">服务地址</label>
+                <input id="tpl-url" class="ems-input" value="http://127.0.0.1:1234" placeholder="http://127.0.0.1:1234">
+              </div>
+              <div class="ems-field">
+                <label class="ems-label" for="tpl-model" data-i18n="模型名称">模型名称</label>
+                <input id="tpl-model" class="ems-input" value="lev" placeholder="例如 lev / jev-latest">
+              </div>
+              <div class="ems-field">
+                <label class="ems-label" for="tpl-key-env" data-i18n="API Key 环境变量（本地服务可留空）">API Key 环境变量（本地服务可留空）</label>
+                <input id="tpl-key-env" class="ems-input" value="" placeholder="例如 TYPESAFE_API_KEY / OPENAI_API_KEY">
+              </div>
+              <div class="ems-field ems-check-line">
+                <label class="ems-check"><input type="checkbox" id="tpl-auto-activate" class="ems-check-input" checked><span data-i18n="装完自动启用">装完自动启用</span></label>
+              </div>
+            </div>
+            <div class="ems-form-actions">
+              <button class="btn primary" id="tpl-save" data-i18n="创建后端">创建后端</button>
+              <span class="hint" style="margin:0" data-i18n="按模板生成服务配置；勾选自动启用后会将其加入后端链路。">按模板生成服务配置；勾选自动启用后会将其加入后端链路。</span>
+            </div>
           </div>
-          <div class="row" style="margin-top:10px">
-            <label class="row" style="margin:0;gap:6px"><input type="checkbox" id="inst-auto-activate" checked style="width:auto"> <span data-i18n="装完自动启用">装完自动启用</span></label>
-            <label class="row" style="margin:0;gap:6px"><input type="checkbox" id="inst-skip" style="width:auto"> <span data-i18n="跳过 llama.cpp（我已经有）">跳过 llama.cpp（我已经有）</span></label>
-            <label class="row" style="margin:0;gap:6px"><input type="checkbox" id="inst-force" style="width:auto"> <span data-i18n="覆盖已有配置">覆盖已有配置</span></label>
-            <div class="spacer"></div>
-            <button class="btn" id="install-llama" data-i18n="仅下载/更新 llama.cpp">仅下载/更新 llama.cpp</button>
-            <button class="btn primary" id="inst-go" data-i18n="安装模型并生成配置">安装模型并生成配置</button>
+
+          <div id="new-raw-pane" style="display:none;margin-top:10px">
+            <div class="row">
+              <select id="new-template" class="ems-input grow">
+                <option value="cloud">云端 API（System One 协议）</option>
+                <option value="lmstudio">LM Studio / 已装好的本地服务</option>
+                <option value="local">本地 GGUF（自己托管，daemon 负责启动）</option>
+              </select>
+              <input id="new-name" class="ems-input" placeholder="名字，例如 typesafe / lev" style="max-width:240px">
+            </div>
+            <div class="ems-field" style="margin-top:8px">
+              <label class="ems-label" for="new-config" data-i18n="配置文本（可先修改再保存）">配置文本（可先修改再保存）</label>
+              <textarea id="new-config" class="ems-input" spellcheck="false"></textarea>
+            </div>
+            <div class="ems-form-actions">
+              <button class="btn primary" id="new-save" data-i18n="创建">创建</button>
+              <span class="hint" style="margin:0" data-i18n="创建后还要把它加进链路，再重启服务才会自动拉起本地进程。">创建后还要把它加进链路，再重启服务才会自动拉起本地进程。</span>
+            </div>
           </div>
         </details>
+
+        <details class="advanced" id="backends-packs-details" style="margin-top:10px">
+          <summary data-i18n="已安装后端与本地模型">已安装后端与本地模型</summary>
+          <div id="pack-list" style="margin-top:10px"></div>
+        </details>
+      </div>
+
+      <details class="card models-panel-details ems-subcard" id="models-panel-details" style="margin-top:12px;background:var(--panel-2)">
+        <summary id="models-panel-summary" data-i18n="本地运行时与模型管理（高级）">本地运行时与模型管理（高级）</summary>
+        <div id="models-panel-inner" class="models-panel-inner">
+          <div class="card" id="quick-setup-card" style="margin-bottom:14px">
+            <div class="row" style="margin-bottom:10px">
+              <h2 style="margin:0" data-i18n="模型快速配置">模型快速配置</h2>
+              <span class="pill" id="qs-badge">检查中…</span>
+              <div class="spacer"></div>
+            </div>
+
+            <div class="setup-status">
+              <div class="setup-box">
+                <div class="row">
+                  <strong data-i18n="Qwen3-0.6B ONNX 语义搜索模型">Qwen3-0.6B ONNX 语义搜索模型</strong>
+                  <span class="pill" id="qs-embed-status">—</span>
+                </div>
+                <div class="setup-detail" id="qs-embed-detail">—</div>
+              </div>
+              <div class="setup-box">
+                <div class="row">
+                  <strong data-i18n="自动整理与关系判断">自动整理与关系判断</strong>
+                  <span class="pill" id="qs-decision-status">—</span>
+                </div>
+                <div class="setup-detail" id="qs-decision-detail">—</div>
+              </div>
+            </div>
+
+            <div class="row" style="align-items:flex-end">
+              <div style="min-width:240px;flex:1">
+                <label class="ems-label" for="qs-mirror" style="margin-top:0" data-i18n="下载来源">下载来源</label>
+                <select id="qs-mirror" class="ems-input">
+                  <option value="official">Hugging Face 官方 (https://huggingface.co)</option>
+                  <option value="hf-mirror">HF-Mirror 国内镜像 (https://hf-mirror.com)</option>
+                  <option value="__custom__">自定义镜像 URL</option>
+                </select>
+              </div>
+              <div id="qs-mirror-custom-wrap" style="min-width:240px;flex:1.2;display:none">
+                <label class="ems-label" for="qs-mirror-custom" style="margin-top:0" data-i18n="自定义镜像地址">自定义镜像地址</label>
+                <input id="qs-mirror-custom" class="ems-input" placeholder="https://...">
+              </div>
+            </div>
+
+            <div class="setup-notes" id="qs-explain">
+              <div data-i18n="安装方案说明：">安装方案说明：</div>
+              <ul>
+                <li id="qs-note-bundle"><b>一键安装推荐组合</b>（约 3.6 GB）：语义搜索 + 自动整理，装完直接生效，无需重启。</li>
+                <li id="qs-note-search"><b>只装语义搜索模型</b>（约 0.6 GB）：仅装 Qwen3-0.6B 向量模型，适合低配置设备或搭配外部判断服务。</li>
+              </ul>
+            </div>
+
+            <div class="row" style="margin-top:12px">
+              <span id="qs-legacy" class="sub" hidden data-i18n="请升级后台服务以启用一键安装。">请升级后台服务以启用一键安装。</span>
+              <button class="btn primary" id="qs-btn-recommended" disabled data-i18n="一键安装推荐组合">一键安装推荐组合</button>
+              <button class="btn" id="qs-btn-embedding" disabled data-i18n="只装语义搜索模型">只装语义搜索模型</button>
+            </div>
+
+            <div style="margin-top:12px" id="job-panel" role="region" aria-label="模型下载与安装进度" aria-live="polite">
+              <div class="row">
+                <span class="pill" id="job-step" style="display:none"></span>
+                <span class="sub" id="job-phase">空闲</span>
+                <code id="job-file" style="display:none"></code>
+                <div class="spacer"></div>
+                <span class="sub" id="job-num"></span>
+              </div>
+              <div class="bar" style="margin-top:6px" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="job-progressbar"><i id="job-bar" style="width:0%"></i></div>
+            </div>
+          </div>
+
+          <div class="grid c2">
+            <div class="card">
+              <h2 data-i18n="运行时">运行时</h2>
+              <div id="llama-line" class="meta">—</div>
+              <div class="hint" id="llama-hint">按本机硬件自动选包，路径记在本地运行时配置中。</div>
+              <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+                <span class="pill" id="engine-embed-status">—</span>
+                <span class="sub" id="engine-embed-detail">—</span>
+              </div>
+              <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:8px">
+                <span class="pill" id="engine-runtime-status">—</span>
+                <span class="sub" id="engine-runtime-detail">—</span>
+              </div>
+            </div>
+            <div class="card">
+              <h2 data-i18n="已装模型">已装模型</h2>
+              <div id="embed-line" class="sub" style="margin-bottom:8px"></div>
+              <table id="model-table"><tbody></tbody></table>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:14px">
+            <details class="advanced" id="geek-advanced">
+              <summary data-i18n="极客 / 高级选项（自定义仓库与量化、运行时地址、独立安装）">极客 / 高级选项（自定义仓库与量化、运行时地址、独立安装）</summary>
+              <div class="row">
+                <div class="grow"><label class="ems-label" data-i18n="后端名">后端名</label><input id="inst-name" class="ems-input" value="lev"></div>
+                <div class="grow"><label class="ems-label">Hugging Face repo</label><input id="inst-repo" class="ems-input" value="ggml-org/lev-GGUF"></div>
+                <div style="min-width:120px"><label class="ems-label" data-i18n="量化">量化</label><input id="inst-quant" class="ems-input" value="Q4_K_M"></div>
+              </div>
+              <div style="margin-top:8px">
+                <label class="ems-label" for="inst-llama-url" data-i18n="自定义 llama.cpp 下载地址（留空则按硬件自动匹配）">自定义 llama.cpp 下载地址（留空则按硬件自动匹配）</label>
+                <input id="inst-llama-url" class="ems-input" placeholder="https://github.com/ggml-org/llama.cpp/releases/download/...">
+              </div>
+              <div class="row" style="margin-top:10px">
+                <label class="row ems-check" style="margin:0;gap:6px"><input type="checkbox" id="inst-auto-activate" class="ems-check-input" checked style="width:auto"> <span data-i18n="装完自动启用">装完自动启用</span></label>
+                <label class="row ems-check" style="margin:0;gap:6px"><input type="checkbox" id="inst-skip" class="ems-check-input" style="width:auto"> <span data-i18n="跳过 llama.cpp（我已经有）">跳过 llama.cpp（我已经有）</span></label>
+                <label class="row ems-check" style="margin:0;gap:6px"><input type="checkbox" id="inst-force" class="ems-check-input" style="width:auto"> <span data-i18n="覆盖已有配置">覆盖已有配置</span></label>
+                <div class="spacer"></div>
+                <button class="btn" id="install-llama" data-i18n="仅下载/更新 llama.cpp">仅下载/更新 llama.cpp</button>
+                <button class="btn primary" id="inst-go" data-i18n="安装模型并生成配置">安装模型并生成配置</button>
+              </div>
+            </details>
+          </div>
+        </div>
+      </details>
+
+      <div class="ems-subcard" id="engine-dreaming-card" data-tour="settings-dreaming" style="margin-top:14px">
+        <div class="row" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+          <div>
+            <div class="archive-kicker">DREAMING</div>
+            <h3 class="ems-section-title" style="margin:2px 0 0" data-i18n="梦境整理">梦境整理</h3>
+          </div>
+          <span class="pill" id="engine-dreaming-badge">—</span>
+        </div>
+        <div class="sub" id="engine-dreaming-summary" style="margin-bottom:10px">—</div>
+        <div class="ems-form-grid">
+          <div class="ems-field ems-check-line">
+            <label class="ems-check"><input type="checkbox" class="ems-check-input" id="dreaming-enabled"><span data-i18n="启用自动整理">启用自动整理</span></label>
+          </div>
+          <div class="ems-field">
+            <label class="ems-label" for="dreaming-base-url">Base URL</label>
+            <input id="dreaming-base-url" class="ems-input" placeholder="http://127.0.0.1:1234/v1/chat/completions">
+          </div>
+          <div class="ems-field">
+            <label class="ems-label" for="dreaming-model" data-i18n="模型名">模型名</label>
+            <input id="dreaming-model" class="ems-input" placeholder="例如 qwen2.5-7b-instruct">
+          </div>
+          <div class="ems-field">
+            <label class="ems-label" for="dreaming-api-key-env" data-i18n="API Key 环境变量">API Key 环境变量</label>
+            <input id="dreaming-api-key-env" class="ems-input" placeholder="DREAMING_API_KEY">
+          </div>
+        </div>
+        <details id="dreaming-advanced" class="advanced" style="margin-top:10px">
+          <summary data-i18n="高级选项">高级选项</summary>
+          <div class="ems-form-grid" style="margin-top:10px">
+            <div class="ems-field">
+              <label class="ems-label" for="dreaming-path" data-i18n="接口路径">接口路径</label>
+              <input id="dreaming-path" class="ems-input" placeholder="/v1/chat/completions">
+            </div>
+            <div class="ems-field">
+              <label class="ems-label" for="dreaming-threshold" data-i18n="触发阈值（新增事件数）">触发阈值（新增事件数）</label>
+              <input id="dreaming-threshold" class="ems-input" type="number" min="1">
+            </div>
+            <div class="ems-field">
+              <label class="ems-label" for="dreaming-idle" data-i18n="空闲触发（分钟）">空闲触发（分钟）</label>
+              <input id="dreaming-idle" class="ems-input" type="number" min="0" step="1">
+            </div>
+            <div class="ems-field">
+              <label class="ems-label" for="dreaming-max-wait" data-i18n="最长等待（小时）">最长等待（小时）</label>
+              <input id="dreaming-max-wait" class="ems-input" type="number" min="0" step="0.5">
+            </div>
+            <div class="ems-field">
+              <label class="ems-label" for="dreaming-timeout" data-i18n="超时（秒）">超时（秒）</label>
+              <input id="dreaming-timeout" class="ems-input" type="number" min="1" step="1">
+            </div>
+            <div class="ems-field">
+              <label class="ems-label" for="dreaming-temperature" data-i18n="温度">温度</label>
+              <input id="dreaming-temperature" class="ems-input" type="number" min="0" max="2" step="0.1">
+            </div>
+            <div class="ems-field">
+              <label class="ems-label" for="dreaming-max-model-calls" data-i18n="单次模型调用上限">单次模型调用上限</label>
+              <input id="dreaming-max-model-calls" class="ems-input" type="number" min="1">
+            </div>
+            <div class="ems-field">
+              <label class="ems-label" for="dreaming-max-tool-calls" data-i18n="单次工具调用上限">单次工具调用上限</label>
+              <input id="dreaming-max-tool-calls" class="ems-input" type="number" min="0">
+            </div>
+            <div class="ems-field">
+              <label class="ems-label" for="dreaming-context-tokens" data-i18n="上下文预算（token）">上下文预算（token）</label>
+              <input id="dreaming-context-tokens" class="ems-input" type="number" min="512">
+            </div>
+            <div class="ems-field">
+              <label class="ems-label" for="dreaming-max-output-tokens" data-i18n="单次输出上限（token）">单次输出上限（token）</label>
+              <input id="dreaming-max-output-tokens" class="ems-input" type="number" min="64">
+            </div>
+          </div>
+          <div class="ems-field" style="margin-top:8px">
+            <label class="ems-label" for="dreaming-custom-prompt" data-i18n="自定义补充提示词（可选）">自定义补充提示词（可选）</label>
+            <textarea id="dreaming-custom-prompt" class="ems-input" rows="3" placeholder="可选：追加到梦境整理各阶段系统提示后的补充说明"></textarea>
+          </div>
+        </details>
+        <div class="ems-form-actions">
+          <button type="button" class="btn primary" id="dreaming-save-btn" data-i18n="保存梦境整理配置">保存梦境整理配置</button>
+          <span class="sub" id="dreaming-save-msg"></span>
+        </div>
       </div>
     </div>
-  </details>
-</section>
 
-<!-- ------------------------------------------------------------------ 后端 -->
-<section id="tab-backends">
-  <div class="card">
-    <h2 data-i18n="链路顺序">链路顺序</h2>
-    <div class="chainline" id="chain-editor"></div>
-    <div class="row" style="margin-top:10px">
-      <select id="chain-add" class="grow"></select>
-      <button class="btn" id="chain-add-btn" data-i18n="加到末尾">加到末尾</button>
-      <button class="btn primary" id="chain-save" data-i18n="保存链路">保存链路</button>
+    <div class="card" id="memory-budget-card" data-tour="settings-budget" style="margin-top:14px">
+      <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
+        <div>
+          <div class="archive-kicker">03 / BUDGET</div>
+          <h2 style="margin:2px 0 0" data-i18n="记忆预算">记忆预算</h2>
+        </div>
+        <div class="spacer"></div>
+        <span class="sub" data-i18n="控制每次注入对话的长期记忆规模">控制每次注入对话的长期记忆规模</span>
+      </div>
+      <div class="ems-form-grid">
+        <div class="ems-field">
+          <label class="ems-label" for="recall-user-preferences-chars" data-i18n="用户偏好字符预算">用户偏好字符预算</label>
+          <input id="recall-user-preferences-chars" class="ems-input" type="number" min="1" max="200000" step="100">
+        </div>
+        <div class="ems-field">
+          <label class="ems-label" for="recall-budget-tokens" data-i18n="注入 token 预算">注入 token 预算</label>
+          <input id="recall-budget-tokens" class="ems-input" type="number" min="100" step="50">
+        </div>
+        <div class="ems-field">
+          <label class="ems-label" for="recall-skeleton-budget" data-i18n="决策骨架字符预算">决策骨架字符预算</label>
+          <input id="recall-skeleton-budget" class="ems-input" type="number" min="100" step="50">
+        </div>
+        <div class="ems-field">
+          <label class="ems-label" for="recall-project-context-chars" data-i18n="项目上下文预算">项目上下文预算</label>
+          <input id="recall-project-context-chars" class="ems-input" type="number" min="1" step="100">
+        </div>
+      </div>
+      <div class="ems-form-actions">
+        <button type="button" class="btn primary" id="memory-budget-save-btn" data-i18n="保存记忆预算">保存记忆预算</button>
+        <span class="sub" id="memory-budget-msg"></span>
+      </div>
     </div>
-    <div class="hint" data-i18n="顺序即回退顺序：空链路将仅使用默认单端点配置。">顺序即回退顺序：空链路将仅使用默认单端点配置。</div>
   </div>
 
-  <div class="card" style="margin-top:14px">
-    <h2 data-i18n="新建后端">新建后端</h2>
-    <div class="seg-switch" role="group" aria-label="新建后端方式">
-      <button type="button" id="new-mode-tpl" class="on" data-i18n="外部服务模板">外部服务模板</button>
-      <button type="button" id="new-mode-raw" data-i18n="手写配置文件">手写配置文件</button>
-    </div>
-
-    <div id="new-tpl-pane">
-      <div class="grid c2">
-        <div>
-          <label for="tpl-kind" data-i18n="服务模板">服务模板</label>
-          <select id="tpl-kind">
-            <option value="lmstudio">lmstudio · LM Studio 本地服务</option>
-            <option value="local-judge">local-judge · 本机独立 Judge 服务</option>
-            <option value="startlux">startlux · StartLux 4B Instant</option>
-            <option value="typesafe">typesafe · TypeSafe Cloud</option>
-            <option value="openai-compatible">openai-compatible · OpenAI Decisions 兼容</option>
-          </select>
-        </div>
-        <div>
-          <label for="tpl-name" data-i18n="后端名称">后端名称</label>
-          <input id="tpl-name" value="lmstudio" placeholder="例如 lmstudio / startlux / typesafe">
-        </div>
-        <div>
-          <label for="tpl-url" data-i18n="服务地址">服务地址</label>
-          <input id="tpl-url" value="http://127.0.0.1:1234" placeholder="http://127.0.0.1:1234">
-        </div>
-        <div>
-          <label for="tpl-model" data-i18n="模型名称">模型名称</label>
-          <input id="tpl-model" value="lev" placeholder="例如 lev / jev-latest">
-        </div>
-        <div>
-          <label for="tpl-key-env" data-i18n="API Key 环境变量（本地服务可留空）">API Key 环境变量（本地服务可留空）</label>
-          <input id="tpl-key-env" value="" placeholder="例如 TYPESAFE_API_KEY / OPENAI_API_KEY">
-        </div>
-        <div style="display:flex;align-items:flex-end;padding-bottom:4px">
-          <label class="row" style="margin:0;gap:6px;cursor:pointer">
-            <input type="checkbox" id="tpl-auto-activate" checked style="width:auto">
-            <span data-i18n="装完自动启用">装完自动启用</span>
-          </label>
-        </div>
-      </div>
-      <div class="row" style="margin-top:12px">
-        <button class="btn primary" id="tpl-save" data-i18n="创建后端">创建后端</button>
-        <span class="hint" style="margin:0" data-i18n="按模板生成服务配置；勾选自动启用后会将其加入后端链路。">按模板生成服务配置；勾选自动启用后会将其加入后端链路。</span>
-      </div>
-    </div>
-
-    <div id="new-raw-pane" style="display:none">
-      <div class="row">
-        <select id="new-template" class="grow">
-          <option value="cloud">云端 API（System One 协议）</option>
-          <option value="lmstudio">LM Studio / 已装好的本地服务</option>
-          <option value="local">本地 GGUF（自己托管，daemon 负责启动）</option>
-        </select>
-        <input id="new-name" placeholder="名字，例如 typesafe / lev" style="max-width:240px">
-      </div>
-      <label data-i18n="配置文本（可先修改再保存）">配置文本（可先修改再保存）</label>
-      <textarea id="new-config" spellcheck="false"></textarea>
+  <div id="settings-logs-pane" hidden>
+    <div class="card">
+      <h2 data-i18n="本进程日志（最近 400 条）">本进程日志（最近 400 条）</h2>
+      <pre class="log" id="log-body">—</pre>
       <div class="row" style="margin-top:10px">
-        <button class="btn primary" id="new-save" data-i18n="创建">创建</button>
-        <span class="hint" style="margin:0" data-i18n="创建后还要把它加进链路，再重启服务才会自动拉起本地进程。">创建后还要把它加进链路，再重启服务才会自动拉起本地进程。</span>
+        <label class="row ems-check" style="margin:0;gap:6px"><input type="checkbox" id="log-follow" class="ems-check-input" checked style="width:auto"> <span data-i18n="自动刷新">自动刷新</span></label>
+        <div class="spacer"></div>
+        <button class="btn ghost" id="log-refresh" data-i18n="刷新">刷新</button>
       </div>
-    </div>
-  </div>
-
-  <div id="pack-list" style="margin-top:14px"></div>
-</section>
-
-<!-- ------------------------------------------------------------------ 调度 -->
-<section id="tab-schedule">
-  <div class="card">
-    <h2>预设（每轮问多少对）</h2>
-    <div class="row">
-      <button class="btn" data-preset="light">轻</button>
-      <button class="btn" data-preset="normal">标准（默认）</button>
-      <button class="btn" data-preset="deep">深</button>
-      <div class="spacer"></div>
-      <span class="sub" id="cost">—</span>
-    </div>
-    <div class="hint">Tier1 = 全局向量近邻；Tier2 = 同会话近期 + 未闭环教训 + 决策骨架；Tier3 = 跨项目。</div>
-  </div>
-
-  <div class="card" style="margin-top:14px">
-    <h2>Tier 明细</h2>
-    <div class="grid c3">
-      <div><label>Tier1 · 向量近邻 top-k</label><input id="f-heads" type="number" min="1"></div>
-      <div><label>Tier1 · 余弦下限</label><input id="f-cos" type="number" step="0.05" min="0" max="1"></div>
-      <div><label>Tier1 · 写边 margin</label><input id="f-margin" type="number" step="0.01" min="0" max="1"></div>
-      <div><label>Tier2 · 同会话最近 top-k</label><input id="f-session" type="number" min="1"></div>
-      <div><label>Tier2 · 未闭环教训</label><input id="f-lessons" type="number" min="0"></div>
-      <div><label>Tier2 · 决策骨架</label><input id="f-skeleton" type="number" min="0"></div>
-      <div><label>Tier3 · 跨项目 top-k</label><input id="f-cross" type="number" min="1"></div>
-      <div><label>Tier3 · 余弦下限</label><input id="f-crosscos" type="number" step="0.05" min="0" max="1"></div>
-      <div><label data-i18n="自动运行">自动运行</label>
-        <select id="f-schedule">
-          <option value="immediate" data-st="新事件到达后立即执行">新事件到达后立即执行</option>
-          <option value="interval" data-st="每 N 分钟检查一次（有新事件才跑）">每 N 分钟检查一次（有新事件才跑）</option>
-          <option value="daily" data-st="每天固定时间">每天固定时间</option>
-          <option value="weekly" data-st="每周固定一天">每周固定一天</option>
-          <option value="off" data-st="关闭自动运行（只用按钮）">关闭自动运行（只用按钮）</option>
-        </select></div>
-      <div><label data-i18n="时间（HH:MM，每天/每周）">时间（HH:MM，每天/每周）</label><input id="f-schedule-at" type="time" value="03:30"></div>
-      <div><label data-i18n="星期（仅每周）">星期（仅每周）</label>
-        <select id="f-schedule-weekday">
-          <option value="0">周一</option><option value="1">周二</option><option value="2">周三</option>
-          <option value="3">周四</option><option value="4">周五</option><option value="5">周六</option>
-          <option value="6">周日</option>
-        </select></div>
-      <div><label>轮询间隔（秒，仅每 N 分钟）</label><input id="f-poll" type="number" min="5"></div>
-    </div>
-    <div class="row" style="margin-top:12px">
-      <button class="btn primary" id="sched-save">保存</button>
-      <button class="btn ghost" id="sched-reset">全部恢复默认</button>
-      <span class="hint" style="margin:0" id="sched-file">—</span>
-    </div>
-  </div>
-</section>
-
-<!-- ------------------------------------------------------------------ 日志 -->
-<section id="tab-logs">
-  <div class="card">
-    <h2 data-i18n="本进程日志（最近 400 条）">本进程日志（最近 400 条）</h2>
-    <pre class="log" id="log-body">—</pre>
-    <div class="row" style="margin-top:10px">
-      <label class="row" style="margin:0;gap:6px"><input type="checkbox" id="log-follow" checked style="width:auto"> <span data-i18n="自动刷新">自动刷新</span></label>
-      <div class="spacer"></div>
-      <button class="btn ghost" id="log-refresh" data-i18n="刷新">刷新</button>
     </div>
   </div>
 </section>
@@ -670,6 +705,75 @@
   </div>
 </div>
 
+<div class="modal-backdrop" id="dream-launch-modal" hidden aria-hidden="true">
+  <div class="modal modal-dream-launch" id="dream-launch-dialog" role="dialog" aria-modal="true" aria-label="开始深度整理" tabindex="-1">
+    <div class="row" style="margin-bottom:8px">
+      <h2 style="margin:0;font-size:16px" data-i18n="开始深度整理">开始深度整理</h2>
+      <div class="spacer"></div>
+      <button type="button" class="btn ghost" id="dream-launch-close" aria-label="关闭">✕</button>
+    </div>
+    <div class="ems-form-grid">
+      <div class="ems-field">
+        <label class="ems-label" for="dream-cfg-project" data-i18n="项目范围">项目范围</label>
+        <select id="dream-cfg-project" class="ems-input"><option value="*">全部项目</option></select>
+      </div>
+      <div class="ems-field">
+        <label class="ems-label" for="dream-cfg-mode" data-i18n="整理范围">整理范围</label>
+        <select id="dream-cfg-mode" class="ems-input">
+          <option value="since_last">上次成功运行以来</option>
+          <option value="all" selected>全部历史</option>
+          <option value="range">自定义时间范围</option>
+        </select>
+      </div>
+      <div class="ems-field" id="dream-cfg-after-field" hidden>
+        <label class="ems-label" for="dream-cfg-after" data-i18n="开始时间">开始时间</label>
+        <input id="dream-cfg-after" class="ems-input" type="datetime-local">
+      </div>
+      <div class="ems-field" id="dream-cfg-before-field" hidden>
+        <label class="ems-label" for="dream-cfg-before" data-i18n="结束时间">结束时间</label>
+        <input id="dream-cfg-before" class="ems-input" type="datetime-local">
+      </div>
+    </div>
+    <div class="ems-field" style="margin-top:10px">
+      <label class="ems-label" for="dream-cfg-prompt" data-i18n="补充说明（可选）">补充说明（可选）</label>
+      <textarea id="dream-cfg-prompt" class="ems-input" rows="2" placeholder="例如：重点关注项目决策与未闭环教训"></textarea>
+    </div>
+    <details class="advanced" id="dream-cfg-advanced" style="margin-top:10px">
+      <summary data-i18n="高级选项（预算与权限）">高级选项（预算与权限）</summary>
+      <div class="ems-form-grid" style="margin-top:10px">
+        <div class="ems-field">
+          <label class="ems-label" for="dream-cfg-max-model" data-i18n="模型调用上限">模型调用上限</label>
+          <input id="dream-cfg-max-model" class="ems-input" type="number" min="1">
+        </div>
+        <div class="ems-field">
+          <label class="ems-label" for="dream-cfg-max-tool" data-i18n="工具调用上限">工具调用上限</label>
+          <input id="dream-cfg-max-tool" class="ems-input" type="number" min="0">
+        </div>
+        <div class="ems-field">
+          <label class="ems-label" for="dream-cfg-context" data-i18n="上下文预算（token）">上下文预算（token）</label>
+          <input id="dream-cfg-context" class="ems-input" type="number" min="512">
+        </div>
+        <div class="ems-field">
+          <label class="ems-label" for="dream-cfg-output" data-i18n="单次输出上限（token）">单次输出上限（token）</label>
+          <input id="dream-cfg-output" class="ems-input" type="number" min="64">
+        </div>
+      </div>
+      <div class="ems-check-row">
+        <label class="ems-check"><input type="checkbox" class="ems-check-input" id="dream-cfg-global"><span data-i18n="允许修改全局偏好">允许修改全局偏好</span></label>
+        <label class="ems-check"><input type="checkbox" class="ems-check-input" id="dream-cfg-cross"><span data-i18n="允许只读跨项目">允许只读跨项目</span></label>
+        <label class="ems-check"><input type="checkbox" class="ems-check-input" id="dream-cfg-current"><span data-i18n="允许修改当前项目">允许修改当前项目</span></label>
+      </div>
+    </details>
+    <div class="archive-error ems-error" id="dream-cfg-err" style="display:none"></div>
+    <div class="archive-doc" id="dream-cfg-estimate" style="display:none"></div>
+    <div class="ems-form-actions">
+      <button type="button" class="btn" id="dream-cfg-cancel" data-i18n="取消">取消</button>
+      <button type="button" class="btn" id="dream-cfg-estimate-btn" data-i18n="估算范围">估算范围</button>
+      <button type="button" class="btn primary" id="dream-cfg-start" data-i18n="开始深度整理">开始深度整理</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-backdrop" id="archive-detail-modal" hidden aria-hidden="true">
   <div class="modal modal-archive-detail" id="archive-detail-dialog" role="dialog" aria-modal="true" aria-label="档案详情" tabindex="-1">
     <div class="row" style="margin-bottom:10px">
@@ -685,16 +789,14 @@
   <div class="onboarding-spotlight" id="onboarding-spotlight" hidden aria-hidden="true"></div>
   <div class="modal modal-onboarding" id="onboarding-dialog" role="dialog" aria-modal="true" aria-label="eventmem 使用指南" tabindex="-1">
     <div class="onboarding-progress">
-      <span class="pill onboarding-count" id="onboarding-count">01 / 06</span>
+      <span class="pill onboarding-count" id="onboarding-count">01 / 04</span>
       <div class="onboarding-dots" role="group" aria-label="指南步骤">
         <button type="button" class="onboarding-dot on" data-ems-onboarding-step="1" aria-label="第 1 步" aria-current="step">1</button>
         <button type="button" class="onboarding-dot" data-ems-onboarding-step="2" aria-label="第 2 步">2</button>
         <button type="button" class="onboarding-dot" data-ems-onboarding-step="3" aria-label="第 3 步">3</button>
         <button type="button" class="onboarding-dot" data-ems-onboarding-step="4" aria-label="第 4 步">4</button>
-        <button type="button" class="onboarding-dot" data-ems-onboarding-step="5" aria-label="第 5 步">5</button>
-        <button type="button" class="onboarding-dot" data-ems-onboarding-step="6" aria-label="第 6 步">6</button>
       </div>
-      <div class="bar onboarding-bar" aria-hidden="true"><i id="onboarding-bar" style="width:16.67%"></i></div>
+      <div class="bar onboarding-bar" aria-hidden="true"><i id="onboarding-bar" style="width:25%"></i></div>
       <button type="button" class="btn ghost onboarding-close" id="onboarding-close" data-ems-onboarding-action="close" aria-label="关闭">✕</button>
     </div>
     <div class="onboarding-head">
@@ -709,7 +811,7 @@
       </div>
       <div class="row">
         <button type="button" class="btn primary" id="onboarding-next" data-ems-onboarding-action="next">下一步</button>
-        <button type="button" class="btn primary" id="onboarding-engine" data-ems-onboarding-action="engine" hidden>立即打开模型配置</button>
+        <button type="button" class="btn primary" id="onboarding-settings" data-ems-onboarding-action="settings" hidden>立即打开设置</button>
         <button type="button" class="btn" id="onboarding-finish" data-ems-onboarding-action="finish" hidden>先自己逛逛</button>
       </div>
     </div>
