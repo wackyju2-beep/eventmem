@@ -48,6 +48,8 @@ ${selectors.join(',\n')} {
   color-scheme: light;
 ${declarations(COMMON)}
 ${declarations(LIGHT)}
+  --ems-spring: cubic-bezier(0.34, 1.48, 0.64, 1);
+  --ems-fluid: cubic-bezier(0.22, 1, 0.36, 1);
   --em-success: var(--em-kind-result);
   --em-warning: var(--em-kind-attempt);
   --em-danger: var(--em-kind-lesson);

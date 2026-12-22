@@ -7,22 +7,25 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div class="ambient" id="ambient" aria-hidden="true"></div>
 
 <header id="app-header">
-  <h1>eventmem <small id="db">—</small></h1>
-  <nav aria-label="主导航">
-    <button data-tab="archive" class="on" data-i18n="档案">档案</button>
-    <button data-tab="graph" data-i18n="星图">星图</button>
-    <button data-tab="dreaming" data-i18n="梦境">梦境</button>
-    <button data-tab="settings" data-i18n="设置">设置</button>
-  </nav>
-  <div class="spacer"></div>
-  <span class="pill" id="health">连接中…</span>
-  <span class="hint" style="margin:0;display:none" id="restart-status" role="status" aria-live="polite"></span>
-  <button class="btn ghost" id="lang-toggle" type="button" title="切换界面语言 / Switch language">EN</button>
-  <button class="btn ghost" id="onboarding-open" type="button" data-ems-onboarding-open data-i18n="指南">指南</button>
-  <button class="btn" id="restart" data-i18n="重启服务">重启服务</button>
-  <button class="btn danger" id="shutdown" data-i18n="停止服务">停止服务</button>
+  <div class="island">
+    <h1>eventmem <small id="db">—</small></h1>
+    <nav aria-label="主导航">
+      <i class="nav-pill" id="nav-pill" aria-hidden="true"></i>
+      <button data-tab="archive" class="on" data-i18n="档案">档案</button>
+      <button data-tab="graph" data-i18n="星图">星图</button>
+      <button data-tab="dreaming" data-i18n="梦境">梦境</button>
+      <button data-tab="settings" data-i18n="设置">设置</button>
+    </nav>
+    <span class="pill" id="health">连接中…</span>
+    <span class="hint" style="margin:0;display:none" id="restart-status" role="status" aria-live="polite"></span>
+    <button class="btn ghost" id="lang-toggle" type="button" title="切换界面语言 / Switch language">EN</button>
+    <button class="btn ghost" id="onboarding-open" type="button" data-ems-onboarding-open data-i18n="指南">指南</button>
+    <button class="btn" id="restart" data-i18n="重启服务">重启服务</button>
+    <button class="btn danger" id="shutdown" data-i18n="停止服务">停止服务</button>
+  </div>
 </header>
 
 <main>

@@ -9,6 +9,58 @@ const gb = (n) => (n / 1e9).toFixed(2) + " GB";
 const dur = (s) => (s == null ? "—" : s < 90 ? Math.round(s) + "s"
   : s < 5400 ? (s / 60).toFixed(0) + "min" : (s / 3600).toFixed(1) + "h");
 
+/* Momentary button feedback: spinner while busy, elastic "saved" pop on success. */
+function liquidState(btn, state, label) {
+  if (!btn) return;
+  clearTimeout(btn._liquidTimer);
+  if (!state) {
+    delete btn.dataset.state;
+    btn.removeAttribute("data-running");
+    btn.removeAttribute("aria-busy");
+    btn.removeAttribute("data-done-label");
+    return;
+  }
+  btn.dataset.state = state;
+  if (state === "busy") {
+    btn.setAttribute("data-running", "");
+    btn.setAttribute("aria-busy", "true");
+    btn.removeAttribute("data-done-label");
+    return;
+  }
+  btn.removeAttribute("data-running");
+  btn.removeAttribute("aria-busy");
+  btn.setAttribute("data-done-label", label || "✓");
+  btn._liquidTimer = setTimeout(() => {
+    if (btn.dataset.state === "done") liquidState(btn, "");
+  }, 1500);
+}
+
+function positionNavPill(animate = true) {
+  const pill = $("nav-pill");
+  const nav = pill && pill.parentElement;
+  if (!pill || !nav) return;
+  const active = nav.querySelector('button[data-tab].on');
+  if (!active) return;
+  const first = !pill.hasAttribute("data-ready");
+  const navRect = nav.getBoundingClientRect ? nav.getBoundingClientRect() : { left: 0 };
+  const rect = active.getBoundingClientRect ? active.getBoundingClientRect() : null;
+  const width = rect && rect.width ? rect.width : active.offsetWidth || 0;
+  const left = rect && rect.width ? rect.left - navRect.left : active.offsetLeft || 0;
+  pill.style.width = width + "px";
+  pill.style.transform = `translate3d(${left}px, 0, 0)`;
+  if (first || !animate) {
+    pill.style.transition = "none";
+    pill.setAttribute("data-ready", "");
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => { pill.style.transition = ""; });
+    } else {
+      pill.style.transition = "";
+    }
+  } else {
+    pill.setAttribute("data-ready", "");
+  }
+}
+
 let uiLang = "zh";
 let manualLangOverride = false;
 try {
@@ -435,16 +487,42 @@ function applySettingsSubtab(name) {
   if (settingsSubTab === "logs") refreshLogs().catch((e) => toast(e.message, "err"));
 }
 
-function showTab(name) {
+let lensTimer = 0;
+function showTab(name, opts = {}) {
   const requested = String(name || "");
   const isModelsAlias = requested === "models";
   const target = TABS.includes(requested) ? requested : (LEGACY_TAB_ALIASES[requested] || "archive");
+  const previous = activeTab;
+  const prevSec = $("tab-" + previous);
+  const nextSec = $("tab-" + target);
   activeTab = target;
   for (const tab of TABS) {
     const sec = $("tab-" + tab);
     if (sec) sec.classList.toggle("on", tab === target);
     const navBtn = document.querySelector(`nav button[data-tab="${tab}"]`);
     if (navBtn) navBtn.classList.toggle("on", tab === target);
+  }
+  document.querySelectorAll("section.lens-leave, section.lens-enter").forEach((sec) => {
+    sec.classList.remove("lens-leave", "lens-enter");
+    sec.removeAttribute("data-transition");
+  });
+  if (opts.lens && previous !== target && prevSec && nextSec) {
+    clearTimeout(lensTimer);
+    prevSec.classList.add("lens-leave");
+    prevSec.dataset.transition = "lens";
+    nextSec.classList.add("lens-enter");
+    nextSec.dataset.transition = "lens";
+    lensTimer = setTimeout(() => {
+      prevSec.classList.remove("lens-leave");
+      nextSec.classList.remove("lens-enter");
+      prevSec.removeAttribute("data-transition");
+      nextSec.removeAttribute("data-transition");
+    }, 300);
+  }
+  if (nextSec) {
+    Array.from(nextSec.querySelectorAll(".card, .pref-item, .project-card, .session-row, .dream-claim-item"))
+      .slice(0, 6)
+      .forEach((el, i) => el.style.setProperty("--ems-n", String(i)));
   }
   if (target === "settings") {
     applySettingsSubtab(requested === "logs" ? "logs" : "runtime");
@@ -462,6 +540,7 @@ function showTab(name) {
   } else {
     location.hash = target;
   }
+  positionNavPill();
   if (target !== "dreaming") hideDreamIncrementalNotice();
   refresh(target);
 }
@@ -1253,6 +1332,7 @@ function openPreferenceModal(note, original) {
     body.querySelector("#pref-modal-save").onclick = async () => {
       const saveBtn = body.querySelector("#pref-modal-save");
       saveBtn.disabled = true;
+      liquidState(saveBtn, "busy");
       showErr("");
       try {
         const draft = body.querySelector("#pref-edit-input").value;
@@ -1260,10 +1340,12 @@ function openPreferenceModal(note, original) {
         if (text !== original) {
           await api("/api/mem/front/preferences", { text, expected: original });
         }
+        liquidState(saveBtn, "done", t("已保存", "Saved"));
         closeArchiveModal();
         toast(t("已保存偏好", "Preferences saved"), "ok");
         await refreshArchive();
       } catch (e) {
+        liquidState(saveBtn, "");
         showErr(String(e.message || e));
       } finally {
         saveBtn.disabled = false;
@@ -1319,14 +1401,17 @@ function openAddPreferenceModal() {
       }
       const btn = body.querySelector("#pref-add-save");
       btn.disabled = true;
+      liquidState(btn, "busy");
       errEl.style.display = "none";
       try {
         const text = insertPreference(original, anchor, line);
         await api("/api/mem/front/preferences", { text, expected: original });
+        liquidState(btn, "done", t("已保存", "Saved"));
         closeArchiveModal();
         toast(t("已新增偏好", "Preference added"), "ok");
         await refreshArchive();
       } catch (e) {
+        liquidState(btn, "");
         errEl.textContent = String(e.message || e);
         errEl.style.display = "";
       } finally {
@@ -1466,15 +1551,18 @@ if ($("archive-pref-confirm-del")) {
     if (!window.confirm(t(`确认删除选中的 ${toRemove.length} 条常驻偏好？`, `Delete ${toRemove.length} selected standing preference(s)?`))) return;
     const btn = $("archive-pref-confirm-del");
     btn.disabled = true;
+    liquidState(btn, "busy");
     try {
       const nextText = [...toRemove].sort((a, b) => b.start - a.start)
         .reduce((src, note) => removePreference(src, note), original);
       await api("/api/mem/front/preferences", { text: nextText, expected: original });
+      liquidState(btn, "done", t("已删除", "Deleted"));
       archiveSelecting = false;
       archiveSelectedIds.clear();
       toast(t("已删除选中偏好", "Selected preferences deleted"), "ok");
       await refreshArchive();
     } catch (e) {
+      liquidState(btn, "");
       toast(e.message, "err");
     } finally {
       btn.disabled = false;
@@ -3947,7 +4035,7 @@ async function saveDreamProvider() {
     else next.push(dreamProviderPayload(p));
   }
   if (!next.some((p) => String(p.id) === String(id))) next.push(dreamProviderPayload(payload));
-  if (btn) btn.disabled = true;
+  if (btn) { btn.disabled = true; liquidState(btn, "busy"); }
   try {
     const saved = await api("/api/config", { dreaming: { providers: next } });
     lastConfigData = saved;
@@ -3976,8 +4064,10 @@ async function saveDreamProvider() {
     renderDreamingConfig(saved);
     renderDreamProviderModal();
     dreamProviderTestMsg(t("端点已保存", "Endpoint saved"), "ok");
+    liquidState(btn, "done", t("已保存", "Saved"));
     toast(t(`已保存端点「${payload.name}」`, `Endpoint “${payload.name}” saved`), "ok");
   } catch (e) {
+    liquidState(btn, "");
     dreamSetProviderError(String(e?.message || e));
   } finally {
     if (btn) btn.disabled = false;
@@ -4063,15 +4153,18 @@ if ($("engine-dreaming-card") && $("dreaming-save-btn")) {
       },
     };
     btn.disabled = true;
+    liquidState(btn, "busy");
     if (msg) msg.textContent = t("保存中…", "Saving…");
     try {
       const saved = await api("/api/config", payload);
       lastConfigData = saved;
       renderDreamingConfig(saved);
       if (msg) msg.textContent = t("已保存并生效", "Saved and applied");
+      liquidState(btn, "done", t("已保存", "Saved"));
       toast(t("Dreaming 配置已保存", "Dreaming settings saved"), "ok");
       await refreshModels();
     } catch (e) {
+      liquidState(btn, "");
       if (msg) msg.textContent = String(e.message || e);
       toast(String(e.message || e), "err");
     } finally {
@@ -4268,7 +4361,7 @@ function exploreProjectInGraph(projectName) {
   graphState.filters.project = projectName || "";
   graphState.selectedNodeId = null;
   graphState.selectedEdgeKey = null;
-  showTab("graph");
+  showTab("graph", { lens: true });
 }
 
 function decodeGraphPos(row) {
@@ -6038,6 +6131,7 @@ if ($("memory-budget-save-btn")) {
     const msg = $("memory-budget-msg");
     const num = (id, min) => Math.max(min, Math.round(Number($(id)?.value)));
     btn.disabled = true;
+    liquidState(btn, "busy");
     if (msg) msg.textContent = t("保存中…", "Saving…");
     try {
       const saved = await api("/api/config", {
@@ -6061,8 +6155,10 @@ if ($("memory-budget-save-btn")) {
         recallBudgetBaseline[id] = String($(id).value);
       }
       if (msg) msg.textContent = t("已保存并生效", "Saved and applied");
+      liquidState(btn, "done", t("已保存", "Saved"));
       toast(t("记忆预算已保存", "Memory budget saved"), "ok");
     } catch (e) {
+      liquidState(btn, "");
       if (msg) msg.textContent = String(e.message || e);
       toast(String(e.message || e), "err");
     } finally {
@@ -6149,6 +6245,7 @@ function applyLanguage(nextLang) {
   }
   if ($("engine-dreaming-badge")) renderDreamingConfig(lastConfigData);
   renderGraphControls();
+  positionNavPill(false);
   if (activeTab === "graph") drawGraph();
   if (onboardingOpen) renderOnboardingStep();
 }
@@ -6690,6 +6787,133 @@ document.querySelectorAll("[data-ems-onboarding-step]").forEach((dot) => {
 // Expose helpers for deterministic unit verification in jsdom
 window.computeSpotlightPlacement = computeSpotlightPlacement;
 window.setUiLanguage = (lang) => { manualLangOverride = true; applyLanguage(lang); };
+
+/* ------------------------------------------------------------------ ambient glow + rim hover */
+
+(function setupAmbientGlow() {
+  const el = $("ambient");
+  if (!el || typeof requestAnimationFrame !== "function") return;
+  const reduce = typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    : null;
+  let curX = (window.innerWidth || 0) / 2;
+  let curY = (window.innerHeight || 0) / 2;
+  let targetX = curX;
+  let targetY = curY;
+  let raf = 0;
+  const stop = () => { if (raf) cancelAnimationFrame(raf); raf = 0; };
+  const frame = () => {
+    raf = 0;
+    if (document.hidden || (reduce && reduce.matches)) return;
+    const dx = targetX - curX;
+    const dy = targetY - curY;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
+      curX = targetX;
+      curY = targetY;
+      el.style.transform = `translate3d(${curX}px, ${curY}px, 0)`;
+      return;
+    }
+    curX += dx * 0.12;
+    curY += dy * 0.12;
+    el.style.transform = `translate3d(${curX}px, ${curY}px, 0)`;
+    raf = requestAnimationFrame(frame);
+  };
+  const wake = () => { if (!raf) raf = requestAnimationFrame(frame); };
+  window.addEventListener("pointermove", (e) => {
+    if (reduce && reduce.matches) return;
+    targetX = e.clientX;
+    targetY = e.clientY;
+    if (!el.hasAttribute("data-on")) el.setAttribute("data-on", "");
+    wake();
+  }, { passive: true });
+  document.addEventListener("mouseleave", () => {
+    el.removeAttribute("data-on");
+    stop();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stop();
+  });
+  if (reduce && typeof reduce.addEventListener === "function") {
+    reduce.addEventListener("change", () => {
+      if (reduce.matches) { stop(); el.removeAttribute("data-on"); }
+    });
+  }
+})();
+
+(function setupRimHover() {
+  const selector = ".card, .project-card, .pref-item, .pack";
+  let host = null;
+  let layer = null;
+  let light = null;
+  const clear = () => {
+    if (host) host.removeAttribute("data-rim");
+    if (layer && layer.parentNode) layer.parentNode.removeChild(layer);
+    host = null;
+    layer = null;
+    light = null;
+  };
+  const ensure = (el) => {
+    if (host === el) return;
+    clear();
+    host = el;
+    el.setAttribute("data-rim", "");
+    layer = document.createElement("span");
+    layer.className = "rim-layer";
+    layer.setAttribute("aria-hidden", "true");
+    light = document.createElement("i");
+    light.className = "rim-light";
+    light.setAttribute("aria-hidden", "true");
+    layer.appendChild(light);
+    el.appendChild(layer);
+  };
+  document.addEventListener("pointerover", (e) => {
+    const el = e.target && e.target.closest ? e.target.closest(selector) : null;
+    if (el) ensure(el);
+    else if (host && !host.contains(e.target)) clear();
+  });
+  document.addEventListener("pointermove", (e) => {
+    if (!host || !light) return;
+    const r = host.getBoundingClientRect ? host.getBoundingClientRect() : null;
+    if (!r || !r.width || !r.height) return;
+    light.style.transform = `translate3d(${e.clientX - r.left}px, ${e.clientY - r.top}px, 0)`;
+  });
+  document.addEventListener("pointerout", (e) => {
+    if (host && !host.contains(e.relatedTarget)) clear();
+  });
+  window.addEventListener("blur", clear);
+})();
+
+window.addEventListener("resize", () => { positionNavPill(false); });
+
+(function setupGlidePill() {
+  const pill = document.createElement("span");
+  pill.className = "glide-pill";
+  pill.setAttribute("aria-hidden", "true");
+  document.body.appendChild(pill);
+  const selector = ".pref-item, .session-row, .project-card, .dream-claim-item";
+  let current = null;
+  const hidden = () => { current = null; pill.classList.remove("on"); };
+  const place = (el) => {
+    if (!el || el === current) return;
+    const row = el.closest(selector);
+    if (!row || !row.closest(".archive-list, .project-grid, #dream-claims-list")) { hidden(); return; }
+    const r = row.getBoundingClientRect ? row.getBoundingClientRect() : null;
+    if (!r || !r.width || !r.height) return;
+    current = row;
+    pill.style.width = `${r.width}px`;
+    pill.style.height = `${r.height}px`;
+    pill.style.transform = `translate3d(${r.left}px, ${r.top}px, 0)`;
+    pill.classList.add("on");
+  };
+  document.addEventListener("pointerover", (e) => { place(e.target); });
+  document.addEventListener("pointerout", (e) => {
+    if (current && (!e.relatedTarget || !current.contains(e.relatedTarget))) hidden();
+  });
+  document.addEventListener("focusin", (e) => { place(e.target); });
+  document.addEventListener("focusout", () => hidden());
+  window.addEventListener("scroll", hidden, true);
+  window.addEventListener("resize", hidden);
+})();
 
 /* ------------------------------------------------------------------ loop */
 
