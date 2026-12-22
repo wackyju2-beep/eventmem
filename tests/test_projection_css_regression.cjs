@@ -14,14 +14,20 @@ function declarations(source, selector) {
   return source.slice(open + 1, close)
 }
 
-test('specular borders sit behind content in each isolated panel', () => {
+test('hover rim light sits behind content in each isolated panel and long rows skip off-screen work', () => {
   const all = '.ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project)'
   assert.match(declarations(css, all), /\bisolation:isolate\b/)
-  const glow = declarations(css, `${all}::before`)
-  assert.match(glow, /\bposition:absolute\b/)
-  assert.match(glow, /\bz-index:0\b/)
-  assert.match(glow, /\bpointer-events:none\b/)
-  assert.match(glow, /\bmask-composite:exclude\b/)
+  const rim = declarations(css, `${all} > .ems-rim`)
+  assert.match(rim, /\bposition:absolute\b/)
+  assert.match(rim, /\bz-index:0\b/)
+  assert.match(rim, /\bpointer-events:none\b/)
+  assert.match(rim, /\boverflow:hidden\b/)
+  assert.match(rim, /\bopacity:0\b/)
+  assert.match(rim, /\bmask-composite:exclude\b/)
+  assert.match(declarations(css, `${all}[data-rim] > .ems-rim`), /\bopacity:1\b/)
+  assert.match(declarations(css, '.ems-rim-light'), /radial-gradient/)
+  assert.doesNotMatch(css, /\[data-specular\]/)
+  assert.match(declarations(css, '.ems-workspace :is(.ems-dream-row,.dream-claim-item,.ems-project,.session-row)'), /content-visibility:auto/)
   const content = declarations(css, '.ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-day,.em-atlas-project) > *')
   assert.match(content, /\bposition:relative\b/)
   assert.match(content, /\bz-index:1\b/)
@@ -34,6 +40,14 @@ test('specular borders sit behind content in each isolated panel', () => {
   assert.match(centered, /max-height:calc\(100dvh - 24px\)/)
   assert.match(centered, /\boverflow:auto\b/)
   assert.match(declarations(css, '.ems-workspace::before'), /\bz-index:-1\b/)
+  assert.match(declarations(css, '.ems-workspace::before'), /feTurbulence/)
+  assert.doesNotMatch(declarations(css, '.ems-workspace::before'), /animation/)
+  assert.match(declarations(css, '.ems-ambient'), /width:520px/)
+  assert.match(declarations(css, '.ems-ambient'), /height:520px/)
+  assert.match(declarations(css, '.ems-ambient'), /pointer-events:none/)
+  assert.match(declarations(css, '.ems-ambient[data-on]'), /opacity:\.06/)
+  const command = declarations(css, '.ems-command')
+  assert.doesNotMatch(command, /backdrop-filter/)
 })
 
 test('rear tab covers its own card border, without claiming to escape the front stack', () => {

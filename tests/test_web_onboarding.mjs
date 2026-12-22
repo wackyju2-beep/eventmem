@@ -349,11 +349,12 @@ function mountApp({
 
 test('CSS uses opaque modal/overlay surfaces, responsive spotlight, and unified ems form classes', () => {
   assert.match(STYLE_CSS, /\[hidden\]\s*\{[^}]*display:\s*none\s*!important/);
-  assert.match(STYLE_CSS, /\.modal-backdrop\s*\{[^}]*background:\s*var\(--bg\)/);
+  assert.match(STYLE_CSS, /\.modal-backdrop\s*\{[^}]*background:\s*var\(--overlay\)/);
+  assert.match(STYLE_CSS, /\.modal-backdrop\s*\{[^}]*backdrop-filter:\s*blur\(4px\)/);
   assert.doesNotMatch(STYLE_CSS, /\.modal-backdrop\s*\{[^}]*rgba\(0,\s*0,\s*0,\s*\.55\)/);
   assert.match(STYLE_CSS, /\.onboarding-layer\s*\{[^}]*position:\s*fixed/);
   assert.match(STYLE_CSS, /\.onboarding-spotlight\s*\{[^}]*position:\s*fixed/);
-  assert.match(STYLE_CSS, /\.onboarding-spotlight\s*\{[^}]*9999px\s+var\(--bg\)/);
+  assert.match(STYLE_CSS, /\.onboarding-spotlight\s*\{[^}]*9999px\s+var\(--overlay\)/);
   assert.match(STYLE_CSS, /\.modal\.modal-onboarding\s*\{[^}]*width:\s*min\(42rem,\s*100%\)/);
   assert.match(STYLE_CSS, /max-height:\s*calc\(100vh\s*-\s*32px\)/);
   assert.match(STYLE_CSS, /\.modal\.modal-onboarding\s*\{[^}]*overflow-y:\s*auto/);

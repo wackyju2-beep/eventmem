@@ -789,6 +789,7 @@ async function refreshOverview() {
     api("/api/stats"), api("/api/status"), api("/api/config"), api("/api/models").catch(() => null)]);
   lastStatusData = status;
   renderEngineLifecycle(status, lastHealthData);
+  if ($("health")) $("health").toggleAttribute("data-running", Boolean(status.live));
   overviewDelay = status.live ? 1500 : 5000;
   paintPause(Boolean(status.paused));
 
@@ -1785,6 +1786,7 @@ function renderDreamPanel() {
     pill.textContent = shown ? dreamStatusLabel(status) : t("未运行", "Not run");
     pill.className = "pill " + (status === "ok" ? "ok" : ["error", "cancelled"].includes(status) ? "bad"
       : ["running", "paused", "partial"].includes(status) ? "warn" : "");
+    pill.toggleAttribute("data-running", status === "running");
   }
   if (!shown) {
     if ($("dream-cancel-btn")) $("dream-cancel-btn").style.display = "none";

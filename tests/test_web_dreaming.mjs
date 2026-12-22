@@ -518,7 +518,9 @@ const lastCall = (app, method, suffix) => app.fetchCalls.filter((c) => c.method 
 test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 整理记录; Settings embeds Dreaming config with collapsed advanced options and unified ems form classes', async (t) => {
   // Static CSS: opaque modal surfaces win over [hidden], existing onboarding/modal rules kept.
   assert.match(STYLE_CSS, /\[hidden\]\s*\{[^}]*display:\s*none\s*!important/);
-  assert.match(STYLE_CSS, /\.modal-backdrop\s*\{[^}]*background:\s*var\(--bg\)/);
+  assert.match(STYLE_CSS, /\.modal-backdrop\s*\{[^}]*background:\s*var\(--overlay\)/);
+  assert.match(STYLE_CSS, /\.modal-backdrop\s*\{[^}]*backdrop-filter:\s*blur\(4px\)/);
+  assert.match(STYLE_CSS, /\.modal\s*\{[^}]*background:\s*var\(--elevated\)/);
   assert.match(STYLE_CSS, /\.modal\.modal-dream-launch\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*32px\)/);
   for (const cls of ['ems-form-grid', 'ems-field', 'ems-label', 'ems-input', 'ems-check', 'ems-check-input', 'ems-error', 'ems-form-actions', 'ems-subcard']) {
     assert.match(STYLE_CSS, new RegExp(`\\.${cls}\\s*\\{`), `missing .${cls} rule`);
@@ -564,12 +566,13 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   assert.doesNotMatch(HTML, /id="archive-dreaming"|id="dreaming-card"/);
   assert.equal((HTML.match(/id="archive-pulse-card"/g) || []).length, 1, 'Archive keeps its pulse card');
   assert.match(HTML, /id="tab-dreaming"[\s\S]*?id="dream-claims-card"[\s\S]*?id="dream-ops-card"[\s\S]*?<\/section>/);
-  assert.match(HTML, /<section id="tab-dreaming">[\s\S]*?<div class="archive-kicker">01 \/ REVIEW<\/div>[\s\S]*?data-i18n="待审核"[\s\S]*?<div class="archive-kicker">02 \/ TIMELINE<\/div>[\s\S]*?data-i18n="整理记录"/);
+  assert.match(HTML, /<section id="tab-dreaming">[\s\S]*?data-i18n="待审核"[\s\S]*?data-i18n="整理记录"/);
+  assert.doesNotMatch(HTML, /archive-kicker/);
   // Dreaming top section restores kicker, title, blurb, status pill and actions.
   const heroMatch = HTML.match(/<div class="card dream-hero"[\s\S]*?<div class="card" id="dream-claims-card"/);
   assert.ok(heroMatch, 'dream hero card must precede claims card');
   const heroHtml = heroMatch[0];
-  assert.match(heroHtml, /<div class="archive-kicker">DREAMING<\/div>/);
+  assert.doesNotMatch(heroHtml, /archive-kicker/);
   assert.match(heroHtml, /<h2[^>]*data-i18n="梦境整理"[^>]*>梦境整理<\/h2>/);
   assert.match(heroHtml, /data-i18n="在这里确认或恢复条目；点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。"/);
   assert.match(heroHtml, /id="dream-incremental-btn"[^>]*data-i18n="整理新增"/);
@@ -621,11 +624,11 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   assert.equal(app.el('#tab-dreaming').contains(app.el('#engine-dreaming-card')), false);
   assert.equal(app.el('#tab-settings').contains(app.el('#engine-dreaming-card')), true);
   assert.equal(app.el('#tab-settings').contains(app.el('#memory-budget-card')), true);
-  assert.match(app.el('#dream-claims-card').textContent, /01 \/ REVIEW/);
+  assert.doesNotMatch(app.el('#dream-claims-card').textContent, /01 \/ REVIEW/);
   assert.match(app.el('#dream-claims-card').textContent, /待审核/);
-  assert.match(app.el('#dream-ops-card').textContent, /02 \/ TIMELINE/);
+  assert.doesNotMatch(app.el('#dream-ops-card').textContent, /02 \/ TIMELINE/);
   assert.match(app.el('#dream-ops-card').textContent, /整理记录/);
-  assert.match(app.el('#dream-hero-card').textContent, /DREAMING/);
+  assert.doesNotMatch(app.el('#dream-hero-card').textContent, /DREAMING/);
   assert.match(app.el('#dream-hero-card').textContent, /梦境整理/);
   assert.match(app.el('#dream-hero-card').textContent, /在这里确认或恢复条目/);
   assert.equal(app.el('#dream-incremental-notice').style.display, 'none');

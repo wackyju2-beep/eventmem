@@ -7,29 +7,34 @@ module.exports = `
   --ems-inset: color-mix(in srgb, var(--em-canvas-bg) 88%, var(--em-text-primary));
   --ems-gap: clamp(10px, 1.8vw, 22px);
   --ems-ease: cubic-bezier(.22,1,.36,1);
-  --ems-grid-x: 0px; --ems-grid-y: 0px;
   flex: 1; min-width: 0; min-height: 0; display:flex; flex-direction:column; position:relative; isolation:isolate; container:ems-workspace / inline-size;
   padding: var(--ems-gap); color:var(--em-text-primary); accent-color:var(--em-text-primary);
+  font-variant-numeric: tabular-nums;
   background-color:var(--em-canvas-bg);
   background-image:linear-gradient(to right,var(--ems-grid) 1px,transparent 1px), linear-gradient(to bottom,var(--ems-grid) 1px,transparent 1px);
-  background-position:calc(50% + var(--ems-grid-x)) calc(50% + var(--ems-grid-y)); background-size:30px 30px;
+  background-position:50% 50%; background-size:30px 30px;
   font: 13px/1.5 var(--em-sans);
 }
-/* The moving mask only exposes a second copy of the lines, never a filled halo. */
+/* Static grain, rasterised once on the canvas layer; it never moves on its own. */
 .ems-workspace::before {
-  content:''; position:absolute; inset:0; z-index:-1; pointer-events:none; opacity:0; transition:opacity 220ms ease;
-  background-image:linear-gradient(to right,color-mix(in srgb,var(--em-text-primary) 14%,transparent) 1px,transparent 1px), linear-gradient(to bottom,color-mix(in srgb,var(--em-text-primary) 14%,transparent) 1px,transparent 1px);
-  background-position:calc(50% + var(--ems-grid-x)) calc(50% + var(--ems-grid-y)); background-size:30px 30px;
-  mask-image:radial-gradient(circle 260px at var(--mx, -300px) var(--my, -300px),#000 0%,transparent 100%);
+  content:''; position:absolute; inset:0; z-index:-1; pointer-events:none; opacity:var(--em-grain, .025);
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size:160px 160px;
 }
-.ems-workspace[data-pointer]::before {opacity:1}
+/* One pre-rendered glow layer moved only by translate3d; opacity stays in 0.04–0.07. */
+.ems-ambient {
+  position:absolute; left:0; top:0; width:520px; height:520px; margin:-260px 0 0 -260px; z-index:-1; pointer-events:none; border-radius:50%;
+  background:radial-gradient(circle at center, var(--em-glow) 0%, color-mix(in srgb, var(--em-glow) 35%, transparent) 28%, transparent 68%);
+  opacity:0; transition:opacity 320ms ease; transform:translate3d(0,0,0);
+}
+.ems-ambient[data-on] {opacity:.06}
 .ems-workspace *, .ems-workspace *::before, .ems-workspace *::after {box-sizing:border-box}
 .ems-workspace button {font:inherit; color:inherit}
 .ems-workspace :focus-visible {outline:2px solid var(--em-accent); outline-offset:2px}
 .ems-command {
   position:relative; z-index:5; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:10px;
   padding:6px clamp(6px,1.3vw,15px); min-height:49px; border:1px solid var(--em-border); border-radius:18px;
-  background:var(--em-panel); box-shadow:var(--em-shadow); flex:none;
+  background:var(--em-panel); box-shadow:var(--em-panel-shadow), var(--em-rim-top); flex:none;
 }
 .ems-identity,.ems-command-actions {display:flex; align-items:center; gap:8px; min-width:0}
 .ems-command-actions {justify-content:flex-end}
@@ -42,15 +47,15 @@ module.exports = `
 .ems-button:hover:not(:disabled) {border-color:var(--em-border-hover); background:var(--ems-faint); transform:translateY(-1.5px)}
 .ems-button:active:not(:disabled) {transform:scale(.985)}
 .ems-button:disabled {opacity:.5; cursor:default}
-.ems-button.strong, .ems-button.strong:hover:not(:disabled) {background:var(--em-primary-bg); color:var(--em-primary-fg)}
+.ems-button.strong, .ems-button.strong:hover:not(:disabled) {background:var(--em-primary-bg); color:var(--em-primary-fg); border-color:color-mix(in srgb,var(--em-primary-bg) 82%,var(--em-border)); box-shadow:inset 0 1px 0 rgba(255,255,255,.16), 0 2px 8px rgba(0,0,0,.22)}
 .ems-button[aria-pressed='true'] {background:var(--em-selected); border-color:var(--em-border-hover)}
 .ems-queue {overflow:hidden; text-overflow:ellipsis; animation:ems-appear 250ms var(--ems-ease) both; font-size:11px !important}
 .ems-segments {position:relative; isolation:isolate; flex:none; display:grid; grid-template-columns:repeat(var(--ems-count),minmax(max-content,1fr)); padding:3px; border:1px solid var(--em-border); background:var(--em-canvas-bg); border-radius:999px; align-items:stretch}
-.ems-segments > i {position:absolute; z-index:-1; pointer-events:none; top:3px; bottom:3px; left:0; width:0; transform:translate3d(0,0,0); background:var(--em-primary-bg); border-radius:999px; transition:transform 300ms cubic-bezier(.22,1,.36,1), width 300ms cubic-bezier(.22,1,.36,1); will-change:transform,width}
+.ems-segments > i {position:absolute; z-index:-1; pointer-events:none; top:3px; bottom:3px; left:0; width:0; transform:translate3d(0,0,0); background:var(--em-primary-bg); border-radius:999px; box-shadow:inset 0 1px 0 rgba(255,255,255,.16), inset 0 -1px 0 rgba(0,0,0,.16); transition:transform 300ms cubic-bezier(.22,1,.36,1), width 300ms cubic-bezier(.22,1,.36,1); will-change:transform,width}
 .ems-segments > button {border:0; padding:4px 13px; border-radius:999px; background:none; white-space:nowrap; color:var(--em-text-secondary); cursor:pointer; transition:color 170ms,transform 140ms var(--ems-ease)}
 .ems-segments > button[aria-pressed='true'] {color:var(--em-primary-fg)}
 .ems-segments > button:active {transform:scale(.985)}
-.ems-health-pop {position:absolute; top:calc(100% + 8px); left:0; width:min(330px,100%); padding:14px; display:grid; gap:8px; justify-items:start; border:1px solid var(--em-border-hover); border-radius:16px; background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-appear 220ms var(--ems-ease) both}
+.ems-health-pop {position:absolute; top:calc(100% + 8px); left:0; width:min(330px,100%); padding:14px; display:grid; gap:8px; justify-items:start; border:1px solid var(--em-border-hover); border-radius:16px; background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top); animation:ems-appear 220ms var(--ems-ease) both}
 .ems-health-pop code {overflow-wrap:anywhere; font:12px var(--em-mono)}
 .ems-health-actions {display:flex; gap:6px; flex-wrap:wrap}
 .ems-lifecycle {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary)}
@@ -86,20 +91,18 @@ module.exports = `
 .ems-archive:has(> :where(.ems-error,.ems-dim.ems-full)) {grid-template-rows:auto minmax(480px,1fr) auto}
 .ems-archive:has(> :where(.ems-error,.ems-dim.ems-full) + :where(.ems-error,.ems-dim.ems-full)) {grid-template-rows:auto auto minmax(480px,1fr) auto}
 .ems-archive:has(> :where(.ems-error,.ems-dim.ems-full) + :where(.ems-error,.ems-dim.ems-full) + :where(.ems-error,.ems-dim.ems-full)) {grid-template-rows:auto auto auto minmax(480px,1fr) auto}
-.ems-card {position:relative; min-width:0; padding:clamp(13px,2vw,23px); border:1px solid var(--em-border); border-radius:17px; background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-appear 200ms var(--ems-ease) calc(30ms * var(--ems-n,0)) backwards}
+.ems-card {position:relative; min-width:0; padding:clamp(13px,2vw,23px); border:1px solid var(--em-border); border-radius:17px; background:var(--em-panel); box-shadow:var(--em-panel-shadow), var(--em-rim-top); animation:ems-appear 200ms var(--ems-ease) calc(30ms * var(--ems-n,0)) backwards}
 @keyframes ems-appear {from {opacity:0; transform:translateY(10px)} to {opacity:1; transform:translateY(0)}}
-/* Keep the light below each panel's content and within that panel's own stack. */
+/* Hover-only rim light: one clipped background layer per card, moved by translate3d. */
 .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project) {isolation:isolate}
 .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-day,.em-atlas-project) > * {position:relative; z-index:1}
 .ems-workspace .ems-card > .ems-card-head {z-index:2}
-.ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project)::before {
-  content:''; position:absolute; inset:0; z-index:0; pointer-events:none; border-radius:inherit; padding:1px;
-  background:radial-gradient(circle 150px at var(--ems-local-x, -200px) var(--ems-local-y, -200px),color-mix(in srgb,var(--em-text-primary) 30%,transparent),transparent 100%);
-  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); mask-composite:exclude; opacity:0; transition:opacity 180ms ease;
-}
-.ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project)[data-specular]::before {opacity:1}
+.ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project) > .ems-rim {position:absolute; inset:0; z-index:0; pointer-events:none; border-radius:inherit; overflow:hidden; padding:1px; opacity:0; transition:opacity 160ms ease; mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); mask-composite:exclude}
+.ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project)[data-rim] > .ems-rim {opacity:1}
+.ems-rim-light {position:absolute; left:-160px; top:-160px; width:320px; height:320px; border-radius:50%; pointer-events:none; background:radial-gradient(circle,color-mix(in srgb,var(--em-text-primary) 34%,transparent) 0%,transparent 68%); transform:translate3d(0,0,0)}
+/* Long list rows skip layout/paint while off-screen, keeping a stable height. */
+.ems-workspace :is(.ems-dream-row,.dream-claim-item,.ems-project,.session-row) {content-visibility:auto; contain-intrinsic-size:auto 110px}
 .ems-card-head,.ems-drawer-head {display:flex; gap:10px; align-items:center; justify-content:space-between; margin-bottom:12px; flex-wrap:wrap}
-.ems-kicker {font:600 10px/1.3 var(--em-mono); letter-spacing:.16em; color:var(--em-text-secondary)}
 .ems-card h2,.ems-drawer h2 {margin:4px 0 0; font-size:clamp(16px,1.6vw,21px); line-height:1.25; letter-spacing:-.02em; font-weight:650}
 .ems-dim {color:var(--em-text-secondary); font-size:12px}
 .ems-mono {font-family:var(--em-mono)}
@@ -171,18 +174,18 @@ module.exports = `
 .ems-terminal-screen [data-level='WARNING'] b {color:var(--em-warning)}
 .ems-terminal-screen [data-level='ERROR'] b,.ems-terminal-screen [data-level='CRITICAL'] b {color:var(--em-danger)}
 .ems-error {display:flex; gap:8px; align-items:center; flex-wrap:wrap; border:1px solid var(--em-border); color:var(--em-danger); border-radius:12px; padding:8px; overflow-wrap:anywhere}
-.ems-veil {position:absolute; inset:0; z-index:10; background:var(--em-overlay); display:flex; justify-content:flex-end; animation:ems-veil-in 200ms ease both}
+.ems-veil {position:absolute; inset:0; z-index:10; background:var(--em-overlay); backdrop-filter:blur(4px); display:flex; justify-content:flex-end; animation:ems-veil-in 200ms ease both}
 .ems-veil[data-leaving] {pointer-events:none; animation:ems-veil-out 180ms ease both}
-.ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-dock 260ms cubic-bezier(.16,1,.3,1) both; scrollbar-color:var(--em-border-hover) transparent}
+.ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top); animation:ems-dock 260ms cubic-bezier(.16,1,.3,1) both; scrollbar-color:var(--em-border-hover) transparent}
 .ems-drawer.wide {width:min(100%,760px)}
 .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px; overflow:auto; overscroll-behavior:contain}
-.ems-veil.center > .ems-drawer {flex:none; height:auto; max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow:auto; overscroll-behavior:contain; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
+.ems-veil.center > .ems-drawer {flex:none; height:auto; max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow:auto; overscroll-behavior:contain; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px; background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top)}
 .ems-veil.center > .ems-drawer.wide {width:min(100%,760px)}
 /* The highlight paints the scrim outside its ring; the overlay still keeps focus on the guide. */
-.ems-onboarding-backdrop {position:fixed; inset:0; z-index:13; display:grid; place-items:center; box-sizing:border-box; padding:10px; background:var(--em-overlay); overflow:hidden}
-.ems-onboarding-backdrop[data-spotlight] {background:transparent}
+.ems-onboarding-backdrop {position:fixed; inset:0; z-index:13; display:grid; place-items:center; box-sizing:border-box; padding:10px; background:var(--em-overlay); backdrop-filter:blur(4px); overflow:hidden}
+.ems-onboarding-backdrop[data-spotlight] {background:transparent; backdrop-filter:none}
 .ems-spotlight-ring {position:absolute; pointer-events:none; border-radius:14px; border:2px solid var(--em-accent); box-shadow:0 0 0 200vmax var(--em-overlay), inset 0 0 16px color-mix(in srgb,var(--em-accent) 30%,transparent)}
-.ems-onboarding-dialog {width:min(100%,36rem); max-height:calc(100dvh - 20px); display:flex; flex-direction:column; gap:10px; padding:clamp(10px,2vw,18px); overflow:auto; overscroll-behavior:contain; animation:none}
+.ems-onboarding-dialog {width:min(100%,36rem); max-height:calc(100dvh - 20px); display:flex; flex-direction:column; gap:10px; padding:clamp(10px,2vw,18px); overflow:auto; overscroll-behavior:contain; background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top); animation:none}
 .ems-onboarding-backdrop[data-tour-mode='spotlight'] .ems-onboarding-dialog {width:min(calc(100vw - 20px),23rem)}
 .ems-onboarding-backdrop[data-spotlight] .ems-onboarding-dialog {position:absolute; left:var(--ems-tour-x); top:var(--ems-tour-y); max-height:var(--ems-tour-h,calc(100dvh - 20px))}
 .ems-onboarding-dialog h2 {margin:5px 0 0; font-size:clamp(15px,2vw,19px); line-height:1.25}
@@ -220,7 +223,7 @@ module.exports = `
 .ems-workspace .emc-modal-backdrop,.ems-workspace .emg-modal-backdrop {z-index:11}
 .ems-select {position:relative; display:inline-block; color-scheme:inherit}
 .ems-select > button {min-width:90px; justify-content:space-between}
-.ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:5px; border:1px solid var(--em-border-hover); background:var(--em-panel); border-radius:12px; box-shadow:var(--em-shadow); color-scheme:inherit}
+.ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:5px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit}
 .ems-select-list > button {border-radius:8px; justify-content:start; white-space:normal; text-align:left}
 .ems-pref-tools {display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:7px 0 2px}
 .ems-pref-actions {display:flex; gap:6px; margin-inline-start:auto}
@@ -295,6 +298,10 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-dream-capsule[data-state='warn'] {color:var(--em-warning); border-color:color-mix(in srgb,var(--em-warning) 42%,var(--em-border))}
 .ems-dream-capsule[data-state='off'] {color:var(--em-text-secondary)}
 .ems-dream-capsule[data-state='error'] {color:var(--em-danger); border-color:color-mix(in srgb,var(--em-danger) 42%,var(--em-border))}
+/* Border shimmer is mounted only while edge judging or Dreaming is actually running. */
+@keyframes ems-border-flow {from {background-position:200% 0} to {background-position:-200% 0}}
+.ems-dream-capsule[data-running], .ems-identity > .ems-button[data-running] {position:relative; border-color:transparent}
+.ems-dream-capsule[data-running]::after, .ems-identity > .ems-button[data-running]::after {content:''; position:absolute; inset:-1px; border-radius:inherit; padding:1px; pointer-events:none; background:linear-gradient(100deg,transparent 20%,color-mix(in srgb,var(--em-success) 78%,transparent) 50%,transparent 80%) border-box; background-size:220% 100%; background-repeat:no-repeat; mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); mask-composite:exclude; animation:ems-border-flow 2.4s linear infinite}
 .ems-dream-notice {justify-content:space-between; background:var(--em-panel); margin-top:8px}
 .ems-dream-bento {grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr); align-items:start; gap:var(--ems-gap)}
 .ems-dream-filters {display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-bottom:9px}
@@ -385,5 +392,5 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 @container ems-workspace (max-width:900px) {.ems-brand {font-size:10px;letter-spacing:.06em}.ems-identity,.ems-command-actions {gap:4px}.ems-command {gap:5px}.ems-command-actions .ems-button {padding:4px 6px}.ems-theme-label {display:none}}
 @container ems-workspace (max-width:620px) {.ems-bento {grid-template-columns:minmax(0,1fr)}.ems-archive {height:auto; grid-template-rows:none}.ems-archive > :is(.ems-preferences,.ems-projects) {max-height:max(480px,calc(100dvh - 180px))}.ems-card {border-radius:14px}.ems-brand {display:none}.ems-identity > .ems-button {padding:4px 6px;font-size:10px}.ems-segments > button {padding:4px 7px}.ems-queue {max-width:110px;white-space:normal;text-align:center;line-height:1.1}.ems-kind-grid {gap:3px}.ems-kind {padding:5px}.ems-kind-name {font-size:11px;gap:3px}}
 @container ems-workspace (max-width:360px) {.ems-identity > .ems-button {white-space:normal;text-align:center;line-height:1.08}.ems-command {gap:3px}.ems-queue {font-size:9px !important}.ems-command-actions {gap:2px}}
-@media(prefers-reduced-motion:reduce) {.ems-workspace::before,.ems-workspace *, .ems-workspace *::before,.ems-workspace *::after {animation-duration:.01ms !important; animation-delay:0ms !important; transition-duration:.01ms !important}}
+@media(prefers-reduced-motion:reduce) {.ems-ambient {display:none}.ems-dream-capsule[data-running]::after,.ems-identity > .ems-button[data-running]::after {animation:none; background:none}.ems-workspace::before,.ems-workspace *, .ems-workspace *::before,.ems-workspace *::after {animation-duration:.01ms !important; animation-delay:0ms !important; transition-duration:.01ms !important}}
 `

@@ -168,8 +168,9 @@ def test_index_is_the_gui():
             check('id="tab-settings"' in body, "Settings gets its own page")
             check('id="tab-engine"' not in body, "old Engine page is gone")
             check('05 / DREAMING' not in body, "Archive no longer hosts a Dreaming card")
-            check('id="tab-dreaming"' in body and '01 / REVIEW' in body and '02 / TIMELINE' in body,
+            check('id="tab-dreaming"' in body and '待审核' in body and '整理记录' in body,
                   "Dreaming has review and timeline cards")
+            check('archive-kicker' not in body, "decorative English kickers are gone")
             check('id="engine-dreaming-card"' in body and 'id="dreaming-advanced"' in body,
                   "Dreaming config is inline in Settings with advanced options")
             check('<details id="dreaming-advanced"' in body and 'open' not in body.split('<details id="dreaming-advanced"', 1)[1].split('>', 1)[0],

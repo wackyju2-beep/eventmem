@@ -400,9 +400,30 @@ function createSpaces(React) {
     }, [api, path, version, revision, interval])
     return { ...view, reload }
   }
-  function Card({ label, title, nth, className = '', action, children, tour }) {
-    return h('section', { className:`ems-card ${className}`, 'data-tour':tour, style:{ '--ems-n':nth || 0 } },
-      h('header', { className:'ems-card-head' }, h('div', null, h('div', { className:'ems-kicker' }, label), h('h2', null, title)), action), children)
+  const Rim = () => h('span', { className:'ems-rim', 'aria-hidden':true }, h('i', { className:'ems-rim-light' }))
+  const rimHandlers = {
+    onPointerEnter: event => {
+      const card = event.currentTarget
+      const light = card.querySelector(':scope > .ems-rim > .ems-rim-light')
+      if (light) {
+        const rect = card.getBoundingClientRect()
+        light.style.transform = `translate3d(${event.clientX - rect.left}px,${event.clientY - rect.top}px,0)`
+      }
+      card.setAttribute('data-rim', '')
+    },
+    onPointerMove: event => {
+      const card = event.currentTarget
+      if (!card.hasAttribute('data-rim')) return
+      const light = card.querySelector(':scope > .ems-rim > .ems-rim-light')
+      if (!light) return
+      const rect = card.getBoundingClientRect()
+      light.style.transform = `translate3d(${event.clientX - rect.left}px,${event.clientY - rect.top}px,0)`
+    },
+    onPointerLeave: event => event.currentTarget.removeAttribute('data-rim'),
+  }
+  function Card({ title, nth, className = '', action, children, tour }) {
+    return h('section', { className:`ems-card ${className}`, 'data-tour':tour, style:{ '--ems-n':nth || 0 }, ...rimHandlers },
+      Rim(), h('header', { className:'ems-card-head' }, h('div', null, h('h2', null, title)), action), children)
   }
   function Segments({ entries, value, change, label, groupRef, controls }) {
     const ix = Math.max(0, entries.findIndex(([key]) => key === value))
@@ -465,7 +486,7 @@ function createSpaces(React) {
         tabIndex:key === value ? 0 : -1, onClick:() => change(key),
       }, name)))
   }
-  function Dialog({ title, close, closeLabel, eyebrow, children, wide, center, busy }) {
+  function Dialog({ title, close, closeLabel, children, wide, center, busy }) {
     const panel = useRef(null)
     const closeRef = useRef(close)
     closeRef.current = close
@@ -522,7 +543,7 @@ function createSpaces(React) {
     // through the same exit handshake as the close button.
     const body = typeof children === 'function' ? children(leave) : children
     return h('div', { className: center ? 'ems-veil center' : 'ems-veil', 'data-leaving':leaving || undefined, onClick:e => { e.stopPropagation(); leave() }, onAnimationEnd:settle }, h('aside', { className:`ems-drawer${wide ? ' wide' : ''}`, ref:panel, role:'dialog', 'aria-modal':true, 'aria-label':title, onClick:e => e.stopPropagation(), onKeyDown:keys },
-      h('header', { className:'ems-drawer-head' }, h('div', null, h('div', { className:'ems-kicker' }, eyebrow), h('h2', null, title)), button('×', { onClick:() => leave(), disabled:busy, 'aria-label':closeLabel })), body))
+      h('header', { className:'ems-drawer-head' }, h('div', null, h('h2', null, title)), button('×', { onClick:() => leave(), disabled:busy, 'aria-label':closeLabel })), body))
   }
   function ErrorLine({ view, t }) {
     return view.error ? h('div', { className:'ems-error', role:'alert' }, h('span', null, view.error), button(t('重试'), { onClick:view.reload })) : null
@@ -552,7 +573,7 @@ function createSpaces(React) {
   function Pulse({ stats, t, locale, jump }) {
     const [hot, setHot] = useState(null)
     const entries = kindShares(stats?.kinds)
-    return h(Card, { label:'03 / PULSE', title:t('记忆脉搏'), nth:2, className:'ems-pulse' },
+    return h(Card, { title:t('记忆脉搏'), nth:2, className:'ems-pulse' },
       h('div', { className:'ems-metrics' }, [['原子总数','events'],['有效边数','edges'],['已判对数','pairs']].map(([label,key]) => h('div', { key }, h('strong', null, number(stats?.[key], locale)), dim(t(label))))),
       h('div', { className:'ems-spectrum', 'aria-hidden':true, 'data-hot':hot || undefined }, entries.filter(item => item.count).map(({kind, ratio}) => h('span', { key:kind, 'data-active':hot === kind || undefined, style:{ flexGrow:ratio, '--ems-mineral':`var(--em-kind-${kind})` } }))),
       h('div', { className:'ems-kind-grid', 'aria-label':t('kind 分布') }, entries.map(({kind, ratio, count}) => h('button', {
@@ -640,7 +661,7 @@ function createSpaces(React) {
       } catch (error) { setError(editError(error, t)) }
       finally { setBusy(false) }
     }
-    return h(Dialog, { title:t('删除常驻偏好'), eyebrow:'01 / PREFERENCES', center:true,
+    return h(Dialog, { title:t('删除常驻偏好'), center:true,
       closeLabel:t('关闭'), close:() => { if (!busy) close() }, busy }, dismiss => h(React.Fragment, null,
       h('p', null, t(notes.length === 1 ? '删除这条常驻偏好？' : '删除选中的常驻偏好？')),
       h('div', { className:'ems-document' }, notes.map(note => note.text).join('\n\n')),
@@ -768,7 +789,7 @@ function createSpaces(React) {
     return h(React.Fragment, null, h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-archive' },
       h(ErrorLine, { view:archive, t }), h(ErrorLine, { view:stats, t }),
       savedMessage ? h('div', { className:'ems-dim ems-full', role:'status' }, savedMessage) : null,
-      h(Card, { label:'01 / PREFERENCES', title:t(layer === 'preferences' ? '常驻用户偏好与画像' : '会话活动'), className:'ems-preferences', tour:'preferences',
+      h(Card, { title:t(layer === 'preferences' ? '常驻用户偏好与画像' : '会话活动'), className:'ems-preferences', tour:'preferences',
         action:h(Segments, { label:t('会话记录'), entries:[['preferences',t('常驻偏好')],['sessions',t('会话活动')]], value:layer,
           change:value => { setSelection(null); setLayer(value) } }) },
         layer === 'preferences' ? h(React.Fragment, null,
@@ -811,22 +832,22 @@ function createSpaces(React) {
           : h(React.Fragment, null,
             h('div', { className:'ems-note-stack', tabIndex:data?.sessions?.length ? 0 : undefined, 'aria-label':t('会话记录') }, data?.sessions?.length ? data.sessions.map(session => h('div', { className:'ems-session', key:session.id },
               h('strong', { title:session.id }, session.id), h('span', null, `${number(session.count, locale)} ${t('事件')}`), dim(`${guardDate(session.first, locale)} → ${guardDate(session.last, locale)}`))) : dim(t('暂无会话活动'))))),
-      h(Card, { label:'02 / PROJECTS', title:t('项目档案'), nth:1, className:'ems-projects', tour:'projects', action:button(t('刷新'), { onClick:archive.reload }) },
+      h(Card, { title:t('项目档案'), nth:1, className:'ems-projects', tour:'projects', action:button(t('刷新'), { onClick:archive.reload }) },
         projects.length ? h('div', { className:'ems-project-grid' }, projects.map(project => h('button', {
-          key:project.id, className:'ems-tile ems-project', type:'button', style:{ '--ems-heat':Math.sqrt(project.events / max || 0) }, onClick:() => { setSavedMessage(''); setDetail({project}) },
-        }, h('span', { className:'ems-project-title' }, h('strong', null, project.name), h('b', { title:t('事件') }, number(project.events, locale))),
+          key:project.id, className:'ems-tile ems-project', type:'button', style:{ '--ems-heat':Math.sqrt(project.events / max || 0) }, onClick:() => { setSavedMessage(''); setDetail({project}) }, ...rimHandlers,
+        }, Rim(), h('span', { className:'ems-project-title' }, h('strong', null, project.name), h('b', { title:t('事件') }, number(project.events, locale))),
           dim(project.description || t('暂无项目简介')), h('small', { title:`${t('最近活跃')} · ${guardDate(project.last, locale)}` }, guardDate(project.created_ts, locale, false), ' · ', relative(project.last, locale, t)))))
           : showProjectsExample ? h('div', { className:'ems-project-grid' }, SAMPLE_PROJECTS.map(([name, desc, count], idx) => h('div', {
             key:`example-proj-${idx}`, className:'ems-tile ems-project ems-example', 'data-tour-example':'projects', 'aria-hidden':true,
-          }, h('span', { className:'ems-project-title' }, h('strong', null, t(name)), h('span', { className:'ems-example-head' }, h('span', { className:'ems-example-badge' }, t('示例')), h('b', { title:t('事件') }, number(count, locale)))),
+          }, Rim(), h('span', { className:'ems-project-title' }, h('strong', null, t(name)), h('span', { className:'ems-example-head' }, h('span', { className:'ems-example-badge' }, t('示例')), h('b', { title:t('事件') }, number(count, locale)))),
             dim(t(desc)), h('small', null, `${number(count, locale)} ${t('事件')}`))))
           : dim(data ? t('暂无项目') : archive.error ? '—' : t('载入中'))),
       h(Pulse, { stats:stats.data, t, locale, jump }))),
-      detail && !removing ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), eyebrow:p ? '02 / PROJECTS' : '01 / PREFERENCES', closeLabel:t('关闭'), close, busy:editor.busy }, dismiss =>
+      detail && !removing ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), closeLabel:t('关闭'), close, busy:editor.busy }, dismiss =>
         p ? h(ProjectDetail, { project:p, api, t, locale, editState, close:dismiss, saved:message => dismiss(() => saved(detail, message)), jump:target => dismiss(() => { setDetail(null); jump(target) }) })
           : h(NoteDetail, { note:detail.note, original:detail.original, fileTime:detail.fileTime, api, t, editState, close:dismiss, saved:() => dismiss(() => saved(detail)),
             remove:() => setRemoving({ notes:[detail.note], original:detail.original }) })) : null,
-      adding && preferences ? h(Dialog, { title:t('新增常驻偏好'), eyebrow:'01 / PREFERENCES', center:true, closeLabel:t('关闭'), close:() => setAdding(false) }, dismiss =>
+      adding && preferences ? h(Dialog, { title:t('新增常驻偏好'), center:true, closeLabel:t('关闭'), close:() => setAdding(false) }, dismiss =>
         h(AddPreference, {
           api, t, original:preferences.text ?? '', category,
           anchor:category === null ? null : [...notes].reverse().find(note => note.category === category) || null,
@@ -1021,7 +1042,7 @@ function createSpaces(React) {
       try { setPeek(await api(`mem/events/${id}`)) }
       catch (error) { setPeekError(String(error.message || error)) }
     }
-    return h(Dialog, { title:t('条目详情'), eyebrow:'DREAMING / CLAIM', wide:true, closeLabel:t('关闭'), close, busy }, () =>
+    return h(Dialog, { title:t('条目详情'), wide:true, closeLabel:t('关闭'), close, busy }, () =>
       h(React.Fragment, null,
         h(DreamNotice, { views:[view], t, retry:view.reload }),
         actionError ? h('div', { className:'ems-error', role:'alert', 'data-claim-error':'' }, actionError) : null,
@@ -1147,7 +1168,7 @@ function createSpaces(React) {
       })
       return post('apply', { idempotency_key:`apply:${runId}:${Date.now()}`, revision:detail.revision || 1, decisions }, `已处理 ${decisions.length} 项提案`)
     }
-    return h(Dialog, { title:`${t('运行详情')}${run ? ` #${run.id}` : ''}`, eyebrow:'DREAMING / DEEP', wide:true, closeLabel:t('关闭'), close, busy }, () =>
+    return h(Dialog, { title:`${t('运行详情')}${run ? ` #${run.id}` : ''}`, wide:true, closeLabel:t('关闭'), close, busy }, () =>
       h(React.Fragment, null,
         error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
         actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
@@ -1259,6 +1280,7 @@ function createSpaces(React) {
       : `${t('自动整理已开启')} · ${t('已是最新')}`
     const capsuleState = unavailable ? 'error' : !data ? 'loading' : !data.llm_configured ? 'warn'
       : dream?.enabled === false ? 'off' : (pendingChanges > 0 || pendingClaims > 0) ? 'warn' : 'ok'
+    const dreamRunning = organizing || runs.some(run => run.status === 'running')
     const refresh = () => { statusView.reload(); configView.reload(); runsView.reload(); claimsView.reload() }
     const reloadAll = () => { setTick(n => n + 1); statusView.reload(); runsView.reload() }
     const organizeNew = async () => {
@@ -1295,7 +1317,7 @@ function createSpaces(React) {
     return h(React.Fragment, null,
       h('div', { className:'ems-scroll' }, h('div', { className:'ems-dream-wrap' },
         h('div', { className:'ems-dream-top' },
-          h('span', { className:'ems-dream-capsule', 'data-state':capsuleState, role:'status' },
+          h('span', { className:'ems-dream-capsule', 'data-state':capsuleState, 'data-running':dreamRunning || undefined, role:'status' },
             statusDot(capsuleState === 'ok'), capsule),
           h('div', { className:'ems-dream-top-actions' },
             button(t('开始深度整理'), { className:'ems-button strong', 'data-dream-start':'', onClick:() => setDeepOpen(true) }),
@@ -1305,7 +1327,7 @@ function createSpaces(React) {
         organizeError ? h('div', { className:'ems-error ems-dream-incremental-error', role:'alert', 'data-dream-incremental-error':'' }, organizeError) : null,
         h(DreamNotice, { views:dreamViews, t, retry:refresh, forcedUnavailable:unavailable }),
         h('div', { className:'ems-bento ems-dream-bento' },
-          h(Card, { label:'01 / REVIEW', title:t('待审核'), nth:0, className:'ems-dream-review', tour:'dream-review',
+          h(Card, { title:t('待审核'), nth:0, className:'ems-dream-review', tour:'dream-review',
             action:button(t('刷新'), { onClick:refresh }) },
             actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
             h('div', { className:'ems-dream-filters' },
@@ -1351,7 +1373,7 @@ function createSpaces(React) {
                       'data-claim-reject-confirm-submit':'',
                       onClick:() => { const reason = rejectReason.trim(); return actClaim(claim, 'reject', reason ? { reason } : null) } }))) : null)
             })) : h('div', { className:'ems-dream-empty' }, t(claimsView.loading ? '载入中' : '暂无待审核条目'))),
-          h(Card, { label:'02 / TIMELINE', title:t('整理记录'), nth:1, className:'ems-dream-history' },
+          h(Card, { title:t('整理记录'), nth:1, className:'ems-dream-history' },
             runs.length ? h('div', { className:'ems-dream-list ems-dream-run-list' }, runs.map(run => {
               const deep = run.kind === 'deep'
               const applied = run.detail?.applied_count
@@ -1651,7 +1673,7 @@ function createSpaces(React) {
       finally { setBusy('') }
     }
     const protocolLabel = value => DREAM_PROTOCOLS.find(([key]) => key === value)?.[1] || value
-    return h(Dialog, { title:t('管理模型与端点'), eyebrow:'DREAMING / MODELS', wide:true, center:true,
+    return h(Dialog, { title:t('管理模型与端点'), wide:true, center:true,
       closeLabel:t('关闭'), close, busy:Boolean(busy) }, () =>
       h('div', { className:'ems-provider-manager', 'data-provider-manager':'' },
         error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
@@ -1880,7 +1902,7 @@ function createSpaces(React) {
     return h(React.Fragment, null,
       h('section', { className:'ems-subcard ems-dream-settings-card', 'data-settings-section':'dreaming' },
         h('div', { className:'ems-subcard-head' },
-          h('div', null, h('div', { className:'ems-kicker' }, 'DREAMING'), h('h3', null, t('梦境整理'))),
+          h('div', null, h('h3', null, t('梦境整理'))),
           h('span', { className:'ems-dim' }, t('可分别指定模型与思考强度'))),
         h(DreamNotice, { views:[view], t, retry:view.reload }),
         !form ? (view.error ? null : dim(t('载入中'))) : h(React.Fragment, null,
@@ -1999,7 +2021,7 @@ function createSpaces(React) {
       finally { setBusy(false) }
     }
     const unavailable = (Boolean(estimate) && estimate.available === false) || unavailableApi
-    return h(Dialog, { title:t('开始深度整理'), eyebrow:'DREAMING / DEEP', wide:true, closeLabel:t('关闭'), close, busy }, () =>
+    return h(Dialog, { title:t('开始深度整理'), wide:true, closeLabel:t('关闭'), close, busy }, () =>
       h(React.Fragment, null,
         h('div', { className:'ems-form-grid ems-dream-fields' },
           h('label', { className:'ems-field' }, h('span', null, t('分析项目')),
@@ -2046,7 +2068,7 @@ function createSpaces(React) {
     const logs = view.data?.logs || []
     const filtered = logs.filter(row => (!level || row.level === level) && (!needle || `${row.level} ${row.name} ${row.message}`.toLocaleLowerCase().includes(needle)))
     useEffect(() => { if (follow && area.current) area.current.scrollTop = area.current.scrollHeight }, [view.data, level, query, follow])
-    return h(Card, { label:'LOGS', title:t('实时日志'), className:'ems-terminal' },
+    return h(Card, { title:t('实时日志'), className:'ems-terminal' },
       h(ErrorLine, { view, t }),
       h('div', { className:'ems-terminal-tools' }, h('div', { className:'ems-chips', role:'group', 'aria-label':t('日志级别') }, ['',...LOG_LEVELS].map(name => button(name || t('全部'), { key:name, 'aria-pressed':level === name, onClick:() => setLevel(name) }))),
         h('input', { className:'ems-input', type:'search', value:query, onChange:e => setQuery(e.target.value), placeholder:t('搜索日志'), 'aria-label':t('搜索日志') }),
@@ -2097,7 +2119,7 @@ function createSpaces(React) {
       } catch (error) { setError(`${t('保存失败')}：${String(error.message || error)}`) }
       finally { setBusy(false) }
     }
-    return h(Card, { label:'03 / BUDGET', title:t('记忆预算'), nth:2, className:'ems-budget ems-full',
+    return h(Card, { title:t('记忆预算'), nth:2, className:'ems-budget ems-full',
       action:h('div', { className:'ems-chips' }, dim(dirty ? t('有未保存的预算改动') : t('预算与生效值一致'))) },
       h(ErrorLine, { view:config, t }),
       dim(t('只保存修改过的预算。')),
@@ -2175,10 +2197,10 @@ function createSpaces(React) {
       } catch (error) { setActionError(`${t('立即处理失败')}：${String(error.message || error)}`) }
       finally { setBusy(false) }
     }
-    const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, onClick:() => setDrawer({ id, title, ...extra }) },
-      h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
+    const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, onClick:() => setDrawer({ id, title, ...extra }), ...rimHandlers },
+      Rim(), h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
     return h(React.Fragment, null, h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-engine-grid' },
-      h(Card, { label:'01 / SERVICE', title:t('服务与调度'), nth:0, className:'ems-service ems-full',
+      h(Card, { title:t('服务与调度'), nth:0, className:'ems-service ems-full',
         action:h('div', { className:'ems-chips' },
           button(t('立即处理'), { disabled:busy || !health, onClick:runNow }),
           button(t('配置与历史重算'), { onClick:() => setDrawer({ id:'schedule', title:t('配置与历史重算') }) })) },
@@ -2205,11 +2227,11 @@ function createSpaces(React) {
             statusDot(!run.skipped), h('time', null, guardDate(run.ts, locale)), dim(run.skipped || t('完成')),
             h('span', { className:'ems-pass-pairs' }, `${number(run.pairs, locale)} ${t('对')}`), h('span', { 'aria-hidden':true }, '→'),
             h('span', { className:'ems-pass-edges' }, `${number(run.edges, locale)} ${t('边')}`), h('code', null, run.backend || '—'))))) : dim(t('暂无运行记录'))),
-      h(Card, { label:'02 / MODELS', title:t('模型与后端'), nth:1, className:'ems-models ems-hardware ems-full', tour:'models-runtime' },
+      h(Card, { title:t('模型与后端'), nth:1, className:'ems-models ems-hardware ems-full', tour:'models-runtime' },
         h(ErrorLine, { view:hardware, t }),
         h('section', { className:'ems-subcard ems-route' },
           h('div', { className:'ems-subcard-head' },
-            h('div', null, h('div', { className:'ems-kicker' }, 'ROUTING'), h('h3', null, t('关系判边'))),
+            h('div', null, h('h3', null, t('关系判边'))),
             h('div', { className:'ems-chain-state' }, statusDot(Boolean(active)), h('span', null, t('当前生效链路')),
               h('code', null, active || t('未选择')), active ? dim(t(live ? '当前轮' : '上次使用')) : null)),
           h('div', { className:'ems-node-grid' },
@@ -2220,57 +2242,62 @@ function createSpaces(React) {
             h('span', { className:'ems-runtime-entry-meta' }, statusDot(Boolean(hardware.data?.llama?.build || hardware.data?.embedding?.ready)), dim(`GGUF ${modelCount}`, { className:'ems-dim ems-mono' })))),
         h('div', { ref:dreamRef }, h(DreamSettings, { api, t, notify, version, onOpenProviders:(providers, onSaved) => setProviderDialog({ providers, onSaved }) }))),
       h(BudgetCard, { api, t, locale, version, notify }),
-      failures?.count ? h(Card, { label:'04 / EXTRACTION', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:3, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
+      failures?.count ? h(Card, { title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:3, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
         dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null)),
-      drawer ? h(Dialog, { title:drawer.title, eyebrow:'SETTINGS / CONTROL', wide:true, closeLabel:t('关闭'), close: () => { setDrawer(null); hardware.reload(); stats.reload() } },
+      drawer ? h(Dialog, { title:drawer.title, wide:true, closeLabel:t('关闭'), close: () => { setDrawer(null); hardware.reload(); stats.reload() } },
         renderControl(drawer), drawer.id === 'schedule' ? h('div', { className:'ems-history' }, h('div', null, button(t('清空连边并重跑'), { 'aria-expanded':drawer.confirm || false, disabled:busy || !health, onClick:() => setDrawer({ ...drawer, confirm:true }) })),
           drawer.confirm ? h('div', { className:'ems-error' }, t('确认清空全部边和判过的对？删除后不可恢复。'), button(t('返回'), { onClick:() => setDrawer({ ...drawer, confirm:false }) }), button(t('清空连边并重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '连边数据已清空，游标已归零。'); setDrawer({ ...drawer, confirm:false }) } })) : null) : null) : null,
       providerDialog ? h(ProviderManager, { api, t, notify, providers:providerDialog.providers, onSaved:providerDialog.onSaved, close:() => setProviderDialog(null) }) : null)
   }
 
-  const specularTargets = '.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project'
-  function useProjectionPointer() {
+  function useAmbientGlow() {
     const root = useRef(null)
-    const state = useRef({ frame:null, lit:[], x:0, y:0, target:null, stage:null, view:null })
-    const clear = () => {
-      const pending = state.current
-      if (pending.frame !== null) pending.view?.cancelAnimationFrame(pending.frame)
-      pending.frame = null
-      pending.lit.forEach(node => node.removeAttribute('data-specular'))
-      pending.lit = []
-      pending.stage?.removeAttribute('data-pointer')
-      pending.stage = null; pending.target = null; pending.view = null
-    }
-    useEffect(() => clear, [])
-    const move = event => {
-      const stage = root.current, pending = state.current
-      if (!stage) return
-      pending.x = event.clientX; pending.y = event.clientY; pending.target = event.target
-      pending.stage = stage; pending.view = stage.ownerDocument.defaultView
-      if (pending.frame !== null) return
-      pending.frame = pending.view.requestAnimationFrame(() => {
-        pending.frame = null
-        if (!root.current) return
-        const box = stage.getBoundingClientRect()
-        stage.style.setProperty('--mx', `${pending.x - box.left}px`)
-        stage.style.setProperty('--my', `${pending.y - box.top}px`)
-        stage.setAttribute('data-pointer', '')
-        const lit = []
-        let node = pending.target?.closest?.(specularTargets)
-        while (node && stage.contains(node)) { lit.push(node); node = node.parentElement?.closest(specularTargets) }
-        pending.lit.filter(node => !lit.includes(node)).forEach(node => node.removeAttribute('data-specular'))
-        for (const item of lit) {
-          const rect = item.getBoundingClientRect()
-          const scaleX = rect.width ? (item.offsetWidth || rect.width) / rect.width : 1
-          const scaleY = rect.height ? (item.offsetHeight || rect.height) / rect.height : 1
-          item.style.setProperty('--ems-local-x', `${(pending.x - rect.left) * scaleX}px`)
-          item.style.setProperty('--ems-local-y', `${(pending.y - rect.top) * scaleY}px`)
-          item.setAttribute('data-specular', '')
+    const glow = useRef(null)
+    useEffect(() => {
+      const stage = root.current, node = glow.current
+      const view = stage?.ownerDocument?.defaultView
+      if (!stage || !node || !view?.addEventListener) return undefined
+      if (view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
+      const state = { frame:null, curX:0, curY:0, targetX:0, targetY:0, started:false, on:false }
+      const stop = () => { if (state.frame !== null) view.cancelAnimationFrame(state.frame); state.frame = null }
+      const settle = () => {
+        state.frame = null
+        const dx = state.targetX - state.curX, dy = state.targetY - state.curY
+        if (!state.on || (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5)) {
+          if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
+            state.curX = state.targetX; state.curY = state.targetY
+            node.style.transform = `translate3d(${state.curX}px,${state.curY}px,0)`
+          }
+          return
         }
-        pending.lit = lit
-      })
-    }
-    return { root, move, clear }
+        state.curX += dx * 0.12; state.curY += dy * 0.12
+        node.style.transform = `translate3d(${state.curX}px,${state.curY}px,0)`
+        state.frame = view.requestAnimationFrame(settle)
+      }
+      const schedule = () => { if (state.frame === null) state.frame = view.requestAnimationFrame(settle) }
+      const move = event => {
+        if (view.document.hidden) return
+        const box = stage.getBoundingClientRect()
+        const tx = event.clientX - box.left, ty = event.clientY - box.top
+        if (!state.started) { state.started = true; state.curX = tx; state.curY = ty }
+        if (state.on && tx === state.targetX && ty === state.targetY) return
+        state.targetX = tx; state.targetY = ty
+        if (!state.on) { state.on = true; node.setAttribute('data-on', '') }
+        schedule()
+      }
+      const leave = () => { state.on = false; node.removeAttribute('data-on'); stop() }
+      const visibility = () => { if (view.document.hidden) stop(); else if (state.on) schedule() }
+      view.addEventListener('pointermove', move, { passive:true })
+      stage.addEventListener('pointerleave', leave)
+      view.document?.addEventListener?.('visibilitychange', visibility)
+      return () => {
+        stop()
+        view.removeEventListener('pointermove', move)
+        stage.removeEventListener('pointerleave', leave)
+        view.document?.removeEventListener?.('visibilitychange', visibility)
+      }
+    }, [])
+    return { root, glow }
   }
   function Onboarding({ step, setStep, close, openModels, connected, root, locale, t }) {
     const backdrop = useRef(null), panel = useRef(null), light = useRef(null), body = useRef(null)
@@ -2424,7 +2451,7 @@ function createSpaces(React) {
     const [space, setSpace] = useState('archive')
     const [graphSeen, setGraphSeen] = useState(false)
     const [transition, setTransition] = useState(null)
-    const projection = useProjectionPointer()
+    const projection = useAmbientGlow()
     const [intent, setIntent] = useState(null)
     const [requested, setRequested] = useState(null)
     const [focusDreaming, setFocusDreaming] = useState(null)
@@ -2470,6 +2497,7 @@ function createSpaces(React) {
       }
     })
     const queued = Boolean(runtime?.schedule?.forced_run)
+    const edgeRunning = !offline && Boolean(status?.live)
     const healthLabel = shutdownRequested ? t('服务已停止') : offline ? t('daemon 不可达') : health ? `ok${health.schema == null ? '' : ` · schema ${health.schema}`}` : t('连接中…')
     const queuePending = configVersion > applied
     useEffect(() => {
@@ -2562,11 +2590,12 @@ function createSpaces(React) {
       finally { setQueueBusy(false) }
     }
     const appearance = t(({ paper:'浅色', obsidian:'暗黑', host:'跟随宿主' })[mode] || '跟随宿主')
-    return h('div', { className:'ems-workspace', 'data-host':host, ref:projection.root, onPointerMove:projection.move, onPointerLeave:projection.clear },
+    return h('div', { className:'ems-workspace', 'data-host':host, ref:projection.root },
+      h('div', { className:'ems-ambient', ref:projection.glow, 'aria-hidden':true }),
       h('header', { className:'ems-command' },
         h('div', { className:'ems-identity', ref:popref }, h('b', { className:'ems-brand' }, 'EVENTMEM'),
-          button(h(React.Fragment, null, statusDot(!offline && Boolean(health), !offline && Boolean(health)), h('span', { role:'status' }, healthLabel)), { ref:statusButton, onClick:() => setPopped(!popped), 'aria-expanded':popped, 'aria-label':`${t('服务状态')} · ${healthLabel}` }),
-          popped ? h('section', { className:'ems-health-pop', 'aria-label':t('服务状态') }, h('div', { className:'ems-kicker' }, 'SERVICE / STATUS'), h('code', null, health?.db || '—'), dim(`PID · ${health?.pid ?? '—'}`),
+          button(h(React.Fragment, null, statusDot(!offline && Boolean(health), !offline && Boolean(health)), h('span', { role:'status' }, healthLabel)), { ref:statusButton, 'data-running':edgeRunning || undefined, onClick:() => setPopped(!popped), 'aria-expanded':popped, 'aria-label':`${t('服务状态')} · ${healthLabel}` }),
+          popped ? h('section', { className:'ems-health-pop', 'aria-label':t('服务状态') }, h('code', null, health?.db || '—'), dim(`PID · ${health?.pid ?? '—'}`),
             lifecycleLabel ? dim(lifecycleLabel, { 'data-lifecycle':lifecycle.mode }) : null,
             h('div', { className:'ems-health-actions' },
               button(t('重启服务'), { onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmRestart(true) }, disabled:offline || !health?.instance_id || restartPending || stopping }),
@@ -2577,11 +2606,11 @@ function createSpaces(React) {
           button(t('指南'), { 'data-ems-onboarding-open':'', onClick:openGuide }),
           button(h(React.Fragment, null, h('span', { 'aria-hidden':true }, mode === 'paper' ? '☀' : mode === 'obsidian' ? '☾' : '◐'), h('span', { className:'ems-theme-label' }, appearance)), { onClick:cycleTheme, title:appearance, 'aria-label':appearance }))),
       effectiveServiceState ? h('div', { className:'ems-restart', role:'status' }, effectiveServiceState) : null,
-      confirmRestart ? h(Dialog, { title:t('重启服务'), center:true, eyebrow:'SERVICE / RESTART', closeLabel:t('关闭'), close:() => setConfirmRestart(false) }, dismiss => h(React.Fragment, null,
+      confirmRestart ? h(Dialog, { title:t('重启服务'), center:true, closeLabel:t('关闭'), close:() => setConfirmRestart(false) }, dismiss => h(React.Fragment, null,
         h('p', null, t('重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。')),
         h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => dismiss() }),
           button(t('重启服务'), { className:'ems-button strong', onClick:() => dismiss(() => { setConfirmRestart(false); restart() }) })))) : null,
-      confirmShutdown ? h(Dialog, { title:t('停止服务'), center:true, eyebrow:'SERVICE / SHUTDOWN', closeLabel:t('关闭'), close:() => setConfirmShutdown(false) }, dismiss => h(React.Fragment, null,
+      confirmShutdown ? h(Dialog, { title:t('停止服务'), center:true, closeLabel:t('关闭'), close:() => setConfirmShutdown(false) }, dismiss => h(React.Fragment, null,
         h('p', null, t('停止 eventmem 服务？服务会先处理完正在进行的工作，然后退出，且不会自动重新启动。')),
         h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => dismiss() }),
           button(t('停止服务'), { className:'ems-button strong ems-pref-danger', disabled:stopping, onClick:() => dismiss(() => { setConfirmShutdown(false); runShutdown() }) })))) : null,

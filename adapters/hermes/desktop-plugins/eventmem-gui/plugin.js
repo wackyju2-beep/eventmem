@@ -37,25 +37,33 @@ const eventmemTheme = (() => {
     })
 
     const LIGHT = Object.freeze({
-      'canvas-bg': '#f5f4f0', panel: '#faf9f6', surface: '#ffffff',
+      'canvas-bg': '#f0efea', panel: '#faf9f6', surface: '#ffffff', elevated: '#fffefa',
       border: 'rgba(15, 23, 42, 0.08)', 'border-hover': 'rgba(15, 23, 42, 0.16)',
       'text-primary': '#18181b', 'text-secondary': '#52525b', 'text-weak': '#71717a',
       'primary-bg': '#18181b', 'primary-fg': '#fafafa', accent: '#52525b',
       hover: 'rgba(24, 24, 27, 0.045)', selected: 'rgba(24, 24, 27, 0.08)',
-      shadow: '0 8px 24px rgba(24, 24, 27, 0.06)', overlay: '#f5f4f0',
-      'glass-bg': 'rgba(250, 249, 246, 0.84)', blur: '12px',
+      'panel-shadow': '0 1px 2px rgba(24, 24, 27, 0.04), 0 10px 28px rgba(24, 24, 27, 0.05)',
+      shadow: '0 1px 2px rgba(24, 24, 27, 0.05), 0 14px 36px rgba(24, 24, 27, 0.10)',
+      'rim-top': 'inset 0 1px 0 rgba(255, 255, 255, 0.75)',
+      overlay: 'rgba(24, 24, 27, 0.22)',
+      glow: 'rgba(96, 118, 156, 0.85)', grain: '0.025',
+      'glass-bg': 'rgba(250, 249, 246, 0.86)', blur: '12px',
       'kind-decision': '#596d83', 'kind-attempt': '#8a6c41', 'kind-result': '#4a7468',
       'kind-change': '#796683', 'kind-lesson': '#925b59',
     })
 
     const DARK = Object.freeze({
-      'canvas-bg': '#0e0e10', panel: '#141417', surface: '#1b1b1f',
+      'canvas-bg': '#0b0b0d', panel: '#141417', surface: '#1b1b1f', elevated: '#1f1f24',
       border: 'rgba(255, 255, 255, 0.08)', 'border-hover': 'rgba(255, 255, 255, 0.16)',
       'text-primary': '#f4f4f5', 'text-secondary': '#a1a1aa', 'text-weak': '#71717a',
       'primary-bg': '#f4f4f5', 'primary-fg': '#09090b', accent: '#d4d4d8',
       hover: 'rgba(244, 244, 245, 0.055)', selected: 'rgba(244, 244, 245, 0.10)',
-      shadow: '0 8px 24px rgba(0, 0, 0, 0.28)', overlay: '#0e0e10',
-      'glass-bg': 'rgba(27, 27, 31, 0.82)', blur: '14px',
+      'panel-shadow': '0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.30)',
+      shadow: '0 1px 2px rgba(0, 0, 0, 0.45), 0 16px 40px rgba(0, 0, 0, 0.48)',
+      'rim-top': 'inset 0 1px 0 rgba(255, 255, 255, 0.07)',
+      overlay: 'rgba(0, 0, 0, 0.45)',
+      glow: 'rgba(168, 186, 218, 0.9)', grain: '0.03',
+      'glass-bg': 'rgba(31, 31, 36, 0.86)', blur: '14px',
       'kind-decision': '#9baec5', 'kind-attempt': '#c5ad86', 'kind-result': '#86b1a3',
       'kind-change': '#b2a0be', 'kind-lesson': '#c39895',
     })
@@ -258,29 +266,34 @@ const eventmemTheme = (() => {
       --ems-inset: color-mix(in srgb, var(--em-canvas-bg) 88%, var(--em-text-primary));
       --ems-gap: clamp(10px, 1.8vw, 22px);
       --ems-ease: cubic-bezier(.22,1,.36,1);
-      --ems-grid-x: 0px; --ems-grid-y: 0px;
       flex: 1; min-width: 0; min-height: 0; display:flex; flex-direction:column; position:relative; isolation:isolate; container:ems-workspace / inline-size;
       padding: var(--ems-gap); color:var(--em-text-primary); accent-color:var(--em-text-primary);
+      font-variant-numeric: tabular-nums;
       background-color:var(--em-canvas-bg);
       background-image:linear-gradient(to right,var(--ems-grid) 1px,transparent 1px), linear-gradient(to bottom,var(--ems-grid) 1px,transparent 1px);
-      background-position:calc(50% + var(--ems-grid-x)) calc(50% + var(--ems-grid-y)); background-size:30px 30px;
+      background-position:50% 50%; background-size:30px 30px;
       font: 13px/1.5 var(--em-sans);
     }
-    /* The moving mask only exposes a second copy of the lines, never a filled halo. */
+    /* Static grain, rasterised once on the canvas layer; it never moves on its own. */
     .ems-workspace::before {
-      content:''; position:absolute; inset:0; z-index:-1; pointer-events:none; opacity:0; transition:opacity 220ms ease;
-      background-image:linear-gradient(to right,color-mix(in srgb,var(--em-text-primary) 14%,transparent) 1px,transparent 1px), linear-gradient(to bottom,color-mix(in srgb,var(--em-text-primary) 14%,transparent) 1px,transparent 1px);
-      background-position:calc(50% + var(--ems-grid-x)) calc(50% + var(--ems-grid-y)); background-size:30px 30px;
-      mask-image:radial-gradient(circle 260px at var(--mx, -300px) var(--my, -300px),#000 0%,transparent 100%);
+      content:''; position:absolute; inset:0; z-index:-1; pointer-events:none; opacity:var(--em-grain, .025);
+      background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      background-size:160px 160px;
     }
-    .ems-workspace[data-pointer]::before {opacity:1}
+    /* One pre-rendered glow layer moved only by translate3d; opacity stays in 0.04–0.07. */
+    .ems-ambient {
+      position:absolute; left:0; top:0; width:520px; height:520px; margin:-260px 0 0 -260px; z-index:-1; pointer-events:none; border-radius:50%;
+      background:radial-gradient(circle at center, var(--em-glow) 0%, color-mix(in srgb, var(--em-glow) 35%, transparent) 28%, transparent 68%);
+      opacity:0; transition:opacity 320ms ease; transform:translate3d(0,0,0);
+    }
+    .ems-ambient[data-on] {opacity:.06}
     .ems-workspace *, .ems-workspace *::before, .ems-workspace *::after {box-sizing:border-box}
     .ems-workspace button {font:inherit; color:inherit}
     .ems-workspace :focus-visible {outline:2px solid var(--em-accent); outline-offset:2px}
     .ems-command {
       position:relative; z-index:5; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:10px;
       padding:6px clamp(6px,1.3vw,15px); min-height:49px; border:1px solid var(--em-border); border-radius:18px;
-      background:var(--em-panel); box-shadow:var(--em-shadow); flex:none;
+      background:var(--em-panel); box-shadow:var(--em-panel-shadow), var(--em-rim-top); flex:none;
     }
     .ems-identity,.ems-command-actions {display:flex; align-items:center; gap:8px; min-width:0}
     .ems-command-actions {justify-content:flex-end}
@@ -293,15 +306,15 @@ const eventmemTheme = (() => {
     .ems-button:hover:not(:disabled) {border-color:var(--em-border-hover); background:var(--ems-faint); transform:translateY(-1.5px)}
     .ems-button:active:not(:disabled) {transform:scale(.985)}
     .ems-button:disabled {opacity:.5; cursor:default}
-    .ems-button.strong, .ems-button.strong:hover:not(:disabled) {background:var(--em-primary-bg); color:var(--em-primary-fg)}
+    .ems-button.strong, .ems-button.strong:hover:not(:disabled) {background:var(--em-primary-bg); color:var(--em-primary-fg); border-color:color-mix(in srgb,var(--em-primary-bg) 82%,var(--em-border)); box-shadow:inset 0 1px 0 rgba(255,255,255,.16), 0 2px 8px rgba(0,0,0,.22)}
     .ems-button[aria-pressed='true'] {background:var(--em-selected); border-color:var(--em-border-hover)}
     .ems-queue {overflow:hidden; text-overflow:ellipsis; animation:ems-appear 250ms var(--ems-ease) both; font-size:11px !important}
     .ems-segments {position:relative; isolation:isolate; flex:none; display:grid; grid-template-columns:repeat(var(--ems-count),minmax(max-content,1fr)); padding:3px; border:1px solid var(--em-border); background:var(--em-canvas-bg); border-radius:999px; align-items:stretch}
-    .ems-segments > i {position:absolute; z-index:-1; pointer-events:none; top:3px; bottom:3px; left:0; width:0; transform:translate3d(0,0,0); background:var(--em-primary-bg); border-radius:999px; transition:transform 300ms cubic-bezier(.22,1,.36,1), width 300ms cubic-bezier(.22,1,.36,1); will-change:transform,width}
+    .ems-segments > i {position:absolute; z-index:-1; pointer-events:none; top:3px; bottom:3px; left:0; width:0; transform:translate3d(0,0,0); background:var(--em-primary-bg); border-radius:999px; box-shadow:inset 0 1px 0 rgba(255,255,255,.16), inset 0 -1px 0 rgba(0,0,0,.16); transition:transform 300ms cubic-bezier(.22,1,.36,1), width 300ms cubic-bezier(.22,1,.36,1); will-change:transform,width}
     .ems-segments > button {border:0; padding:4px 13px; border-radius:999px; background:none; white-space:nowrap; color:var(--em-text-secondary); cursor:pointer; transition:color 170ms,transform 140ms var(--ems-ease)}
     .ems-segments > button[aria-pressed='true'] {color:var(--em-primary-fg)}
     .ems-segments > button:active {transform:scale(.985)}
-    .ems-health-pop {position:absolute; top:calc(100% + 8px); left:0; width:min(330px,100%); padding:14px; display:grid; gap:8px; justify-items:start; border:1px solid var(--em-border-hover); border-radius:16px; background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-appear 220ms var(--ems-ease) both}
+    .ems-health-pop {position:absolute; top:calc(100% + 8px); left:0; width:min(330px,100%); padding:14px; display:grid; gap:8px; justify-items:start; border:1px solid var(--em-border-hover); border-radius:16px; background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top); animation:ems-appear 220ms var(--ems-ease) both}
     .ems-health-pop code {overflow-wrap:anywhere; font:12px var(--em-mono)}
     .ems-health-actions {display:flex; gap:6px; flex-wrap:wrap}
     .ems-lifecycle {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary)}
@@ -337,20 +350,18 @@ const eventmemTheme = (() => {
     .ems-archive:has(> :where(.ems-error,.ems-dim.ems-full)) {grid-template-rows:auto minmax(480px,1fr) auto}
     .ems-archive:has(> :where(.ems-error,.ems-dim.ems-full) + :where(.ems-error,.ems-dim.ems-full)) {grid-template-rows:auto auto minmax(480px,1fr) auto}
     .ems-archive:has(> :where(.ems-error,.ems-dim.ems-full) + :where(.ems-error,.ems-dim.ems-full) + :where(.ems-error,.ems-dim.ems-full)) {grid-template-rows:auto auto auto minmax(480px,1fr) auto}
-    .ems-card {position:relative; min-width:0; padding:clamp(13px,2vw,23px); border:1px solid var(--em-border); border-radius:17px; background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-appear 200ms var(--ems-ease) calc(30ms * var(--ems-n,0)) backwards}
+    .ems-card {position:relative; min-width:0; padding:clamp(13px,2vw,23px); border:1px solid var(--em-border); border-radius:17px; background:var(--em-panel); box-shadow:var(--em-panel-shadow), var(--em-rim-top); animation:ems-appear 200ms var(--ems-ease) calc(30ms * var(--ems-n,0)) backwards}
     @keyframes ems-appear {from {opacity:0; transform:translateY(10px)} to {opacity:1; transform:translateY(0)}}
-    /* Keep the light below each panel's content and within that panel's own stack. */
+    /* Hover-only rim light: one clipped background layer per card, moved by translate3d. */
     .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project) {isolation:isolate}
     .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-day,.em-atlas-project) > * {position:relative; z-index:1}
     .ems-workspace .ems-card > .ems-card-head {z-index:2}
-    .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project)::before {
-      content:''; position:absolute; inset:0; z-index:0; pointer-events:none; border-radius:inherit; padding:1px;
-      background:radial-gradient(circle 150px at var(--ems-local-x, -200px) var(--ems-local-y, -200px),color-mix(in srgb,var(--em-text-primary) 30%,transparent),transparent 100%);
-      mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); mask-composite:exclude; opacity:0; transition:opacity 180ms ease;
-    }
-    .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project)[data-specular]::before {opacity:1}
+    .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project) > .ems-rim {position:absolute; inset:0; z-index:0; pointer-events:none; border-radius:inherit; overflow:hidden; padding:1px; opacity:0; transition:opacity 160ms ease; mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); mask-composite:exclude}
+    .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project)[data-rim] > .ems-rim {opacity:1}
+    .ems-rim-light {position:absolute; left:-160px; top:-160px; width:320px; height:320px; border-radius:50%; pointer-events:none; background:radial-gradient(circle,color-mix(in srgb,var(--em-text-primary) 34%,transparent) 0%,transparent 68%); transform:translate3d(0,0,0)}
+    /* Long list rows skip layout/paint while off-screen, keeping a stable height. */
+    .ems-workspace :is(.ems-dream-row,.dream-claim-item,.ems-project,.session-row) {content-visibility:auto; contain-intrinsic-size:auto 110px}
     .ems-card-head,.ems-drawer-head {display:flex; gap:10px; align-items:center; justify-content:space-between; margin-bottom:12px; flex-wrap:wrap}
-    .ems-kicker {font:600 10px/1.3 var(--em-mono); letter-spacing:.16em; color:var(--em-text-secondary)}
     .ems-card h2,.ems-drawer h2 {margin:4px 0 0; font-size:clamp(16px,1.6vw,21px); line-height:1.25; letter-spacing:-.02em; font-weight:650}
     .ems-dim {color:var(--em-text-secondary); font-size:12px}
     .ems-mono {font-family:var(--em-mono)}
@@ -422,18 +433,18 @@ const eventmemTheme = (() => {
     .ems-terminal-screen [data-level='WARNING'] b {color:var(--em-warning)}
     .ems-terminal-screen [data-level='ERROR'] b,.ems-terminal-screen [data-level='CRITICAL'] b {color:var(--em-danger)}
     .ems-error {display:flex; gap:8px; align-items:center; flex-wrap:wrap; border:1px solid var(--em-border); color:var(--em-danger); border-radius:12px; padding:8px; overflow-wrap:anywhere}
-    .ems-veil {position:absolute; inset:0; z-index:10; background:var(--em-overlay); display:flex; justify-content:flex-end; animation:ems-veil-in 200ms ease both}
+    .ems-veil {position:absolute; inset:0; z-index:10; background:var(--em-overlay); backdrop-filter:blur(4px); display:flex; justify-content:flex-end; animation:ems-veil-in 200ms ease both}
     .ems-veil[data-leaving] {pointer-events:none; animation:ems-veil-out 180ms ease both}
-    .ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-dock 260ms cubic-bezier(.16,1,.3,1) both; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top); animation:ems-dock 260ms cubic-bezier(.16,1,.3,1) both; scrollbar-color:var(--em-border-hover) transparent}
     .ems-drawer.wide {width:min(100%,760px)}
     .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px; overflow:auto; overscroll-behavior:contain}
-    .ems-veil.center > .ems-drawer {flex:none; height:auto; max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow:auto; overscroll-behavior:contain; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
+    .ems-veil.center > .ems-drawer {flex:none; height:auto; max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow:auto; overscroll-behavior:contain; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px; background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top)}
     .ems-veil.center > .ems-drawer.wide {width:min(100%,760px)}
     /* The highlight paints the scrim outside its ring; the overlay still keeps focus on the guide. */
-    .ems-onboarding-backdrop {position:fixed; inset:0; z-index:13; display:grid; place-items:center; box-sizing:border-box; padding:10px; background:var(--em-overlay); overflow:hidden}
-    .ems-onboarding-backdrop[data-spotlight] {background:transparent}
+    .ems-onboarding-backdrop {position:fixed; inset:0; z-index:13; display:grid; place-items:center; box-sizing:border-box; padding:10px; background:var(--em-overlay); backdrop-filter:blur(4px); overflow:hidden}
+    .ems-onboarding-backdrop[data-spotlight] {background:transparent; backdrop-filter:none}
     .ems-spotlight-ring {position:absolute; pointer-events:none; border-radius:14px; border:2px solid var(--em-accent); box-shadow:0 0 0 200vmax var(--em-overlay), inset 0 0 16px color-mix(in srgb,var(--em-accent) 30%,transparent)}
-    .ems-onboarding-dialog {width:min(100%,36rem); max-height:calc(100dvh - 20px); display:flex; flex-direction:column; gap:10px; padding:clamp(10px,2vw,18px); overflow:auto; overscroll-behavior:contain; animation:none}
+    .ems-onboarding-dialog {width:min(100%,36rem); max-height:calc(100dvh - 20px); display:flex; flex-direction:column; gap:10px; padding:clamp(10px,2vw,18px); overflow:auto; overscroll-behavior:contain; background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top); animation:none}
     .ems-onboarding-backdrop[data-tour-mode='spotlight'] .ems-onboarding-dialog {width:min(calc(100vw - 20px),23rem)}
     .ems-onboarding-backdrop[data-spotlight] .ems-onboarding-dialog {position:absolute; left:var(--ems-tour-x); top:var(--ems-tour-y); max-height:var(--ems-tour-h,calc(100dvh - 20px))}
     .ems-onboarding-dialog h2 {margin:5px 0 0; font-size:clamp(15px,2vw,19px); line-height:1.25}
@@ -471,7 +482,7 @@ const eventmemTheme = (() => {
     .ems-workspace .emc-modal-backdrop,.ems-workspace .emg-modal-backdrop {z-index:11}
     .ems-select {position:relative; display:inline-block; color-scheme:inherit}
     .ems-select > button {min-width:90px; justify-content:space-between}
-    .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:5px; border:1px solid var(--em-border-hover); background:var(--em-panel); border-radius:12px; box-shadow:var(--em-shadow); color-scheme:inherit}
+    .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:5px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit}
     .ems-select-list > button {border-radius:8px; justify-content:start; white-space:normal; text-align:left}
     .ems-pref-tools {display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:7px 0 2px}
     .ems-pref-actions {display:flex; gap:6px; margin-inline-start:auto}
@@ -546,6 +557,10 @@ const eventmemTheme = (() => {
     .ems-dream-capsule[data-state='warn'] {color:var(--em-warning); border-color:color-mix(in srgb,var(--em-warning) 42%,var(--em-border))}
     .ems-dream-capsule[data-state='off'] {color:var(--em-text-secondary)}
     .ems-dream-capsule[data-state='error'] {color:var(--em-danger); border-color:color-mix(in srgb,var(--em-danger) 42%,var(--em-border))}
+    /* Border shimmer is mounted only while edge judging or Dreaming is actually running. */
+    @keyframes ems-border-flow {from {background-position:200% 0} to {background-position:-200% 0}}
+    .ems-dream-capsule[data-running], .ems-identity > .ems-button[data-running] {position:relative; border-color:transparent}
+    .ems-dream-capsule[data-running]::after, .ems-identity > .ems-button[data-running]::after {content:''; position:absolute; inset:-1px; border-radius:inherit; padding:1px; pointer-events:none; background:linear-gradient(100deg,transparent 20%,color-mix(in srgb,var(--em-success) 78%,transparent) 50%,transparent 80%) border-box; background-size:220% 100%; background-repeat:no-repeat; mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); mask-composite:exclude; animation:ems-border-flow 2.4s linear infinite}
     .ems-dream-notice {justify-content:space-between; background:var(--em-panel); margin-top:8px}
     .ems-dream-bento {grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr); align-items:start; gap:var(--ems-gap)}
     .ems-dream-filters {display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-bottom:9px}
@@ -636,7 +651,7 @@ const eventmemTheme = (() => {
     @container ems-workspace (max-width:900px) {.ems-brand {font-size:10px;letter-spacing:.06em}.ems-identity,.ems-command-actions {gap:4px}.ems-command {gap:5px}.ems-command-actions .ems-button {padding:4px 6px}.ems-theme-label {display:none}}
     @container ems-workspace (max-width:620px) {.ems-bento {grid-template-columns:minmax(0,1fr)}.ems-archive {height:auto; grid-template-rows:none}.ems-archive > :is(.ems-preferences,.ems-projects) {max-height:max(480px,calc(100dvh - 180px))}.ems-card {border-radius:14px}.ems-brand {display:none}.ems-identity > .ems-button {padding:4px 6px;font-size:10px}.ems-segments > button {padding:4px 7px}.ems-queue {max-width:110px;white-space:normal;text-align:center;line-height:1.1}.ems-kind-grid {gap:3px}.ems-kind {padding:5px}.ems-kind-name {font-size:11px;gap:3px}}
     @container ems-workspace (max-width:360px) {.ems-identity > .ems-button {white-space:normal;text-align:center;line-height:1.08}.ems-command {gap:3px}.ems-queue {font-size:9px !important}.ems-command-actions {gap:2px}}
-    @media(prefers-reduced-motion:reduce) {.ems-workspace::before,.ems-workspace *, .ems-workspace *::before,.ems-workspace *::after {animation-duration:.01ms !important; animation-delay:0ms !important; transition-duration:.01ms !important}}
+    @media(prefers-reduced-motion:reduce) {.ems-ambient {display:none}.ems-dream-capsule[data-running]::after,.ems-identity > .ems-button[data-running]::after {animation:none; background:none}.ems-workspace::before,.ems-workspace *, .ems-workspace *::before,.ems-workspace *::after {animation-duration:.01ms !important; animation-delay:0ms !important; transition-duration:.01ms !important}}
     `
     return module.exports
   })()
@@ -1046,9 +1061,30 @@ const eventmemTheme = (() => {
         }, [api, path, version, revision, interval])
         return { ...view, reload }
       }
-      function Card({ label, title, nth, className = '', action, children, tour }) {
-        return h('section', { className:`ems-card ${className}`, 'data-tour':tour, style:{ '--ems-n':nth || 0 } },
-          h('header', { className:'ems-card-head' }, h('div', null, h('div', { className:'ems-kicker' }, label), h('h2', null, title)), action), children)
+      const Rim = () => h('span', { className:'ems-rim', 'aria-hidden':true }, h('i', { className:'ems-rim-light' }))
+      const rimHandlers = {
+        onPointerEnter: event => {
+          const card = event.currentTarget
+          const light = card.querySelector(':scope > .ems-rim > .ems-rim-light')
+          if (light) {
+            const rect = card.getBoundingClientRect()
+            light.style.transform = `translate3d(${event.clientX - rect.left}px,${event.clientY - rect.top}px,0)`
+          }
+          card.setAttribute('data-rim', '')
+        },
+        onPointerMove: event => {
+          const card = event.currentTarget
+          if (!card.hasAttribute('data-rim')) return
+          const light = card.querySelector(':scope > .ems-rim > .ems-rim-light')
+          if (!light) return
+          const rect = card.getBoundingClientRect()
+          light.style.transform = `translate3d(${event.clientX - rect.left}px,${event.clientY - rect.top}px,0)`
+        },
+        onPointerLeave: event => event.currentTarget.removeAttribute('data-rim'),
+      }
+      function Card({ title, nth, className = '', action, children, tour }) {
+        return h('section', { className:`ems-card ${className}`, 'data-tour':tour, style:{ '--ems-n':nth || 0 }, ...rimHandlers },
+          Rim(), h('header', { className:'ems-card-head' }, h('div', null, h('h2', null, title)), action), children)
       }
       function Segments({ entries, value, change, label, groupRef, controls }) {
         const ix = Math.max(0, entries.findIndex(([key]) => key === value))
@@ -1111,7 +1147,7 @@ const eventmemTheme = (() => {
             tabIndex:key === value ? 0 : -1, onClick:() => change(key),
           }, name)))
       }
-      function Dialog({ title, close, closeLabel, eyebrow, children, wide, center, busy }) {
+      function Dialog({ title, close, closeLabel, children, wide, center, busy }) {
         const panel = useRef(null)
         const closeRef = useRef(close)
         closeRef.current = close
@@ -1168,7 +1204,7 @@ const eventmemTheme = (() => {
         // through the same exit handshake as the close button.
         const body = typeof children === 'function' ? children(leave) : children
         return h('div', { className: center ? 'ems-veil center' : 'ems-veil', 'data-leaving':leaving || undefined, onClick:e => { e.stopPropagation(); leave() }, onAnimationEnd:settle }, h('aside', { className:`ems-drawer${wide ? ' wide' : ''}`, ref:panel, role:'dialog', 'aria-modal':true, 'aria-label':title, onClick:e => e.stopPropagation(), onKeyDown:keys },
-          h('header', { className:'ems-drawer-head' }, h('div', null, h('div', { className:'ems-kicker' }, eyebrow), h('h2', null, title)), button('×', { onClick:() => leave(), disabled:busy, 'aria-label':closeLabel })), body))
+          h('header', { className:'ems-drawer-head' }, h('div', null, h('h2', null, title)), button('×', { onClick:() => leave(), disabled:busy, 'aria-label':closeLabel })), body))
       }
       function ErrorLine({ view, t }) {
         return view.error ? h('div', { className:'ems-error', role:'alert' }, h('span', null, view.error), button(t('重试'), { onClick:view.reload })) : null
@@ -1198,7 +1234,7 @@ const eventmemTheme = (() => {
       function Pulse({ stats, t, locale, jump }) {
         const [hot, setHot] = useState(null)
         const entries = kindShares(stats?.kinds)
-        return h(Card, { label:'03 / PULSE', title:t('记忆脉搏'), nth:2, className:'ems-pulse' },
+        return h(Card, { title:t('记忆脉搏'), nth:2, className:'ems-pulse' },
           h('div', { className:'ems-metrics' }, [['原子总数','events'],['有效边数','edges'],['已判对数','pairs']].map(([label,key]) => h('div', { key }, h('strong', null, number(stats?.[key], locale)), dim(t(label))))),
           h('div', { className:'ems-spectrum', 'aria-hidden':true, 'data-hot':hot || undefined }, entries.filter(item => item.count).map(({kind, ratio}) => h('span', { key:kind, 'data-active':hot === kind || undefined, style:{ flexGrow:ratio, '--ems-mineral':`var(--em-kind-${kind})` } }))),
           h('div', { className:'ems-kind-grid', 'aria-label':t('kind 分布') }, entries.map(({kind, ratio, count}) => h('button', {
@@ -1286,7 +1322,7 @@ const eventmemTheme = (() => {
           } catch (error) { setError(editError(error, t)) }
           finally { setBusy(false) }
         }
-        return h(Dialog, { title:t('删除常驻偏好'), eyebrow:'01 / PREFERENCES', center:true,
+        return h(Dialog, { title:t('删除常驻偏好'), center:true,
           closeLabel:t('关闭'), close:() => { if (!busy) close() }, busy }, dismiss => h(React.Fragment, null,
           h('p', null, t(notes.length === 1 ? '删除这条常驻偏好？' : '删除选中的常驻偏好？')),
           h('div', { className:'ems-document' }, notes.map(note => note.text).join('\n\n')),
@@ -1414,7 +1450,7 @@ const eventmemTheme = (() => {
         return h(React.Fragment, null, h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-archive' },
           h(ErrorLine, { view:archive, t }), h(ErrorLine, { view:stats, t }),
           savedMessage ? h('div', { className:'ems-dim ems-full', role:'status' }, savedMessage) : null,
-          h(Card, { label:'01 / PREFERENCES', title:t(layer === 'preferences' ? '常驻用户偏好与画像' : '会话活动'), className:'ems-preferences', tour:'preferences',
+          h(Card, { title:t(layer === 'preferences' ? '常驻用户偏好与画像' : '会话活动'), className:'ems-preferences', tour:'preferences',
             action:h(Segments, { label:t('会话记录'), entries:[['preferences',t('常驻偏好')],['sessions',t('会话活动')]], value:layer,
               change:value => { setSelection(null); setLayer(value) } }) },
             layer === 'preferences' ? h(React.Fragment, null,
@@ -1457,22 +1493,22 @@ const eventmemTheme = (() => {
               : h(React.Fragment, null,
                 h('div', { className:'ems-note-stack', tabIndex:data?.sessions?.length ? 0 : undefined, 'aria-label':t('会话记录') }, data?.sessions?.length ? data.sessions.map(session => h('div', { className:'ems-session', key:session.id },
                   h('strong', { title:session.id }, session.id), h('span', null, `${number(session.count, locale)} ${t('事件')}`), dim(`${guardDate(session.first, locale)} → ${guardDate(session.last, locale)}`))) : dim(t('暂无会话活动'))))),
-          h(Card, { label:'02 / PROJECTS', title:t('项目档案'), nth:1, className:'ems-projects', tour:'projects', action:button(t('刷新'), { onClick:archive.reload }) },
+          h(Card, { title:t('项目档案'), nth:1, className:'ems-projects', tour:'projects', action:button(t('刷新'), { onClick:archive.reload }) },
             projects.length ? h('div', { className:'ems-project-grid' }, projects.map(project => h('button', {
-              key:project.id, className:'ems-tile ems-project', type:'button', style:{ '--ems-heat':Math.sqrt(project.events / max || 0) }, onClick:() => { setSavedMessage(''); setDetail({project}) },
-            }, h('span', { className:'ems-project-title' }, h('strong', null, project.name), h('b', { title:t('事件') }, number(project.events, locale))),
+              key:project.id, className:'ems-tile ems-project', type:'button', style:{ '--ems-heat':Math.sqrt(project.events / max || 0) }, onClick:() => { setSavedMessage(''); setDetail({project}) }, ...rimHandlers,
+            }, Rim(), h('span', { className:'ems-project-title' }, h('strong', null, project.name), h('b', { title:t('事件') }, number(project.events, locale))),
               dim(project.description || t('暂无项目简介')), h('small', { title:`${t('最近活跃')} · ${guardDate(project.last, locale)}` }, guardDate(project.created_ts, locale, false), ' · ', relative(project.last, locale, t)))))
               : showProjectsExample ? h('div', { className:'ems-project-grid' }, SAMPLE_PROJECTS.map(([name, desc, count], idx) => h('div', {
                 key:`example-proj-${idx}`, className:'ems-tile ems-project ems-example', 'data-tour-example':'projects', 'aria-hidden':true,
-              }, h('span', { className:'ems-project-title' }, h('strong', null, t(name)), h('span', { className:'ems-example-head' }, h('span', { className:'ems-example-badge' }, t('示例')), h('b', { title:t('事件') }, number(count, locale)))),
+              }, Rim(), h('span', { className:'ems-project-title' }, h('strong', null, t(name)), h('span', { className:'ems-example-head' }, h('span', { className:'ems-example-badge' }, t('示例')), h('b', { title:t('事件') }, number(count, locale)))),
                 dim(t(desc)), h('small', null, `${number(count, locale)} ${t('事件')}`))))
               : dim(data ? t('暂无项目') : archive.error ? '—' : t('载入中'))),
           h(Pulse, { stats:stats.data, t, locale, jump }))),
-          detail && !removing ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), eyebrow:p ? '02 / PROJECTS' : '01 / PREFERENCES', closeLabel:t('关闭'), close, busy:editor.busy }, dismiss =>
+          detail && !removing ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), closeLabel:t('关闭'), close, busy:editor.busy }, dismiss =>
             p ? h(ProjectDetail, { project:p, api, t, locale, editState, close:dismiss, saved:message => dismiss(() => saved(detail, message)), jump:target => dismiss(() => { setDetail(null); jump(target) }) })
               : h(NoteDetail, { note:detail.note, original:detail.original, fileTime:detail.fileTime, api, t, editState, close:dismiss, saved:() => dismiss(() => saved(detail)),
                 remove:() => setRemoving({ notes:[detail.note], original:detail.original }) })) : null,
-          adding && preferences ? h(Dialog, { title:t('新增常驻偏好'), eyebrow:'01 / PREFERENCES', center:true, closeLabel:t('关闭'), close:() => setAdding(false) }, dismiss =>
+          adding && preferences ? h(Dialog, { title:t('新增常驻偏好'), center:true, closeLabel:t('关闭'), close:() => setAdding(false) }, dismiss =>
             h(AddPreference, {
               api, t, original:preferences.text ?? '', category,
               anchor:category === null ? null : [...notes].reverse().find(note => note.category === category) || null,
@@ -1667,7 +1703,7 @@ const eventmemTheme = (() => {
           try { setPeek(await api(`mem/events/${id}`)) }
           catch (error) { setPeekError(String(error.message || error)) }
         }
-        return h(Dialog, { title:t('条目详情'), eyebrow:'DREAMING / CLAIM', wide:true, closeLabel:t('关闭'), close, busy }, () =>
+        return h(Dialog, { title:t('条目详情'), wide:true, closeLabel:t('关闭'), close, busy }, () =>
           h(React.Fragment, null,
             h(DreamNotice, { views:[view], t, retry:view.reload }),
             actionError ? h('div', { className:'ems-error', role:'alert', 'data-claim-error':'' }, actionError) : null,
@@ -1793,7 +1829,7 @@ const eventmemTheme = (() => {
           })
           return post('apply', { idempotency_key:`apply:${runId}:${Date.now()}`, revision:detail.revision || 1, decisions }, `已处理 ${decisions.length} 项提案`)
         }
-        return h(Dialog, { title:`${t('运行详情')}${run ? ` #${run.id}` : ''}`, eyebrow:'DREAMING / DEEP', wide:true, closeLabel:t('关闭'), close, busy }, () =>
+        return h(Dialog, { title:`${t('运行详情')}${run ? ` #${run.id}` : ''}`, wide:true, closeLabel:t('关闭'), close, busy }, () =>
           h(React.Fragment, null,
             error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
             actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
@@ -1905,6 +1941,7 @@ const eventmemTheme = (() => {
           : `${t('自动整理已开启')} · ${t('已是最新')}`
         const capsuleState = unavailable ? 'error' : !data ? 'loading' : !data.llm_configured ? 'warn'
           : dream?.enabled === false ? 'off' : (pendingChanges > 0 || pendingClaims > 0) ? 'warn' : 'ok'
+        const dreamRunning = organizing || runs.some(run => run.status === 'running')
         const refresh = () => { statusView.reload(); configView.reload(); runsView.reload(); claimsView.reload() }
         const reloadAll = () => { setTick(n => n + 1); statusView.reload(); runsView.reload() }
         const organizeNew = async () => {
@@ -1941,7 +1978,7 @@ const eventmemTheme = (() => {
         return h(React.Fragment, null,
           h('div', { className:'ems-scroll' }, h('div', { className:'ems-dream-wrap' },
             h('div', { className:'ems-dream-top' },
-              h('span', { className:'ems-dream-capsule', 'data-state':capsuleState, role:'status' },
+              h('span', { className:'ems-dream-capsule', 'data-state':capsuleState, 'data-running':dreamRunning || undefined, role:'status' },
                 statusDot(capsuleState === 'ok'), capsule),
               h('div', { className:'ems-dream-top-actions' },
                 button(t('开始深度整理'), { className:'ems-button strong', 'data-dream-start':'', onClick:() => setDeepOpen(true) }),
@@ -1951,7 +1988,7 @@ const eventmemTheme = (() => {
             organizeError ? h('div', { className:'ems-error ems-dream-incremental-error', role:'alert', 'data-dream-incremental-error':'' }, organizeError) : null,
             h(DreamNotice, { views:dreamViews, t, retry:refresh, forcedUnavailable:unavailable }),
             h('div', { className:'ems-bento ems-dream-bento' },
-              h(Card, { label:'01 / REVIEW', title:t('待审核'), nth:0, className:'ems-dream-review', tour:'dream-review',
+              h(Card, { title:t('待审核'), nth:0, className:'ems-dream-review', tour:'dream-review',
                 action:button(t('刷新'), { onClick:refresh }) },
                 actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
                 h('div', { className:'ems-dream-filters' },
@@ -1997,7 +2034,7 @@ const eventmemTheme = (() => {
                           'data-claim-reject-confirm-submit':'',
                           onClick:() => { const reason = rejectReason.trim(); return actClaim(claim, 'reject', reason ? { reason } : null) } }))) : null)
                 })) : h('div', { className:'ems-dream-empty' }, t(claimsView.loading ? '载入中' : '暂无待审核条目'))),
-              h(Card, { label:'02 / TIMELINE', title:t('整理记录'), nth:1, className:'ems-dream-history' },
+              h(Card, { title:t('整理记录'), nth:1, className:'ems-dream-history' },
                 runs.length ? h('div', { className:'ems-dream-list ems-dream-run-list' }, runs.map(run => {
                   const deep = run.kind === 'deep'
                   const applied = run.detail?.applied_count
@@ -2297,7 +2334,7 @@ const eventmemTheme = (() => {
           finally { setBusy('') }
         }
         const protocolLabel = value => DREAM_PROTOCOLS.find(([key]) => key === value)?.[1] || value
-        return h(Dialog, { title:t('管理模型与端点'), eyebrow:'DREAMING / MODELS', wide:true, center:true,
+        return h(Dialog, { title:t('管理模型与端点'), wide:true, center:true,
           closeLabel:t('关闭'), close, busy:Boolean(busy) }, () =>
           h('div', { className:'ems-provider-manager', 'data-provider-manager':'' },
             error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
@@ -2526,7 +2563,7 @@ const eventmemTheme = (() => {
         return h(React.Fragment, null,
           h('section', { className:'ems-subcard ems-dream-settings-card', 'data-settings-section':'dreaming' },
             h('div', { className:'ems-subcard-head' },
-              h('div', null, h('div', { className:'ems-kicker' }, 'DREAMING'), h('h3', null, t('梦境整理'))),
+              h('div', null, h('h3', null, t('梦境整理'))),
               h('span', { className:'ems-dim' }, t('可分别指定模型与思考强度'))),
             h(DreamNotice, { views:[view], t, retry:view.reload }),
             !form ? (view.error ? null : dim(t('载入中'))) : h(React.Fragment, null,
@@ -2645,7 +2682,7 @@ const eventmemTheme = (() => {
           finally { setBusy(false) }
         }
         const unavailable = (Boolean(estimate) && estimate.available === false) || unavailableApi
-        return h(Dialog, { title:t('开始深度整理'), eyebrow:'DREAMING / DEEP', wide:true, closeLabel:t('关闭'), close, busy }, () =>
+        return h(Dialog, { title:t('开始深度整理'), wide:true, closeLabel:t('关闭'), close, busy }, () =>
           h(React.Fragment, null,
             h('div', { className:'ems-form-grid ems-dream-fields' },
               h('label', { className:'ems-field' }, h('span', null, t('分析项目')),
@@ -2692,7 +2729,7 @@ const eventmemTheme = (() => {
         const logs = view.data?.logs || []
         const filtered = logs.filter(row => (!level || row.level === level) && (!needle || `${row.level} ${row.name} ${row.message}`.toLocaleLowerCase().includes(needle)))
         useEffect(() => { if (follow && area.current) area.current.scrollTop = area.current.scrollHeight }, [view.data, level, query, follow])
-        return h(Card, { label:'LOGS', title:t('实时日志'), className:'ems-terminal' },
+        return h(Card, { title:t('实时日志'), className:'ems-terminal' },
           h(ErrorLine, { view, t }),
           h('div', { className:'ems-terminal-tools' }, h('div', { className:'ems-chips', role:'group', 'aria-label':t('日志级别') }, ['',...LOG_LEVELS].map(name => button(name || t('全部'), { key:name, 'aria-pressed':level === name, onClick:() => setLevel(name) }))),
             h('input', { className:'ems-input', type:'search', value:query, onChange:e => setQuery(e.target.value), placeholder:t('搜索日志'), 'aria-label':t('搜索日志') }),
@@ -2743,7 +2780,7 @@ const eventmemTheme = (() => {
           } catch (error) { setError(`${t('保存失败')}：${String(error.message || error)}`) }
           finally { setBusy(false) }
         }
-        return h(Card, { label:'03 / BUDGET', title:t('记忆预算'), nth:2, className:'ems-budget ems-full',
+        return h(Card, { title:t('记忆预算'), nth:2, className:'ems-budget ems-full',
           action:h('div', { className:'ems-chips' }, dim(dirty ? t('有未保存的预算改动') : t('预算与生效值一致'))) },
           h(ErrorLine, { view:config, t }),
           dim(t('只保存修改过的预算。')),
@@ -2821,10 +2858,10 @@ const eventmemTheme = (() => {
           } catch (error) { setActionError(`${t('立即处理失败')}：${String(error.message || error)}`) }
           finally { setBusy(false) }
         }
-        const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, onClick:() => setDrawer({ id, title, ...extra }) },
-          h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
+        const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, onClick:() => setDrawer({ id, title, ...extra }), ...rimHandlers },
+          Rim(), h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
         return h(React.Fragment, null, h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-engine-grid' },
-          h(Card, { label:'01 / SERVICE', title:t('服务与调度'), nth:0, className:'ems-service ems-full',
+          h(Card, { title:t('服务与调度'), nth:0, className:'ems-service ems-full',
             action:h('div', { className:'ems-chips' },
               button(t('立即处理'), { disabled:busy || !health, onClick:runNow }),
               button(t('配置与历史重算'), { onClick:() => setDrawer({ id:'schedule', title:t('配置与历史重算') }) })) },
@@ -2851,11 +2888,11 @@ const eventmemTheme = (() => {
                 statusDot(!run.skipped), h('time', null, guardDate(run.ts, locale)), dim(run.skipped || t('完成')),
                 h('span', { className:'ems-pass-pairs' }, `${number(run.pairs, locale)} ${t('对')}`), h('span', { 'aria-hidden':true }, '→'),
                 h('span', { className:'ems-pass-edges' }, `${number(run.edges, locale)} ${t('边')}`), h('code', null, run.backend || '—'))))) : dim(t('暂无运行记录'))),
-          h(Card, { label:'02 / MODELS', title:t('模型与后端'), nth:1, className:'ems-models ems-hardware ems-full', tour:'models-runtime' },
+          h(Card, { title:t('模型与后端'), nth:1, className:'ems-models ems-hardware ems-full', tour:'models-runtime' },
             h(ErrorLine, { view:hardware, t }),
             h('section', { className:'ems-subcard ems-route' },
               h('div', { className:'ems-subcard-head' },
-                h('div', null, h('div', { className:'ems-kicker' }, 'ROUTING'), h('h3', null, t('关系判边'))),
+                h('div', null, h('h3', null, t('关系判边'))),
                 h('div', { className:'ems-chain-state' }, statusDot(Boolean(active)), h('span', null, t('当前生效链路')),
                   h('code', null, active || t('未选择')), active ? dim(t(live ? '当前轮' : '上次使用')) : null)),
               h('div', { className:'ems-node-grid' },
@@ -2866,57 +2903,62 @@ const eventmemTheme = (() => {
                 h('span', { className:'ems-runtime-entry-meta' }, statusDot(Boolean(hardware.data?.llama?.build || hardware.data?.embedding?.ready)), dim(`GGUF ${modelCount}`, { className:'ems-dim ems-mono' })))),
             h('div', { ref:dreamRef }, h(DreamSettings, { api, t, notify, version, onOpenProviders:(providers, onSaved) => setProviderDialog({ providers, onSaved }) }))),
           h(BudgetCard, { api, t, locale, version, notify }),
-          failures?.count ? h(Card, { label:'04 / EXTRACTION', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:3, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
+          failures?.count ? h(Card, { title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:3, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
             dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null)),
-          drawer ? h(Dialog, { title:drawer.title, eyebrow:'SETTINGS / CONTROL', wide:true, closeLabel:t('关闭'), close: () => { setDrawer(null); hardware.reload(); stats.reload() } },
+          drawer ? h(Dialog, { title:drawer.title, wide:true, closeLabel:t('关闭'), close: () => { setDrawer(null); hardware.reload(); stats.reload() } },
             renderControl(drawer), drawer.id === 'schedule' ? h('div', { className:'ems-history' }, h('div', null, button(t('清空连边并重跑'), { 'aria-expanded':drawer.confirm || false, disabled:busy || !health, onClick:() => setDrawer({ ...drawer, confirm:true }) })),
               drawer.confirm ? h('div', { className:'ems-error' }, t('确认清空全部边和判过的对？删除后不可恢复。'), button(t('返回'), { onClick:() => setDrawer({ ...drawer, confirm:false }) }), button(t('清空连边并重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '连边数据已清空，游标已归零。'); setDrawer({ ...drawer, confirm:false }) } })) : null) : null) : null,
           providerDialog ? h(ProviderManager, { api, t, notify, providers:providerDialog.providers, onSaved:providerDialog.onSaved, close:() => setProviderDialog(null) }) : null)
       }
 
-      const specularTargets = '.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project'
-      function useProjectionPointer() {
+      function useAmbientGlow() {
         const root = useRef(null)
-        const state = useRef({ frame:null, lit:[], x:0, y:0, target:null, stage:null, view:null })
-        const clear = () => {
-          const pending = state.current
-          if (pending.frame !== null) pending.view?.cancelAnimationFrame(pending.frame)
-          pending.frame = null
-          pending.lit.forEach(node => node.removeAttribute('data-specular'))
-          pending.lit = []
-          pending.stage?.removeAttribute('data-pointer')
-          pending.stage = null; pending.target = null; pending.view = null
-        }
-        useEffect(() => clear, [])
-        const move = event => {
-          const stage = root.current, pending = state.current
-          if (!stage) return
-          pending.x = event.clientX; pending.y = event.clientY; pending.target = event.target
-          pending.stage = stage; pending.view = stage.ownerDocument.defaultView
-          if (pending.frame !== null) return
-          pending.frame = pending.view.requestAnimationFrame(() => {
-            pending.frame = null
-            if (!root.current) return
-            const box = stage.getBoundingClientRect()
-            stage.style.setProperty('--mx', `${pending.x - box.left}px`)
-            stage.style.setProperty('--my', `${pending.y - box.top}px`)
-            stage.setAttribute('data-pointer', '')
-            const lit = []
-            let node = pending.target?.closest?.(specularTargets)
-            while (node && stage.contains(node)) { lit.push(node); node = node.parentElement?.closest(specularTargets) }
-            pending.lit.filter(node => !lit.includes(node)).forEach(node => node.removeAttribute('data-specular'))
-            for (const item of lit) {
-              const rect = item.getBoundingClientRect()
-              const scaleX = rect.width ? (item.offsetWidth || rect.width) / rect.width : 1
-              const scaleY = rect.height ? (item.offsetHeight || rect.height) / rect.height : 1
-              item.style.setProperty('--ems-local-x', `${(pending.x - rect.left) * scaleX}px`)
-              item.style.setProperty('--ems-local-y', `${(pending.y - rect.top) * scaleY}px`)
-              item.setAttribute('data-specular', '')
+        const glow = useRef(null)
+        useEffect(() => {
+          const stage = root.current, node = glow.current
+          const view = stage?.ownerDocument?.defaultView
+          if (!stage || !node || !view?.addEventListener) return undefined
+          if (view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
+          const state = { frame:null, curX:0, curY:0, targetX:0, targetY:0, started:false, on:false }
+          const stop = () => { if (state.frame !== null) view.cancelAnimationFrame(state.frame); state.frame = null }
+          const settle = () => {
+            state.frame = null
+            const dx = state.targetX - state.curX, dy = state.targetY - state.curY
+            if (!state.on || (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5)) {
+              if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
+                state.curX = state.targetX; state.curY = state.targetY
+                node.style.transform = `translate3d(${state.curX}px,${state.curY}px,0)`
+              }
+              return
             }
-            pending.lit = lit
-          })
-        }
-        return { root, move, clear }
+            state.curX += dx * 0.12; state.curY += dy * 0.12
+            node.style.transform = `translate3d(${state.curX}px,${state.curY}px,0)`
+            state.frame = view.requestAnimationFrame(settle)
+          }
+          const schedule = () => { if (state.frame === null) state.frame = view.requestAnimationFrame(settle) }
+          const move = event => {
+            if (view.document.hidden) return
+            const box = stage.getBoundingClientRect()
+            const tx = event.clientX - box.left, ty = event.clientY - box.top
+            if (!state.started) { state.started = true; state.curX = tx; state.curY = ty }
+            if (state.on && tx === state.targetX && ty === state.targetY) return
+            state.targetX = tx; state.targetY = ty
+            if (!state.on) { state.on = true; node.setAttribute('data-on', '') }
+            schedule()
+          }
+          const leave = () => { state.on = false; node.removeAttribute('data-on'); stop() }
+          const visibility = () => { if (view.document.hidden) stop(); else if (state.on) schedule() }
+          view.addEventListener('pointermove', move, { passive:true })
+          stage.addEventListener('pointerleave', leave)
+          view.document?.addEventListener?.('visibilitychange', visibility)
+          return () => {
+            stop()
+            view.removeEventListener('pointermove', move)
+            stage.removeEventListener('pointerleave', leave)
+            view.document?.removeEventListener?.('visibilitychange', visibility)
+          }
+        }, [])
+        return { root, glow }
       }
       function Onboarding({ step, setStep, close, openModels, connected, root, locale, t }) {
         const backdrop = useRef(null), panel = useRef(null), light = useRef(null), body = useRef(null)
@@ -3070,7 +3112,7 @@ const eventmemTheme = (() => {
         const [space, setSpace] = useState('archive')
         const [graphSeen, setGraphSeen] = useState(false)
         const [transition, setTransition] = useState(null)
-        const projection = useProjectionPointer()
+        const projection = useAmbientGlow()
         const [intent, setIntent] = useState(null)
         const [requested, setRequested] = useState(null)
         const [focusDreaming, setFocusDreaming] = useState(null)
@@ -3116,6 +3158,7 @@ const eventmemTheme = (() => {
           }
         })
         const queued = Boolean(runtime?.schedule?.forced_run)
+        const edgeRunning = !offline && Boolean(status?.live)
         const healthLabel = shutdownRequested ? t('服务已停止') : offline ? t('daemon 不可达') : health ? `ok${health.schema == null ? '' : ` · schema ${health.schema}`}` : t('连接中…')
         const queuePending = configVersion > applied
         useEffect(() => {
@@ -3208,11 +3251,12 @@ const eventmemTheme = (() => {
           finally { setQueueBusy(false) }
         }
         const appearance = t(({ paper:'浅色', obsidian:'暗黑', host:'跟随宿主' })[mode] || '跟随宿主')
-        return h('div', { className:'ems-workspace', 'data-host':host, ref:projection.root, onPointerMove:projection.move, onPointerLeave:projection.clear },
+        return h('div', { className:'ems-workspace', 'data-host':host, ref:projection.root },
+          h('div', { className:'ems-ambient', ref:projection.glow, 'aria-hidden':true }),
           h('header', { className:'ems-command' },
             h('div', { className:'ems-identity', ref:popref }, h('b', { className:'ems-brand' }, 'EVENTMEM'),
-              button(h(React.Fragment, null, statusDot(!offline && Boolean(health), !offline && Boolean(health)), h('span', { role:'status' }, healthLabel)), { ref:statusButton, onClick:() => setPopped(!popped), 'aria-expanded':popped, 'aria-label':`${t('服务状态')} · ${healthLabel}` }),
-              popped ? h('section', { className:'ems-health-pop', 'aria-label':t('服务状态') }, h('div', { className:'ems-kicker' }, 'SERVICE / STATUS'), h('code', null, health?.db || '—'), dim(`PID · ${health?.pid ?? '—'}`),
+              button(h(React.Fragment, null, statusDot(!offline && Boolean(health), !offline && Boolean(health)), h('span', { role:'status' }, healthLabel)), { ref:statusButton, 'data-running':edgeRunning || undefined, onClick:() => setPopped(!popped), 'aria-expanded':popped, 'aria-label':`${t('服务状态')} · ${healthLabel}` }),
+              popped ? h('section', { className:'ems-health-pop', 'aria-label':t('服务状态') }, h('code', null, health?.db || '—'), dim(`PID · ${health?.pid ?? '—'}`),
                 lifecycleLabel ? dim(lifecycleLabel, { 'data-lifecycle':lifecycle.mode }) : null,
                 h('div', { className:'ems-health-actions' },
                   button(t('重启服务'), { onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmRestart(true) }, disabled:offline || !health?.instance_id || restartPending || stopping }),
@@ -3223,11 +3267,11 @@ const eventmemTheme = (() => {
               button(t('指南'), { 'data-ems-onboarding-open':'', onClick:openGuide }),
               button(h(React.Fragment, null, h('span', { 'aria-hidden':true }, mode === 'paper' ? '☀' : mode === 'obsidian' ? '☾' : '◐'), h('span', { className:'ems-theme-label' }, appearance)), { onClick:cycleTheme, title:appearance, 'aria-label':appearance }))),
           effectiveServiceState ? h('div', { className:'ems-restart', role:'status' }, effectiveServiceState) : null,
-          confirmRestart ? h(Dialog, { title:t('重启服务'), center:true, eyebrow:'SERVICE / RESTART', closeLabel:t('关闭'), close:() => setConfirmRestart(false) }, dismiss => h(React.Fragment, null,
+          confirmRestart ? h(Dialog, { title:t('重启服务'), center:true, closeLabel:t('关闭'), close:() => setConfirmRestart(false) }, dismiss => h(React.Fragment, null,
             h('p', null, t('重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。')),
             h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => dismiss() }),
               button(t('重启服务'), { className:'ems-button strong', onClick:() => dismiss(() => { setConfirmRestart(false); restart() }) })))) : null,
-          confirmShutdown ? h(Dialog, { title:t('停止服务'), center:true, eyebrow:'SERVICE / SHUTDOWN', closeLabel:t('关闭'), close:() => setConfirmShutdown(false) }, dismiss => h(React.Fragment, null,
+          confirmShutdown ? h(Dialog, { title:t('停止服务'), center:true, closeLabel:t('关闭'), close:() => setConfirmShutdown(false) }, dismiss => h(React.Fragment, null,
             h('p', null, t('停止 eventmem 服务？服务会先处理完正在进行的工作，然后退出，且不会自动重新启动。')),
             h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => dismiss() }),
               button(t('停止服务'), { className:'ems-button strong ems-pref-danger', disabled:stopping, onClick:() => dismiss(() => { setConfirmShutdown(false); runShutdown() }) })))) : null,

@@ -89,6 +89,23 @@ function createGraphPage(React) {
   const btn = (text, props = {}) => h('button', { type: 'button', ...props, className: `em-atlas-btn${props.className ? ' ' + props.className : ''}` }, text)
   const menuItem = (text, props) => btn(text, { ...props, className: 'em-atlas-menu-item' })
   const mono = (text) => h('span', { className: 'em-atlas-mono' }, text)
+  const rim = () => h('span', { className: 'ems-rim', 'aria-hidden': true }, h('i', { className: 'ems-rim-light' }))
+  const rimHandlers = {
+    onPointerEnter: (e) => {
+      const light = e.currentTarget.querySelector(':scope > .ems-rim > .ems-rim-light')
+      if (!light) return
+      const r = e.currentTarget.getBoundingClientRect()
+      light.style.transform = `translate3d(${e.clientX - r.left}px,${e.clientY - r.top}px,0)`
+      e.currentTarget.setAttribute('data-rim', '')
+    },
+    onPointerMove: (e) => {
+      const light = e.currentTarget.querySelector(':scope > .ems-rim > .ems-rim-light')
+      if (!light) return
+      const r = e.currentTarget.getBoundingClientRect()
+      light.style.transform = `translate3d(${e.clientX - r.left}px,${e.clientY - r.top}px,0)`
+    },
+    onPointerLeave: (e) => e.currentTarget.removeAttribute('data-rim'),
+  }
   const svg = (name, size = 16) => h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
     stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: 'false' },
   h('path', { d: ICON_PATH[name] }))
@@ -254,29 +271,30 @@ function createGraphPage(React) {
         ['一', '二', '三', '四', '五', '六', '日'].map((d) => h('span', { key: d, className: 'em-atlas-weekday' }, t(d))),
         M.calendarDays(month).map(({ day, n, inMonth }) => {
           const count = dateCount(day), total = totals.get(day) || 0
-          return h('button', { key: day, type: 'button', className: 'em-atlas-day', disabled: !total,
+          return h('button', { key: day, type: 'button', className: 'em-atlas-day', disabled: !total, ...rimHandlers,
             'data-out': !inMonth, 'data-level': !count ? 0 : Math.min(4, Math.floor(Math.log2(count)) + 1),
             title: `${day} · ${count} ${t('原子')}${count !== total ? ` / ${total}` : ''}`,
             'aria-label': `${day} · ${count} ${t('原子')}`, onClick: () => enter('date', day),
-          }, h('span', { className: 'em-atlas-mono' }, n), count > 0 && h('span', { className: 'em-atlas-day-count' }, count))
+          }, rim(), h('span', { className: 'em-atlas-mono' }, n), count > 0 && h('span', { className: 'em-atlas-day-count' }, count))
         })))
     const projects = h('div', { className: 'em-atlas-projects' }, projectGroups.length ? projectGroups.map((group) => {
       const project = group.project || {}, count = facets.project.get(group.key)?.n || 0
       const line = project.description
       const intro = project.intro
-      return h('button', { key: group.key, type: 'button', className: 'em-atlas-project', onClick: () => enter('project', group.key),
+      return h('button', { key: group.key, type: 'button', className: 'em-atlas-project', onClick: () => enter('project', group.key), ...rimHandlers,
         title: `${group.label} · ${count} ${t('原子')}`, 'aria-label': `${group.label} · ${count} ${t('原子')}` },
-      h('span', { className: 'em-atlas-project-count' }, count),
+      rim(), h('span', { className: 'em-atlas-project-count' }, count),
       h('strong', { className: 'em-atlas-project-name' }, group.label),
       M.dayKey(project.created_ts) && h('time', { className: 'em-atlas-project-date', dateTime: M.dayKey(project.created_ts) }, M.dayKey(project.created_ts)),
       line && h('span', { className: 'em-atlas-project-line' }, line),
       intro && intro !== line && h('span', { className: 'em-atlas-project-intro' }, intro))
     }) : h('div', { className: 'em-atlas-caption' }, t('暂无项目')))
-    const card = (key, title, kicker, hint, body) => {
+    const card = (key, title, hint, body) => {
       const active = key === dimension
-      return h('article', { className: 'em-atlas-card', key, 'data-active': active },
+      return h('article', { className: 'em-atlas-card', key, 'data-active': active, ...rimHandlers },
+        rim(),
         h('button', { className: 'em-atlas-tab', type: 'button', 'aria-pressed': active, onClick: () => setDimension(key) },
-          h('span', { className: 'em-atlas-kicker' }, kicker), h('span', null, t(title))),
+          h('span', null, t(title))),
         h('div', { className: 'em-atlas-card-body', ref: (el) => el?.toggleAttribute('inert', !active), 'aria-hidden': !active },
           h('h2', { className: 'em-atlas-title' }, t(title)),
           h('p', { className: 'em-atlas-subtitle' }, t(hint)), body))
@@ -284,8 +302,8 @@ function createGraphPage(React) {
     return h('section', { className: 'em-atlas-entry', hidden: !ready, 'aria-label': t('选择探索维度'), 'aria-hidden': !entryActive,
       ref: (el) => el?.toggleAttribute('inert', !entryActive) },
       h('div', { className: 'em-atlas-stack' },
-        card('date', '按日期探索', '01 / CALENDAR', '从一天出发，沿记忆的关系漫游。', calendar),
-        card('project', '按项目探索', '02 / PROJECTS', '从一个项目出发，探索它的记忆星系。', projects)))
+        card('date', '按日期探索', '从一天出发，沿记忆的关系漫游。', calendar),
+        card('project', '按项目探索', '从一个项目出发，探索它的记忆星系。', projects)))
   }
 
   function GraphPage({ api, t = (x) => x, host, themeMode, onCycleTheme, intent }) {

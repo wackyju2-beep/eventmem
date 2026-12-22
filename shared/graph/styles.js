@@ -314,15 +314,12 @@ const LAYOUT_CSS = `
   overscroll-behavior: contain;
 }
 .em-atlas-card[data-active='false'] .em-atlas-card-body { visibility: hidden; }
-.em-atlas-title, .em-atlas-kicker, .em-atlas-subtitle { margin: 0; }
+.em-atlas-title, .em-atlas-subtitle { margin: 0; }
 .em-atlas-title { font-size: clamp(1.15rem, 3cqi, 1.75rem); line-height: 1.14; }
-.em-atlas-kicker {
-  color: var(--em-accent);
-  font: 600 .7rem/1.2 var(--em-mono);
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
 .em-atlas-subtitle { color: var(--em-text-secondary); font-size: .85rem; line-height: 1.35; }
+.em-atlas :is(.em-atlas-card,.em-atlas-day,.em-atlas-project) > .ems-rim {position:absolute; inset:0; z-index:0; pointer-events:none; border-radius:inherit; overflow:hidden; padding:1px; opacity:0; transition:opacity 160ms ease; mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); mask-composite:exclude}
+.em-atlas :is(.em-atlas-card,.em-atlas-day,.em-atlas-project)[data-rim] > .ems-rim {opacity:1}
+.em-atlas .ems-rim-light {position:absolute; left:-160px; top:-160px; width:320px; height:320px; border-radius:50%; pointer-events:none; background:radial-gradient(circle,color-mix(in srgb,var(--em-text-primary) 34%,transparent) 0%,transparent 68%); transform:translate3d(0,0,0)}
 
 .em-atlas-month {
   display: flex;

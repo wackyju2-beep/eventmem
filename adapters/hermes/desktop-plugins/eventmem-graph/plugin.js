@@ -19,25 +19,33 @@ const eventmemTheme = (() => {
     })
 
     const LIGHT = Object.freeze({
-      'canvas-bg': '#f5f4f0', panel: '#faf9f6', surface: '#ffffff',
+      'canvas-bg': '#f0efea', panel: '#faf9f6', surface: '#ffffff', elevated: '#fffefa',
       border: 'rgba(15, 23, 42, 0.08)', 'border-hover': 'rgba(15, 23, 42, 0.16)',
       'text-primary': '#18181b', 'text-secondary': '#52525b', 'text-weak': '#71717a',
       'primary-bg': '#18181b', 'primary-fg': '#fafafa', accent: '#52525b',
       hover: 'rgba(24, 24, 27, 0.045)', selected: 'rgba(24, 24, 27, 0.08)',
-      shadow: '0 8px 24px rgba(24, 24, 27, 0.06)', overlay: '#f5f4f0',
-      'glass-bg': 'rgba(250, 249, 246, 0.84)', blur: '12px',
+      'panel-shadow': '0 1px 2px rgba(24, 24, 27, 0.04), 0 10px 28px rgba(24, 24, 27, 0.05)',
+      shadow: '0 1px 2px rgba(24, 24, 27, 0.05), 0 14px 36px rgba(24, 24, 27, 0.10)',
+      'rim-top': 'inset 0 1px 0 rgba(255, 255, 255, 0.75)',
+      overlay: 'rgba(24, 24, 27, 0.22)',
+      glow: 'rgba(96, 118, 156, 0.85)', grain: '0.025',
+      'glass-bg': 'rgba(250, 249, 246, 0.86)', blur: '12px',
       'kind-decision': '#596d83', 'kind-attempt': '#8a6c41', 'kind-result': '#4a7468',
       'kind-change': '#796683', 'kind-lesson': '#925b59',
     })
 
     const DARK = Object.freeze({
-      'canvas-bg': '#0e0e10', panel: '#141417', surface: '#1b1b1f',
+      'canvas-bg': '#0b0b0d', panel: '#141417', surface: '#1b1b1f', elevated: '#1f1f24',
       border: 'rgba(255, 255, 255, 0.08)', 'border-hover': 'rgba(255, 255, 255, 0.16)',
       'text-primary': '#f4f4f5', 'text-secondary': '#a1a1aa', 'text-weak': '#71717a',
       'primary-bg': '#f4f4f5', 'primary-fg': '#09090b', accent: '#d4d4d8',
       hover: 'rgba(244, 244, 245, 0.055)', selected: 'rgba(244, 244, 245, 0.10)',
-      shadow: '0 8px 24px rgba(0, 0, 0, 0.28)', overlay: '#0e0e10',
-      'glass-bg': 'rgba(27, 27, 31, 0.82)', blur: '14px',
+      'panel-shadow': '0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.30)',
+      shadow: '0 1px 2px rgba(0, 0, 0, 0.45), 0 16px 40px rgba(0, 0, 0, 0.48)',
+      'rim-top': 'inset 0 1px 0 rgba(255, 255, 255, 0.07)',
+      overlay: 'rgba(0, 0, 0, 0.45)',
+      glow: 'rgba(168, 186, 218, 0.9)', grain: '0.03',
+      'glass-bg': 'rgba(31, 31, 36, 0.86)', blur: '14px',
       'kind-decision': '#9baec5', 'kind-attempt': '#c5ad86', 'kind-result': '#86b1a3',
       'kind-change': '#b2a0be', 'kind-lesson': '#c39895',
     })
@@ -2587,15 +2595,12 @@ const { createGraphPage } = (() => {
       overscroll-behavior: contain;
     }
     .em-atlas-card[data-active='false'] .em-atlas-card-body { visibility: hidden; }
-    .em-atlas-title, .em-atlas-kicker, .em-atlas-subtitle { margin: 0; }
+    .em-atlas-title, .em-atlas-subtitle { margin: 0; }
     .em-atlas-title { font-size: clamp(1.15rem, 3cqi, 1.75rem); line-height: 1.14; }
-    .em-atlas-kicker {
-      color: var(--em-accent);
-      font: 600 .7rem/1.2 var(--em-mono);
-      letter-spacing: .08em;
-      text-transform: uppercase;
-    }
     .em-atlas-subtitle { color: var(--em-text-secondary); font-size: .85rem; line-height: 1.35; }
+    .em-atlas :is(.em-atlas-card,.em-atlas-day,.em-atlas-project) > .ems-rim {position:absolute; inset:0; z-index:0; pointer-events:none; border-radius:inherit; overflow:hidden; padding:1px; opacity:0; transition:opacity 160ms ease; mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); mask-composite:exclude}
+    .em-atlas :is(.em-atlas-card,.em-atlas-day,.em-atlas-project)[data-rim] > .ems-rim {opacity:1}
+    .em-atlas .ems-rim-light {position:absolute; left:-160px; top:-160px; width:320px; height:320px; border-radius:50%; pointer-events:none; background:radial-gradient(circle,color-mix(in srgb,var(--em-text-primary) 34%,transparent) 0%,transparent 68%); transform:translate3d(0,0,0)}
 
     .em-atlas-month {
       display: flex;
@@ -3692,6 +3697,23 @@ const { createGraphPage } = (() => {
       const btn = (text, props = {}) => h('button', { type: 'button', ...props, className: `em-atlas-btn${props.className ? ' ' + props.className : ''}` }, text)
       const menuItem = (text, props) => btn(text, { ...props, className: 'em-atlas-menu-item' })
       const mono = (text) => h('span', { className: 'em-atlas-mono' }, text)
+      const rim = () => h('span', { className: 'ems-rim', 'aria-hidden': true }, h('i', { className: 'ems-rim-light' }))
+      const rimHandlers = {
+        onPointerEnter: (e) => {
+          const light = e.currentTarget.querySelector(':scope > .ems-rim > .ems-rim-light')
+          if (!light) return
+          const r = e.currentTarget.getBoundingClientRect()
+          light.style.transform = `translate3d(${e.clientX - r.left}px,${e.clientY - r.top}px,0)`
+          e.currentTarget.setAttribute('data-rim', '')
+        },
+        onPointerMove: (e) => {
+          const light = e.currentTarget.querySelector(':scope > .ems-rim > .ems-rim-light')
+          if (!light) return
+          const r = e.currentTarget.getBoundingClientRect()
+          light.style.transform = `translate3d(${e.clientX - r.left}px,${e.clientY - r.top}px,0)`
+        },
+        onPointerLeave: (e) => e.currentTarget.removeAttribute('data-rim'),
+      }
       const svg = (name, size = 16) => h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
         stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: 'false' },
       h('path', { d: ICON_PATH[name] }))
@@ -3857,29 +3879,30 @@ const { createGraphPage } = (() => {
             ['一', '二', '三', '四', '五', '六', '日'].map((d) => h('span', { key: d, className: 'em-atlas-weekday' }, t(d))),
             M.calendarDays(month).map(({ day, n, inMonth }) => {
               const count = dateCount(day), total = totals.get(day) || 0
-              return h('button', { key: day, type: 'button', className: 'em-atlas-day', disabled: !total,
+              return h('button', { key: day, type: 'button', className: 'em-atlas-day', disabled: !total, ...rimHandlers,
                 'data-out': !inMonth, 'data-level': !count ? 0 : Math.min(4, Math.floor(Math.log2(count)) + 1),
                 title: `${day} · ${count} ${t('原子')}${count !== total ? ` / ${total}` : ''}`,
                 'aria-label': `${day} · ${count} ${t('原子')}`, onClick: () => enter('date', day),
-              }, h('span', { className: 'em-atlas-mono' }, n), count > 0 && h('span', { className: 'em-atlas-day-count' }, count))
+              }, rim(), h('span', { className: 'em-atlas-mono' }, n), count > 0 && h('span', { className: 'em-atlas-day-count' }, count))
             })))
         const projects = h('div', { className: 'em-atlas-projects' }, projectGroups.length ? projectGroups.map((group) => {
           const project = group.project || {}, count = facets.project.get(group.key)?.n || 0
           const line = project.description
           const intro = project.intro
-          return h('button', { key: group.key, type: 'button', className: 'em-atlas-project', onClick: () => enter('project', group.key),
+          return h('button', { key: group.key, type: 'button', className: 'em-atlas-project', onClick: () => enter('project', group.key), ...rimHandlers,
             title: `${group.label} · ${count} ${t('原子')}`, 'aria-label': `${group.label} · ${count} ${t('原子')}` },
-          h('span', { className: 'em-atlas-project-count' }, count),
+          rim(), h('span', { className: 'em-atlas-project-count' }, count),
           h('strong', { className: 'em-atlas-project-name' }, group.label),
           M.dayKey(project.created_ts) && h('time', { className: 'em-atlas-project-date', dateTime: M.dayKey(project.created_ts) }, M.dayKey(project.created_ts)),
           line && h('span', { className: 'em-atlas-project-line' }, line),
           intro && intro !== line && h('span', { className: 'em-atlas-project-intro' }, intro))
         }) : h('div', { className: 'em-atlas-caption' }, t('暂无项目')))
-        const card = (key, title, kicker, hint, body) => {
+        const card = (key, title, hint, body) => {
           const active = key === dimension
-          return h('article', { className: 'em-atlas-card', key, 'data-active': active },
+          return h('article', { className: 'em-atlas-card', key, 'data-active': active, ...rimHandlers },
+            rim(),
             h('button', { className: 'em-atlas-tab', type: 'button', 'aria-pressed': active, onClick: () => setDimension(key) },
-              h('span', { className: 'em-atlas-kicker' }, kicker), h('span', null, t(title))),
+              h('span', null, t(title))),
             h('div', { className: 'em-atlas-card-body', ref: (el) => el?.toggleAttribute('inert', !active), 'aria-hidden': !active },
               h('h2', { className: 'em-atlas-title' }, t(title)),
               h('p', { className: 'em-atlas-subtitle' }, t(hint)), body))
@@ -3887,8 +3910,8 @@ const { createGraphPage } = (() => {
         return h('section', { className: 'em-atlas-entry', hidden: !ready, 'aria-label': t('选择探索维度'), 'aria-hidden': !entryActive,
           ref: (el) => el?.toggleAttribute('inert', !entryActive) },
           h('div', { className: 'em-atlas-stack' },
-            card('date', '按日期探索', '01 / CALENDAR', '从一天出发，沿记忆的关系漫游。', calendar),
-            card('project', '按项目探索', '02 / PROJECTS', '从一个项目出发，探索它的记忆星系。', projects)))
+            card('date', '按日期探索', '从一天出发，沿记忆的关系漫游。', calendar),
+            card('project', '按项目探索', '从一个项目出发，探索它的记忆星系。', projects)))
       }
 
       function GraphPage({ api, t = (x) => x, host, themeMode, onCycleTheme, intent }) {
