@@ -1,19 +1,69 @@
-# 最小 Incremental Dreaming 配置：合并到 ~/.hermes/eventmem/settings.yaml 或
+# Dreaming 配置示例：合并到 ~/.hermes/eventmem/settings.yaml 或
 # ~/.hermes/config.yaml 的 plugins.entries.eventmem.settings 下。
+#
+# 旧版单 dreaming.llm 配置仍然兼容；下面展示多端点 + 深度整理独立模型。
 dreaming:
   enabled: true
   events_threshold: 30
   idle_minutes: 60
   max_wait_hours: 24
+  # 当前生效的增量整理模型：引用 providers 里的端点与模型。
   llm:
-    base_url: http://127.0.0.1:1234
-    path: /v1/chat/completions
+    provider_id: local
     model: qwen2.5-7b-instruct
-    # key 放在环境变量中，不要把明文写进 YAML。
-    api_key_env: DREAMING_API_KEY
-    timeout: 60
-    max_model_calls: 10
+    # 思考强度：留空跟随默认，或 off / low / medium / high / xhigh / max / 自定义值。
+    reasoning_effort: ""
+    timeout: 120
+    max_model_calls: 20
     max_tool_calls: 30
     temperature: 0.2
-    # 单次模型输出上限：作为 max_completion_tokens 发送给 OpenAI-compatible API，
-    # 同时计入请求的上下文预算；Deep 单次运行可覆盖。
+    # 默认 256K 上下文 / 32K 输出；Deep 单次运行可覆盖。
+    context_tokens: 262144
+    max_output_tokens: 32768
+  # 深度整理可单独选择更强模型与思考强度；省略则跟随 llm。
+  deep_llm:
+    provider_id: openai
+    model: gpt-5
+    reasoning_effort: high
+    timeout: 120
+    temperature: 0.2
+    max_model_calls: 20
+    max_tool_calls: 30
+    context_tokens: 262144
+    max_output_tokens: 32768
+  providers:
+    - id: local
+      name: 本地 llama.cpp
+      protocol: openai-chat
+      base_url: http://127.0.0.1:1234
+      path: /v1/chat/completions
+      models:
+        - qwen2.5-7b-instruct
+      timeout: 120
+      temperature: 0.2
+      context_tokens: 262144
+      max_output_tokens: 32768
+    - id: openai
+      name: OpenAI
+      protocol: openai-responses
+      base_url: https://api.openai.com
+      path: /v1/responses
+      # key 放在环境变量中，不要把明文写进 YAML。
+      api_key_env: OPENAI_API_KEY
+      models:
+        - gpt-5
+        - gpt-5-mini
+      reasoning_effort: medium
+      timeout: 120
+      temperature: 0.2
+      context_tokens: 262144
+      max_output_tokens: 32768
+    # Anthropic 示例（把 api_key_env 换成你的环境变量名）：
+    # - id: anthropic
+    #   name: Anthropic
+    #   protocol: anthropic
+    #   base_url: https://api.anthropic.com
+    #   path: /v1/messages
+    #   api_key_env: ANTHROPIC_API_KEY
+    #   models: [claude-sonnet-4]
+    #   reasoning_effort: high

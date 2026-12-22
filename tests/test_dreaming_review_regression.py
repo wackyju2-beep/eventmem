@@ -635,6 +635,7 @@ class DreamReview(unittest.TestCase):
             client = fixture.DeepFakeClient()
             engine = deep_engine(self.mem, client=client)
             run = engine.create_run({'current_project': 'alpha', 'context_tokens': limit,
+                                     'max_output_tokens': 512,
                                      'max_model_calls': 100, 'max_tool_calls': 0})
             first = run['detail']['events_read']
             if run['status'] == 'partial':
@@ -927,7 +928,8 @@ class ThirdReview(unittest.TestCase):
 
         client = fixture.DeepFakeClient(stage_b=[first_answer])
         engine = deep_engine(self.mem, client=client)
-        run = engine.create_run({'current_project': 'alpha', 'max_model_calls': 2})
+        run = engine.create_run({'current_project': 'alpha', 'max_model_calls': 2,
+                                 'context_tokens': 8192, 'max_output_tokens': 1200})
         self.assertTrue(run['detail'].get('stage_b_batches'))
         self.assertEqual(run['status'], 'partial')
         self.assertTrue(seen, 'Expected a completed batch before the interruption')
@@ -1235,7 +1237,8 @@ class FourthReview(unittest.TestCase):
         client = Reader(stage_b=[answer], stage_a={"findings": [{
             "statement": "本地归档确认。" * 40, "confidence": 0.8,
             "event_ids": [first], "kind": "fact"}]})
-        d, r = self.run_deep(client, max_model_calls=3)
+        d, r = self.run_deep(client, max_model_calls=3,
+                             context_tokens=8192, max_output_tokens=1200)
         if "stage_b_batches" not in r["detail"]:
             self.skipTest("No Stage B batch planner")
         self.assertEqual(r["status"], "partial")

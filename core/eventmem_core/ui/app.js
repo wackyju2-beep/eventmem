@@ -222,7 +222,7 @@ const UI_EN = {
   "已安装后端与本地模型": "Installed backends and local models",
   "本地运行时与模型管理（高级）": "Local runtime & models (advanced)",
   "梦境整理": "Dreaming organizer",
-  "启用自动整理": "Enable automatic organization",
+  "自动整理": "Auto organize",
   "模型名": "Model name",
   "高级选项": "Advanced options",
   "接口路径": "API path",
@@ -256,6 +256,34 @@ const UI_EN = {
   "允许只读跨项目": "Allow read-only cross-project access",
   "允许修改当前项目": "Allow editing current project",
   "估算范围": "Estimated scope",
+  "当前生效模型": "Active model",
+  "思考强度": "Reasoning effort",
+  "自定义思考强度": "Custom reasoning effort",
+  "深度整理模型": "Deep organize model",
+  "深度整理思考强度": "Deep organize reasoning effort",
+  "自定义深度整理思考强度": "Custom deep reasoning effort",
+  "未配置端点时，直接填写兼容接口信息；也可通过「管理模型与端点」添加后选择模型。":
+    "With no providers configured, fill in the compatible API below; or add one via “Manage models & endpoints” and pick a model.",
+  "协议": "Protocol",
+  "管理模型与端点": "Manage models & endpoints",
+  "当前使用端点配置：接口路径、超时与温度由所选端点管理。":
+    "Using an endpoint: path, timeout, and temperature are managed by the selected endpoint.",
+  "本次模型": "Model for this run",
+  "本次思考强度": "Reasoning effort for this run",
+  "自定义本次思考强度": "Custom reasoning effort for this run",
+  "端点列表": "Endpoints",
+  "新增端点": "Add endpoint",
+  "名称": "Name",
+  "API key": "API key",
+  "API key 环境变量": "API key environment variable",
+  "模型列表": "Models",
+  "添加": "Add",
+  "获取模型列表": "Fetch model list",
+  "删除端点": "Delete endpoint",
+  "测试连接": "Test connection",
+  "保存端点": "Save endpoint",
+  "端点统一保存接口、密钥与模型列表；保存后可在设置与深度整理中直接选择模型。":
+    "Endpoints store the endpoint, key, and model list together; after saving, pick their models in Settings and Deep organize.",
 };
 
 const KIND_EN = {
@@ -796,7 +824,7 @@ async function refreshOverview() {
     banner.style.display = (embMissing || chainEmpty) ? "" : "none";
     const parts = [];
     if (embMissing) parts.push(t("语义搜索模型尚未就绪", "Semantic search model is not ready"));
-    if (chainEmpty) parts.push(t("尚未启用自动整理 / 判断后端", "No auto-organization / judge backend is enabled"));
+    if (chainEmpty) parts.push(t("尚未自动整理 / 判断后端", "No auto-organization / judge backend is enabled"));
     if ($("overview-setup-msg")) {
       $("overview-setup-msg").textContent = parts.length
         ? parts.join(isEn() ? "; " : "；") + t("。建议前往「设置」打开模型快速配置。", ". Open Settings → Model setup to configure.")
@@ -2109,13 +2137,21 @@ function dreamCfgPayload() {
     if (after != null) payload.after_ts = after;
     if (before != null) payload.before_ts = before;
   }
-  if ($("dream-cfg-global")?.checked) payload.allow_global_prefs = true;
-  if ($("dream-cfg-cross")?.checked) payload.cross_project_read = true;
-  if ($("dream-cfg-current") && !$("dream-cfg-current").checked) payload.modify_current_project = false;
-  payload.max_model_calls = Number($("dream-cfg-max-model")?.value);
-  payload.max_tool_calls = Number($("dream-cfg-max-tool")?.value);
-  payload.context_tokens = Number($("dream-cfg-context")?.value);
-  payload.max_output_tokens = Number($("dream-cfg-output")?.value);
+  // Permission defaults: global prefs only for the all-projects scope; never read
+  // across projects; edits stay inside the chosen project.
+  payload.allow_global_prefs = project === "*";
+  payload.cross_project_read = false;
+  payload.modify_current_project = true;
+  const modelChoice = $("dream-cfg-model")?.value || "__follow__";
+  if (modelChoice && modelChoice !== "__follow__") {
+    const [providerId, model] = splitDreamModelKey(modelChoice);
+    if (providerId && model) {
+      payload.provider_id = providerId;
+      payload.model = model;
+    }
+  }
+  const effort = dreamReadEffort("dream-cfg-effort", "dream-cfg-effort-custom");
+  if (effort) payload.reasoning_effort = effort;
   const prompt = $("dream-cfg-prompt")?.value.trim();
   if (prompt) payload.custom_prompt = prompt;
   return payload;
@@ -2160,14 +2196,11 @@ function openDreamConfigModal(seed = {}) {
   const modal = $("dream-launch-modal");
   const projectEl = $("dream-cfg-project");
   if (!modal || !projectEl) return;
-  const llm = lastConfigData?.effective?.dreaming?.llm || {};
+  const providers = dreamEndpoints();
+  const active = dreamActiveSelection();
   const projects = (archiveData?.projects || []).map((p) => p.name);
   if (s.project && s.project !== "*" && !projects.includes(s.project)) projects.unshift(s.project);
   const currentProject = s.project || "*";
-  const targets = Array.isArray(s.modifiable_targets) ? s.modifiable_targets : [];
-  const allowGlobal = Boolean(s.allow_global_prefs || targets.includes("global") || currentProject === "*");
-  const crossRead = Boolean(s.cross_project_read);
-  const modifyCurrent = !(s.project === currentProject && targets.length && !targets.includes(`project:${currentProject}`));
   const sinceLastAllowed = dreamCfgHasDeepHistory(currentProject);
   const initialMode = (s.mode === "since_last" && !sinceLastAllowed) ? "all" : (s.mode || "all");
   projectEl.innerHTML = `<option value="*">${esc(t("全部项目", "All projects"))}</option>`
@@ -2177,14 +2210,14 @@ function openDreamConfigModal(seed = {}) {
   $("dream-cfg-after").value = tsToLocalInput(s.after_ts);
   $("dream-cfg-before").value = tsToLocalInput(s.before_ts);
   $("dream-cfg-prompt").value = s.custom_prompt || lastConfigData?.effective?.dreaming?.custom_prompt || "";
-  $("dream-cfg-max-model").value = s.max_model_calls ?? llm.max_model_calls ?? 10;
-  $("dream-cfg-max-tool").value = s.max_tool_calls ?? llm.max_tool_calls ?? 30;
-  $("dream-cfg-context").value = s.context_tokens ?? llm.context_tokens ?? 8192;
-  $("dream-cfg-output").value = s.max_output_tokens ?? llm.max_output_tokens ?? 1200;
-  $("dream-cfg-global").checked = allowGlobal;
-  $("dream-cfg-cross").checked = crossRead;
-  $("dream-cfg-current").checked = modifyCurrent;
-  if ($("dream-cfg-advanced")) $("dream-cfg-advanced").open = false;
+  const modelSel = $("dream-cfg-model");
+  if (modelSel) {
+    modelSel.innerHTML = `<option value="__follow__">${esc(t("跟随当前设置", "Follow current settings"))} · ${esc(active.label)}</option>`
+      + dreamModelOptionsHtml(providers);
+    modelSel.value = "__follow__";
+  }
+  dreamRenderEffort("dream-cfg-effort", "dream-cfg-effort-custom-field", "dream-cfg-effort-custom", "",
+    t("跟随当前设置", "Follow current settings"));
   dreamCfgShowErr("");
   const estBox = $("dream-cfg-estimate");
   if (estBox) { estBox.style.display = "none"; estBox.textContent = ""; }
@@ -2623,6 +2656,322 @@ function openDreamFollowupDialog(run) {
   });
 }
 
+const DREAM_EFFORT_PRESETS = [
+  ["off", "关闭（不推理）", "Off (no reasoning)"],
+  ["low", "low", "low"],
+  ["medium", "medium", "medium"],
+  ["high", "high", "high"],
+  ["xhigh", "xhigh", "xhigh"],
+  ["max", "max", "max"],
+];
+const DREAM_PROTOCOL_OPTIONS = [
+  ["openai-chat", "OpenAI Chat"],
+  ["openai-responses", "OpenAI Responses"],
+  ["anthropic", "Anthropic"],
+];
+const DREAM_MODEL_SEP = "::";
+const DREAM_DEFAULT_PATHS = {
+  "openai-chat": "/v1/chat/completions",
+  "openai-responses": "/v1/responses",
+  "anthropic": "/v1/messages",
+};
+let dreamProviderDraft = null;
+
+function dreamCfgData() {
+  return lastConfigData?.effective?.dreaming || {};
+}
+
+function dreamEndpoints() {
+  const list = dreamCfgData().providers;
+  return Array.isArray(list) ? list : [];
+}
+
+function dreamProviderById(id, providers = dreamEndpoints()) {
+  return providers.find((p) => String(p?.id || "") === String(id || "")) || null;
+}
+
+function dreamProviderName(p) {
+  return String(p?.name || p?.id || "");
+}
+
+function dreamProviderModels(p) {
+  return Array.isArray(p?.models) ? p.models.map((m) => String(m || "")).filter(Boolean) : [];
+}
+
+function dreamModelKey(providerId, model) {
+  return `${providerId}${DREAM_MODEL_SEP}${model}`;
+}
+
+function splitDreamModelKey(key) {
+  const raw = String(key || "");
+  const idx = raw.indexOf(DREAM_MODEL_SEP);
+  if (idx < 0) return ["", ""];
+  return [raw.slice(0, idx), raw.slice(idx + DREAM_MODEL_SEP.length)];
+}
+
+function dreamModelOptionsHtml(providers) {
+  return (providers || []).map((p) => {
+    const models = dreamProviderModels(p);
+    if (!models.length) {
+      return `<optgroup label="${esc(dreamProviderName(p))}"><option value="" disabled>${esc(t("（未配置模型）", "(no models)"))}</option></optgroup>`;
+    }
+    return `<optgroup label="${esc(dreamProviderName(p))}">`
+      + models.map((m) => `<option value="${esc(dreamModelKey(p.id, m))}">${esc(`${dreamProviderName(p)} · ${m}`)}</option>`).join("")
+      + `</optgroup>`;
+  }).join("");
+}
+
+function dreamActiveSelection() {
+  const providers = dreamEndpoints();
+  const llm = dreamCfgData().llm || {};
+  const providerId = String(llm.provider_id || "");
+  const provider = providerId ? dreamProviderById(providerId, providers) : null;
+  const model = String(llm.model || "");
+  let key = "";
+  let label = "";
+  if (provider) {
+    key = dreamModelKey(provider.id, model || dreamProviderModels(provider)[0] || "");
+    label = `${dreamProviderName(provider)} · ${model || dreamProviderModels(provider)[0] || ""}`;
+  } else if (model) {
+    label = `${model}${llm.base_url ? ` @ ${llm.base_url}` : ""}`;
+  } else {
+    label = t("未配置独立模型", "not configured");
+  }
+  return { providers, provider, key, label, model, providerId, llm };
+}
+
+function dreamDeepLabel(d, providers = dreamEndpoints()) {
+  const deep = d?.deep_llm;
+  if (!deep) return t("跟随当前生效模型", "Follow current model");
+  const provider = deep.provider_id ? dreamProviderById(deep.provider_id, providers) : null;
+  if (provider) {
+    const model = deep.model || dreamProviderModels(provider)[0] || "";
+    return `${dreamProviderName(provider)} · ${model}`;
+  }
+  const model = deep.model || t("未配置独立模型", "not configured");
+  return `${model}${deep.base_url ? ` @ ${deep.base_url}` : ""}`;
+}
+
+function dreamSavedSection() {
+  const saved = lastConfigData?.overrides?.dreaming;
+  return saved && typeof saved === "object" ? saved : null;
+}
+
+function dreamCurrentEffort(llm) {
+  const saved = dreamSavedSection();
+  const savedLlm = saved && saved.llm && typeof saved.llm === "object" ? saved.llm : null;
+  if (savedLlm && Object.prototype.hasOwnProperty.call(savedLlm, "reasoning_effort")) {
+    return String(savedLlm.reasoning_effort || "");
+  }
+  return String(llm?.reasoning_effort || "");
+}
+
+function dreamDeepEffort(d) {
+  const saved = dreamSavedSection();
+  const savedDeep = saved && saved.deep_llm && typeof saved.deep_llm === "object" ? saved.deep_llm : null;
+  if (savedDeep && Object.prototype.hasOwnProperty.call(savedDeep, "reasoning_effort")) {
+    return String(savedDeep.reasoning_effort || "");
+  }
+  return String(d?.deep_llm?.reasoning_effort || "");
+}
+
+function dreamRenderEffort(selectId, customFieldId, customInputId, current, followLabel) {
+  const sel = $(selectId);
+  if (!sel) return;
+  const eff = String(current || "").trim();
+  const isCustom = Boolean(eff) && !DREAM_EFFORT_PRESETS.some(([value]) => value === eff);
+  sel.innerHTML = `<option value="">${esc(followLabel)}</option>`
+    + DREAM_EFFORT_PRESETS.map(([value, zh, en]) => `<option value="${esc(value)}">${esc(t(zh, en))}</option>`).join("")
+    + `<option value="__custom__">${esc(t("自定义…", "Custom…"))}</option>`;
+  sel.value = isCustom ? "__custom__" : (eff || "");
+  if (sel.selectedIndex < 0) sel.value = "";
+  const field = $(customFieldId);
+  const input = $(customInputId);
+  if (field) field.hidden = sel.value !== "__custom__";
+  if (input) input.value = sel.value === "__custom__" ? eff : "";
+}
+
+function dreamToggleEffortCustom(selectId, customFieldId) {
+  const sel = $(selectId);
+  const field = $(customFieldId);
+  if (!sel || !field) return;
+  const custom = sel.value === "__custom__";
+  field.hidden = !custom;
+  if (custom) {
+    const input = field.querySelector("input");
+    if (input && typeof input.focus === "function") input.focus();
+  }
+}
+
+function dreamReadEffort(selectId, customInputId) {
+  const value = $(selectId)?.value || "";
+  if (value === "__custom__") return String($(customInputId)?.value || "").trim();
+  return value;
+}
+
+function dreamDefaultPath(protocol) {
+  return DREAM_DEFAULT_PATHS[protocol] || DREAM_DEFAULT_PATHS["openai-chat"];
+}
+
+function syncDreamingSelectionUI() {
+  const providers = dreamEndpoints();
+  const sel = $("dreaming-model-select");
+  const legacy = !providers.length || !sel || !sel.value || sel.value === "__legacy__";
+  if ($("dreaming-legacy-fields")) $("dreaming-legacy-fields").hidden = !legacy;
+  if ($("dreaming-provider-advanced-hint")) $("dreaming-provider-advanced-hint").hidden = legacy;
+}
+
+function renderDreamingProviderSummary() {
+  const el = $("dreaming-provider-summary");
+  if (!el) return;
+  const providers = dreamEndpoints();
+  el.textContent = providers.length
+    ? t(`${providers.length} 个端点 · 点击「管理模型与端点」新增、编辑或删除`, `${providers.length} endpoint(s) · choose “Manage models & endpoints” to add, edit, or delete`)
+    : t("尚未配置端点，正在使用下方直连接口", "No endpoints configured; using the direct API below");
+}
+
+function renderDreamingModelSelect(d, providers) {
+  const sel = $("dreaming-model-select");
+  if (!sel) return;
+  const active = dreamActiveSelection();
+  const opts = [];
+  let selected = "__legacy__";
+  if (!providers.length) {
+    opts.push(`<option value="__legacy__">${esc(t("未配置端点（使用下方直连接口）", "No endpoints (using direct API below)"))}</option>`);
+  } else {
+    opts.push(dreamModelOptionsHtml(providers));
+    if (active.provider) {
+      const model = active.model || dreamProviderModels(active.provider)[0] || "";
+      const key = dreamModelKey(active.provider.id, model);
+      if (model && !dreamProviderModels(active.provider).includes(model)) {
+        opts.push(`<option value="${esc(key)}">${esc(`${dreamProviderName(active.provider)} · ${model}`)}</option>`);
+      }
+      selected = key;
+    }
+    opts.push(`<option value="__legacy__">${esc(t("直连接口（不使用端点）", "Direct API (no endpoint)"))}</option>`);
+  }
+  sel.innerHTML = opts.join("");
+  sel.value = selected;
+  if (sel.selectedIndex < 0) sel.value = "__legacy__";
+  syncDreamingSelectionUI();
+}
+
+function renderDreamingDeepSelect(d, providers) {
+  const sel = $("dreaming-deep-model");
+  if (!sel) return;
+  const deep = d.deep_llm;
+  const opts = [`<option value="__follow__">${esc(t("跟随当前生效模型", "Follow current model"))}</option>`];
+  opts.push(dreamModelOptionsHtml(providers));
+  let selected = "__follow__";
+  if (deep) {
+    const provider = deep.provider_id ? dreamProviderById(deep.provider_id, providers) : null;
+    if (provider) {
+      const model = deep.model || dreamProviderModels(provider)[0] || "";
+      const key = dreamModelKey(provider.id, model);
+      if (model && !dreamProviderModels(provider).includes(model)) {
+        opts.push(`<option value="${esc(key)}">${esc(`${dreamProviderName(provider)} · ${model}`)}</option>`);
+      }
+      selected = key;
+    } else {
+      opts.push(`<option value="__legacy_deep__">${esc(`${t("直连模型", "Direct model")} · ${deep.model || "—"}${deep.base_url ? ` @ ${deep.base_url}` : ""}`)}</option>`);
+      selected = "__legacy_deep__";
+    }
+  }
+  sel.innerHTML = opts.join("");
+  sel.value = selected;
+  if (sel.selectedIndex < 0) sel.value = "__follow__";
+}
+
+function dreamBudgetFields() {
+  const old = dreamCfgData().llm || {};
+  const num = (id, fallback) => {
+    const el = $(id);
+    const value = el ? Number(el.value) : NaN;
+    return Number.isFinite(value) ? value : fallback;
+  };
+  return {
+    timeout: Math.max(1, num("dreaming-timeout", old.timeout ?? 120)),
+    temperature: Math.max(0, num("dreaming-temperature", old.temperature ?? 0.2)),
+    max_model_calls: Math.max(1, Math.round(num("dreaming-max-model-calls", old.max_model_calls ?? 20))),
+    max_tool_calls: Math.max(0, Math.round(num("dreaming-max-tool-calls", old.max_tool_calls ?? 30))),
+    context_tokens: Math.max(512, Math.round(num("dreaming-context-tokens", old.context_tokens ?? 262144))),
+    max_output_tokens: Math.max(64, Math.round(num("dreaming-max-output-tokens", old.max_output_tokens ?? 32768))),
+  };
+}
+
+function dreamLegacyLlmFields(effort) {
+  const old = dreamCfgData().llm || {};
+  const protocol = DREAM_PROTOCOL_OPTIONS.some(([value]) => value === $("dreaming-protocol")?.value)
+    ? $("dreaming-protocol").value
+    : (old.protocol || "openai-chat");
+  return {
+    base_url: ($("dreaming-base-url")?.value || "").trim(),
+    protocol,
+    path: ($("dreaming-path")?.value || "").trim(),
+    model: ($("dreaming-model")?.value || "").trim(),
+    api_key_env: ($("dreaming-api-key-env")?.value || "").trim(),
+    reasoning_effort: effort,
+    ...dreamBudgetFields(),
+  };
+}
+
+function dreamBuildLlmPayload() {
+  const providers = dreamEndpoints();
+  const choice = $("dreaming-model-select")?.value || "__legacy__";
+  const effort = dreamReadEffort("dreaming-effort", "dreaming-effort-custom");
+  if (providers.length && choice && choice !== "__legacy__") {
+    const [providerId, model] = splitDreamModelKey(choice);
+    const provider = dreamProviderById(providerId, providers);
+    if (provider) {
+      return {
+        provider_id: provider.id,
+        protocol: provider.protocol || "openai-chat",
+        base_url: String(provider.base_url || ""),
+        path: String(provider.path || ""),
+        api_key_env: String(provider.api_key_env || ""),
+        model: model || "",
+        reasoning_effort: effort,
+        ...dreamBudgetFields(),
+      };
+    }
+  }
+  const legacy = dreamLegacyLlmFields(effort);
+  legacy.provider_id = "";
+  return legacy;
+}
+
+function dreamBuildDeepPayload(activeLlm) {
+  const providers = dreamEndpoints();
+  const choice = $("dreaming-deep-model")?.value || "__follow__";
+  const effort = dreamReadEffort("dreaming-deep-effort", "dreaming-deep-effort-custom");
+  if (choice === "__follow__") {
+    if (!effort) return null;
+    return { ...activeLlm, reasoning_effort: effort };
+  }
+  if (choice === "__legacy_deep__") {
+    const oldDeep = dreamCfgData().deep_llm || {};
+    const base = { ...oldDeep };
+    delete base.api_key;
+    delete base.has_api_key;
+    base.provider_id = "";
+    base.reasoning_effort = effort;
+    return base;
+  }
+  const [providerId, model] = splitDreamModelKey(choice);
+  const provider = dreamProviderById(providerId, providers);
+  if (!provider) return effort ? { ...activeLlm, reasoning_effort: effort } : null;
+  return {
+    provider_id: provider.id,
+    protocol: provider.protocol || "openai-chat",
+    base_url: String(provider.base_url || ""),
+    path: String(provider.path || ""),
+    api_key_env: String(provider.api_key_env || ""),
+    model: model || "",
+    reasoning_effort: effort,
+    ...dreamBudgetFields(),
+  };
+}
+
 function renderDreamingConfig(cfg) {
   if (!$("engine-dreaming-card")) return;
   const d = cfg?.effective?.dreaming;
@@ -2631,8 +2980,13 @@ function renderDreamingConfig(cfg) {
     if ($("engine-dreaming-summary")) $("engine-dreaming-summary").textContent = t("配置不可用", "Configuration unavailable");
     return;
   }
+  const providers = Array.isArray(d.providers) ? d.providers : [];
   const llm = d.llm || {};
-  const configured = Boolean(llm.base_url && llm.model);
+  const active = dreamActiveSelection();
+  const configured = Boolean(
+    (active.provider ? String(active.provider.base_url || "").trim() : String(llm.base_url || "").trim())
+    && active.model
+  );
   const badge = $("engine-dreaming-badge");
   if (badge) {
     badge.textContent = d.enabled ? (configured ? t("已启用", "Enabled") : t("缺模型配置", "LLM missing"))
@@ -2642,8 +2996,8 @@ function renderDreamingConfig(cfg) {
   if ($("engine-dreaming-summary")) {
     $("engine-dreaming-summary").textContent =
       `Incremental: ${t("阈值", "threshold")} ${d.events_threshold} · ${t("空闲", "idle")} ${d.idle_minutes}min · ${t("最长等待", "max wait")} ${d.max_wait_hours}h`
-      + ` · LLM: ${configured ? `${llm.model} @ ${llm.base_url}` : t("未配置独立模型", "not configured")}`
-      + ` · Deep: ${llm.max_model_calls} ${t("次模型调用", "model calls")} / ${llm.max_tool_calls} ${t("次工具调用", "tool calls")}`;
+      + ` · LLM: ${configured ? active.label : t("未配置独立模型", "not configured")}`
+      + ` · Deep: ${dreamDeepLabel(d, providers)} · ${llm.max_model_calls} ${t("次模型调用", "model calls")} / ${llm.max_tool_calls} ${t("次工具调用", "tool calls")}`;
   }
   const set = (id, value) => { const el = $(id); if (el) el.value = value ?? ""; };
   const checked = (id, value) => { const el = $(id); if (el) el.checked = Boolean(value); };
@@ -2652,8 +3006,10 @@ function renderDreamingConfig(cfg) {
   set("dreaming-idle", d.idle_minutes);
   set("dreaming-max-wait", d.max_wait_hours);
   set("dreaming-timeout", llm.timeout);
+  const protocol = DREAM_PROTOCOL_OPTIONS.some(([value]) => value === llm.protocol) ? llm.protocol : "openai-chat";
+  set("dreaming-protocol", protocol);
   set("dreaming-base-url", llm.base_url);
-  set("dreaming-path", llm.path || "/v1/chat/completions");
+  set("dreaming-path", llm.path || dreamDefaultPath(protocol));
   set("dreaming-model", llm.model);
   set("dreaming-api-key-env", llm.api_key_env);
   set("dreaming-temperature", llm.temperature);
@@ -2662,33 +3018,456 @@ function renderDreamingConfig(cfg) {
   set("dreaming-context-tokens", llm.context_tokens);
   set("dreaming-max-output-tokens", llm.max_output_tokens);
   set("dreaming-custom-prompt", d.custom_prompt || "");
+  renderDreamingProviderSummary();
+  renderDreamingModelSelect(d, providers);
+  renderDreamingDeepSelect(d, providers);
+  dreamRenderEffort("dreaming-effort", "dreaming-effort-custom-field", "dreaming-effort-custom",
+    dreamCurrentEffort(llm), t("默认", "Default"));
+  dreamRenderEffort("dreaming-deep-effort", "dreaming-deep-effort-custom-field", "dreaming-deep-effort-custom",
+    dreamDeepEffort(d), t("沿用设置", "Use settings"));
+}
+
+const DREAM_PROVIDER_FIELDS = [
+  "id", "name", "protocol", "base_url", "path", "api_key_env", "models",
+  "timeout", "temperature", "reasoning_effort", "context_tokens", "max_output_tokens",
+];
+
+function dreamNewProviderDraft() {
+  return {
+    id: null,
+    name: "",
+    protocol: "openai-chat",
+    base_url: "",
+    path: "",
+    api_key_env: "",
+    api_key: "",
+    models: [],
+    available: [],
+    has_api_key: false,
+    timeout: 120,
+    temperature: 0.2,
+    reasoning_effort: "",
+    context_tokens: 262144,
+    max_output_tokens: 32768,
+  };
+}
+
+function dreamProviderPayload(p) {
+  const out = {};
+  for (const key of DREAM_PROVIDER_FIELDS) {
+    if (p && p[key] !== undefined && p[key] !== null) {
+      out[key] = Array.isArray(p[key]) ? p[key].map((m) => String(m)) : p[key];
+    }
+  }
+  if (p && p.api_key) out.api_key = String(p.api_key);
+  return out;
+}
+
+function dreamProviderSlug(name, providers, currentId) {
+  let base = String(name || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (!base) base = "provider";
+  const taken = new Set((providers || []).map((p) => String(p.id || "")));
+  if (currentId) taken.delete(currentId);
+  let id = base;
+  let n = 2;
+  while (taken.has(id)) {
+    id = `${base}-${n}`;
+    n += 1;
+  }
+  return id;
+}
+
+function dreamSetProviderError(message) {
+  const el = $("dream-providers-error");
+  if (!el) return;
+  el.textContent = message || "";
+  el.hidden = !message;
+}
+
+function dreamProviderTestMsg(text, kind = "") {
+  const el = $("provider-test-msg");
+  if (!el) return;
+  el.textContent = text || "";
+  el.className = "sub" + (kind ? ` ${kind}` : "");
+}
+
+function renderDreamProviderList() {
+  const box = $("provider-list");
+  if (!box) return;
+  const providers = dreamEndpoints();
+  if (!providers.length) {
+    box.innerHTML = `<div class="sub">${esc(t("尚未添加端点", "No endpoints yet"))}</div>`;
+    return;
+  }
+  const activeId = dreamProviderDraft?.id || "";
+  box.innerHTML = providers.map((p) => {
+    const key = p.has_api_key ? ` · ${t("已存密钥", "key saved")}` : "";
+    return `<div class="provider-item${String(p.id) === String(activeId) ? " on" : ""}" data-edit-provider="${esc(p.id)}" role="button" tabindex="0">`
+      + `<div class="provider-item-main"><strong>${esc(dreamProviderName(p))}</strong>`
+      + `<div class="sub">${esc(`${p.protocol || "openai-chat"} · ${dreamProviderModels(p).length} ${t("个模型", "models")}${key}`)}</div></div>`
+      + `<button type="button" class="btn ghost provider-edit-btn" data-edit-provider="${esc(p.id)}">${esc(t("编辑", "Edit"))}</button>`
+      + `</div>`;
+  }).join("");
+  box.querySelectorAll("[data-edit-provider]").forEach((el) => {
+    el.onclick = () => editDreamProvider(el.getAttribute("data-edit-provider"));
+  });
+}
+
+function renderDreamProviderModels() {
+  const box = $("provider-models-list");
+  if (!box) return;
+  const draft = dreamProviderDraft || dreamNewProviderDraft();
+  const all = [];
+  for (const m of [...(draft.available || []), ...(draft.models || [])]) {
+    const name = String(m || "").trim();
+    if (name && !all.includes(name)) all.push(name);
+  }
+  if (!all.length) {
+    box.innerHTML = `<div class="sub">${esc(t("尚未选择模型，可拉取或手动添加", "No models selected; pull or add models manually"))}</div>`;
+    return;
+  }
+  const selected = new Set(draft.models || []);
+  box.innerHTML = all.map((model) =>
+    `<label class="ems-check provider-model-item"><input type="checkbox" class="ems-check-input" data-provider-model value="${esc(model)}"${selected.has(model) ? " checked" : ""}><span>${esc(model)}</span></label>`
+  ).join("");
+  box.querySelectorAll("input[data-provider-model]").forEach((cb) => {
+    cb.onchange = () => {
+      const current = dreamProviderDraft || dreamNewProviderDraft();
+      const set = new Set(current.models || []);
+      if (cb.checked) set.add(cb.value);
+      else set.delete(cb.value);
+      current.models = [...set];
+    };
+  });
+}
+
+function renderDreamProviderModalFields() {
+  const draft = dreamProviderDraft || (dreamProviderDraft = dreamNewProviderDraft());
+  const set = (id, value) => { const el = $(id); if (el) el.value = value ?? ""; };
+  const title = $("provider-editor-title");
+  if (title) title.textContent = draft.id ? t("编辑端点", "Edit endpoint") : t("新增端点", "Add endpoint");
+  set("provider-name", draft.name || "");
+  set("provider-protocol", draft.protocol || "openai-chat");
+  set("provider-base-url", draft.base_url || "");
+  set("provider-path", draft.path || "");
+  set("provider-api-key", "");
+  set("provider-api-key-env", draft.api_key_env || "");
+  set("provider-timeout", draft.timeout ?? 120);
+  set("provider-temperature", draft.temperature ?? 0.2);
+  set("provider-context-tokens", draft.context_tokens ?? 262144);
+  set("provider-max-output-tokens", draft.max_output_tokens ?? 32768);
+  const effortSel = $("provider-reasoning-effort");
+  if (effortSel) {
+    const effort = String(draft.reasoning_effort || "").trim();
+    effortSel.innerHTML = `<option value="">${esc(t("默认", "Default"))}</option>`
+      + DREAM_EFFORT_PRESETS.map(([value, zh, en]) => `<option value="${esc(value)}">${esc(t(zh, en))}</option>`).join("");
+    effortSel.value = DREAM_EFFORT_PRESETS.some(([value]) => value === effort) ? effort : "";
+    if (effortSel.selectedIndex < 0) effortSel.value = "";
+  }
+  set("provider-model-input", "");
+  const keyState = $("provider-key-state");
+  if (keyState) {
+    keyState.textContent = draft.id
+      ? (draft.has_api_key
+        ? t("已保存密钥；留空则保持不变", "A key is saved; leave blank to keep it")
+        : t("尚未保存密钥", "No key saved"))
+      : t("密钥只写不读，保存后不会回显", "Key is write-only and never shown again");
+  }
+  const delBtn = $("provider-delete-btn");
+  if (delBtn) delBtn.hidden = !draft.id;
+  dreamSetProviderError("");
+  dreamProviderTestMsg("");
+  renderDreamProviderList();
+  renderDreamProviderModels();
+}
+
+function renderDreamProviderModal() {
+  if (!$("dream-providers-modal")) return;
+  if (!dreamProviderDraft) dreamProviderDraft = dreamNewProviderDraft();
+  renderDreamProviderModalFields();
+}
+
+function editDreamProvider(id) {
+  const p = dreamProviderById(id);
+  if (!p) return;
+  const fresh = dreamNewProviderDraft();
+  dreamProviderDraft = {
+    ...fresh,
+    id: p.id,
+    name: p.name || p.id,
+    protocol: p.protocol || "openai-chat",
+    base_url: p.base_url || "",
+    path: p.path || "",
+    api_key_env: p.api_key_env || "",
+    api_key: "",
+    models: dreamProviderModels(p),
+    available: [],
+    has_api_key: Boolean(p.has_api_key),
+    timeout: p.timeout ?? fresh.timeout,
+    temperature: p.temperature ?? fresh.temperature,
+    reasoning_effort: p.reasoning_effort || "",
+    context_tokens: p.context_tokens ?? fresh.context_tokens,
+    max_output_tokens: p.max_output_tokens ?? fresh.max_output_tokens,
+  };
+  renderDreamProviderModal();
+}
+
+function dreamSyncProviderDraftFromForm() {
+  const draft = dreamProviderDraft || (dreamProviderDraft = dreamNewProviderDraft());
+  draft.name = ($("provider-name")?.value || "").trim();
+  draft.protocol = $("provider-protocol")?.value || "openai-chat";
+  draft.base_url = ($("provider-base-url")?.value || "").trim();
+  draft.path = ($("provider-path")?.value || "").trim();
+  draft.api_key = ($("provider-api-key")?.value || "").trim();
+  draft.api_key_env = ($("provider-api-key-env")?.value || "").trim();
+  const numberField = (id, fallback) => {
+    const raw = $(id)?.value;
+    if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : NaN;
+  };
+  draft.reasoning_effort = $("provider-reasoning-effort")?.value || "";
+  draft.timeout = numberField("provider-timeout", draft.timeout ?? 120);
+  draft.temperature = numberField("provider-temperature", draft.temperature ?? 0.2);
+  draft.context_tokens = numberField("provider-context-tokens", draft.context_tokens ?? 262144);
+  draft.max_output_tokens = numberField("provider-max-output-tokens", draft.max_output_tokens ?? 32768);
+  return draft;
+}
+
+function dreamProviderConnectionBody(extra = {}) {
+  const draft = dreamSyncProviderDraftFromForm();
+  const body = {
+    protocol: draft.protocol || "openai-chat",
+    base_url: draft.base_url || "",
+    api_key_env: draft.api_key_env || "",
+    path: draft.path || "",
+    timeout: Number.isFinite(draft.timeout) ? draft.timeout : 120,
+    ...extra,
+  };
+  if (draft.id && dreamProviderById(draft.id)) body.provider_id = draft.id;
+  if (draft.api_key) body.api_key = draft.api_key;
+  return body;
+}
+
+function addDreamProviderModel() {
+  const input = $("provider-model-input");
+  const value = (input?.value || "").trim();
+  if (!value) return;
+  const draft = dreamSyncProviderDraftFromForm();
+  if (!draft.models.includes(value)) draft.models.push(value);
+  if (!draft.available.includes(value)) draft.available.push(value);
+  if (input) input.value = "";
+  renderDreamProviderModels();
+}
+
+async function pullDreamProviderModels() {
+  const btn = $("provider-models-pull");
+  dreamSetProviderError("");
+  dreamProviderTestMsg(t("正在获取模型列表…", "Fetching model list…"));
+  if (btn) btn.disabled = true;
+  try {
+    const draft = dreamSyncProviderDraftFromForm();
+    const res = await api("/api/dream/models", dreamProviderConnectionBody());
+    const models = Array.isArray(res?.models) ? res.models.map((m) => String(m || "").trim()).filter(Boolean) : [];
+    draft.available = [...new Set([...models, ...(draft.available || [])])];
+    renderDreamProviderModels();
+    dreamProviderTestMsg(t(`已获取 ${models.length} 个模型，请勾选`, `Fetched ${models.length} model(s); select below`), "ok");
+    toast(t(`已获取 ${models.length} 个模型`, `Fetched ${models.length} model(s)`), "ok");
+  } catch (e) {
+    const message = String(e?.message || e);
+    dreamSetProviderError(message);
+    dreamProviderTestMsg(t("获取失败：", "Fetch failed: ") + message, "err");
+    toast(message, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function probeDreamProvider() {
+  const btn = $("provider-test-btn");
+  dreamSetProviderError("");
+  const draft = dreamSyncProviderDraftFromForm();
+  const model = (draft.models && draft.models[0]) || (($("provider-model-input")?.value || "").trim());
+  if (!model) {
+    dreamSetProviderError(t("请先选择或填写一个模型", "Select or enter a model first"));
+    dreamProviderTestMsg(t("请先选择或填写一个模型", "Select or enter a model first"), "err");
+    return;
+  }
+  dreamProviderTestMsg(t("正在测试连接…", "Testing connection…"));
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api("/api/dream/probe", dreamProviderConnectionBody({ model }));
+    const latency = res?.latency_ms != null ? ` · ${res.latency_ms} ms` : "";
+    const reply = res?.reply ? ` · ${String(res.reply).slice(0, 60)}` : "";
+    dreamProviderTestMsg(`${t("连接成功", "Connection OK")} · ${res?.model || model}${latency}${reply}`, "ok");
+    toast(t("连接成功", "Connection OK"), "ok");
+  } catch (e) {
+    const message = String(e?.message || e);
+    dreamProviderTestMsg(t("连接失败：", "Connection failed: ") + message, "err");
+    toast(message, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function saveDreamProvider() {
+  const btn = $("provider-save-btn");
+  dreamSetProviderError("");
+  const draft = dreamSyncProviderDraftFromForm();
+  if (!draft.name) {
+    dreamSetProviderError(t("请填写端点名称", "Enter an endpoint name"));
+    return;
+  }
+  if (!draft.base_url) {
+    dreamSetProviderError(t("请填写 Base URL", "Enter the base URL"));
+    return;
+  }
+  if ([draft.timeout, draft.temperature, draft.context_tokens, draft.max_output_tokens].some((v) => !Number.isFinite(v))) {
+    dreamSetProviderError(t("请检查超时、温度和 token 预算", "Check timeout, temperature and token budgets"));
+    return;
+  }
+  if (draft.timeout < 1 || draft.temperature < 0 || draft.temperature > 2) {
+    dreamSetProviderError(t("超时需大于 0，温度需在 0 到 2 之间", "Timeout must be > 0 and temperature between 0 and 2"));
+    return;
+  }
+  if (draft.context_tokens < 512 || draft.max_output_tokens < 64) {
+    dreamSetProviderError(t("上下文至少 512 token，最大输出至少 64 token", "Context must be at least 512 tokens and max output at least 64"));
+    return;
+  }
+  const providers = dreamEndpoints();
+  const existing = draft.id ? providers.find((p) => String(p.id) === String(draft.id)) : null;
+  const id = existing ? existing.id : dreamProviderSlug(draft.name, providers);
+  const models = [...new Set((draft.models || []).map((m) => String(m || "").trim()).filter(Boolean))];
+  const payload = {
+    id,
+    name: draft.name,
+    protocol: draft.protocol || "openai-chat",
+    base_url: draft.base_url,
+    path: draft.path || "",
+    api_key_env: draft.api_key_env || "",
+    models,
+  };
+  payload.timeout = Number(draft.timeout);
+  payload.temperature = Number(draft.temperature);
+  payload.reasoning_effort = draft.reasoning_effort || "";
+  payload.context_tokens = Math.round(Number(draft.context_tokens));
+  payload.max_output_tokens = Math.round(Number(draft.max_output_tokens));
+  if (draft.api_key) payload.api_key = draft.api_key;
+  const next = [];
+  for (const p of providers) {
+    if (String(p.id) === String(id)) next.push(dreamProviderPayload(payload));
+    else next.push(dreamProviderPayload(p));
+  }
+  if (!next.some((p) => String(p.id) === String(id))) next.push(dreamProviderPayload(payload));
+  if (btn) btn.disabled = true;
+  try {
+    const saved = await api("/api/config", { dreaming: { providers: next } });
+    lastConfigData = saved;
+    const savedProvider = dreamProviderById(id, dreamEndpoints());
+    const fresh = dreamNewProviderDraft();
+    dreamProviderDraft = {
+      ...fresh,
+      id,
+      name: savedProvider?.name || payload.name,
+      protocol: savedProvider?.protocol || payload.protocol,
+      base_url: savedProvider?.base_url || payload.base_url,
+      path: savedProvider?.path || payload.path || "",
+      api_key_env: savedProvider?.api_key_env || payload.api_key_env || "",
+      api_key: "",
+      models: savedProvider ? dreamProviderModels(savedProvider) : models,
+      available: draft.available || [],
+      has_api_key: Boolean(savedProvider?.has_api_key || payload.api_key),
+      timeout: savedProvider?.timeout ?? payload.timeout ?? fresh.timeout,
+      temperature: savedProvider?.temperature ?? payload.temperature ?? fresh.temperature,
+      reasoning_effort: savedProvider?.reasoning_effort || payload.reasoning_effort || "",
+      context_tokens: savedProvider?.context_tokens ?? payload.context_tokens ?? fresh.context_tokens,
+      max_output_tokens: savedProvider?.max_output_tokens ?? payload.max_output_tokens ?? fresh.max_output_tokens,
+    };
+    renderDreamingConfig(saved);
+    renderDreamProviderModal();
+    dreamProviderTestMsg(t("端点已保存", "Endpoint saved"), "ok");
+    toast(t(`已保存端点「${payload.name}」`, `Endpoint “${payload.name}” saved`), "ok");
+  } catch (e) {
+    dreamSetProviderError(String(e?.message || e));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function deleteDreamProvider() {
+  dreamSetProviderError("");
+  const draft = dreamSyncProviderDraftFromForm();
+  if (!draft.id) {
+    dreamSetProviderError(t("请先选择要删除的端点", "Select an endpoint to delete"));
+    return;
+  }
+  const providers = dreamEndpoints();
+  const target = providers.find((p) => String(p.id) === String(draft.id));
+  if (!target) {
+    dreamSetProviderError(t("端点不存在或已被删除", "Endpoint not found or already deleted"));
+    return;
+  }
+  const next = providers.filter((p) => String(p.id) !== String(draft.id)).map((p) => dreamProviderPayload(p));
+  try {
+    const saved = await api("/api/config", { dreaming: { providers: next } });
+    lastConfigData = saved;
+    dreamProviderDraft = dreamNewProviderDraft();
+    renderDreamingConfig(saved);
+    renderDreamProviderModal();
+    dreamProviderTestMsg(t(`已删除端点「${dreamProviderName(target)}」`, `Endpoint “${dreamProviderName(target)}” deleted`), "ok");
+    toast(t("端点已删除", "Endpoint deleted"), "ok");
+  } catch (e) {
+    dreamSetProviderError(String(e?.message || e));
+  }
+}
+
+function openDreamEndpointsModal() {
+  dreamProviderDraft = dreamNewProviderDraft();
+  const modal = $("dream-providers-modal");
+  if (!modal) return;
+  renderDreamProviderModal();
+  modal.hidden = false;
+  modal.classList.add("on");
+  modal.removeAttribute("aria-hidden");
+  const dialog = $("dream-providers-dialog");
+  if (dialog && typeof dialog.focus === "function") {
+    try { dialog.focus(); } catch { /* ignore */ }
+  }
+}
+
+function closeDreamEndpointsModal() {
+  const modal = $("dream-providers-modal");
+  if (modal) {
+    modal.classList.remove("on");
+    modal.hidden = true;
+    modal.setAttribute("aria-hidden", "true");
+  }
+  dreamProviderDraft = null;
+  dreamSetProviderError("");
 }
 
 if ($("engine-dreaming-card") && $("dreaming-save-btn")) {
   $("dreaming-save-btn").onclick = async () => {
     const btn = $("dreaming-save-btn");
     const msg = $("dreaming-save-msg");
-    const num = (id) => Number($(id).value);
-    const oldLlm = lastConfigData?.effective?.dreaming?.llm || {};
+    const num = (id, fallback) => {
+      const el = $(id);
+      const value = el ? Number(el.value) : NaN;
+      return Number.isFinite(value) ? value : fallback;
+    };
+    const llmPayload = dreamBuildLlmPayload();
+    const deepPayload = dreamBuildDeepPayload(llmPayload);
+    const providers = dreamEndpoints().map((p) => dreamProviderPayload(p));
     const payload = {
       dreaming: {
         enabled: Boolean($("dreaming-enabled").checked),
-        events_threshold: Math.max(1, Math.round(num("dreaming-threshold"))),
-        idle_minutes: Math.max(0, num("dreaming-idle")),
-        max_wait_hours: Math.max(0, num("dreaming-max-wait")),
+        events_threshold: Math.max(1, Math.round(num("dreaming-threshold", 30))),
+        idle_minutes: Math.max(0, num("dreaming-idle", 60)),
+        max_wait_hours: Math.max(0, num("dreaming-max-wait", 24)),
         custom_prompt: $("dreaming-custom-prompt").value.trim(),
-        llm: {
-          base_url: $("dreaming-base-url").value.trim(),
-          path: ($("dreaming-path")?.value.trim()) || oldLlm.path || "/v1/chat/completions",
-          model: $("dreaming-model").value.trim(),
-          api_key_env: $("dreaming-api-key-env").value.trim(),
-          timeout: Math.max(1, num("dreaming-timeout")),
-          temperature: Math.max(0, num("dreaming-temperature")),
-          max_model_calls: Math.max(1, Math.round(num("dreaming-max-model-calls"))),
-          max_tool_calls: Math.max(0, Math.round(num("dreaming-max-tool-calls"))),
-          context_tokens: Math.max(512, Math.round(num("dreaming-context-tokens"))),
-          max_output_tokens: Math.max(64, Math.round(num("dreaming-max-output-tokens"))),
-        },
+        llm: llmPayload,
+        deep_llm: deepPayload,
+        providers,
       },
     };
     btn.disabled = true;
@@ -2736,12 +3515,60 @@ if ($("dream-claims-refresh")) $("dream-claims-refresh").onclick = () => refresh
 if ($("dream-cfg-cancel")) $("dream-cfg-cancel").onclick = closeDreamConfigModal;
 if ($("dream-launch-close")) $("dream-launch-close").onclick = closeDreamConfigModal;
 if ($("dream-cfg-estimate-btn")) $("dream-cfg-estimate-btn").onclick = estimateDreamRun;
-if ($("dream-cfg-project")) $("dream-cfg-project").onchange = () => {
-  const g = $("dream-cfg-global");
-  if (g) g.checked = ($("dream-cfg-project").value || "*") === "*";
-  dreamCfgSyncScope();
-};
+if ($("dream-cfg-project")) $("dream-cfg-project").onchange = () => dreamCfgSyncScope();
 if ($("dream-cfg-mode")) $("dream-cfg-mode").onchange = dreamCfgSyncScope;
+if ($("dreaming-providers-btn")) $("dreaming-providers-btn").onclick = openDreamEndpointsModal;
+if ($("dreaming-model-select")) $("dreaming-model-select").onchange = syncDreamingSelectionUI;
+if ($("dreaming-effort")) {
+  $("dreaming-effort").onchange = () => dreamToggleEffortCustom("dreaming-effort", "dreaming-effort-custom-field");
+}
+if ($("dreaming-deep-effort")) {
+  $("dreaming-deep-effort").onchange = () => dreamToggleEffortCustom("dreaming-deep-effort", "dreaming-deep-effort-custom-field");
+}
+if ($("dream-cfg-effort")) {
+  $("dream-cfg-effort").onchange = () => dreamToggleEffortCustom("dream-cfg-effort", "dream-cfg-effort-custom-field");
+}
+if ($("dream-providers-close")) $("dream-providers-close").onclick = closeDreamEndpointsModal;
+if ($("dream-providers-modal")) {
+  $("dream-providers-modal").addEventListener("click", (e) => {
+    if (e.target === $("dream-providers-modal")) closeDreamEndpointsModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    const modal = $("dream-providers-modal");
+    if (e.key === "Escape" && modal && !modal.hidden) {
+      e.preventDefault();
+      closeDreamEndpointsModal();
+    }
+  });
+}
+if ($("dream-provider-add")) {
+  $("dream-provider-add").onclick = () => {
+    dreamProviderDraft = dreamNewProviderDraft();
+    renderDreamProviderModal();
+  };
+}
+if ($("provider-save-btn")) $("provider-save-btn").onclick = () => { saveDreamProvider(); };
+if ($("provider-test-btn")) $("provider-test-btn").onclick = () => { probeDreamProvider(); };
+if ($("provider-delete-btn")) $("provider-delete-btn").onclick = () => { deleteDreamProvider(); };
+if ($("provider-models-pull")) $("provider-models-pull").onclick = () => { pullDreamProviderModels(); };
+if ($("provider-model-add")) $("provider-model-add").onclick = addDreamProviderModel;
+if ($("provider-protocol")) {
+  $("provider-protocol").onchange = () => {
+    // Switching protocol drops a previously stored path so the backend applies the
+    // new protocol's canonical endpoint.
+    if (!dreamProviderDraft) return;
+    dreamProviderDraft.protocol = $("provider-protocol").value || "openai-chat";
+    dreamProviderDraft.path = "";
+  };
+}
+if ($("provider-model-input")) {
+  $("provider-model-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addDreamProviderModel();
+    }
+  });
+}
 if ($("dream-cfg-start")) {
   $("dream-cfg-start").onclick = () => {
     dreamCfgShowErr("");
@@ -4348,7 +5175,7 @@ async function refreshSchedule() {
 }
 
 function updateCost() {
-  $("cost").textContent = st("候选来源会去重，实际数量未知；每对 8 秒仅供参考，当前模型速度未知。");
+  $("cost").textContent = st("候选来源会去重，实际数量未知；每对 8 秒仅供参考，当前生效模型速度未知。");
 }
 
 ["f-heads", "f-session", "f-lessons", "f-skeleton", "f-cross"].forEach((id) => {
@@ -4594,6 +5421,10 @@ function applyLanguage(nextLang) {
     document.querySelector("#shutdown-modal .modal").setAttribute("aria-label", t("停止服务", "Stop service"));
   }
   if ($("onboarding-close")) $("onboarding-close").setAttribute("aria-label", t("关闭", "Close"));
+  if ($("dream-launch-close")) $("dream-launch-close").setAttribute("aria-label", t("关闭", "Close"));
+  if ($("dream-providers-close")) $("dream-providers-close").setAttribute("aria-label", t("关闭", "Close"));
+  if ($("dream-launch-dialog")) $("dream-launch-dialog").setAttribute("aria-label", t("开始深度整理", "Start deep organize"));
+  if ($("dream-providers-dialog")) $("dream-providers-dialog").setAttribute("aria-label", t("管理模型与端点", "Manage models & endpoints"));
   if ($("onboarding-skip")) $("onboarding-skip").textContent = t("跳过", "Skip");
   if ($("onboarding-prev")) $("onboarding-prev").textContent = t("上一步", "Back");
   if ($("onboarding-next")) $("onboarding-next").textContent = t("下一步", "Next");
@@ -4603,8 +5434,15 @@ function applyLanguage(nextLang) {
   const ph = (id, zh, enText) => { if ($(id)) $(id).placeholder = en ? enText : zh; };
   ph("graph-search-input", "搜索记忆或输入 #12", "Search memories or enter #12");
   ph("dreaming-model", "例如 qwen2.5-7b-instruct", "e.g. qwen2.5-7b-instruct");
+  ph("dreaming-effort-custom", "例如 minimal", "e.g. minimal");
+  ph("dreaming-deep-effort-custom", "例如 minimal", "e.g. minimal");
+  ph("dream-cfg-effort-custom", "例如 minimal", "e.g. minimal");
   ph("dreaming-custom-prompt", "可选：追加到梦境整理各阶段系统提示后的补充说明", "Optional: appended after the system prompt in every Dreaming stage");
   ph("dream-cfg-prompt", "例如：重点关注项目决策与未闭环教训", "e.g. focus on project decisions and open lessons");
+  ph("provider-name", "例如：本地 LM Studio", "e.g. Local LM Studio");
+  ph("provider-api-key", "留空保留已保存密钥", "Leave blank to keep the saved key");
+  ph("provider-api-key-env", "例如 DREAMING_API_KEY", "e.g. DREAMING_API_KEY");
+  ph("provider-model-input", "手动输入模型名后回车或点击添加", "Type a model name, then press Enter or click Add");
   ph("tpl-name", "例如 lmstudio / startlux / typesafe", "e.g. lmstudio / startlux / typesafe");
   ph("tpl-model", "例如 lev / jev-latest", "e.g. lev / jev-latest");
   ph("tpl-key-env", "例如 TYPESAFE_API_KEY / OPENAI_API_KEY", "e.g. TYPESAFE_API_KEY / OPENAI_API_KEY");
@@ -4768,7 +5606,7 @@ const ONBOARDING_STEPS = [
             <span class="onboarding-num">TIP</span>
             <div>
               <h3>小提示</h3>
-              <p>先到「模型与后端」配置梦境整理或接入本地模型；下载慢可切换国内镜像。</p>
+              <p>先到「模型与后端」或「管理模型与端点」配置梦境整理模型；下载慢可切换国内镜像。</p>
             </div>
           </div>
         </div>`,
@@ -4782,7 +5620,7 @@ const ONBOARDING_STEPS = [
             <span class="onboarding-num">TIP</span>
             <div>
               <h3>Tip</h3>
-              <p>Configure Dreaming or connect a local model under “Models &amp; backends”. Switch to a local mirror if downloads are slow.</p>
+              <p>Configure Dreaming models under “Models &amp; backends” or “Manage models & endpoints”. Switch to a local mirror if downloads are slow.</p>
             </div>
           </div>
         </div>`,

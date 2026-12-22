@@ -80,6 +80,30 @@ function defaultConfig() {
   };
 }
 
+function providerFixture() {
+  return [
+    {
+      id: 'openai', name: 'OpenAI', protocol: 'openai-chat', base_url: 'https://api.openai.com/v1',
+      path: '/chat/completions', api_key_env: 'OPENAI_API_KEY', has_api_key: true,
+      models: ['gpt-4o', 'o3-mini'], timeout: 120, temperature: 0.2, reasoning_effort: '',
+    },
+    {
+      id: 'claude', name: 'Claude', protocol: 'anthropic', base_url: 'https://api.anthropic.com',
+      path: '/v1/messages', api_key_env: 'ANTHROPIC_API_KEY', has_api_key: false,
+      models: ['claude-sonnet-4'], timeout: 120, temperature: 0.2, reasoning_effort: '',
+    },
+  ];
+}
+
+function pickOption(app, selectId, labelSnippet) {
+  const select = app.el(selectId);
+  const option = [...select.options].find((o) => o.textContent.includes(labelSnippet));
+  assert.ok(option, `#${selectId} should offer an option containing "${labelSnippet}"`);
+  select.value = option.value;
+  select.dispatchEvent(new app.window.Event('change'));
+  return option;
+}
+
 function defaultArchive() {
   return {
     preferences: { configured: true, text: '# 工作习惯\n- 结论先行\n', updated_ts: 1700000100 },
@@ -154,12 +178,22 @@ function mountApp({
   runs = [deepRun()],
   dreamStatusData = null,
   configError = '',
+  providers = null,
+  dreaming = null,
 } = {}) {
   const dom = new JSDOM(HTML, { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
   const fetchCalls = [];
   let currentArchive = defaultArchive();
   const currentConfig = defaultConfig();
+  if (providers !== null) currentConfig.effective.dreaming.providers = structuredClone(providers);
+  if (dreaming !== null) {
+    currentConfig.effective.dreaming = {
+      ...currentConfig.effective.dreaming,
+      ...structuredClone(dreaming),
+      llm: { ...currentConfig.effective.dreaming.llm, ...(structuredClone(dreaming).llm || {}) },
+    };
+  }
   let currentClaims = structuredClone(claims);
   let currentRuns = structuredClone(runs);
   let currentDreamStatus = structuredClone(dreamStatusData) || {
@@ -194,11 +228,62 @@ function mountApp({
       if (isPost && body) {
         if (currentConfigError) return json(500, { error: currentConfigError });
         if (body.dreaming) {
-          currentConfig.effective.dreaming = {
-            ...currentConfig.effective.dreaming,
-            ...body.dreaming,
-            llm: { ...currentConfig.effective.dreaming.llm, ...(body.dreaming.llm || {}) },
-          };
+          const prev = currentConfig.effective.dreaming;
+          const incoming = body.dreaming;
+          const next = { ...prev, ...incoming };
+          const resolve = (id) => (next.providers || []).find((p) => p.id === id) || null;
+          if (Array.isArray(incoming.providers)) {
+            const oldById = new Map((prev.providers || []).map((p) => [p.id, p]));
+            next.providers = incoming.providers.map((p) => {
+              const old = oldById.get(p.id) || {};
+              const out = { ...p };
+              delete out.api_key;
+              out.has_api_key = Boolean(p.api_key || old.has_api_key || old.api_key);
+              return out;
+            });
+          }
+          if (incoming.llm) {
+            const oldLlm = prev.llm || {};
+            const merged = { ...oldLlm, ...incoming.llm };
+            const provider = merged.provider_id ? resolve(merged.provider_id) : null;
+            if (provider) {
+              Object.assign(merged, {
+                protocol: provider.protocol || merged.protocol || 'openai-chat',
+                base_url: provider.base_url || '',
+                path: provider.path || '',
+                api_key_env: provider.api_key_env || '',
+              });
+            }
+            delete merged.api_key;
+            merged.has_api_key = Boolean(provider ? provider.has_api_key : oldLlm.has_api_key);
+            next.llm = merged;
+          }
+          if ('deep_llm' in incoming) {
+            if (incoming.deep_llm === null) {
+              next.deep_llm = null;
+            } else if (incoming.deep_llm) {
+              const oldDeep = prev.deep_llm || {};
+              const mergedDeep = { ...oldDeep, ...incoming.deep_llm };
+              const provider = mergedDeep.provider_id ? resolve(mergedDeep.provider_id) : null;
+              if (provider) {
+                Object.assign(mergedDeep, {
+                  protocol: provider.protocol || mergedDeep.protocol || 'openai-chat',
+                  base_url: provider.base_url || '',
+                  path: provider.path || '',
+                  api_key_env: provider.api_key_env || '',
+                });
+              }
+              delete mergedDeep.api_key;
+              next.deep_llm = mergedDeep;
+            }
+          }
+          currentConfig.effective.dreaming = next;
+          currentConfig.overrides = currentConfig.overrides || {};
+          currentConfig.overrides.dreaming = currentConfig.overrides.dreaming || {};
+          if (incoming.llm) currentConfig.overrides.dreaming.llm = structuredClone(incoming.llm);
+          if ('deep_llm' in incoming) {
+            currentConfig.overrides.dreaming.deep_llm = incoming.deep_llm === null ? null : structuredClone(incoming.deep_llm);
+          }
         }
         if (body.recall) currentConfig.effective.recall = { ...currentConfig.effective.recall, ...body.recall };
         if (body.decision) currentConfig.effective.decision = { ...currentConfig.effective.decision, ...body.decision };
@@ -212,10 +297,24 @@ function mountApp({
         return json(200, {
           events_count: 7, events_by_project: { 'alpha-proj': 5, 'beta-proj': 2 }, input_tokens: 1234,
           estimated_batches: 2, events_per_batch: [4, 3], estimated_model_calls: 3,
-          max_model_calls: body.max_model_calls, max_tool_calls: body.max_tool_calls,
-          context_tokens: body.context_tokens, max_output_tokens: body.max_output_tokens,
+          max_model_calls: body.max_model_calls ?? currentConfig.effective.dreaming.llm.max_model_calls,
+          max_tool_calls: body.max_tool_calls ?? currentConfig.effective.dreaming.llm.max_tool_calls,
+          context_tokens: body.context_tokens ?? currentConfig.effective.dreaming.llm.context_tokens,
+          max_output_tokens: body.max_output_tokens ?? currentConfig.effective.dreaming.llm.max_output_tokens,
           mode: body.mode, available: true,
         });
+      }
+      if (p === '/api/dream/models' && isPost) {
+        if (String(body.base_url || '').includes('fail')) return json(502, { error: '无法连接模型服务' });
+        return json(200, {
+          ok: true, models: ['model-a', 'model-b', 'lev'], protocol: body.protocol,
+          provider_id: body.provider_id || '', count: 3,
+        });
+      }
+      if (p === '/api/dream/probe' && isPost) {
+        if (!body.model) return json(400, { error: 'model is required' });
+        if (String(body.base_url || '').includes('fail')) return json(502, { error: 'connection refused' });
+        return json(200, { ok: true, model: body.model, protocol: body.protocol, latency_ms: 12, reply: 'pong' });
       }
       if (p === '/api/dream/status') return json(200, structuredClone(currentDreamStatus));
       if (p === '/api/dream/claims' && !isPost) {
@@ -285,7 +384,11 @@ function mountApp({
             id: 9, kind: 'deep', status: 'ok', started_ts: 1700002000, finished_ts: 1700002100,
             detail: {
               ...deepRun().detail,
-              scope: { project: body.current_project, mode: body.mode, max_model_calls: body.max_model_calls, max_tool_calls: body.max_tool_calls },
+              scope: {
+                project: body.current_project, mode: body.mode,
+                max_model_calls: body.max_model_calls ?? currentConfig.effective.dreaming.llm.max_model_calls,
+                max_tool_calls: body.max_tool_calls ?? currentConfig.effective.dreaming.llm.max_tool_calls,
+              },
               stage_b_done: true, revision: 1, applied_count: 0, events_read: 7, events_total: 7,
               proposals: [], findings: [], followups: [],
             },
@@ -336,11 +439,14 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
     assert.match(STYLE_CSS, new RegExp(`\\.${cls}\\s*\\{`), `missing .${cls} rule`);
   }
   // All Dreaming/Settings form controls use the unified classes; no bare legacy inputs.
-  for (const id of ['dreaming-enabled', 'dreaming-base-url', 'dreaming-model', 'dreaming-api-key-env', 'dreaming-path',
+  for (const id of ['dreaming-enabled', 'dreaming-model-select', 'dreaming-effort', 'dreaming-effort-custom',
+    'dreaming-deep-model', 'dreaming-deep-effort', 'dreaming-deep-effort-custom',
+    'dreaming-base-url', 'dreaming-model', 'dreaming-api-key-env', 'dreaming-protocol', 'dreaming-path',
     'dreaming-threshold', 'dreaming-idle', 'dreaming-max-wait', 'dreaming-timeout', 'dreaming-temperature',
     'dreaming-max-model-calls', 'dreaming-max-tool-calls', 'dreaming-context-tokens', 'dreaming-max-output-tokens',
-    'dreaming-custom-prompt', 'dream-cfg-project', 'dream-cfg-mode', 'dream-cfg-prompt', 'dream-cfg-max-model',
-    'dream-cfg-max-tool', 'dream-cfg-context', 'dream-cfg-output']) {
+    'dreaming-custom-prompt', 'dream-cfg-project', 'dream-cfg-mode', 'dream-cfg-prompt', 'dream-cfg-model',
+    'dream-cfg-effort', 'dream-cfg-effort-custom', 'provider-name', 'provider-protocol', 'provider-base-url',
+    'provider-api-key', 'provider-api-key-env', 'provider-model-input']) {
     const re = new RegExp(`<[^>]*id="${id}"[^>]*>`);
     const tag = HTML.match(re)?.[0] || '';
     assert.ok(tag, `missing element #${id}`);
@@ -348,6 +454,16 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   }
   assert.match(HTML, /<label class="ems-label" for="dreaming-model"[^>]*data-i18n="模型名"/);
   assert.match(HTML, /<label class="ems-label" for="dreaming-api-key-env"[^>]*data-i18n="API Key 环境变量"/);
+  assert.match(HTML, /<label class="ems-label" for="dreaming-model-select"[^>]*data-i18n="当前生效模型"/);
+  assert.match(HTML, /<label class="ems-label" for="dreaming-deep-model"[^>]*data-i18n="深度整理模型"/);
+  assert.match(HTML, /<label class="ems-label" for="dream-cfg-model"[^>]*data-i18n="本次模型"/);
+  for (const tab of ['dream-provider-add', 'provider-save-btn', 'provider-test-btn', 'provider-delete-btn', 'provider-models-pull', 'provider-model-add']) {
+    assert.match(HTML, new RegExp(`id="${tab}"`), `missing #${tab}`);
+  }
+  // Provider manager and the launch modal are opaque overlays, closed by default.
+  assert.match(HTML, /<div class="modal-backdrop" id="dream-providers-modal" hidden aria-hidden="true">[\s\S]*?<div class="modal modal-dream-providers"/);
+  assert.match(STYLE_CSS, /\.modal\.modal-dream-providers\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*32px\)/);
+  assert.match(HTML, /<div class="modal-backdrop" id="dream-launch-modal" hidden aria-hidden="true">/);
   // Static structure: 4 top-level tabs, no old top-level sections/cards, Dreaming only at top level.
   const navTabs = [...HTML.matchAll(/<button[^>]*data-tab="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(navTabs, ['archive', 'graph', 'dreaming', 'settings']);
@@ -373,8 +489,14 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   assert.doesNotMatch(HTML, /<style>[\s\S]*?modal-backdrop/);
   assert.match(HTML, /<details id="dreaming-advanced"[^>]*class="advanced"/);
   assert.doesNotMatch(HTML, /<details[^>]*id="dreaming-advanced"[^>]*open/);
-  assert.match(HTML, /<details class="advanced" id="dream-cfg-advanced"/);
-  assert.doesNotMatch(HTML, /<details[^>]*id="dream-cfg-advanced"[^>]*open/);
+  // Launch modal has no advanced/budget/permission block; model/effort overrides live in the clean flow.
+  assert.doesNotMatch(HTML, /id="dream-cfg-advanced"/);
+  const launchHtml = HTML.match(/<div class="modal-backdrop" id="dream-launch-modal"[\s\S]*?<\/div>\s*<\/div>\s*<\/div>/)?.[0] || '';
+  assert.ok(launchHtml.includes('id="dream-cfg-model"'));
+  assert.ok(launchHtml.includes('id="dream-cfg-effort"'));
+  for (const id of ['dream-cfg-global', 'dream-cfg-cross', 'dream-cfg-current', 'dream-cfg-max-model', 'dream-cfg-max-tool', 'dream-cfg-context', 'dream-cfg-output']) {
+    assert.ok(!launchHtml.includes(`id="${id}"`), `launch modal must not keep #${id}`);
+  }
 
   const app = mountApp();
   t.after(() => app.close());
@@ -400,14 +522,24 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   assert.equal(app.el('#dreaming-advanced').open, false);
   assert.equal(app.el('#dreaming-advanced').contains(app.el('#dreaming-path')), true);
   assert.equal(app.el('#dreaming-advanced').contains(app.el('#dreaming-model')), false);
-  assert.equal(app.el('#dream-cfg-advanced').open, false);
+  assert.equal(app.el('#dreaming-advanced').contains(app.el('#dreaming-custom-prompt')), true);
+  // Legacy direct fields stay outside advanced so old configs remain fully editable.
+  assert.equal(app.el('#dreaming-advanced').contains(app.el('#dreaming-legacy-fields')), false);
+  assert.equal(app.el('#dreaming-legacy-fields').contains(app.el('#dreaming-base-url')), true);
+  assert.equal(app.el('#dreaming-legacy-fields').contains(app.el('#dreaming-model')), true);
+  assert.equal(app.el('#dreaming-legacy-fields').contains(app.el('#dreaming-api-key-env')), true);
+  assert.equal(app.el('#dreaming-legacy-fields').contains(app.el('#dreaming-protocol')), true);
+  assert.equal(app.el('#dreaming-legacy-fields').hidden, false, 'legacy config shows direct fields');
+  assert.equal(app.el('#dreaming-deep-model').closest('details'), null);
+  assert.equal(app.el('#dreaming-model-select').closest('details'), null);
+  assert.equal(app.el('#dreaming-effort').closest('details'), null);
+  assert.equal(app.el('#dream-providers-modal').hidden, true);
   assert.equal(app.el('#dreaming-enabled').type, 'checkbox');
   assert.equal(app.el('#dreaming-enabled').classList.contains('ems-check'), false);
   assert.equal(app.el('#dreaming-enabled').classList.contains('ems-check-input'), true);
   assert.equal(app.el('#dreaming-enabled').closest('label').classList.contains('ems-check'), true);
   for (const id of ['dream-cfg-global', 'dream-cfg-cross', 'dream-cfg-current']) {
-    assert.equal(app.el('#' + id).classList.contains('ems-check-input'), true, `#${id} must use ems-check-input`);
-    assert.equal(app.el('#' + id).closest('label').classList.contains('ems-check'), true);
+    assert.equal(app.el('#' + id), null, `old permission control #${id} must be gone`);
   }
   // Memory budget has its own four inputs.
   for (const id of ['recall-user-preferences-chars', 'recall-budget-tokens', 'recall-skeleton-budget', 'recall-project-context-chars']) {
@@ -416,15 +548,22 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   }
 });
 
-test('Settings loads Dreaming config values and saves core, advanced, and memory-budget fields', async (t) => {
+test('Legacy Dreaming config without providers stays editable and saves direct llm fields with deep_llm null', async (t) => {
   const app = mountApp({ lang: 'zh' });
   t.after(() => app.close());
   await app.tick();
   app.el('nav button[data-tab="settings"]').click();
   await app.tick(60);
 
-  // Values rendered from GET /api/config.
+  // No providers configured: legacy direct fields stay visible and editable, no provider-only data leaks.
+  assert.equal(app.el('#dreaming-legacy-fields').hidden, false);
+  assert.equal(app.el('#dreaming-model-select').value, '__legacy__');
+  assert.equal(app.el('#dreaming-deep-model').value, '__follow__');
+  assert.equal(app.el('#dreaming-effort').value, '');
+  assert.equal(app.el('#dreaming-deep-effort').value, '');
+  assert.match(app.el('#dreaming-provider-summary').textContent, /尚未配置端点/);
   assert.equal(app.el('#dreaming-enabled').checked, false);
+  assert.equal(app.el('#dreaming-protocol').value, 'openai-chat');
   assert.equal(app.el('#dreaming-base-url').value, 'http://127.0.0.1:1234');
   assert.equal(app.el('#dreaming-model').value, 'lev');
   assert.equal(app.el('#dreaming-api-key-env').value, '');
@@ -445,13 +584,27 @@ test('Settings loads Dreaming config values and saves core, advanced, and memory
   assert.equal(app.el('#recall-skeleton-budget').value, '850');
   assert.equal(app.el('#recall-project-context-chars').value, '4000');
 
-  // Edit the four core fields + advanced fields (open the details, then close it again).
+  // Effort preset includes follow + presets + custom; custom reveals a short input only when chosen.
+  const effortValues = [...app.el('#dreaming-effort').options].map((o) => o.value);
+  assert.deepEqual(effortValues, ['', 'off', 'low', 'medium', 'high', 'xhigh', 'max', '__custom__']);
+  assert.equal(app.el('#dreaming-effort-custom-field').hidden, true);
+  app.el('#dreaming-effort').value = '__custom__';
+  app.el('#dreaming-effort').dispatchEvent(new app.window.Event('change'));
+  assert.equal(app.el('#dreaming-effort-custom-field').hidden, false);
+  app.el('#dreaming-effort').value = '';
+  app.el('#dreaming-effort').dispatchEvent(new app.window.Event('change'));
+  assert.equal(app.el('#dreaming-effort-custom-field').hidden, true);
+
+  // Edit direct API + advanced fields.
   app.el('#dreaming-enabled').checked = true;
   app.el('#dreaming-base-url').value = 'http://127.0.0.1:9999/v1';
+  app.el('#dreaming-protocol').value = 'openai-responses';
   app.el('#dreaming-model').value = 'qwen2.5-7b-instruct';
   app.el('#dreaming-api-key-env').value = 'DREAM_KEY';
+  app.el('#dreaming-effort').value = 'high';
+  app.el('#dreaming-effort').dispatchEvent(new app.window.Event('change'));
   app.el('#dreaming-advanced').open = true;
-  app.el('#dreaming-path').value = '/chat/completions';
+  app.el('#dreaming-path').value = '/responses';
   app.el('#dreaming-threshold').value = '25';
   app.el('#dreaming-idle').value = '15';
   app.el('#dreaming-max-wait').value = '6';
@@ -472,11 +625,16 @@ test('Settings loads Dreaming config values and saves core, advanced, and memory
   const saveCall = lastCall(app, 'POST', '/api/config');
   assert.ok(saveCall, 'saving must POST /api/config');
   assert.equal(saveCall.body.recall, undefined);
+  assert.equal('api_key' in saveCall.body.dreaming.llm, false, 'never send blank api_key');
+  assert.equal('has_api_key' in saveCall.body.dreaming.llm, false, 'read-only has_api_key must not be sent');
   assert.deepEqual(saveCall.body.dreaming.llm, {
+    provider_id: '',
+    protocol: 'openai-responses',
     base_url: 'http://127.0.0.1:9999/v1',
-    path: '/chat/completions',
+    path: '/responses',
     model: 'qwen2.5-7b-instruct',
     api_key_env: 'DREAM_KEY',
+    reasoning_effort: 'high',
     timeout: 45,
     temperature: 0.35,
     max_model_calls: 12,
@@ -484,6 +642,8 @@ test('Settings loads Dreaming config values and saves core, advanced, and memory
     context_tokens: 4096,
     max_output_tokens: 1024,
   });
+  assert.equal(saveCall.body.dreaming.deep_llm, null, 'deep follows current -> null');
+  assert.deepEqual(saveCall.body.dreaming.providers, []);
   assert.equal(saveCall.body.dreaming.enabled, true);
   assert.equal(saveCall.body.dreaming.events_threshold, 25);
   assert.equal(saveCall.body.dreaming.idle_minutes, 15);
@@ -507,6 +667,7 @@ test('Settings loads Dreaming config values and saves core, advanced, and memory
   assert.equal(app.el('#recall-budget-tokens').value, '800');
   assert.match(app.el('#engine-dreaming-badge').textContent, /已启用/);
   assert.match(app.el('#engine-dreaming-summary').textContent, /qwen2\.5-7b-instruct/);
+  assert.equal(app.el('#dreaming-legacy-fields').hidden, false, 'legacy mode remains visible after save');
 
   // Save failures surface inline in the same message slot and keep the form usable.
   app.setConfigError('磁盘只读');
@@ -516,8 +677,329 @@ test('Settings loads Dreaming config values and saves core, advanced, and memory
   assert.equal(app.el('#dreaming-save-btn').disabled, false);
 });
 
-test('Deep Dreaming launch modal: advanced collapsed, scope toggles, estimate, start, Escape closes without posting', async (t) => {
-  const app = mountApp({ lang: 'zh' });
+test('Provider manager: add/edit/delete/save payloads, write-only api_key, pull models multi-select + manual add, probe success/failure', async (t) => {
+  const app = mountApp({
+    lang: 'zh',
+    providers: providerFixture(),
+    dreaming: { llm: { provider_id: 'openai', model: 'gpt-4o', reasoning_effort: 'low' } },
+  });
+  t.after(() => app.close());
+  await app.tick();
+  app.el('nav button[data-tab="settings"]').click();
+  await app.tick(60);
+
+  // Provider-backed active selection is shown in settings; legacy direct fields are hidden.
+  assert.equal(app.el('#dreaming-model-select').value, `openai::gpt-4o`);
+  assert.equal(app.el('#dreaming-effort').value, 'low');
+  assert.equal(app.el('#dreaming-legacy-fields').hidden, true);
+  assert.match(app.el('#dreaming-provider-summary').textContent, /2 个端点/);
+  assert.equal(app.el('#dreaming-deep-model').value, '__follow__');
+
+  // Open provider manager modal.
+  app.el('#dreaming-providers-btn').click();
+  assert.equal(app.el('#dream-providers-modal').hidden, false);
+  assert.equal(app.el('#dream-providers-modal').classList.contains('on'), true, 'provider modal gets the .on display class');
+  assert.equal(app.all('#provider-list .provider-item').length, 2);
+  assert.equal(app.el('#provider-editor-title').textContent, '新增端点');
+  assert.equal(app.el('#provider-name').value, '');
+  assert.equal(app.el('#provider-delete-btn').hidden, true);
+
+  // Edit existing provider: api_key is never echoed; saved-key state is shown.
+  app.el('#provider-list .provider-item[data-edit-provider="openai"]').click();
+  assert.equal(app.el('#provider-editor-title').textContent, '编辑端点');
+  assert.equal(app.el('#provider-name').value, 'OpenAI');
+  assert.equal(app.el('#provider-base-url').value, 'https://api.openai.com/v1');
+  assert.equal(app.el('#provider-api-key').value, '', 'saved secret must never be echoed');
+  assert.match(app.el('#provider-key-state').textContent, /已保存密钥/);
+  assert.equal(app.el('#provider-delete-btn').hidden, false);
+  assert.equal(app.all('#provider-models-list input[data-provider-model]').length, 2);
+
+  // Probe success for saved provider (empty key input omitted -> backend keeps stored secret).
+  app.el('#provider-test-btn').click();
+  await app.tick(60);
+  let probeCall = lastCall(app, 'POST', '/api/dream/probe');
+  assert.ok(probeCall, 'probe must POST /api/dream/probe');
+  assert.deepEqual(probeCall.body, {
+    provider_id: 'openai', protocol: 'openai-chat', base_url: 'https://api.openai.com/v1',
+    api_key_env: 'OPENAI_API_KEY', path: '/chat/completions', model: 'gpt-4o', timeout: 120,
+  });
+  assert.match(app.el('#provider-test-msg').textContent, /连接成功/);
+  assert.match(app.el('#provider-test-msg').textContent, /gpt-4o/);
+  assert.match(app.el('#provider-test-msg').textContent, /12 ms/);
+
+  // Probe failure surfaces inline error text.
+  app.el('#provider-base-url').value = 'http://fail.invalid/v1';
+  app.el('#provider-test-btn').click();
+  await app.tick(60);
+  assert.match(app.el('#provider-test-msg').textContent, /连接失败/);
+  assert.match(app.el('#provider-test-msg').textContent, /connection refused/);
+  app.el('#provider-base-url').value = 'https://api.openai.com/v1';
+
+  // Switch to another provider, pull model list (failure then success), multi-select and manual add.
+  app.el('#provider-list .provider-item[data-edit-provider="claude"]').click();
+  assert.equal(app.el('#provider-name').value, 'Claude');
+  assert.equal(app.el('#provider-protocol').value, 'anthropic');
+  assert.equal(app.el('#provider-base-url').value, 'https://api.anthropic.com');
+  assert.match(app.el('#provider-key-state').textContent, /尚未保存密钥/);
+  app.el('#provider-base-url').value = 'http://fail.invalid';
+  app.el('#provider-models-pull').click();
+  await app.tick(60);
+  assert.match(app.el('#dream-providers-error').textContent, /无法连接模型服务/);
+  app.el('#provider-base-url').value = 'https://api.anthropic.com';
+  app.el('#provider-models-pull').click();
+  await app.tick(60);
+  const pullCall = lastCall(app, 'POST', '/api/dream/models');
+  assert.ok(pullCall, 'pull must POST /api/dream/models');
+  assert.equal(pullCall.body.provider_id, 'claude');
+  assert.equal(pullCall.body.protocol, 'anthropic');
+  assert.equal(pullCall.body.base_url, 'https://api.anthropic.com');
+  assert.equal(pullCall.body.api_key_env, 'ANTHROPIC_API_KEY');
+  assert.equal(pullCall.body.path, '/v1/messages');
+  assert.ok(!('api_key' in pullCall.body), 'blank key must be omitted on pull');
+  assert.match(app.el('#provider-test-msg').textContent, /已获取 3 个模型/);
+  assert.equal(app.all('#provider-models-list input[data-provider-model]').length, 4, 'existing + pulled models');
+  for (const model of ['model-a', 'model-b']) {
+    const cb = app.el(`#provider-models-list input[data-provider-model][value="${model}"]`);
+    assert.ok(cb, `pulled model ${model} should be listed`);
+    cb.checked = true;
+    cb.dispatchEvent(new app.window.Event('change'));
+  }
+  app.el('#provider-model-input').value = 'manual-x';
+  app.el('#provider-model-add').click();
+  const manualCb = app.el('#provider-models-list input[data-provider-model][value="manual-x"]');
+  assert.ok(manualCb, 'manual model should be added to the list');
+  assert.equal(manualCb.checked, true);
+
+  // Typed key is sent to probe and save, but never rendered/echoed afterwards.
+  app.el('#provider-api-key').value = 'sk-ant-test';
+  app.el('#provider-test-btn').click();
+  await app.tick(60);
+  probeCall = lastCall(app, 'POST', '/api/dream/probe');
+  assert.equal(probeCall.body.model, 'claude-sonnet-4', 'probe uses first selected model');
+  assert.equal(probeCall.body.api_key, 'sk-ant-test');
+  assert.equal(probeCall.body.provider_id, 'claude');
+
+  app.el('#provider-save-btn').click();
+  await app.tick(80);
+  let saveCall = lastCall(app, 'POST', '/api/config');
+  assert.deepEqual(Object.keys(saveCall.body), ['dreaming']);
+  assert.deepEqual(Object.keys(saveCall.body.dreaming), ['providers'], 'provider save sends only providers');
+  assert.equal(saveCall.body.dreaming.providers.length, 2);
+  const savedClaude = saveCall.body.dreaming.providers.find((p) => p.id === 'claude');
+  assert.equal(savedClaude.name, 'Claude');
+  assert.equal(savedClaude.protocol, 'anthropic');
+  assert.equal(savedClaude.base_url, 'https://api.anthropic.com');
+  assert.equal(savedClaude.path, '/v1/messages');
+  assert.equal(savedClaude.api_key_env, 'ANTHROPIC_API_KEY');
+  assert.deepEqual(savedClaude.models, ['claude-sonnet-4', 'model-a', 'model-b', 'manual-x']);
+  assert.equal(savedClaude.api_key, 'sk-ant-test');
+  assert.equal('has_api_key' in savedClaude, false, 'has_api_key is read-only and never sent');
+  const savedOpenai = saveCall.body.dreaming.providers.find((p) => p.id === 'openai');
+  assert.ok(!('api_key' in savedOpenai), 'blank api_key omitted -> backend preserves stored key');
+  assert.equal('has_api_key' in savedOpenai, false);
+  assert.equal(app.el('#provider-api-key').value, '', 'typed key must be cleared after save');
+  assert.match(app.el('#provider-key-state').textContent, /已保存密钥/);
+  assert.match(app.el('#provider-test-msg').textContent, /端点已保存/);
+  assert.ok(!app.el('#provider-list').textContent.includes('sk-ant-test'), 'secret must not be rendered');
+  assert.equal(app.all('#provider-list .provider-item').length, 2);
+
+  // Add a new provider via slug id, pull models, select one, save without api_key.
+  app.el('#dream-provider-add').click();
+  assert.equal(app.el('#provider-editor-title').textContent, '新增端点');
+  assert.equal(app.el('#provider-name').value, '');
+  app.el('#provider-name').value = 'Local';
+  app.el('#provider-protocol').value = 'anthropic';
+  app.el('#provider-protocol').dispatchEvent(new app.window.Event('change'));
+  app.el('#provider-base-url').value = 'http://localhost:11434/v1';
+  app.el('#provider-api-key-env').value = 'OLLAMA_API_KEY';
+  app.el('#provider-models-pull').click();
+  await app.tick(60);
+  const localPull = lastCall(app, 'POST', '/api/dream/models');
+  assert.equal(localPull.body.protocol, 'anthropic');
+  assert.equal(localPull.body.path, '', 'protocol change drops the old path so backend default applies');
+  const cbModelB = app.el('#provider-models-list input[data-provider-model][value="model-b"]');
+  assert.ok(cbModelB);
+  cbModelB.checked = true;
+  cbModelB.dispatchEvent(new app.window.Event('change'));
+  app.el('#provider-save-btn').click();
+  await app.tick(80);
+  saveCall = lastCall(app, 'POST', '/api/config');
+  assert.equal(saveCall.body.dreaming.providers.length, 3);
+  const savedLocal = saveCall.body.dreaming.providers.find((p) => p.id === 'local');
+  assert.ok(savedLocal, 'new provider gets a slug id from its name');
+  assert.equal(savedLocal.name, 'Local');
+  assert.equal(savedLocal.protocol, 'anthropic');
+  assert.equal(savedLocal.path, '', 'new provider path empty -> protocol default');
+  assert.deepEqual(savedLocal.models, ['model-b']);
+  assert.ok(!('api_key' in savedLocal), 'blank api_key omitted for new provider');
+  assert.equal('has_api_key' in savedLocal, false);
+  assert.equal(app.all('#provider-list .provider-item').length, 3);
+  assert.equal(app.el('#provider-api-key').value, '');
+
+  // Edit the existing built-in provider: name changes, stored key is preserved and not echoed.
+  app.el('#provider-list .provider-item[data-edit-provider="openai"]').click();
+  app.el('#provider-name').value = 'OpenAI 2';
+  app.el('#provider-save-btn').click();
+  await app.tick(80);
+  saveCall = lastCall(app, 'POST', '/api/config');
+  const editedOpenai = saveCall.body.dreaming.providers.find((p) => p.id === 'openai');
+  assert.equal(editedOpenai.name, 'OpenAI 2');
+  assert.deepEqual(editedOpenai.models, ['gpt-4o', 'o3-mini']);
+  assert.ok(!('api_key' in editedOpenai));
+  assert.match(app.el('#provider-key-state').textContent, /已保存密钥/);
+
+  // Delete a non-active provider: its entry disappears and active selection is untouched.
+  app.el('#provider-list .provider-item[data-edit-provider="claude"]').click();
+  app.el('#provider-delete-btn').click();
+  await app.tick(80);
+  saveCall = lastCall(app, 'POST', '/api/config');
+  assert.deepEqual(saveCall.body.dreaming.providers.map((p) => p.id).sort(), ['local', 'openai']);
+  assert.equal(app.all('#provider-list .provider-item').length, 2);
+  assert.equal(app.el('#dreaming-model-select').value, `openai::gpt-4o`);
+
+  // Delete the active provider: selection falls back to direct/legacy mode without breaking the form.
+  app.el('#provider-list .provider-item[data-edit-provider="openai"]').click();
+  app.el('#provider-delete-btn').click();
+  await app.tick(80);
+  saveCall = lastCall(app, 'POST', '/api/config');
+  assert.deepEqual(saveCall.body.dreaming.providers.map((p) => p.id), ['local']);
+  assert.equal(app.all('#provider-list .provider-item').length, 1);
+  assert.equal(app.el('#dreaming-model-select').value, '__legacy__');
+  assert.equal(app.el('#dreaming-legacy-fields').hidden, false, 'deleted active provider falls back gracefully');
+  assert.match(app.el('#dreaming-provider-summary').textContent, /1 个端点/);
+  assert.equal(app.el('#dream-providers-error').textContent, '');
+
+  // Closing the modal resets state.
+  app.el('#dream-providers-close').click();
+  assert.equal(app.el('#dream-providers-modal').hidden, true);
+  assert.equal(app.el('#dream-providers-modal').classList.contains('on'), false);
+
+  // No provider payload ever carries has_api_key, and no POST ever echoes a stored secret.
+  for (const call of posts(app, '/api/config')) {
+    const providers = call.body?.dreaming?.providers;
+    if (!Array.isArray(providers)) continue;
+    for (const provider of providers) assert.equal('has_api_key' in provider, false);
+  }
+});
+
+test('Settings saves provider-backed active model, preset/custom effort, and deep model/effort mapping', async (t) => {
+  const app = mountApp({
+    lang: 'zh',
+    providers: providerFixture(),
+    dreaming: { llm: { provider_id: 'openai', model: 'gpt-4o', reasoning_effort: 'low' } },
+  });
+  t.after(() => app.close());
+  await app.tick();
+  app.el('nav button[data-tab="settings"]').click();
+  await app.tick(60);
+
+  // Initial provider-backed state: active model/effort shown, deep follows active, legacy hidden.
+  assert.equal(app.el('#dreaming-model-select').value, `openai::gpt-4o`);
+  assert.equal(app.el('#dreaming-effort').value, 'low');
+  assert.equal(app.el('#dreaming-deep-model').value, '__follow__');
+  assert.equal(app.el('#dreaming-deep-effort').value, '');
+  assert.equal(app.el('#dreaming-legacy-fields').hidden, true);
+  assert.equal(app.el('#dreaming-deep-effort-custom-field').hidden, true);
+  assert.ok(app.el('#dreaming-model-select option[value="claude::claude-sonnet-4"]'), 'provider models are selectable');
+  assert.match(app.el('#dreaming-model-select option[value="openai::gpt-4o"]').textContent, /OpenAI · gpt-4o/);
+
+  // Switch active model to another provider, custom effort, and an explicit deep model/effort.
+  pickOption(app, '#dreaming-model-select', 'Claude · claude-sonnet-4');
+  app.el('#dreaming-deep-model').value = `openai::o3-mini`;
+  app.el('#dreaming-deep-model').dispatchEvent(new app.window.Event('change'));
+  app.el('#dreaming-effort').value = '__custom__';
+  app.el('#dreaming-effort').dispatchEvent(new app.window.Event('change'));
+  assert.equal(app.el('#dreaming-effort-custom-field').hidden, false);
+  app.el('#dreaming-effort-custom').value = 'budget';
+  app.el('#dreaming-deep-effort').value = 'xhigh';
+  app.el('#dreaming-deep-effort').dispatchEvent(new app.window.Event('change'));
+
+  app.el('#dreaming-save-btn').click();
+  await app.tick(80);
+  let saveCall = lastCall(app, 'POST', '/api/config');
+  assert.ok(saveCall);
+  assert.equal(saveCall.body.dreaming.enabled, false);
+  assert.equal('api_key' in saveCall.body.dreaming.llm, false);
+  assert.equal('has_api_key' in saveCall.body.dreaming.llm, false);
+  assert.equal(saveCall.body.dreaming.llm.provider_id, 'claude');
+  assert.equal(saveCall.body.dreaming.llm.model, 'claude-sonnet-4');
+  assert.equal(saveCall.body.dreaming.llm.reasoning_effort, 'budget', 'custom short token accepted');
+  assert.equal(saveCall.body.dreaming.llm.protocol, 'anthropic');
+  assert.equal(saveCall.body.dreaming.llm.base_url, 'https://api.anthropic.com');
+  assert.equal(saveCall.body.dreaming.llm.path, '/v1/messages');
+  assert.equal(saveCall.body.dreaming.llm.api_key_env, 'ANTHROPIC_API_KEY');
+  assert.equal(saveCall.body.dreaming.llm.max_model_calls, 40);
+  assert.equal(saveCall.body.dreaming.llm.max_tool_calls, 80);
+  assert.equal(saveCall.body.dreaming.llm.context_tokens, 8192);
+  assert.equal(saveCall.body.dreaming.llm.max_output_tokens, 2048);
+  assert.ok(saveCall.body.dreaming.deep_llm, 'explicit deep selection maps to deep_llm object');
+  assert.equal(saveCall.body.dreaming.deep_llm.provider_id, 'openai');
+  assert.equal(saveCall.body.dreaming.deep_llm.model, 'o3-mini');
+  assert.equal(saveCall.body.dreaming.deep_llm.reasoning_effort, 'xhigh');
+  assert.equal(saveCall.body.dreaming.deep_llm.protocol, 'openai-chat');
+  assert.equal(saveCall.body.dreaming.deep_llm.base_url, 'https://api.openai.com/v1');
+  assert.equal('api_key' in saveCall.body.dreaming.deep_llm, false);
+  assert.equal('has_api_key' in saveCall.body.dreaming.deep_llm, false);
+  assert.equal(saveCall.body.dreaming.providers.length, 2);
+  for (const provider of saveCall.body.dreaming.providers) {
+    assert.equal('api_key' in provider, false);
+    assert.equal('has_api_key' in provider, false);
+  }
+  assert.equal(app.el('#dreaming-save-msg').textContent, '已保存并生效');
+
+  // Re-rendered from saved overrides: custom effort and deep selection stay selected.
+  assert.equal(app.el('#dreaming-model-select').value, `claude::claude-sonnet-4`);
+  assert.equal(app.el('#dreaming-effort').value, '__custom__');
+  assert.equal(app.el('#dreaming-effort-custom-field').hidden, false);
+  assert.equal(app.el('#dreaming-effort-custom').value, 'budget');
+  assert.equal(app.el('#dreaming-deep-model').value, `openai::o3-mini`);
+  assert.equal(app.el('#dreaming-deep-effort').value, 'xhigh');
+  assert.match(app.el('#engine-dreaming-summary').textContent, /Claude · claude-sonnet-4/);
+  assert.match(app.el('#engine-dreaming-summary').textContent, /Deep: OpenAI · o3-mini/);
+
+  // Deep follows the active model but overrides effort -> explicit deep_llm copy.
+  app.el('#dreaming-deep-model').value = '__follow__';
+  app.el('#dreaming-deep-model').dispatchEvent(new app.window.Event('change'));
+  app.el('#dreaming-deep-effort').value = 'high';
+  app.el('#dreaming-deep-effort').dispatchEvent(new app.window.Event('change'));
+  app.el('#dreaming-save-btn').click();
+  await app.tick(80);
+  saveCall = lastCall(app, 'POST', '/api/config');
+  assert.equal(saveCall.body.dreaming.llm.reasoning_effort, 'budget');
+  assert.ok(saveCall.body.dreaming.deep_llm, 'deep effort override alone still maps to a deep_llm object');
+  assert.equal(saveCall.body.dreaming.deep_llm.provider_id, 'claude');
+  assert.equal(saveCall.body.dreaming.deep_llm.model, 'claude-sonnet-4');
+  assert.equal(saveCall.body.dreaming.deep_llm.reasoning_effort, 'high');
+  assert.equal(saveCall.body.dreaming.deep_llm.protocol, 'anthropic');
+  assert.equal('api_key' in saveCall.body.dreaming.deep_llm, false);
+  assert.equal('has_api_key' in saveCall.body.dreaming.deep_llm, false);
+
+  // Back to follow for deep + follow for active effort -> deep_llm null and empty effort.
+  app.el('#dreaming-deep-model').value = '__follow__';
+  app.el('#dreaming-deep-model').dispatchEvent(new app.window.Event('change'));
+  app.el('#dreaming-deep-effort').value = '';
+  app.el('#dreaming-deep-effort').dispatchEvent(new app.window.Event('change'));
+  app.el('#dreaming-effort').value = '';
+  app.el('#dreaming-effort').dispatchEvent(new app.window.Event('change'));
+  app.el('#dreaming-save-btn').click();
+  await app.tick(80);
+  saveCall = lastCall(app, 'POST', '/api/config');
+  assert.equal(saveCall.body.dreaming.deep_llm, null, 'follow current maps back to null');
+  assert.equal(saveCall.body.dreaming.llm.reasoning_effort, '');
+  assert.equal(saveCall.body.dreaming.llm.provider_id, 'claude');
+  assert.equal(saveCall.body.dreaming.llm.model, 'claude-sonnet-4');
+  assert.equal(app.el('#dreaming-deep-model').value, '__follow__');
+  assert.equal(app.el('#dreaming-deep-effort').value, '');
+  assert.equal(app.el('#dreaming-effort').value, '');
+  assert.equal(app.el('#dreaming-effort-custom-field').hidden, true);
+});
+
+test('Deep Dreaming launch modal: clean flow with per-run model/effort overrides only when chosen, no hardcoded budgets, defaults permissions', async (t) => {
+  const app = mountApp({
+    lang: 'zh',
+    providers: providerFixture(),
+    dreaming: { llm: { provider_id: 'openai', model: 'gpt-4o', reasoning_effort: 'low' } },
+  });
   t.after(() => app.close());
   await app.tick();
   app.el('nav button[data-tab="dreaming"]').click();
@@ -527,19 +1009,25 @@ test('Deep Dreaming launch modal: advanced collapsed, scope toggles, estimate, s
   app.el('#dream-open-btn').click();
   assert.equal(app.el('#dream-launch-modal').hidden, false);
   assert.equal(app.el('#dream-launch-modal').classList.contains('on'), true);
-  assert.equal(app.el('#dream-cfg-advanced').open, false);
-  assert.equal(app.el('#dream-cfg-start').classList.contains('ems-'), false); // buttons keep btn classes
+  assert.equal(app.el('#dream-cfg-advanced'), null, 'old advanced budget block is gone');
+  for (const id of ['dream-cfg-global', 'dream-cfg-cross', 'dream-cfg-current', 'dream-cfg-max-model',
+    'dream-cfg-max-tool', 'dream-cfg-context', 'dream-cfg-output']) {
+    assert.equal(app.el('#' + id), null, `old #${id} must be removed from the launch modal`);
+  }
   assert.ok(app.el('#dream-cfg-project option[value="*"]'));
   assert.ok(app.el('#dream-cfg-project option[value="alpha-proj"]'));
   assert.equal(app.el('#dream-cfg-project').value, '*');
   assert.equal(app.el('#dream-cfg-mode').value, 'all');
   assert.equal(app.el('#dream-cfg-after-field').hidden, true);
   assert.equal(app.el('#dream-cfg-before-field').hidden, true);
-  assert.equal(app.el('#dream-cfg-global').checked, true);
-  assert.equal(app.el('#dream-cfg-max-model').value, '40');
-  assert.equal(app.el('#dream-cfg-max-tool').value, '80');
-  assert.equal(app.el('#dream-cfg-context').value, '8192');
-  assert.equal(app.el('#dream-cfg-output').value, '2048');
+  assert.equal(app.el('#dream-cfg-model').value, '__follow__');
+  assert.match(app.el('#dream-cfg-model option[value="__follow__"]').textContent, /跟随当前设置 · OpenAI · gpt-4o/);
+  assert.ok(app.el('#dream-cfg-model option[value="claude::claude-sonnet-4"]'), 'provider models available per run');
+  assert.equal(app.el('#dream-cfg-effort').value, '');
+  assert.deepEqual([...app.el('#dream-cfg-effort').options].map((o) => o.value),
+    ['', 'off', 'low', 'medium', 'high', 'xhigh', 'max', '__custom__']);
+  assert.equal(app.el('#dream-cfg-effort-custom-field').hidden, true);
+  assert.equal(app.el('#dream-cfg-start').classList.contains('ems-'), false); // buttons keep btn classes
 
   // Escape closes without hitting estimate/run endpoints.
   app.window.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -548,43 +1036,87 @@ test('Deep Dreaming launch modal: advanced collapsed, scope toggles, estimate, s
   assert.equal(posts(app, '/api/dream/estimate').length, 0);
   assert.equal(posts(app, '/api/dream/runs').length, 0);
 
-  // Reopen, choose explicit range, ensure datetime fields appear, estimate, then run.
+  // Reopen: default project ("*") estimate sends only scope + suggested permissions, no budgets/overrides.
   app.el('#dream-open-btn').click();
+  app.el('#dream-cfg-estimate-btn').click();
+  await app.tick(60);
+  let estCall = lastCall(app, 'POST', '/api/dream/estimate');
+  assert.ok(estCall);
+  assert.deepEqual(estCall.body, {
+    current_project: '*',
+    mode: 'all',
+    allow_global_prefs: true,
+    cross_project_read: false,
+    modify_current_project: true,
+  });
+  for (const key of ['max_model_calls', 'max_tool_calls', 'context_tokens', 'max_output_tokens',
+    'provider_id', 'model', 'reasoning_effort', 'custom_prompt']) {
+    assert.ok(!(key in estCall.body), `follow/default estimate must omit ${key}`);
+  }
+  assert.match(app.el('#dream-cfg-estimate').textContent, /预计事件：7 条/);
+  assert.match(app.el('#dream-cfg-estimate').textContent, /alpha-proj: 5/);
+  assert.equal(app.el('#dream-cfg-estimate').style.display, '');
+
+  // Explicit project + range + prompt, still following settings: no overrides sent.
   app.el('#dream-cfg-project').value = 'alpha-proj';
   app.el('#dream-cfg-project').dispatchEvent(new app.window.Event('change'));
-  assert.equal(app.el('#dream-cfg-global').checked, false);
   app.el('#dream-cfg-mode').value = 'range';
   app.el('#dream-cfg-mode').dispatchEvent(new app.window.Event('change'));
   assert.equal(app.el('#dream-cfg-after-field').hidden, false);
   assert.equal(app.el('#dream-cfg-before-field').hidden, false);
   app.el('#dream-cfg-prompt').value = '重点看决策';
   app.el('#dream-cfg-estimate-btn').click();
-  await app.tick(50);
-  const estCall = lastCall(app, 'POST', '/api/dream/estimate');
-  assert.ok(estCall);
-  assert.equal(estCall.body.current_project, 'alpha-proj');
-  assert.equal(estCall.body.mode, 'range');
-  assert.equal(estCall.body.max_model_calls, 40);
-  assert.equal(estCall.body.max_tool_calls, 80);
-  assert.equal(estCall.body.context_tokens, 8192);
-  assert.equal(estCall.body.max_output_tokens, 2048);
-  assert.equal(estCall.body.custom_prompt, '重点看决策');
-  const estText = app.el('#dream-cfg-estimate').textContent;
-  assert.match(estText, /预计事件：7 条/);
-  assert.match(estText, /alpha-proj: 5/);
-  assert.match(estText, /预计输入：约 1234 tokens/);
-  assert.equal(app.el('#dream-cfg-estimate').style.display, '');
+  await app.tick(60);
+  estCall = lastCall(app, 'POST', '/api/dream/estimate');
+  assert.deepEqual(estCall.body, {
+    current_project: 'alpha-proj',
+    mode: 'range',
+    allow_global_prefs: false,
+    cross_project_read: false,
+    modify_current_project: true,
+    custom_prompt: '重点看决策',
+  });
 
+  // Per-run overrides: pick model + preset effort -> only these three keys are added.
+  pickOption(app, '#dream-cfg-model', 'Claude · claude-sonnet-4');
+  app.el('#dream-cfg-effort').value = 'high';
+  app.el('#dream-cfg-effort').dispatchEvent(new app.window.Event('change'));
+  app.el('#dream-cfg-estimate-btn').click();
+  await app.tick(60);
+  estCall = lastCall(app, 'POST', '/api/dream/estimate');
+  assert.equal(estCall.body.current_project, 'alpha-proj');
+  assert.equal(estCall.body.provider_id, 'claude');
+  assert.equal(estCall.body.model, 'claude-sonnet-4');
+  assert.equal(estCall.body.reasoning_effort, 'high');
+  assert.equal(estCall.body.custom_prompt, '重点看决策');
+  assert.equal(estCall.body.allow_global_prefs, false);
+  assert.equal(estCall.body.cross_project_read, false);
+  assert.equal(estCall.body.modify_current_project, true);
+  for (const key of ['max_model_calls', 'max_tool_calls', 'context_tokens', 'max_output_tokens']) {
+    assert.ok(!(key in estCall.body), `budgets must not be hardcoded in #${key}`);
+  }
+
+  // Custom effort short token is sent per run too.
+  app.el('#dream-cfg-effort').value = '__custom__';
+  app.el('#dream-cfg-effort').dispatchEvent(new app.window.Event('change'));
+  assert.equal(app.el('#dream-cfg-effort-custom-field').hidden, false);
+  app.el('#dream-cfg-effort-custom').value = 'turbo';
   app.el('#dream-cfg-start').click();
   await app.tick(120);
   const runCall = lastCall(app, 'POST', '/api/dream/runs');
   assert.ok(runCall, 'start must POST /api/dream/runs');
   assert.equal(runCall.body.current_project, 'alpha-proj');
   assert.equal(runCall.body.mode, 'range');
-  assert.equal(runCall.body.max_model_calls, 40);
-  assert.equal(runCall.body.max_tool_calls, 80);
-  assert.equal(runCall.body.context_tokens, 8192);
-  assert.equal(runCall.body.max_output_tokens, 2048);
+  assert.equal(runCall.body.allow_global_prefs, false);
+  assert.equal(runCall.body.cross_project_read, false);
+  assert.equal(runCall.body.modify_current_project, true);
+  assert.equal(runCall.body.provider_id, 'claude');
+  assert.equal(runCall.body.model, 'claude-sonnet-4');
+  assert.equal(runCall.body.reasoning_effort, 'turbo');
+  assert.equal(runCall.body.custom_prompt, '重点看决策');
+  for (const key of ['max_model_calls', 'max_tool_calls', 'context_tokens', 'max_output_tokens']) {
+    assert.ok(!(key in runCall.body), `run must not hardcode ${key}`);
+  }
   assert.equal(app.el('#dream-launch-modal').hidden, true);
   assert.match(app.el('#toast').textContent, /Deep Dreaming 已完成/);
   assert.match(app.el('#dream-run-panel').textContent, /#9/);

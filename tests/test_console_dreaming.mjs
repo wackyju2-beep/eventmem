@@ -41,8 +41,18 @@ const autoRun = {
 const config = {
   effective:{ dreaming:{
     enabled:true, events_threshold:30, idle_minutes:60, max_wait_hours:24, custom_prompt:'',
-    llm:{ base_url:'http://127.0.0.1:1234', path:'/v1/chat/completions', model:'local-model', api_key_env:'TEST_KEY',
-      timeout:90, temperature:0.2, max_model_calls:10, max_tool_calls:30, context_tokens:8192, max_output_tokens:1200 },
+    providers:[
+      { id:'local', name:'本地', protocol:'openai-chat', base_url:'http://127.0.0.1:1234', path:'/v1/chat/completions',
+        api_key_env:'TEST_KEY', has_api_key:false, models:['local-model'], timeout:90, temperature:0.2,
+        reasoning_effort:'medium', context_tokens:262144, max_output_tokens:32768 },
+      { id:'openai', name:'OpenAI', protocol:'openai-responses', base_url:'https://api.openai.com', path:'/v1/responses',
+        api_key_env:'OPENAI_API_KEY', has_api_key:true, models:['gpt-5','gpt-5-mini'], timeout:120, temperature:0.2,
+        reasoning_effort:'high', context_tokens:262144, max_output_tokens:32768 },
+    ],
+    llm:{ provider_id:'local', protocol:'openai-chat', base_url:'http://127.0.0.1:1234', path:'/v1/chat/completions',
+      model:'local-model', api_key_env:'TEST_KEY', reasoning_effort:'medium', timeout:90, temperature:0.2,
+      max_model_calls:20, max_tool_calls:30, context_tokens:262144, max_output_tokens:32768 },
+    deep_llm:null,
   } },
 }
 
@@ -80,6 +90,17 @@ function mount(api, { mode = 'paper' } = {}) {
     assert.ok(element, 'click target exists')
     await act(async () => element.dispatchEvent(new window.MouseEvent('click', { bubbles:true })))
   }
+  const setValue = async (element, value) => {
+    assert.ok(element, 'value target exists')
+    const proto = element.tagName === 'SELECT' ? window.HTMLSelectElement.prototype
+      : element.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+    await act(async () => {
+      if (setter) setter.call(element, value)
+      else element.value = value
+      element.dispatchEvent(new window.Event(element.tagName === 'SELECT' ? 'change' : 'input', { bubbles:true }))
+    })
+  }
   const button = (text, scope = document) => [...scope.querySelectorAll('button')].find(node => node.textContent.trim() === text)
   const render = async () => act(async () => root.render(React.createElement(ConsoleSpaces, {
     api, t:x => x, host:'test', mode, health:{ instance_id:'x' }, status:{}, renderGraph:() => null,
@@ -89,7 +110,7 @@ function mount(api, { mode = 'paper' } = {}) {
     await act(async () => root.unmount())
     dom.window.close()
   }
-  return { dom, document, flush, waitFor, click, button, render, cleanup }
+  return { dom, document, flush, waitFor, click, setValue, button, render, cleanup }
 }
 
 test('four top-level spaces, consolidated Dreaming flow, and inline Settings config', async () => {
@@ -219,6 +240,8 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
     assert.ok(settings.textContent.includes('02 / MODELS') || settings.textContent.includes('模型与后端'))
     assert.ok(settings.textContent.includes('03 / BUDGET') || settings.textContent.includes('记忆预算'))
     assert.ok(dreamConfig)
+    assert.equal(dreamConfig.querySelector('[data-dream-model-select]').value, 'local::local-model')
+    assert.equal(dreamConfig.querySelector('[data-deep-model-select]').value, '__follow__')
     const advanced = dreamConfig.querySelector('details.ems-advanced')
     assert.ok(advanced, 'advanced options are a details block')
     assert.equal(advanced.open, false, 'advanced options start collapsed')
@@ -231,6 +254,11 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
     const saved = calls.find(call => call.route === 'config' && call.body)
     assert.equal(saved.body.dreaming.enabled, true)
     assert.equal(saved.body.dreaming.llm.api_key_env, 'TEST_KEY')
+    assert.equal(saved.body.dreaming.llm.provider_id, 'local')
+    assert.equal(saved.body.dreaming.llm.model, 'local-model')
+    assert.equal(saved.body.dreaming.providers.length, 2)
+    assert.equal(saved.body.dreaming.deep_llm, null)
+    assert.equal(JSON.stringify(saved.body.dreaming).includes('api_key"'), false)
     assert.equal(Object.hasOwn(saved.body.dreaming.llm, 'api_key'), false)
   } finally {
     await ui.cleanup()
@@ -263,6 +291,177 @@ test('all dream endpoints 404 collapse into one clear notice with one retry', as
     await ui.click(notices[0].querySelector('button'))
     await ui.waitFor(() => calls.filter(route => route.startsWith('dream/')).length > before, 'retry reloads')
     assert.equal(document.querySelectorAll('[role="alert"]').length, 1, 'still one alert after retry')
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test('provider manager CRUD, active/deep models, and reasoning effort save cleanly', async () => {
+  const calls = []
+  const api = async (route, body) => {
+    calls.push({ route, body })
+    if (route === 'mem/archive') return { preferences:{ configured:true, text:'' }, projects:[], sessions:[] }
+    if (route === 'stats') return { kinds:{} }
+    if (route === 'status') return { ok:true, backends:[], runs:[] }
+    if (route === 'dream/status') return { enabled:true, llm_configured:true, scopes:[] }
+    if (route === 'dream/runs?limit=20') return { runs:[] }
+    if (route.startsWith('dream/claims?')) return { claims:[] }
+    if (route === 'dream/models') return { ok:true, models:['claude-a','claude-b'] }
+    if (route === 'dream/probe') return { ok:true, latency_ms:123 }
+    if (route === 'config') {
+      if (body) return { ok:true }
+      return config
+    }
+    return {}
+  }
+  const ui = mount(api)
+  try {
+    await ui.render()
+    await ui.flush(30)
+    await ui.click(document.querySelector('.ems-command [data-segment="settings"]'))
+    await ui.waitFor(() => document.querySelector('[data-settings-section="dreaming"]'), 'dreaming config card renders')
+    let dreamConfig = document.querySelector('[data-settings-section="dreaming"]')
+    assert.equal(dreamConfig.querySelector('.ems-provider-count').textContent.trim(), '2 个端点')
+    await ui.click(ui.button('管理模型与端点', dreamConfig))
+    await ui.waitFor(() => document.querySelector('[data-provider-manager]'), 'provider manager opens')
+    const manager = document.querySelector('[data-provider-manager]')
+    assertUnifiedControls(manager, 'provider manager')
+    assert.ok(manager.querySelector('[data-provider-id="local"]'))
+    assert.ok(manager.querySelector('[data-provider-id="openai"]').textContent.includes('已保存密钥'))
+
+    await ui.click(ui.button('新增端点', manager))
+    await ui.waitFor(() => manager.querySelector('.ems-provider-form'), 'provider editor opens')
+    const form = manager.querySelector('.ems-provider-form')
+    const field = name => form.querySelector(`[data-provider-field="${name}"]`)
+    await ui.setValue(field('name'), 'Anthropic')
+    await ui.setValue(field('protocol'), 'anthropic')
+    await ui.setValue(field('base_url'), 'https://api.anthropic.com')
+    await ui.setValue(field('path'), '/v1/messages')
+    await ui.setValue(field('api_key_env'), 'ANTHROPIC_API_KEY')
+    await ui.setValue(field('api_key'), 'sk-test')
+    await ui.click(ui.button('获取模型列表', manager))
+    await ui.waitFor(() => calls.some(call => call.route === 'dream/models'), 'models fetched')
+    const modelsReq = calls.find(call => call.route === 'dream/models')
+    assert.equal(modelsReq.body.protocol, 'anthropic')
+    assert.equal(modelsReq.body.base_url, 'https://api.anthropic.com')
+    assert.equal(modelsReq.body.path, '/v1/messages')
+    assert.equal(modelsReq.body.api_key, 'sk-test')
+    assert.equal(modelsReq.body.timeout, 120)
+    await ui.waitFor(() => manager.querySelector('[data-model-option="claude-a"]'), 'fetched models render')
+    await ui.click(manager.querySelector('[data-model-option="claude-a"]'))
+    await ui.setValue(manager.querySelector('[data-provider-model-input]'), 'claude-c')
+    await ui.click(ui.button('添加', manager))
+    await ui.waitFor(() => manager.querySelector('[data-model-option="claude-c"]'), 'manual model renders')
+    assert.equal(manager.querySelector('[data-model-option="claude-c"]').checked, true, 'manually added model is selected')
+    await ui.click(ui.button('测试连接', manager))
+    await ui.waitFor(() => calls.some(call => call.route === 'dream/probe'), 'probe sent')
+    const probeReq = calls.find(call => call.route === 'dream/probe')
+    assert.equal(probeReq.body.model, 'claude-a')
+    assert.equal(probeReq.body.api_key, 'sk-test')
+    assert.equal(probeReq.body.protocol, 'anthropic')
+    await ui.waitFor(() => manager.querySelector('.ems-provider-notice')?.textContent.includes('123 ms'), 'probe notice shows latency')
+    await ui.click(ui.button('保存端点', manager))
+    await ui.waitFor(() => calls.some(call => call.route === 'config' && call.body?.dreaming?.providers), 'provider config saved')
+    await ui.waitFor(() => manager.querySelector('[data-provider-id="anthropic"]'), 'new provider row renders')
+    const providerSave = calls.find(call => call.route === 'config' && call.body?.dreaming?.providers)
+    const added = providerSave.body.dreaming.providers.find(provider => provider.name === 'Anthropic')
+    assert.equal(added.id, 'anthropic')
+    assert.equal(added.protocol, 'anthropic')
+    assert.equal(added.base_url, 'https://api.anthropic.com')
+    assert.equal(added.path, '/v1/messages')
+    assert.equal(added.api_key_env, 'ANTHROPIC_API_KEY')
+    assert.equal(added.api_key, 'sk-test')
+    assert.deepEqual(added.models, ['claude-a', 'claude-c'])
+    assert.equal(added.timeout, 120)
+    assert.equal(added.context_tokens, 262144)
+    assert.equal(added.max_output_tokens, 32768)
+    assert.equal(Object.hasOwn(providerSave.body.dreaming.providers.find(provider => provider.id === 'openai'), 'api_key'), false)
+    assert.ok(manager.querySelector('[data-provider-id="anthropic"]').textContent.includes('已保存密钥'))
+    await ui.click(ui.button('关闭', manager))
+    await ui.waitFor(() => !document.querySelector('[data-provider-manager]'), 'provider manager closes')
+
+    dreamConfig = document.querySelector('[data-settings-section="dreaming"]')
+    assert.equal(dreamConfig.querySelector('.ems-provider-count').textContent.trim(), '3 个端点')
+    await ui.setValue(dreamConfig.querySelector('[data-dream-model-select]'), 'openai::gpt-5')
+    await ui.waitFor(() => dreamConfig.querySelectorAll('[data-effort-select]')[0].value === 'high', 'active provider effort default applied')
+    await ui.setValue(dreamConfig.querySelectorAll('[data-effort-select]')[0], 'low')
+    await ui.setValue(dreamConfig.querySelector('[data-deep-model-select]'), 'openai::gpt-5-mini')
+    await ui.waitFor(() => dreamConfig.querySelectorAll('[data-effort-select]')[1].value === 'high', 'deep provider effort default applied')
+    await ui.setValue(dreamConfig.querySelectorAll('[data-effort-select]')[1], 'xhigh')
+    await ui.click(ui.button('保存', dreamConfig))
+    await ui.waitFor(() => calls.filter(call => call.route === 'config' && call.body?.dreaming?.llm).length > 0, 'settings config saved')
+    const saved = calls.filter(call => call.route === 'config' && call.body?.dreaming?.llm).at(-1).body.dreaming
+    assert.equal(saved.llm.provider_id, 'openai')
+    assert.equal(saved.llm.model, 'gpt-5')
+    assert.equal(saved.llm.protocol, 'openai-responses')
+    assert.equal(saved.llm.base_url, 'https://api.openai.com')
+    assert.equal(saved.llm.path, '/v1/responses')
+    assert.equal(saved.llm.api_key_env, 'OPENAI_API_KEY')
+    assert.equal(saved.llm.reasoning_effort, 'low')
+    assert.equal(saved.llm.timeout, 120)
+    assert.equal(saved.llm.context_tokens, 262144)
+    assert.equal(saved.llm.max_output_tokens, 32768)
+    assert.equal(saved.deep_llm.provider_id, 'openai')
+    assert.equal(saved.deep_llm.model, 'gpt-5-mini')
+    assert.equal(saved.deep_llm.reasoning_effort, 'xhigh')
+    assert.equal(saved.deep_llm.max_model_calls, 20)
+    assert.equal(saved.deep_llm.max_tool_calls, 30)
+    assert.equal(saved.providers.length, 3)
+    assert.equal(JSON.stringify(saved).includes('"api_key"'), false, 'subsequent settings save never echoes stored keys')
+    assert.equal(Object.hasOwn(saved.llm, 'api_key'), false)
+    assert.equal(Object.hasOwn(saved.deep_llm, 'api_key'), false)
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test('Deep start dialog sends per-run provider, model and effort override', async () => {
+  const calls = []
+  const api = async (route, body) => {
+    calls.push({ route, body })
+    if (route === 'mem/archive') return { preferences:{ configured:true, text:'' }, projects:[{ id:1, name:'test', events:2, description:'', summary:'', context:'' }], sessions:[] }
+    if (route === 'stats') return { kinds:{} }
+    if (route === 'status') return { ok:true, backends:[], runs:[] }
+    if (route === 'dream/status') return { enabled:true, llm_configured:true, scopes:[] }
+    if (route === 'dream/runs?limit=20') return { runs:[] }
+    if (route.startsWith('dream/claims?')) return { claims:[] }
+    if (route === 'config') return config
+    if (route === 'dream/estimate') return {
+      available:true, has_previous:true, events_count:2, estimated_batches:1, estimated_model_calls:1,
+      max_model_calls:20, max_tool_calls:30, context_tokens:262144, max_output_tokens:32768, estimated_input_tokens:100,
+    }
+    if (route === 'dream/runs') return { id:7 }
+    return {}
+  }
+  const ui = mount(api)
+  try {
+    await ui.render()
+    await ui.flush(30)
+    await ui.click(document.querySelector('.ems-command [data-segment="dreaming"]'))
+    await ui.waitFor(() => ui.button('开始深度整理'), 'dreaming actions render')
+    await ui.click(ui.button('开始深度整理'))
+    await ui.flush(480)
+    const dialog = [...document.querySelectorAll('[role="dialog"]')].at(-1)
+    assert.ok(dialog)
+    const modelSelect = dialog.querySelector('[data-deep-model-select]')
+    assert.equal(modelSelect.value, '__follow__')
+    await ui.setValue(modelSelect, 'openai::gpt-5-mini')
+    const effort = dialog.querySelector('[data-effort-select]')
+    await ui.waitFor(() => effort.value === '', 'non-follow model allows explicit effort')
+    await ui.setValue(effort, 'high')
+    await ui.waitFor(() => calls.some(call => call.route === 'dream/estimate' && call.body.provider_id === 'openai'), 'estimate includes override')
+    const estimate = calls.filter(call => call.route === 'dream/estimate' && call.body.provider_id === 'openai').at(-1)
+    assert.equal(estimate.body.model, 'gpt-5-mini')
+    assert.equal(estimate.body.reasoning_effort, 'high')
+    assert.equal(estimate.body.project, '*')
+    await ui.click(ui.button('开始运行', dialog))
+    await ui.waitFor(() => calls.some(call => call.route === 'dream/runs' && call.body), 'deep run starts')
+    const run = calls.find(call => call.route === 'dream/runs' && call.body)
+    assert.equal(run.body.provider_id, 'openai')
+    assert.equal(run.body.model, 'gpt-5-mini')
+    assert.equal(run.body.reasoning_effort, 'high')
+    assert.equal(run.body.allow_global_prefs, true)
+    assert.equal(run.body.cross_project_read, false)
   } finally {
     await ui.cleanup()
   }

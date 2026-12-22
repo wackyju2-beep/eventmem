@@ -76,7 +76,9 @@ plugins:
 
 ## `dreaming` — 认知整理
 
-Dreaming 使用独立的 OpenAI-compatible Chat Completions 配置；关闭时不会启动增量调度，也不影响原有写入与召回。
+Dreaming 使用独立的模型配置，支持 OpenAI Chat Completions、OpenAI Responses 与 Anthropic Messages 三种协议，
+也支持保存多个 API 端点并分别为增量/深度整理选择模型；关闭时不会启动增量调度，也不影响原有写入与召回。
+旧版单个 `dreaming.llm` 配置仍然兼容。
 
 | 键 | 默认 | 说明 |
 |---|---|---|
@@ -84,17 +86,26 @@ Dreaming 使用独立的 OpenAI-compatible Chat Completions 配置；关闭时�
 | `events_threshold` | `30` | 累计多少条未处理变化触发 |
 | `idle_minutes` | `60` | 有未处理变化且空闲多久触发 |
 | `max_wait_hours` | `24` | 最早未处理变化最长等待 |
-| `llm.base_url` | `""` | Chat Completions 服务根地址（如 `http://127.0.0.1:1234` 或 `https://api.example.com`） |
-| `llm.path` | `"/v1/chat/completions"` | 请求路径 |
+| `llm.protocol` | `"openai-chat"` | 协议：`openai-chat`、`openai-responses` 或 `anthropic` |
+| `llm.provider_id` | `""` | 选择 `providers` 中的端点；留空时使用直连字段（兼容旧配置） |
+| `llm.base_url` | `""` | 服务根地址（如 `http://127.0.0.1:1234` 或 `https://api.example.com`） |
+| `llm.path` | 按协议 | 请求路径；留空时 `openai-chat` 用 `/v1/chat/completions`，`openai-responses` 用 `/v1/responses`，`anthropic` 用 `/v1/messages` |
 | `llm.model` | `""` | 模型名 |
 | `llm.api_key_env` | `""` | 从环境变量读取 key（推荐；`api_key` 明文不建议写入配置，API 也不会回显） |
-| `llm.timeout` | `60.0` | 单次请求超时（秒） |
-| `llm.max_model_calls` | `10` | 单次运行模型调用上限 |
+| `llm.reasoning_effort` | `""` | 思考强度：留空跟随默认，或 `off` / `low` / `medium` / `high` / `xhigh` / `max`，也可填厂商自定义值 |
+| `llm.timeout` | `120.0` | 单次请求超时（秒） |
+| `llm.max_model_calls` | `20` | 单次运行模型调用上限 |
 | `llm.max_tool_calls` | `30` | 单次运行只读工具调用上限 |
 | `llm.temperature` | `0.2` | 采样温度 |
-| `llm.context_tokens` | `8192` | Deep 装入事件的上下文预算 |
-| `llm.max_output_tokens` | `1200` | 单次模型输出上限（作为 `max_completion_tokens` 发送给 OpenAI-compatible API）；Deep 单次运行可覆盖，同时计入上下文预算 |
+| `llm.context_tokens` | `262144` | 上下文预算（默认 256K）；Deep 单次运行可覆盖 |
+| `llm.max_output_tokens` | `32768` | 单次模型输出上限（默认 32K）；OpenAI 协议作为 `max_completion_tokens`/`max_output_tokens` 发送，Anthropic 作为 `max_tokens` 发送；同时计入上下文预算 |
 | `custom_prompt` | `""` | 追加到 Deep 各阶段系统提示后的补充说明 |
+| `providers` | `[]` | 多个 API 端点，每个端点包含 `id`、`name`、`protocol`、`base_url`、`path`、`api_key_env` / `api_key`、`models`、`reasoning_effort`、`context_tokens`、`max_output_tokens`、`timeout`、`temperature` |
+| `deep_llm` | `null` | Deep 独立选择；结构同 `llm`，未设置时沿用 `llm` 的端点/模型 |
+
+`providers[].api_key` 为只写字段：管理 API 只返回 `has_api_key`，不返回明文；留空更新时保留已保存的密钥，
+切换 `api_key_env` 时丢弃旧的明文密钥。端点的 `models` 可在设置页通过「获取模型列表」拉取后勾选，或手动添加。
+`deep_llm` 可单独指定端点/模型与 `reasoning_effort`；若只覆盖模型而省略端点，会优先匹配拥有该模型的端点。
 
 最小配置示例见 [`examples/dreaming.yaml`](../examples/dreaming.yaml)。`dreaming.llm` 未配置或未启用时相关状态接口仍可用，
 增量调度安静跳过；管理 API 写操作在模型不可用时返回 400，不影响普通记忆读写。
@@ -155,7 +166,7 @@ python3 adapters/hermes/run.py models reembed
 | `head_max_hops` | `3` | 追「当前值」最多几跳；还有后继就走不完 → 不宣称当前 |
 | `head_min_cos` | `0.72` | 每跳要求 cos ≥ 这个值（同一个东西换了值）；不够就停 |
 
-DSH 与 Hermes 的记忆后台可在「引擎」保存这四项到 daemon 所用的 `eventmem/settings.yaml`。
+DSH 与 Hermes 的记忆后台可在「设置」页保存这四项到 daemon 所用的 `eventmem/settings.yaml`。
 两个 token 预算最小为 100，两个字符预算最小为 1。字符预算按换行规范化、去掉首尾空白后的正文计算，
 不计注入标题。偏好超限时整个写入拒绝，旧文件不变；主会话可用 `front_update` 读取原文后，压缩或删改再提交。
 调低已有文件的预算不会改写文件，只会限制注入；Hermes 已缓存的 system 前缀到新会话才会更新。

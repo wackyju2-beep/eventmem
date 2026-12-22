@@ -39,10 +39,11 @@ PREFIX = "/api/plugins/eventmem-gui"
 #: the browser supplied, or reads the daemon's own token file/env when the page did not.
 TIMEOUT = 15.0
 
-#: Deep Dreaming runs several model calls and tool loops, so these routes get a
-#: much longer deadline; the desktop host awaits the proxy in a thread pool.
+#: Deep Dreaming runs several model calls and tool loops, and model listing / probes
+#: may hit slow remote endpoints, so these routes get a much longer deadline; the
+#: desktop host awaits the proxy in a thread pool.
 LONG_TIMEOUT = 180.0
-_DREAM_LONG_ROUTE = re.compile(r"^dream/runs(?:/\d+/(?:resume|followup))?$")
+_DREAM_LONG_ROUTE = re.compile(r"^(?:dream/runs(?:/\d+/(?:resume|followup))?|dream/(?:models|probe))$")
 
 
 def _timeout_for(path: str) -> float:

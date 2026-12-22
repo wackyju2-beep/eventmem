@@ -107,7 +107,10 @@ class DeepFakeClient:
 
 
 def policy(**llm_kw):
-    defaults = {"base_url": "http://127.0.0.1:9/v1", "model": "fake", "timeout": 1.0}
+    # Preserve the old small-window defaults for boundary/batching fixtures;
+    # the modern 262144/32768 defaults are covered by test_dreaming_llm.py.
+    defaults = {"base_url": "http://127.0.0.1:9/v1", "model": "fake", "timeout": 1.0,
+                "context_tokens": 8192, "max_output_tokens": 1200}
     defaults.update(llm_kw)
     return DreamingPolicy(enabled=True, llm=DreamingLLM(**defaults))
 

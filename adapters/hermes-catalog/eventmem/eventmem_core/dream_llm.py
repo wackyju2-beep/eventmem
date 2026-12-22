@@ -1,25 +1,232 @@
-"""Thin OpenAI-compatible Chat Completions client for Dreaming M1.
+"""Dreaming model client.
 
-This deliberately does not reuse the edge-decision backend: Dreaming reads its own
-``dreaming.llm`` configuration and speaks only ``tools`` / ``tool_calls`` chat completions.
+Dreaming uses a small canonical exchange internally: OpenAI-style ``messages``
+(``system`` / ``user`` / ``assistant`` / ``tool``) and tool calls
+(``{"id", "name", "arguments"}``).  This module translates that exchange to the
+configured protocol:
+
+* ``openai-chat`` — Chat Completions (the legacy default);
+* ``openai-responses`` — Responses API;
+* ``anthropic`` — Messages API.
+
+It also exposes the two small helpers the daemon uses for provider setup:
+``list_models`` (``GET .../models``) and ``probe`` (one tiny completion).
 """
 
 from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from typing import Any, Mapping, Optional
 
-from .settings import DreamingLLM
+from .settings import DREAM_EFFORTS, DreamingLLM, dreaming_path
+
+
+ANTHROPIC_VERSION = "2023-06-01"
+#: OpenAI's protocols call "no reasoning" ``none``; other values are passed through
+#: (including custom provider-specific effort strings).
+_OPENAI_EFFORT = {"off": "none"}
+#: Anthropic's extended-thinking budget tokens for known effort names.
+_ANTHROPIC_BUDGETS = {"low": 1024, "medium": 4096, "high": 8192, "xhigh": 16384, "max": 32768}
 
 
 class DreamingLLMError(RuntimeError):
-    """The independent Dreaming model was unreachable or answered unusably."""
+    """The Dreaming model was unreachable or answered unusably."""
+
+    def __init__(self, message: str, *, status: Optional[int] = None,
+                 endpoint: str = "") -> None:
+        super().__init__(message)
+        self.status = status
+        self.endpoint = endpoint
 
 
-class OpenAIChatClient:
+# --------------------------------------------------------------------------- helpers
+
+def _api_key(config: DreamingLLM) -> str:
+    direct = str(getattr(config, "api_key", "") or "").strip()
+    if direct:
+        return direct
+    env = str(getattr(config, "api_key_env", "") or "").strip()
+    return os.environ.get(env, "").strip() if env else ""
+
+
+def _join(base: str, path: str) -> str:
+    base = str(base or "").rstrip("/")
+    path = str(path or "").lstrip("/")
+    if base.endswith("/v1") and path.startswith("v1/"):
+        path = path[3:]
+    return base + "/" + path if path else base
+
+
+def _endpoint_url(config: DreamingLLM) -> str:
+    return _join(config.base_url, dreaming_path(config))
+
+
+def _models_url(config: DreamingLLM) -> str:
+    endpoint = _endpoint_url(config)
+    for suffix in ("/chat/completions", "/responses", "/messages"):
+        if endpoint.endswith(suffix):
+            return endpoint[:-len(suffix)] + "/models"
+    base = str(config.base_url or "").rstrip("/")
+    return _join(base, "/v1/models")
+
+
+def _headers(config: DreamingLLM) -> dict[str, str]:
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    key = _api_key(config)
+    if config.protocol == "anthropic":
+        if key:
+            headers["x-api-key"] = key
+        headers["anthropic-version"] = ANTHROPIC_VERSION
+    elif key:
+        headers["Authorization"] = f"Bearer {key}"
+    return headers
+
+
+def _request_json(config: DreamingLLM, request: urllib.request.Request) -> Any:
+    try:
+        with urllib.request.urlopen(request, timeout=float(config.timeout)) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        detail = f"HTTP {exc.code}"
+        try:
+            body = exc.read().decode("utf-8", "replace").strip()
+        except Exception:  # noqa: BLE001 - best-effort error detail
+            body = ""
+        if body:
+            detail += f": {body[:400]}"
+        raise DreamingLLMError(f"dreaming.llm request failed: {detail}",
+                               status=exc.code, endpoint=request.full_url) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise DreamingLLMError(f"dreaming.llm request failed: {type(exc).__name__}: {exc}",
+                               endpoint=request.full_url) from exc
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise DreamingLLMError("dreaming.llm returned invalid JSON", endpoint=request.full_url) from exc
+
+
+def _text(content: Any) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, (list, tuple)):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, Mapping):
+                if isinstance(block.get("text"), str):
+                    parts.append(block["text"])
+                elif isinstance(block.get("content"), str):
+                    parts.append(block["content"])
+        return "".join(parts)
+    return str(content)
+
+
+def _parse_arguments(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, Mapping):
+        return dict(raw)
+    if isinstance(raw, str):
+        try:
+            value = json.loads(raw)
+        except (TypeError, ValueError):
+            return {"_raw": raw}
+        if isinstance(value, Mapping):
+            return dict(value)
+        return {"value": value}
+    return {}
+
+
+def _tool_specs(tools: Optional[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for raw in tools or []:
+        if not isinstance(raw, Mapping):
+            continue
+        fn = raw.get("function") if isinstance(raw.get("function"), Mapping) else raw
+        name = str(fn.get("name") or "").strip()
+        if not name:
+            continue
+        parameters = fn.get("parameters")
+        if not isinstance(parameters, Mapping):
+            parameters = {"type": "object", "properties": {}}
+        out.append({
+            "name": name,
+            "description": str(fn.get("description") or ""),
+            "parameters": dict(parameters),
+        })
+    return out
+
+
+def _canonical_tool_calls(message: Mapping[str, Any]) -> list[dict[str, Any]]:
+    raw = message.get("tool_calls")
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw):
+        if not isinstance(item, Mapping):
+            continue
+        fn = item.get("function") if isinstance(item.get("function"), Mapping) else item
+        name = str(fn.get("name") or item.get("name") or "").strip()
+        if not name:
+            continue
+        args = fn.get("arguments", item.get("arguments", ""))
+        if isinstance(args, (Mapping, list)):
+            args = json.dumps(args, ensure_ascii=False)
+        if args is None:
+            args = ""
+        if not isinstance(args, str):
+            args = str(args)
+        call_id = str(item.get("id") or item.get("call_id") or "").strip()
+        if not call_id:
+            call_id = f"call_{abs(hash((name, args))) % 10**9}_{idx + 1}"
+        out.append({"id": call_id, "type": "function",
+                    "function": {"name": name, "arguments": args}})
+    return out
+
+
+def _effort(config: DreamingLLM) -> str:
+    return str(config.reasoning_effort or "").strip()
+
+
+def _openai_effort(effort: str) -> str:
+    return _OPENAI_EFFORT.get(effort, effort)
+
+
+def _model_ids(data: Any) -> list[str]:
+    items: Any = data
+    if isinstance(data, Mapping):
+        for key in ("data", "models", "results"):
+            if key in data:
+                items = data[key]
+                break
+        else:
+            items = None
+    if not isinstance(items, list):
+        raise DreamingLLMError("dreaming.llm models endpoint returned no model list")
+    out: list[str] = []
+    for item in items:
+        if isinstance(item, str):
+            value = item.strip()
+        elif isinstance(item, Mapping):
+            value = str(item.get("id") or item.get("name") or item.get("model") or "").strip()
+        else:
+            value = ""
+        if value and value not in out:
+            out.append(value)
+    return out
+
+
+# --------------------------------------------------------------------------- base
+
+class _BaseClient:
+    protocol = "openai-chat"
+
     def __init__(self, config: DreamingLLM):
         self.config = config
 
@@ -27,55 +234,389 @@ class OpenAIChatClient:
     def available(self) -> bool:
         return bool(str(self.config.base_url or "").strip() and str(self.config.model or "").strip())
 
-    def _api_key(self) -> str:
-        if str(self.config.api_key or "").strip():
-            return str(self.config.api_key).strip()
-        env = str(self.config.api_key_env or "").strip()
-        return os.environ.get(env, "").strip() if env else ""
+    def _require(self) -> None:
+        if not self.available:
+            raise DreamingLLMError("dreaming.llm is not configured")
+
+    def _payload(self, messages: list[dict[str, Any]],
+                 tools: Optional[list[dict[str, Any]]],
+                 max_output_tokens: Optional[int]) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def _parse(self, data: Any) -> dict[str, Any]:
+        raise NotImplementedError
 
     def complete(self, messages: list[dict[str, Any]],
                  tools: Optional[list[dict[str, Any]]] = None,
                  max_output_tokens: Optional[int] = None) -> dict[str, Any]:
-        if not self.available:
-            raise DreamingLLMError("dreaming.llm is not configured")
+        self._require()
+        payload = self._payload(messages, tools, max_output_tokens)
+        request = urllib.request.Request(
+            _endpoint_url(self.config),
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=_headers(self.config), method="POST",
+        )
+        return self._parse(_request_json(self.config, request))
+
+    def list_models(self) -> list[str]:
+        if not str(self.config.base_url or "").strip():
+            raise DreamingLLMError("dreaming.llm base_url is not configured")
+        request = urllib.request.Request(
+            _models_url(self.config), headers=_headers(self.config), method="GET",
+        )
+        return _model_ids(_request_json(self.config, request))
+
+    def probe(self) -> dict[str, Any]:
+        """One tiny completion to prove the endpoint, key and model actually work."""
+        self._require()
+        config = replace(self.config, reasoning_effort="")
+        client = create_client(config)
+        max_output = max(16, min(64, int(config.max_output_tokens or 32)))
+        started = time.monotonic()
+        message = client.complete([{"role": "user", "content": "Reply with OK."}],
+                                  tools=None, max_output_tokens=max_output)
+        return {
+            "ok": True,
+            "model": config.model,
+            "protocol": config.protocol,
+            "latency_ms": int(round((time.monotonic() - started) * 1000)),
+            "reply": _text(message.get("content"))[:200],
+        }
+
+
+# --------------------------------------------------------------------------- openai chat
+
+class OpenAIChatClient(_BaseClient):
+    """OpenAI-compatible Chat Completions client (legacy default)."""
+
+    protocol = "openai-chat"
+
+    def _payload(self, messages: list[dict[str, Any]],
+                 tools: Optional[list[dict[str, Any]]],
+                 max_output_tokens: Optional[int]) -> dict[str, Any]:
+        normalized: list[dict[str, Any]] = []
+        for message in messages:
+            role = str(message.get("role") or "user")
+            if role == "tool":
+                normalized.append({
+                    "role": "tool",
+                    "tool_call_id": str(message.get("tool_call_id") or ""),
+                    "content": _text(message.get("content")),
+                })
+            elif role == "assistant":
+                calls = _canonical_tool_calls(message)
+                item: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": _text(message.get("content")) or None,
+                }
+                if calls:
+                    item["tool_calls"] = calls
+                normalized.append(item)
+            elif role in ("system", "user"):
+                normalized.append({"role": role, "content": _text(message.get("content"))})
+            else:
+                normalized.append({"role": role, "content": _text(message.get("content"))})
         payload: dict[str, Any] = {
             "model": self.config.model,
-            "messages": messages,
+            "messages": normalized,
             "temperature": self.config.temperature,
         }
         max_output = int(max_output_tokens if max_output_tokens is not None
-                         else (getattr(self.config, "max_output_tokens", 0) or 0))
+                         else (self.config.max_output_tokens or 0))
         if max_output > 0:
             payload["max_completion_tokens"] = max_output
         if tools:
-            payload["tools"] = tools
-            payload["tool_choice"] = "auto"
-        base = str(self.config.base_url).rstrip("/")
-        path = str(self.config.path or "/v1/chat/completions")
-        if base.endswith("/v1") and path.startswith("/v1/"):
-            path = path[3:]
-        url = base + "/" + path.lstrip("/")
-        headers = {"Content-Type": "application/json"}
-        key = self._api_key()
-        if key:
-            headers["Authorization"] = f"Bearer {key}"
-        request = urllib.request.Request(
-            url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers=headers, method="POST",
-        )
+            specs = _tool_specs(tools)
+            if specs:
+                payload["tools"] = [{"type": "function", "function": spec} for spec in specs]
+                payload["tool_choice"] = "auto"
+        effort = _effort(self.config)
+        if effort:
+            payload["reasoning_effort"] = _openai_effort(effort)
+        return payload
+
+    def _parse(self, data: Any) -> dict[str, Any]:
         try:
-            with urllib.request.urlopen(request, timeout=float(self.config.timeout)) as response:
-                raw = response.read()
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise DreamingLLMError(f"dreaming.llm request failed: {type(exc).__name__}: {exc}") from exc
-        try:
-            data = json.loads(raw.decode("utf-8"))
             message = data["choices"][0]["message"]
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
+        except (KeyError, IndexError, TypeError) as exc:
             raise DreamingLLMError("dreaming.llm returned an invalid chat completion") from exc
-        if not isinstance(message, dict):
+        if not isinstance(message, Mapping):
             raise DreamingLLMError("dreaming.llm returned an invalid message")
-        return message
+        content = _text(message.get("content"))
+        calls = _canonical_tool_calls(message)
+        out: dict[str, Any] = {"role": "assistant", "content": content or None}
+        if calls:
+            out["tool_calls"] = calls
+        return out
+
+
+# --------------------------------------------------------------------------- openai responses
+
+class OpenAIResponsesClient(_BaseClient):
+    """OpenAI Responses API client."""
+
+    protocol = "openai-responses"
+
+    def _payload(self, messages: list[dict[str, Any]],
+                 tools: Optional[list[dict[str, Any]]],
+                 max_output_tokens: Optional[int]) -> dict[str, Any]:
+        instructions: list[str] = []
+        items: list[dict[str, Any]] = []
+        for message in messages:
+            role = str(message.get("role") or "user")
+            if role == "system":
+                text = _text(message.get("content"))
+                if text:
+                    instructions.append(text)
+                continue
+            if role == "user":
+                items.append({
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": _text(message.get("content"))}],
+                })
+                continue
+            if role == "assistant":
+                text = _text(message.get("content"))
+                calls = _canonical_tool_calls(message)
+                if text or not calls:
+                    items.append({
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": text}],
+                    })
+                for call in calls:
+                    items.append({
+                        "type": "function_call",
+                        "call_id": call["id"],
+                        "name": call["function"]["name"],
+                        "arguments": call["function"]["arguments"],
+                    })
+                continue
+            if role == "tool":
+                items.append({
+                    "type": "function_call_output",
+                    "call_id": str(message.get("tool_call_id") or ""),
+                    "output": _text(message.get("content")),
+                })
+                continue
+            items.append({
+                "role": "user",
+                "content": [{"type": "input_text", "text": _text(message.get("content"))}],
+            })
+        payload: dict[str, Any] = {
+            "model": self.config.model,
+            "input": items,
+            "temperature": self.config.temperature,
+        }
+        if instructions:
+            payload["instructions"] = "\n\n".join(instructions)
+        max_output = int(max_output_tokens if max_output_tokens is not None
+                         else (self.config.max_output_tokens or 0))
+        if max_output > 0:
+            payload["max_output_tokens"] = max_output
+        if tools:
+            specs = _tool_specs(tools)
+            if specs:
+                payload["tools"] = [{
+                    "type": "function",
+                    "name": spec["name"],
+                    "description": spec["description"],
+                    "parameters": spec["parameters"],
+                } for spec in specs]
+                payload["tool_choice"] = "auto"
+        effort = _effort(self.config)
+        if effort:
+            payload["reasoning"] = {"effort": _openai_effort(effort)}
+        return payload
+
+    def _parse(self, data: Any) -> dict[str, Any]:
+        if not isinstance(data, Mapping):
+            raise DreamingLLMError("dreaming.llm returned an invalid response")
+        output = data.get("output")
+        texts: list[str] = []
+        calls: list[dict[str, Any]] = []
+        if isinstance(output, list):
+            for item in output:
+                if not isinstance(item, Mapping):
+                    continue
+                kind = str(item.get("type") or "")
+                if kind == "function_call":
+                    args = item.get("arguments", "")
+                    if isinstance(args, (Mapping, list)):
+                        args = json.dumps(args, ensure_ascii=False)
+                    calls.append({
+                        "id": str(item.get("call_id") or item.get("id") or ""),
+                        "type": "function",
+                        "function": {"name": str(item.get("name") or ""),
+                                     "arguments": str(args if args is not None else "")},
+                    })
+                    continue
+                if kind == "output_text" and isinstance(item.get("text"), str):
+                    texts.append(item["text"])
+                    continue
+                if kind == "message" or "content" in item:
+                    content = item.get("content")
+                    if isinstance(content, str):
+                        texts.append(content)
+                    elif isinstance(content, list):
+                        for block in content:
+                            if isinstance(block, Mapping) and isinstance(block.get("text"), str):
+                                texts.append(block["text"])
+        if not calls and not texts:
+            fallback = data.get("output_text")
+            if isinstance(fallback, str) and fallback:
+                texts.append(fallback)
+        if not calls and not texts and isinstance(data.get("choices"), list):
+            return OpenAIChatClient(self.config)._parse(data)
+        if not calls and not texts:
+            raise DreamingLLMError("dreaming.llm returned an invalid response")
+        out: dict[str, Any] = {"role": "assistant", "content": "".join(texts) or None}
+        if calls:
+            out["tool_calls"] = calls
+        return out
+
+
+# --------------------------------------------------------------------------- anthropic
+
+class AnthropicClient(_BaseClient):
+    """Anthropic Messages API client."""
+
+    protocol = "anthropic"
+
+    def _payload(self, messages: list[dict[str, Any]],
+                 tools: Optional[list[dict[str, Any]]],
+                 max_output_tokens: Optional[int]) -> dict[str, Any]:
+        system_parts: list[str] = []
+        out_messages: list[dict[str, Any]] = []
+
+        def append(role: str, blocks: list[dict[str, Any]]) -> None:
+            if out_messages and out_messages[-1]["role"] == role:
+                prev = out_messages[-1]["content"]
+                if isinstance(prev, str):
+                    prev = [{"type": "text", "text": prev}] if prev else []
+                out_messages[-1]["content"] = list(prev) + blocks
+            else:
+                out_messages.append({"role": role, "content": blocks})
+
+        for message in messages:
+            role = str(message.get("role") or "user")
+            if role == "system":
+                text = _text(message.get("content"))
+                if text:
+                    system_parts.append(text)
+                continue
+            if role == "user":
+                append("user", [{"type": "text", "text": _text(message.get("content"))}])
+                continue
+            if role == "assistant":
+                text = _text(message.get("content"))
+                blocks: list[dict[str, Any]] = []
+                if text:
+                    blocks.append({"type": "text", "text": text})
+                for call in _canonical_tool_calls(message):
+                    blocks.append({
+                        "type": "tool_use",
+                        "id": call["id"],
+                        "name": call["function"]["name"],
+                        "input": _parse_arguments(call["function"]["arguments"]),
+                    })
+                if not blocks:
+                    blocks = [{"type": "text", "text": ""}]
+                append("assistant", blocks)
+                continue
+            if role == "tool":
+                append("user", [{
+                    "type": "tool_result",
+                    "tool_use_id": str(message.get("tool_call_id") or ""),
+                    "content": _text(message.get("content")),
+                }])
+                continue
+            append("user", [{"type": "text", "text": _text(message.get("content"))}])
+
+        max_tokens = int(max_output_tokens if max_output_tokens is not None
+                         else (self.config.max_output_tokens or 0))
+        if max_tokens <= 0:
+            max_tokens = 4096
+        effort = _effort(self.config)
+        thinking_enabled = False
+        if effort:
+            if effort in _ANTHROPIC_BUDGETS:
+                budget = _ANTHROPIC_BUDGETS[effort]
+                budget = min(budget, max_tokens - 1024)
+                if budget >= 1024:
+                    effort_budget = budget
+                    thinking_enabled = True
+            elif effort == "off":
+                pass
+            else:
+                pass
+        payload: dict[str, Any] = {
+            "model": self.config.model,
+            "max_tokens": max_tokens,
+            "messages": out_messages,
+        }
+        if system_parts:
+            payload["system"] = "\n\n".join(system_parts)
+        if tools:
+            specs = _tool_specs(tools)
+            if specs:
+                payload["tools"] = [{
+                    "name": spec["name"],
+                    "description": spec["description"],
+                    "input_schema": spec["parameters"],
+                } for spec in specs]
+                payload["tool_choice"] = {"type": "auto"}
+        if thinking_enabled:
+            payload["thinking"] = {"type": "enabled", "budget_tokens": effort_budget}
+            payload["temperature"] = 1.0
+        else:
+            payload["temperature"] = self.config.temperature
+            if effort == "off":
+                payload["thinking"] = {"type": "disabled"}
+            elif effort and effort not in _ANTHROPIC_BUDGETS:
+                payload["output_config"] = {"effort": effort}
+        return payload
+
+    def _parse(self, data: Any) -> dict[str, Any]:
+        if not isinstance(data, Mapping):
+            raise DreamingLLMError("dreaming.llm returned an invalid response")
+        blocks = data.get("content")
+        if not isinstance(blocks, list):
+            raise DreamingLLMError("dreaming.llm returned an invalid response")
+        texts: list[str] = []
+        calls: list[dict[str, Any]] = []
+        for idx, block in enumerate(blocks):
+            if not isinstance(block, Mapping):
+                continue
+            kind = str(block.get("type") or "")
+            if kind == "text":
+                texts.append(str(block.get("text") or ""))
+            elif kind == "tool_use":
+                raw_input = block.get("input")
+                args = (raw_input if isinstance(raw_input, str)
+                        else json.dumps(raw_input if raw_input is not None else {},
+                                        ensure_ascii=False))
+                calls.append({
+                    "id": str(block.get("id") or f"toolu_{idx + 1}"),
+                    "type": "function",
+                    "function": {"name": str(block.get("name") or ""), "arguments": args},
+                })
+        if not calls and not texts:
+            raise DreamingLLMError("dreaming.llm returned an invalid response")
+        out: dict[str, Any] = {"role": "assistant", "content": "".join(texts) or None}
+        if calls:
+            out["tool_calls"] = calls
+        return out
+
+
+# --------------------------------------------------------------------------- public helpers
+
+def create_client(config: DreamingLLM) -> _BaseClient:
+    """Return the client for ``config.protocol`` (unknown values fall back to chat)."""
+    if config.protocol == "openai-responses":
+        return OpenAIResponsesClient(config)
+    if config.protocol == "anthropic":
+        return AnthropicClient(config)
+    return OpenAIChatClient(config)
 
 
 def message_tool_calls(message: Mapping[str, Any]) -> list[dict[str, Any]]:

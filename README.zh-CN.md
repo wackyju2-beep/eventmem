@@ -43,15 +43,15 @@
 
 ![星图入口：叠放的日期卡、项目卡和活动热力日历](docs/img/console-overview.png)
 
-### 引擎
+### 设置
 
-**调度脉冲**显示队列和运行控制。可以在新事件到达后自动跑一轮、按间隔检查，或按 daemon 所在机器的本地时间每天／每周运行；关闭自动运行后仍可手动触发。**硬件控制舱**可打开服务连接、有序后端链路和模型控制；**最近几轮 pass** 和**实时日志**用来看 worker 实际做了什么。
+控制台有四个平级空间：**档案**、**星图**、**梦境**、**设置**。「设置」保留**运行与配置**和**实时日志**两个子切页。**01 服务与调度**收拢队列与运行控制、服务连接、自动调度开关和最近几轮 pass；自动运行可在新事件到达后触发、按间隔检查，或按 daemon 所在机器的本地时间每天／每周运行，关闭自动运行后仍可手动触发。**02 模型与后端**按职责分组：关系判边（当前生效链路与节点）、本地运行时与模型管理抽屉，以及内嵌的梦境整理模型设置。**03 记忆预算**保留四格预算卡片。
 
 **记忆预算**分别控制常驻偏好和项目基本信息注入的字符数（默认 3,000 和 4,000），以及事件召回和项目骨架的估算 token 数（默认 600 和 850）。调低预算不会截断磁盘上的原文；超限的偏好写入会被拒绝。保存未来的判边设置不会改写历史：历史重校准用已有判定预览影响，执行必须带匹配的预览令牌。已留痕的人工断边会保留，无法识别未留痕的旧删除。历史补算是单独的操作，会调用后端去判以前未判过的事件对。
 
-![引擎中的调度、后端链路、最近几轮运行和记忆预算](docs/img/engine.png)
+![设置页中的调度、后端链路、最近几轮运行和记忆预算](docs/img/engine.png)
 
-**Dreaming（认知整理）** 可在「引擎」页配置独立模型（OpenAI-compatible Chat Completions）并查看增量队列、待审核条目与运行记录。增量整理默认在累计 30 条变化、空闲 60 分钟或最早变化等待 24 小时后触发；条目写入受管 Markdown 后立即生效，审核状态不影响普通召回与注入。Deep Dreaming 从「档案」发起只读探索与提案审阅，模型不可用或关闭 Dreaming 时原有读写和召回完全不受影响。最小配置见 [`examples/dreaming.yaml`](examples/dreaming.yaml)，参数与安全边界见[设置](docs/settings.md)和[数据面 API](docs/api.md)。
+**Dreaming（认知整理）** 是独立顶级空间，展示自动整理状态、待审核队列和整理记录时间线。可在「设置 → 模型与后端 → 梦境整理」内嵌配置模型，或点「管理模型与端点」保存多个 API 端点，并分别为增量整理和深度整理选择模型与思考强度。支持 OpenAI Chat Completions、OpenAI Responses 与 Anthropic Messages 三种协议，旧版单端点 `dreaming.llm` 配置仍然兼容。增量整理默认在累计 30 条变化、空闲 60 分钟或最早变化等待 24 小时后触发；条目写入受管 Markdown 后立即生效，审核状态不影响普通召回与注入。Deep Dreaming 从「梦境」空间发起只读探索与提案审阅，模型不可用或关闭 Dreaming 时原有读写和召回完全不受影响。最小配置见 [`examples/dreaming.yaml`](examples/dreaming.yaml)，参数与安全边界见[设置](docs/settings.md)和[数据面 API](docs/api.md)。
 
 ## 快速开始
 
@@ -73,7 +73,7 @@ Set-Location D:\eventmem
 
 安装器创建虚拟环境，安装 core、PyYAML 和可选向量运行时，在 `127.0.0.1:9123` 启动 daemon 并运行自检。全新安装默认按需运行，空闲 10 分钟后退出。小主机可用 `-Autostart` 启用登录自启并常驻；不带开关重装会保留已有自启，`-NoAutostart` 才明确移除。缺少 Python 时可以通过 `winget` 安装 Python 3.12；用 `-NoPythonInstall` 或 `-NoVector` 跳过相应可选步骤。设了 `HERMES_HOME` 时，数据目录是 `%HERMES_HOME%\eventmem`；否则用 `%USERPROFILE%\.hermes\eventmem`。
 
-在 DSH 中打开**插件 → 添加插件**，选择 `D:\eventmem\adapters\dsh`。插件需单独安装，默认走本地模式。打开**记忆后台 → 引擎 → 服务连接**；如果安装时用了 `-RequireToken`，把安装器打印的 `daemon.token` 路径填入 **token 文件（可选）**（`tokenFile`）。兼容版本、安装选项、手动自检命令见 [DSH 适配器指南](adapters/dsh/README.md)。
+在 DSH 中打开**插件 → 添加插件**，选择 `D:\eventmem\adapters\dsh`。插件需单独安装，默认走本地模式。打开**记忆后台 → 设置 → 服务连接**；如果安装时用了 `-RequireToken`，把安装器打印的 `daemon.token` 路径填入 **token 文件（可选）**（`tokenFile`）。兼容版本、安装选项、手动自检命令见 [DSH 适配器指南](adapters/dsh/README.md)。
 
 ### Linux + Hermes
 
@@ -107,7 +107,7 @@ Hermes provider 会按需拉起标准启动器：会话开始时只探测一次�
 
 ### 通过 SSH 跨机共享
 
-在数据库所在机器上启动 daemon，让它和 Hermes 使用同一个库。在 DSH 里打开**记忆后台 → 引擎 → 服务连接 → 远程记忆**，填入可非交互登录的 SSH 别名，然后点**测试连接**、**保存并重新加载**。如果本地 `9123` 已占用，将 daemon 地址设为 `http://127.0.0.1:9124`，本地改走 `9124`，远端仍用 `9123`。手动配适配器时，要同时改 `baseUrl` 和 `tunnelLocalPort`，并让 `tunnelRemotePort` 对齐远端实际端口。把目标 daemon 的 health 返回中的数据库 ID 填入 `expectDbId`，免得适配器接到本地端口上另一个 eventmem 库。
+在数据库所在机器上启动 daemon，让它和 Hermes 使用同一个库。在 DSH 里打开**记忆后台 → 设置 → 服务连接 → 远程记忆**，填入可非交互登录的 SSH 别名，然后点**测试连接**、**保存并重新加载**。如果本地 `9123` 已占用，将 daemon 地址设为 `http://127.0.0.1:9124`，本地改走 `9124`，远端仍用 `9123`。手动配适配器时，要同时改 `baseUrl` 和 `tunnelLocalPort`，并让 `tunnelRemotePort` 对齐远端实际端口。把目标 daemon 的 health 返回中的数据库 ID 填入 `expectDbId`，免得适配器接到本地端口上另一个 eventmem 库。
 
 也可以让 DSH 保持本地模式，连接 `http://127.0.0.1:9124`，手动运行转发；把 `my-server` 换成你的 SSH 别名：
 
@@ -125,7 +125,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9124:127.0.0.1:9123 my-server
 2. **连边。** worker 选出候选事件对。每轮开始时，daemon 按顺序探测决策链路，整轮使用第一个可用后端。链路可组合 daemon 自管的本地模型、外部运行的服务和远端接口。判定失败的一轮不推进游标，也不会在轮中换模型；下一轮会重新探测。
 3. **召回。** FTS5 和可选的本地向量检索找出相关事件，按加权 RRF 融合（默认向量 `1.0` : FTS `0.30`）：语义排序为主，精确字面命中仍参与排序。项目骨架优先选取未失效事件。命中已失效事件时，先把它解析出的 `[当前]` 末端提升到该命中的原 RRF 顺位，再对失效直命中本身软降权（顺位后移 6 位），既保留相关演变前史，也避免低相关过时事实挤占 12 条召回预算。已有关系可以带出纠正记录和邻近上下文。Agent 可用 `mem_recall`、`mem_neighbors` 和 `expand` 搜索、追踪关系及查看原文。常驻偏好和项目笔记是独立于 SQLite 事件表的 Markdown；宿主可将偏好作为稳定的系统上下文、将项目笔记按回合注入。
 
-Core（`eventmem_core`）负责存储、召回和判边逻辑。Hermes 在本机调用 core；DSH 通过 daemon 的 HTTP 数据面（`/api/mem/*`）访问，不直接打开 SQLite。宿主界面由 `shared/graph` 和 `shared/theme` 的共享源码生成。在 Hermes 中，档案和引擎通过 dashboard 代理访问 daemon；星图则用自己的 dashboard API 访问当前 profile 的数据库。改了 daemon 的目标库不会自动切换 Hermes 星图，应确认两边指向同一个库。
+Core（`eventmem_core`）负责存储、召回和判边逻辑。Hermes 在本机调用 core；DSH 通过 daemon 的 HTTP 数据面（`/api/mem/*`）访问，不直接打开 SQLite。宿主界面由 `shared/graph` 和 `shared/theme` 的共享源码生成。在 Hermes 中，档案、梦境和设置通过 dashboard 代理访问 daemon；星图则用自己的 dashboard API 访问当前 profile 的数据库。改了 daemon 的目标库不会自动切换 Hermes 星图，应确认两边指向同一个库。
 
 界面和面向模型的文案可以本地化，数据库和 API 的取值仍为中文：类型是 `决定/尝试/结果/变更/教训`（decision、attempt、result、change、lesson）；关系是 `改变/否定/重复/因为/细化`（change、negate、repeat、because、refine）。
 

@@ -563,23 +563,67 @@
         <div class="sub" id="engine-dreaming-summary" style="margin-bottom:10px">—</div>
         <div class="ems-form-grid">
           <div class="ems-field ems-check-line">
-            <label class="ems-check"><input type="checkbox" class="ems-check-input" id="dreaming-enabled"><span data-i18n="启用自动整理">启用自动整理</span></label>
+            <label class="ems-check"><input type="checkbox" class="ems-check-input" id="dreaming-enabled"><span data-i18n="自动整理">自动整理</span></label>
           </div>
           <div class="ems-field">
-            <label class="ems-label" for="dreaming-base-url">Base URL</label>
-            <input id="dreaming-base-url" class="ems-input" placeholder="http://127.0.0.1:1234/v1/chat/completions">
+            <label class="ems-label" for="dreaming-model-select" data-i18n="当前生效模型">当前生效模型</label>
+            <select id="dreaming-model-select" class="ems-input"></select>
           </div>
           <div class="ems-field">
-            <label class="ems-label" for="dreaming-model" data-i18n="模型名">模型名</label>
-            <input id="dreaming-model" class="ems-input" placeholder="例如 qwen2.5-7b-instruct">
+            <label class="ems-label" for="dreaming-effort" data-i18n="思考强度">思考强度</label>
+            <select id="dreaming-effort" class="ems-input"></select>
+          </div>
+          <div class="ems-field" id="dreaming-effort-custom-field" hidden>
+            <label class="ems-label" for="dreaming-effort-custom" data-i18n="自定义思考强度">自定义思考强度</label>
+            <input id="dreaming-effort-custom" class="ems-input" placeholder="例如 minimal">
+          </div>
+        </div>
+        <div class="ems-form-grid" style="margin-top:10px">
+          <div class="ems-field">
+            <label class="ems-label" for="dreaming-deep-model" data-i18n="深度整理模型">深度整理模型</label>
+            <select id="dreaming-deep-model" class="ems-input"></select>
           </div>
           <div class="ems-field">
-            <label class="ems-label" for="dreaming-api-key-env" data-i18n="API Key 环境变量">API Key 环境变量</label>
-            <input id="dreaming-api-key-env" class="ems-input" placeholder="DREAMING_API_KEY">
+            <label class="ems-label" for="dreaming-deep-effort" data-i18n="深度整理思考强度">深度整理思考强度</label>
+            <select id="dreaming-deep-effort" class="ems-input"></select>
           </div>
+          <div class="ems-field" id="dreaming-deep-effort-custom-field" hidden>
+            <label class="ems-label" for="dreaming-deep-effort-custom" data-i18n="自定义深度整理思考强度">自定义深度整理思考强度</label>
+            <input id="dreaming-deep-effort-custom" class="ems-input" placeholder="例如 minimal">
+          </div>
+        </div>
+        <div id="dreaming-legacy-fields" style="margin-top:10px">
+          <div class="hint" data-i18n="未配置端点时，直接填写兼容接口信息；也可通过「管理模型与端点」添加后选择模型。">未配置端点时，直接填写兼容接口信息；也可通过「管理模型与端点」添加后选择模型。</div>
+          <div class="ems-form-grid" style="margin-top:8px">
+            <div class="ems-field">
+              <label class="ems-label" for="dreaming-base-url">Base URL</label>
+              <input id="dreaming-base-url" class="ems-input" placeholder="http://127.0.0.1:1234/v1/chat/completions">
+            </div>
+            <div class="ems-field">
+              <label class="ems-label" for="dreaming-model" data-i18n="模型名">模型名</label>
+              <input id="dreaming-model" class="ems-input" placeholder="例如 qwen2.5-7b-instruct">
+            </div>
+            <div class="ems-field">
+              <label class="ems-label" for="dreaming-api-key-env" data-i18n="API Key 环境变量">API Key 环境变量</label>
+              <input id="dreaming-api-key-env" class="ems-input" placeholder="DREAMING_API_KEY">
+            </div>
+            <div class="ems-field">
+              <label class="ems-label" for="dreaming-protocol" data-i18n="协议">协议</label>
+              <select id="dreaming-protocol" class="ems-input">
+                <option value="openai-chat">OpenAI Chat</option>
+                <option value="openai-responses">OpenAI Responses</option>
+                <option value="anthropic">Anthropic</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="ems-form-actions" style="margin-top:10px">
+          <button type="button" class="btn" id="dreaming-providers-btn" data-i18n="管理模型与端点">管理模型与端点</button>
+          <span class="sub" id="dreaming-provider-summary"></span>
         </div>
         <details id="dreaming-advanced" class="advanced" style="margin-top:10px">
           <summary data-i18n="高级选项">高级选项</summary>
+          <div class="hint" id="dreaming-provider-advanced-hint" hidden data-i18n="当前使用端点配置：接口路径、超时与温度由所选端点管理。">当前使用端点配置：接口路径、超时与温度由所选端点管理。</div>
           <div class="ems-form-grid" style="margin-top:10px">
             <div class="ems-field">
               <label class="ems-label" for="dreaming-path" data-i18n="接口路径">接口路径</label>
@@ -738,38 +782,114 @@
       <label class="ems-label" for="dream-cfg-prompt" data-i18n="补充说明（可选）">补充说明（可选）</label>
       <textarea id="dream-cfg-prompt" class="ems-input" rows="2" placeholder="例如：重点关注项目决策与未闭环教训"></textarea>
     </div>
-    <details class="advanced" id="dream-cfg-advanced" style="margin-top:10px">
-      <summary data-i18n="高级选项（预算与权限）">高级选项（预算与权限）</summary>
-      <div class="ems-form-grid" style="margin-top:10px">
-        <div class="ems-field">
-          <label class="ems-label" for="dream-cfg-max-model" data-i18n="模型调用上限">模型调用上限</label>
-          <input id="dream-cfg-max-model" class="ems-input" type="number" min="1">
-        </div>
-        <div class="ems-field">
-          <label class="ems-label" for="dream-cfg-max-tool" data-i18n="工具调用上限">工具调用上限</label>
-          <input id="dream-cfg-max-tool" class="ems-input" type="number" min="0">
-        </div>
-        <div class="ems-field">
-          <label class="ems-label" for="dream-cfg-context" data-i18n="上下文预算（token）">上下文预算（token）</label>
-          <input id="dream-cfg-context" class="ems-input" type="number" min="512">
-        </div>
-        <div class="ems-field">
-          <label class="ems-label" for="dream-cfg-output" data-i18n="单次输出上限（token）">单次输出上限（token）</label>
-          <input id="dream-cfg-output" class="ems-input" type="number" min="64">
-        </div>
+    <div class="ems-form-grid" style="margin-top:10px">
+      <div class="ems-field">
+        <label class="ems-label" for="dream-cfg-model" data-i18n="本次模型">本次模型</label>
+        <select id="dream-cfg-model" class="ems-input"></select>
       </div>
-      <div class="ems-check-row">
-        <label class="ems-check"><input type="checkbox" class="ems-check-input" id="dream-cfg-global"><span data-i18n="允许修改全局偏好">允许修改全局偏好</span></label>
-        <label class="ems-check"><input type="checkbox" class="ems-check-input" id="dream-cfg-cross"><span data-i18n="允许只读跨项目">允许只读跨项目</span></label>
-        <label class="ems-check"><input type="checkbox" class="ems-check-input" id="dream-cfg-current"><span data-i18n="允许修改当前项目">允许修改当前项目</span></label>
+      <div class="ems-field">
+        <label class="ems-label" for="dream-cfg-effort" data-i18n="本次思考强度">本次思考强度</label>
+        <select id="dream-cfg-effort" class="ems-input"></select>
       </div>
-    </details>
+      <div class="ems-field" id="dream-cfg-effort-custom-field" hidden>
+        <label class="ems-label" for="dream-cfg-effort-custom" data-i18n="自定义本次思考强度">自定义本次思考强度</label>
+        <input id="dream-cfg-effort-custom" class="ems-input" placeholder="例如 minimal">
+      </div>
+    </div>
     <div class="archive-error ems-error" id="dream-cfg-err" style="display:none"></div>
     <div class="archive-doc" id="dream-cfg-estimate" style="display:none"></div>
     <div class="ems-form-actions">
       <button type="button" class="btn" id="dream-cfg-cancel" data-i18n="取消">取消</button>
       <button type="button" class="btn" id="dream-cfg-estimate-btn" data-i18n="估算范围">估算范围</button>
       <button type="button" class="btn primary" id="dream-cfg-start" data-i18n="开始深度整理">开始深度整理</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="dream-providers-modal" hidden aria-hidden="true">
+  <div class="modal modal-dream-providers" id="dream-providers-dialog" role="dialog" aria-modal="true" aria-label="管理模型与端点" tabindex="-1">
+    <div class="row" style="margin-bottom:8px">
+      <h2 style="margin:0;font-size:16px" data-i18n="管理模型与端点">管理模型与端点</h2>
+      <div class="spacer"></div>
+      <button type="button" class="btn ghost" id="dream-providers-close" aria-label="关闭">✕</button>
+    </div>
+    <div class="hint" style="margin-bottom:10px" data-i18n="每个端点保存接口、密钥与模型列表；保存后可在设置与深度整理中直接选择模型。">每个端点保存接口、密钥与模型列表；保存后可在设置与深度整理中直接选择模型。</div>
+    <div class="provider-manager">
+      <div class="provider-side">
+        <div class="ems-section-title" data-i18n="端点列表">端点列表</div>
+        <div id="provider-list" class="provider-list"></div>
+        <button type="button" class="btn" id="dream-provider-add" style="margin-top:8px;width:100%" data-i18n="新增端点">新增端点</button>
+      </div>
+      <div class="provider-editor">
+        <div class="ems-section-title" id="provider-editor-title" data-i18n="新增端点">新增端点</div>
+        <div class="ems-error" id="dream-providers-error" hidden></div>
+        <div class="ems-form-grid">
+          <div class="ems-field">
+            <label class="ems-label" for="provider-name" data-i18n="名称">名称</label>
+            <input id="provider-name" class="ems-input" placeholder="例如：本地 LM Studio">
+          </div>
+          <div class="ems-field">
+            <label class="ems-label" for="provider-protocol" data-i18n="协议">协议</label>
+            <select id="provider-protocol" class="ems-input">
+              <option value="openai-chat">OpenAI Chat</option>
+              <option value="openai-responses">OpenAI Responses</option>
+              <option value="anthropic">Anthropic</option>
+            </select>
+          </div>
+          <div class="ems-field full">
+            <label class="ems-label" for="provider-base-url">Base URL</label>
+            <input id="provider-base-url" class="ems-input" placeholder="http://127.0.0.1:1234/v1">
+          </div>
+          <div class="ems-field full">
+            <label class="ems-label" for="provider-path" data-i18n="接口路径">接口路径</label>
+            <input id="provider-path" class="ems-input" placeholder="留空使用协议默认路径">
+          </div>
+          <div class="ems-field">
+            <label class="ems-label" for="provider-api-key" data-i18n="API key">API key</label>
+            <input id="provider-api-key" class="ems-input" type="password" autocomplete="off" placeholder="留空保留已保存密钥">
+            <div class="hint" id="provider-key-state"></div>
+          </div>
+          <div class="ems-field">
+            <label class="ems-label" for="provider-api-key-env" data-i18n="API key 环境变量">API key 环境变量</label>
+            <input id="provider-api-key-env" class="ems-input" placeholder="例如 DREAMING_API_KEY">
+          </div>
+          <div class="ems-field">
+            <label class="ems-label" for="provider-timeout" data-i18n="超时（秒）">超时（秒）</label>
+            <input id="provider-timeout" class="ems-input" type="number" min="1" step="1">
+          </div>
+          <div class="ems-field">
+            <label class="ems-label" for="provider-temperature" data-i18n="温度">温度</label>
+            <input id="provider-temperature" class="ems-input" type="number" min="0" max="2" step="0.1">
+          </div>
+          <div class="ems-field">
+            <label class="ems-label" for="provider-reasoning-effort" data-i18n="默认思考强度">默认思考强度</label>
+            <select id="provider-reasoning-effort" class="ems-input"></select>
+          </div>
+          <div class="ems-field">
+            <label class="ems-label" for="provider-context-tokens" data-i18n="上下文 token">上下文 token</label>
+            <input id="provider-context-tokens" class="ems-input" type="number" min="512" step="1">
+          </div>
+          <div class="ems-field">
+            <label class="ems-label" for="provider-max-output-tokens" data-i18n="最大输出 token">最大输出 token</label>
+            <input id="provider-max-output-tokens" class="ems-input" type="number" min="64" step="1">
+          </div>
+          <div class="ems-field full">
+            <label class="ems-label" for="provider-model-input" data-i18n="模型列表">模型列表</label>
+            <div class="row" style="gap:6px">
+              <input id="provider-model-input" class="ems-input" placeholder="手动输入模型名后回车或点击添加">
+              <button type="button" class="btn" id="provider-model-add" data-i18n="添加">添加</button>
+              <button type="button" class="btn" id="provider-models-pull" data-i18n="获取模型列表">获取模型列表</button>
+            </div>
+            <div id="provider-models-list" class="provider-models"></div>
+          </div>
+        </div>
+        <div class="ems-form-actions provider-actions">
+          <button type="button" class="btn" id="provider-delete-btn" data-i18n="删除端点">删除端点</button>
+          <button type="button" class="btn" id="provider-test-btn" data-i18n="测试连接">测试连接</button>
+          <button type="button" class="btn primary" id="provider-save-btn" data-i18n="保存端点">保存端点</button>
+        </div>
+        <div class="sub" id="provider-test-msg" style="margin-top:8px"></div>
+      </div>
     </div>
   </div>
 </div>

@@ -105,7 +105,7 @@ from .core import EventMem, check_vector_compat
 from .decision import from_pack
 from .dreaming import DreamValidationError, DreamingEngine
 from .deep_dreaming import DeepDreamingEngine, DreamConflictError
-from .dream_llm import DreamingLLMError
+from .dream_llm import DreamingLLMError, create_client
 from .embed import build_encoder
 from .front_memory import (FrontConflict, FrontMemory, FrontPartialWrite,
                            FrontStorageError, PreferencesOverBudget)
@@ -114,7 +114,8 @@ from .packs import Pack, PackError
 from .recall import _encode_doc, _summary_vector, resolve_time_window
 from .schema import SCHEMA_VERSION
 from .service_settings import SettingsFile, append_backend, default_root
-from .settings import CoreSettings, describe
+from .settings import (DREAM_PROTOCOLS, CoreSettings, DreamingLLM, _url_ok,
+                       describe, resolve_dreaming_llm)
 from .store import Store, KINDS, RELS, _KEEP
 from .wakeup import Listener as WakeupListener
 
@@ -244,15 +245,45 @@ def _redact_dream_text(value: str) -> str:
     return text
 
 
+def _dream_leaf_key(key: Any) -> str:
+    """Last path segment of a nested or dotted config key (``dreaming.llm.api_key``)."""
+    return str(key or "").replace("[", ".").replace("]", "").rsplit(".", 1)[-1].strip().lower()
+
+
+def _dream_credential_key(key: Any) -> bool:
+    leaf = _dream_leaf_key(key)
+    return leaf in _DREAM_CREDENTIAL_KEYS or leaf.endswith("_api_key")
+
+
+def _scrub_dream_secrets(value: Any, secrets: set[str]) -> Any:
+    """Replace literal configured/draft credentials wherever an upstream echoes them."""
+    if not secrets:
+        return value
+    if isinstance(value, str):
+        text = value
+        for secret in secrets:
+            if secret in text:
+                text = text.replace(secret, "[redacted]")
+        return text
+    if isinstance(value, dict):
+        return {key: _scrub_dream_secrets(item, secrets) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_scrub_dream_secrets(item, secrets) for item in value]
+    if isinstance(value, tuple):
+        return [_scrub_dream_secrets(item, secrets) for item in value]
+    return value
+
+
 def _sanitize_dream_payload(value: Any, key: str = "") -> Any:
     """Drop private run details/credentials and redact secret-shaped strings."""
-    lowered = str(key or "").lower()
+    lowered = _dream_leaf_key(key)
     if lowered in _DREAM_SECRET_KEYS or lowered.endswith("_api_key"):
         return None
     if isinstance(value, dict):
         out: dict[str, Any] = {}
         for k, v in value.items():
-            if str(k).lower() in _DREAM_SECRET_KEYS or str(k).lower().endswith("_api_key"):
+            leaf = _dream_leaf_key(k)
+            if leaf in _DREAM_SECRET_KEYS or leaf.endswith("_api_key"):
                 continue
             out[k] = _sanitize_dream_payload(v, str(k))
         return out
@@ -267,13 +298,14 @@ def _sanitize_dream_payload(value: Any, key: str = "") -> Any:
 
 def _sanitize_dream_config(value: Any, key: str = "") -> Any:
     """Drop credentials from config echo while keeping editable settings such as custom_prompt."""
-    lowered = str(key or "").lower()
-    if lowered in _DREAM_CREDENTIAL_KEYS or lowered.endswith("_api_key"):
+    if _dream_credential_key(key):
         return None
     if isinstance(value, dict):
         out: dict[str, Any] = {}
+        if "api_key" in value:
+            out["has_api_key"] = bool(str(value.get("api_key") or "").strip())
         for k, v in value.items():
-            if str(k).lower() in _DREAM_CREDENTIAL_KEYS or str(k).lower().endswith("_api_key"):
+            if _dream_credential_key(k):
                 continue
             out[k] = _sanitize_dream_config(v, str(k))
         return out
@@ -628,9 +660,114 @@ class Daemon:
         with self._dream_lock:
             return self.dream_engine().run_once(trigger=trigger, scope=scope, now=now)
 
+    def _dream_connection_config(self, body: Any, *,
+                                 require_model: bool) -> tuple[DreamingLLM, str]:
+        """Build a Dreaming client config from a stored provider or a draft form.
+
+        The provider form posts exactly the fields the settings card edits. A stored
+        provider's credentials are reused when the draft omits ``api_key`` so testing or
+        listing models never asks the user for a key again.
+        """
+        raw = body if isinstance(body, dict) else {}
+        policy = self.settings.dreaming
+        provider_id = str(raw.get("provider_id", raw.get("provider", "")) or "").strip()
+        provider = None
+        if provider_id:
+            provider = next((p for p in policy.providers if p.id == provider_id), None)
+            if provider is None and not (raw.get("base_url") or raw.get("protocol")):
+                raise ValueError(f"unknown provider: {provider_id}")
+        if provider is not None:
+            base = DreamingLLM(
+                provider_id=provider.id,
+                protocol=provider.protocol,
+                base_url=provider.base_url,
+                path=provider.path,
+                model=provider.models[0] if provider.models else "",
+                api_key=provider.api_key,
+                api_key_env=provider.api_key_env,
+                reasoning_effort=provider.reasoning_effort,
+                timeout=provider.timeout,
+                temperature=provider.temperature,
+                context_tokens=provider.context_tokens,
+                max_output_tokens=provider.max_output_tokens,
+            )
+        elif not provider_id and not (raw.get("base_url") or raw.get("protocol")):
+            base = resolve_dreaming_llm(policy, deep=bool(raw.get("deep")))
+        else:
+            base = DreamingLLM(model="")
+
+        protocol = str(raw.get("protocol") or base.protocol or "openai-chat").strip()
+        if protocol not in DREAM_PROTOCOLS:
+            raise ValueError(f"unknown protocol: {protocol}")
+        base_url = str(raw.get("base_url") or base.base_url or "").strip()
+        if not base_url:
+            raise ValueError("base_url is required")
+        if not _url_ok(base_url):
+            raise ValueError("base_url must be a valid http(s):// URL")
+        api_key = str(base.api_key or "")
+        new_key = str(raw.get("api_key") or "").strip()
+        if new_key:
+            api_key = new_key
+        env_given = "api_key_env" in raw
+        base_env = str(base.api_key_env or "").strip()
+        api_key_env = str(raw.get("api_key_env") or "").strip() if env_given else base_env
+        # The provider form never echoes stored secrets. Switching the env var (or
+        # clearing it) intentionally drops the stored literal unless a new key was
+        # typed, so a probe/list call can never keep using the old credential.
+        if env_given and api_key_env != base_env and not new_key:
+            api_key = ""
+        path = str(raw.get("path") or "") if "path" in raw else str(base.path or "")
+        model = str(raw.get("model") or base.model or "").strip()
+        if require_model and not model:
+            raise ValueError("model is required")
+        reasoning = (raw.get("reasoning_effort") if "reasoning_effort" in raw
+                     else base.reasoning_effort)
+        config = DreamingLLM(
+            provider_id=provider_id or base.provider_id or "",
+            protocol=protocol,
+            base_url=base_url,
+            path=path,
+            model=model,
+            api_key=api_key,
+            api_key_env=api_key_env,
+            reasoning_effort=str(reasoning or ""),
+            timeout=float(raw.get("timeout") or base.timeout or 120),
+            temperature=float(raw["temperature"]) if raw.get("temperature") is not None
+            else float(base.temperature),
+        )
+        return config, config.provider_id
+
     def dream_route(self, method: str, tail: list[str],
                     body: Any = None) -> tuple[int, dict[str, Any]]:
         status, payload = self._dream_route_raw(method, tail, body)
+        secrets: set[str] = set()
+        policy = self.settings.dreaming
+        configs = [policy.llm]
+        if policy.deep_llm is not None:
+            configs.append(policy.deep_llm)
+        for provider in policy.providers:
+            configs.append(DreamingLLM(api_key=provider.api_key,
+                                       api_key_env=provider.api_key_env))
+        for config in configs:
+            for raw in (config.api_key,
+                        os.environ.get(str(config.api_key_env or "").strip(), "")):
+                text = str(raw or "").strip()
+                if len(text) >= 4:
+                    secrets.add(text)
+
+        def collect(value: Any) -> None:
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if str(key) == "api_key" and isinstance(item, str) and len(item.strip()) >= 4:
+                        secrets.add(item.strip())
+                    else:
+                        collect(item)
+            elif isinstance(value, (list, tuple)):
+                for item in value:
+                    collect(item)
+
+        collect(body)
+        payload = _scrub_dream_secrets(payload, secrets)
         return status, _sanitize_dream_payload(payload)
 
     def _dream_route_raw(self, method: str, tail: list[str],
@@ -726,6 +863,23 @@ class Daemon:
                 return 404, {"error": "not found"}
             return 400, {"error": message}
 
+        if method == "POST" and tail == ["models"]:
+            try:
+                config, provider_id = self._dream_connection_config(
+                    body, require_model=False)
+                models = create_client(config).list_models()
+                return 200, {"ok": True, "models": models, "protocol": config.protocol,
+                             "provider_id": provider_id, "count": len(models)}
+            except Exception as exc:  # noqa: BLE001
+                return _error(exc)
+        if method == "POST" and tail == ["probe"]:
+            try:
+                config, provider_id = self._dream_connection_config(
+                    body, require_model=True)
+                result = create_client(config).probe()
+                return 200, {"ok": True, **result, "provider_id": provider_id}
+            except Exception as exc:  # noqa: BLE001
+                return _error(exc)
         if method == "POST" and tail == ["estimate"]:
             try:
                 return 200, self.deep_dream_engine().estimate(body if isinstance(body, dict) else {})

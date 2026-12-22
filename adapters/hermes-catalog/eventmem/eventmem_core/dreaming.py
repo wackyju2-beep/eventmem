@@ -19,9 +19,9 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 
-from .dream_llm import DreamingLLMError, OpenAIChatClient, message_tool_calls
+from .dream_llm import DreamingLLMError, create_client, message_tool_calls
 from .front_memory import FrontConflict, FrontMemory
-from .settings import DreamingPolicy
+from .settings import DreamingPolicy, resolve_dreaming_llm
 
 USER_FILE = "user-preferences.md"
 SUMMARY_FILE = "summary.md"
@@ -478,7 +478,7 @@ class DreamingEngine:
         self.store = core.store
         self.front: FrontMemory = core.front
         self.policy: DreamingPolicy = core.settings.dreaming
-        self.client = client or OpenAIChatClient(self.policy.llm)
+        self.client = client or create_client(resolve_dreaming_llm(self.policy, deep=False))
         self._lock = threading.RLock()
 
     # --------------------------------------------------------------- helpers

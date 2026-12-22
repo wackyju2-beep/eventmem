@@ -71,7 +71,10 @@ def tool_call(name, arguments=None, call_id="call_1"):
 
 
 def policy(**llm_kw):
-    defaults = {"base_url": "http://127.0.0.1:9/v1", "model": "fake", "timeout": 1.0}
+    # Keep the historical small-window fixture so batching/token-boundary tests
+    # exercise the same limits as before the 262144/32768 defaults landed.
+    defaults = {"base_url": "http://127.0.0.1:9/v1", "model": "fake", "timeout": 1.0,
+                "context_tokens": 8192, "max_output_tokens": 1200}
     defaults.update(llm_kw)
     return DreamingPolicy(enabled=True, llm=DreamingLLM(**defaults))
 

@@ -177,6 +177,7 @@ module.exports = `
 .ems-drawer.wide {width:min(100%,760px)}
 .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px}
 .ems-veil.center > .ems-drawer {flex:none; height:auto; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
+.ems-veil.center > .ems-drawer.wide {width:min(100%,760px)}
 /* The highlight paints the scrim outside its ring; the overlay still keeps focus on the guide. */
 .ems-onboarding-backdrop {position:fixed; inset:0; z-index:13; display:grid; place-items:center; box-sizing:border-box; padding:10px; background:var(--em-overlay); overflow:hidden}
 .ems-onboarding-backdrop[data-spotlight] {background:transparent}
@@ -323,6 +324,21 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-dream-settings-card {margin-top:10px; background:var(--em-panel); transition:border-color 180ms,box-shadow 180ms}
 .ems-dream-settings-card[data-focused] {border-color:color-mix(in srgb,var(--em-accent) 55%,var(--em-border)); box-shadow:0 0 0 3px color-mix(in srgb,var(--em-accent) 14%,transparent)}
 .ems-dream-settings-card > .ems-error {margin:8px 0}
+.ems-provider-manager {display:grid; gap:10px; min-width:0}
+.ems-provider-form {display:grid; gap:10px; min-width:0; border:1px solid var(--em-border); border-radius:13px; padding:11px; background:var(--em-surface)}
+.ems-model-head {display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap}
+.ems-inline-actions {display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+.ems-model-options {display:flex; flex-wrap:wrap; gap:7px 14px; max-height:180px; overflow:auto; border:1px solid var(--em-border); border-radius:11px; padding:9px 10px; background:var(--em-panel); font:12px/1.5 var(--em-mono)}
+.ems-model-add {display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap}
+.ems-model-add .ems-field {flex:1 1 190px}
+.ems-provider-list {display:grid; gap:8px}
+.ems-provider-row {display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; border:1px solid var(--em-border); border-radius:12px; padding:10px 11px; background:var(--em-surface)}
+.ems-provider-main {display:grid; gap:2px; min-width:0}
+.ems-provider-meta {font:11px/1.45 var(--em-mono); word-break:break-all}
+.ems-provider-actions {display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+.ems-provider-notice {color:var(--em-success)}
+.ems-provider-empty {padding:10px; border:1px dashed var(--em-border); border-radius:11px; text-align:center; font-size:12px}
+
 .ems-service-grid {display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,.8fr); gap:12px; align-items:start}
 .ems-service-main {display:grid; gap:9px; min-width:0}
 .ems-service-side {display:grid; gap:8px; min-width:0}

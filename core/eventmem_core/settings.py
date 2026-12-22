@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, fields, is_dataclass
 import math
 from typing import Any, Mapping, Optional
+from urllib.parse import urlsplit
 
 __all__ = [
     "KINDS",
@@ -26,17 +27,37 @@ __all__ = [
     "DecisionPolicy",
     "RecallPolicy",
     "EmbeddingPolicy",
+    "DREAM_PROTOCOLS",
+    "DREAM_EFFORTS",
+    "DREAM_DEFAULT_PATHS",
+    "DreamingProvider",
     "DreamingLLM",
     "DreamingPolicy",
     "CoreSettings",
     "DEFAULT_SETTINGS",
     "apply",
     "coerce",
+    "resolve_dreaming_llm",
+    "resolve_deep_run_llm",
+    "dreaming_path",
+    "find_dreaming_provider",
 ]
 
 #: Stored values.  Never translated, never configurable: they are the schema.
 KINDS = ("决定", "尝试", "结果", "变更", "教训")
 RELS = ("改变", "否定", "重复", "因为", "细化")
+
+#: Dreaming model protocols.  ``openai-chat`` is the legacy default; the other two
+#: are translated to a canonical chat/tools exchange by ``dream_llm``.
+DREAM_PROTOCOLS = ("openai-chat", "openai-responses", "anthropic")
+#: Canonical default endpoint per protocol; an explicit ``path`` always wins.
+DREAM_DEFAULT_PATHS = {
+    "openai-chat": "/v1/chat/completions",
+    "openai-responses": "/v1/responses",
+    "anthropic": "/v1/messages",
+}
+#: Known reasoning-effort spellings; other non-empty tokens are accepted as custom.
+DREAM_EFFORTS = ("", "off", "low", "medium", "high", "xhigh", "max")
 
 
 @dataclass(frozen=True)
@@ -166,21 +187,54 @@ class EmbeddingPolicy:
 
 
 @dataclass(frozen=True)
-class DreamingLLM:
-    """独立于判边/抽取的 OpenAI-compatible Chat Completions 配置（dreaming.llm）。"""
+class DreamingProvider:
+    """A reusable endpoint + model list (``dreaming.providers[]``).
 
+    Active selections (``dreaming.llm`` / ``dreaming.deep_llm``) reference one by
+    ``provider_id``; the connection fields and default parameters below are used for
+    that selection.  ``api_key`` is write-only: config views expose ``has_api_key``
+    instead of the secret.
+    """
+
+    id: str = ""
+    name: str = ""
+    protocol: str = "openai-chat"
     base_url: str = ""
-    path: str = "/v1/chat/completions"
+    path: str = ""
+    api_key: str = ""
+    api_key_env: str = ""
+    models: tuple[str, ...] = ()
+    timeout: float = 120.0
+    temperature: float = 0.2
+    reasoning_effort: str = ""
+    #: Default budgets for models selected from this provider.  They apply to runs
+    #: using the provider; the active selection still owns ``max_model_calls`` and
+    #: ``max_tool_calls`` (per-run Deep overrides follow the chosen provider).
+    context_tokens: int = 262144
+    max_output_tokens: int = 32768
+
+
+@dataclass(frozen=True)
+class DreamingLLM:
+    """One active Dreaming model selection (``dreaming.llm`` / ``dreaming.deep_llm``)."""
+
+    #: When set, connection fields and defaults come from the matching provider.
+    provider_id: str = ""
+    protocol: str = "openai-chat"
+    base_url: str = ""
+    #: Empty means the protocol's canonical path (see ``DREAM_DEFAULT_PATHS``).
+    path: str = ""
     model: str = ""
     api_key: str = ""
     api_key_env: str = ""
-    timeout: float = 60.0
-    max_model_calls: int = 10
+    reasoning_effort: str = ""
+    timeout: float = 120.0
+    max_model_calls: int = 20
     max_tool_calls: int = 30
     temperature: float = 0.2
     #: Deep Dreaming 按模型实际上下文窗口扣除指令、工具和输出预留后装入事件。
-    context_tokens: int = 8192
-    max_output_tokens: int = 1200
+    context_tokens: int = 262144
+    max_output_tokens: int = 32768
 
 
 @dataclass(frozen=True)
@@ -194,6 +248,10 @@ class DreamingPolicy:
     llm: DreamingLLM = field(default_factory=DreamingLLM)
     #: 可选：追加到 Deep Dreaming 各阶段系统提示后的用户补充说明。
     custom_prompt: str = ""
+    #: 可选：Deep Dreaming 的独立模型选择；``None`` 跟随 ``llm``。
+    deep_llm: Optional[DreamingLLM] = None
+    #: 可复用的端点/模型配置；旧 ``llm`` 直接配置仍然有效。
+    providers: tuple[DreamingProvider, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -267,6 +325,62 @@ def _as_rel_tuple(value: Any) -> tuple[str, ...]:
     return tuple(parts)
 
 
+def _as_models(value: Any) -> tuple[str, ...]:
+    """Model ids may contain ``/`` and ``:``; only split on commas / newlines."""
+    if isinstance(value, str):
+        parts = value.replace("\n", ",").split(",")
+    elif isinstance(value, (list, tuple)):
+        parts = list(value)
+    else:
+        raise TypeError("models 必须是模型名列表或逗号分隔的字符串")
+    out: list[str] = []
+    for part in parts:
+        name = str(part).strip()
+        if name and name not in out:
+            out.append(name)
+    return tuple(out)
+
+
+def _as_effort(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    lower = text.lower()
+    return lower if lower in DREAM_EFFORTS else text
+
+
+def _effort_ok(value: str) -> bool:
+    """Known tokens or a short custom token (no whitespace / control characters)."""
+    text = str(value or "")
+    if text in DREAM_EFFORTS:
+        return True
+    return 0 < len(text) <= 40 and all(ch.isalnum() or ch in "-_." for ch in text)
+
+
+def _url_ok(value: str) -> bool:
+    """Accept absolute http(s) endpoints only; empty is handled per field.
+
+    Credentials, queries, fragments, whitespace and invalid ports are rejected: the
+    base URL is concatenated with an API path and surfaced in error text, so it must
+    never carry userinfo or query secrets.
+    """
+    text = str(value or "").strip()
+    if not text or any(ch.isspace() or ord(ch) < 32 for ch in text):
+        return False
+    if any(ch in text for ch in "?#\\"):
+        return False
+    try:
+        parts = urlsplit(text)
+        _ = parts.port
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https"):
+        return False
+    if not parts.netloc or not parts.hostname or "@" in parts.netloc:
+        return False
+    return True
+
+
 _COERCERS = {
     float: _as_float,
     int: _as_int,
@@ -290,6 +404,115 @@ def coerce(target: Any, value: Any) -> Any:
         if target == typ:
             return fn(value)
     return value
+
+
+# --------------------------------------------------------------------------- dreaming helpers
+
+def find_dreaming_provider(policy: DreamingPolicy, provider_id: str) -> Optional[DreamingProvider]:
+    """Return the provider with *provider_id*, or ``None`` when unset / unknown."""
+    pid = str(provider_id or "").strip()
+    if not pid:
+        return None
+    for provider in policy.providers:
+        if provider.id == pid:
+            return provider
+    return None
+
+
+def dreaming_path(llm: DreamingLLM) -> str:
+    """The concrete request path: an explicit path wins, else the protocol default."""
+    return str(llm.path or "").strip() or DREAM_DEFAULT_PATHS.get(llm.protocol, DREAM_DEFAULT_PATHS["openai-chat"])
+
+
+def resolve_dreaming_llm(policy: DreamingPolicy, *, deep: bool = False) -> DreamingLLM:
+    """Effective active config: provider connection/defaults + the active selection.
+
+    Without a matching provider the legacy directly-configured ``llm`` fields are used
+    unchanged (backward compatible).  A matching provider supplies its connection
+    fields and token budgets; the active selection contributes the model, reasoning
+    effort, ``max_model_calls`` and ``max_tool_calls``.
+    """
+    configured = policy.deep_llm if deep and policy.deep_llm is not None else policy.llm
+    provider = find_dreaming_provider(policy, configured.provider_id)
+    if provider is None:
+        return configured
+    return DreamingLLM(
+        provider_id=provider.id,
+        protocol=provider.protocol,
+        base_url=provider.base_url or configured.base_url,
+        path=provider.path,
+        model=configured.model or (provider.models[0] if provider.models else ""),
+        api_key=provider.api_key,
+        api_key_env=provider.api_key_env,
+        reasoning_effort=configured.reasoning_effort or provider.reasoning_effort,
+        timeout=provider.timeout,
+        max_model_calls=configured.max_model_calls,
+        max_tool_calls=configured.max_tool_calls,
+        temperature=provider.temperature,
+        context_tokens=provider.context_tokens,
+        max_output_tokens=provider.max_output_tokens,
+    )
+
+
+def resolve_deep_run_llm(policy: DreamingPolicy, *, provider_id: str = "",
+                         model: str = "", reasoning_effort: Optional[str] = None) -> DreamingLLM:
+    """Resolve the model used by one Deep Dreaming run.
+
+    ``provider_id`` / ``model`` / ``reasoning_effort`` are per-run overrides; when absent
+    the configured ``deep_llm`` (or ``llm`` when unset) applies.  A bare ``model`` that
+    belongs to one configured provider selects that provider automatically.
+    """
+    base = resolve_dreaming_llm(policy, deep=True)
+    base_provider_id = str(base.provider_id or "").strip()
+    chosen = find_dreaming_provider(policy, provider_id)
+    if str(provider_id or "").strip() and chosen is None:
+        raise ValueError(f"unknown provider: {provider_id}")
+    model = str(model or "").strip()
+    if chosen is None and not provider_id and model:
+        # A model that belongs to the already active provider keeps that selection.
+        if base_provider_id:
+            active = find_dreaming_provider(policy, base_provider_id)
+            if active is not None and model in active.models:
+                chosen = active
+        if chosen is None:
+            for provider in policy.providers:
+                if model in provider.models:
+                    chosen = provider
+                    break
+    if chosen is not None:
+        # Follow the chosen provider's defaults unless the caller picked a model inside
+        # the already-active provider (whose configured effort still applies).
+        same_active = chosen.id == base_provider_id
+        chosen_effort = base.reasoning_effort if same_active else chosen.reasoning_effort
+        base = DreamingLLM(
+            provider_id=chosen.id,
+            protocol=chosen.protocol,
+            base_url=chosen.base_url or base.base_url,
+            path=chosen.path,
+            model=model or (chosen.models[0] if chosen.models else base.model),
+            api_key=chosen.api_key,
+            api_key_env=chosen.api_key_env,
+            reasoning_effort=chosen_effort,
+            timeout=chosen.timeout,
+            max_model_calls=base.max_model_calls,
+            max_tool_calls=base.max_tool_calls,
+            temperature=chosen.temperature,
+            context_tokens=chosen.context_tokens,
+            max_output_tokens=chosen.max_output_tokens,
+        )
+    elif model:
+        base = DreamingLLM(**{
+            **{f.name: getattr(base, f.name) for f in fields(DreamingLLM)}, "model": model,
+        })
+    if reasoning_effort is not None and str(reasoning_effort).strip() != "":
+        effort = _as_effort(reasoning_effort)
+        if not _effort_ok(effort):
+            raise ValueError("reasoning_effort must be a short token")
+        base = DreamingLLM(**{
+            **{f.name: getattr(base, f.name) for f in fields(DreamingLLM)},
+            "reasoning_effort": effort,
+        })
+    return base
 
 
 
@@ -403,15 +626,55 @@ def _validate(policy: Any, name: str, warn) -> None:
             if not str(policy.endpoint_path).strip():
                 warn(f"{name}.endpoint_path 在 backend=openai 时不能为空；用默认值")
                 return False
+    if isinstance(policy, DreamingProvider):
+        if not policy.id or any(ch.isspace() for ch in policy.id):
+            warn(f"{name}.id 不能为空或包含空白；已忽略")
+            return False
+        if policy.protocol not in DREAM_PROTOCOLS:
+            warn(f"{name}.protocol={policy.protocol!r} 必须是 {'/'.join(DREAM_PROTOCOLS)}；已忽略")
+            return False
+        if not _url_ok(policy.base_url):
+            warn(f"{name}.base_url 必须是有效的 http(s):// 地址（不含凭据、查询或片段）；已忽略")
+            return False
+        if not _effort_ok(policy.reasoning_effort):
+            warn(f"{name}.reasoning_effort 不可识别；已忽略")
+            return False
+        if policy.context_tokens < 512 or policy.max_output_tokens < 64:
+            warn(f"{name}: context_tokens 必须 ≥512、max_output_tokens 必须 ≥64；已忽略")
+            return False
+        if policy.max_output_tokens >= policy.context_tokens:
+            warn(f"{name}: max_output_tokens 必须小于 context_tokens；已忽略")
+            return False
+        if not math.isfinite(policy.timeout) or policy.timeout <= 0:
+            warn(f"{name}.timeout 必须 > 0；已忽略")
+            return False
+        if not math.isfinite(policy.temperature) or not 0.0 <= policy.temperature <= 2.0:
+            warn(f"{name}.temperature 必须在 0–2；已忽略")
+            return False
     if isinstance(policy, DreamingLLM):
+        if policy.protocol not in DREAM_PROTOCOLS:
+            warn(f"{name}.protocol={policy.protocol!r} 必须是 {'/'.join(DREAM_PROTOCOLS)}；用默认值")
+            return False
+        if str(policy.base_url or "").strip() and not _url_ok(policy.base_url):
+            warn(f"{name}.base_url 必须是有效的 http(s):// 地址（不含凭据、查询或片段）；用默认值")
+            return False
+        if not _effort_ok(policy.reasoning_effort):
+            warn(f"{name}.reasoning_effort 不可识别；用默认值")
+            return False
         if policy.max_model_calls < 1 or policy.max_tool_calls < 0:
             warn(f"{name}: max_model_calls 必须 ≥1、max_tool_calls 必须 ≥0；用默认值")
             return False
         if policy.context_tokens < 512 or policy.max_output_tokens < 64:
             warn(f"{name}: context_tokens 必须 ≥512、max_output_tokens 必须 ≥64；用默认值")
             return False
+        if policy.max_output_tokens >= policy.context_tokens:
+            warn(f"{name}: max_output_tokens 必须小于 context_tokens；用默认值")
+            return False
         if not math.isfinite(policy.timeout) or policy.timeout <= 0:
             warn(f"{name}.timeout 必须 > 0；用默认值")
+            return False
+        if not math.isfinite(policy.temperature) or not 0.0 <= policy.temperature <= 2.0:
+            warn(f"{name}.temperature 必须在 0–2；用默认值")
             return False
     if isinstance(policy, DreamingPolicy):
         if policy.events_threshold < 1 or policy.idle_minutes < 0 or policy.max_wait_hours < 0:
@@ -420,6 +683,14 @@ def _validate(policy: Any, name: str, warn) -> None:
         if len(str(policy.custom_prompt or "")) > 8000:
             warn(f"{name}.custom_prompt 过长（最多 8000 字符）；用默认值")
             return False
+        seen: set[str] = set()
+        for idx, provider in enumerate(policy.providers):
+            if not _validate(provider, f"{name}.providers[{idx}]", warn):
+                return False
+            if provider.id in seen:
+                warn(f"{name}.providers 含重复 id {provider.id!r}")
+                return False
+            seen.add(provider.id)
     return True
 
 
@@ -470,6 +741,169 @@ def _split(path: str) -> tuple[Optional[str], str]:
     return None, path
 
 
+def _provider_from(raw: Any, existing: Optional[DreamingProvider], label: str,
+                   emit) -> Optional[DreamingProvider]:
+    if not isinstance(raw, Mapping):
+        emit(f"{label} 必须是对象")
+        return None
+    types = _field_types(DreamingProvider)
+    # Start from the current provider so partial updates keep untouched fields (and an
+    # omitted / blank api_key keeps the stored secret).
+    changes: dict[str, Any] = (
+        {f.name: getattr(existing, f.name) for f in fields(DreamingProvider)}
+        if existing is not None else {}
+    )
+    for key, value in raw.items():
+        if key == "has_api_key":  # read-only hint injected by config_view
+            continue
+        if key == "models":
+            try:
+                changes["models"] = _as_models(value)
+            except (TypeError, ValueError) as exc:
+                emit(f"{label}.models={value!r} 无法解析（{exc}）")
+                return None
+            continue
+        if key not in types:
+            emit(f"未知配置项 {label}.{key}（已忽略）")
+            return None
+        if key == "api_key":
+            # UI config views never echo the secret; blank / omitted means "keep existing".
+            if value is None or not str(value).strip():
+                continue
+            changes["api_key"] = str(value)
+            continue
+        if key == "reasoning_effort":
+            effort = _as_effort(value)
+            if not _effort_ok(effort):
+                emit(f"{label}.reasoning_effort={value!r} 不可识别")
+                return None
+            changes[key] = effort
+            continue
+        try:
+            changes[key] = coerce(types[key], value)
+        except (TypeError, ValueError) as exc:
+            emit(f"{label}.{key}={value!r} 无法解析（{exc}）")
+            return None
+    if "api_key" not in changes:
+        changes["api_key"] = existing.api_key if existing is not None else ""
+    if not str(changes.get("name", "")).strip():
+        changes["name"] = str(changes.get("id") or (existing.name if existing else "")).strip()
+    try:
+        provider = DreamingProvider(**changes)
+    except TypeError as exc:
+        emit(f"{label} 无法构造（{exc}）")
+        return None
+    return provider if _validate(provider, label, emit) else None
+
+
+def _apply_dreaming(current: DreamingPolicy, values: Mapping[str, Any], emit) -> Optional[DreamingPolicy]:
+    """Apply ``dreaming`` leaves, including nested ``llm`` / ``deep_llm`` / providers."""
+    types = _field_types(DreamingPolicy)
+    changes: dict[str, Any] = {}
+    llm_values: dict[str, Any] = {}
+    deep_values: dict[str, Any] = {}
+    clear_deep = False
+    providers_given = False
+    providers_value: Any = None
+    providers_label = "providers"
+
+    def _collect(prefix: str, key: str, value: Any, target: dict[str, Any],
+                 cls: type) -> None:
+        leaf = key[len(prefix):]
+        field_types = _field_types(cls)
+        if leaf not in field_types:
+            emit(f"未知配置项 dreaming.{key}（已忽略）")
+            return
+        try:
+            target[leaf] = (_as_effort(value) if leaf == "reasoning_effort"
+                            else coerce(field_types[leaf], value))
+        except (TypeError, ValueError) as exc:
+            emit(f"dreaming.{key}={value!r} 无法解析（{exc}）；用默认值")
+
+    for key, value in values.items():
+        if key in ("providers", "profiles"):
+            providers_given = True
+            providers_value = value
+            providers_label = key
+            continue
+        if key == "deep_llm":
+            if value is None:
+                clear_deep = True
+            else:
+                emit("dreaming.deep_llm 必须是对象或 null")
+            continue
+        if key.startswith("llm."):
+            _collect("llm.", key, value, llm_values, DreamingLLM)
+            continue
+        if key.startswith("deep_llm."):
+            _collect("deep_llm.", key, value, deep_values, DreamingLLM)
+            continue
+        if key == "llm":
+            emit("dreaming.llm 必须是对象")
+            continue
+        if key not in types:
+            emit(f"未知配置项 dreaming.{key}（已忽略）")
+            continue
+        try:
+            changes[key] = coerce(types[key], value)
+        except (TypeError, ValueError) as exc:
+            emit(f"dreaming.{key}={value!r} 无法解析（{exc}）；用默认值")
+
+    if llm_values:
+        candidate = DreamingLLM(**{
+            **{f.name: getattr(current.llm, f.name) for f in fields(DreamingLLM)},
+            **llm_values,
+        })
+        if _validate(candidate, "dreaming.llm", emit):
+            changes["llm"] = candidate
+
+    if deep_values:
+        base_deep = current.deep_llm if current.deep_llm is not None else (
+            changes.get("llm") or current.llm)
+        candidate = DreamingLLM(**{
+            **{f.name: getattr(base_deep, f.name) for f in fields(DreamingLLM)},
+            **deep_values,
+        })
+        if _validate(candidate, "dreaming.deep_llm", emit):
+            changes["deep_llm"] = candidate
+    elif clear_deep:
+        changes["deep_llm"] = None
+
+    if providers_given:
+        if providers_value is None:
+            changes["providers"] = ()
+        elif isinstance(providers_value, (list, tuple)):
+            existing = {p.id: p for p in current.providers}
+            converted: list[DreamingProvider] = []
+            seen: set[str] = set()
+            ok = True
+            for idx, raw in enumerate(providers_value):
+                raw_id = str(raw.get("id") or "") if isinstance(raw, Mapping) else ""
+                provider = _provider_from(raw, existing.get(raw_id),
+                                          f"dreaming.{providers_label}[{idx}]", emit)
+                if provider is None:
+                    ok = False
+                    break
+                if provider.id in seen:
+                    emit(f"dreaming.{providers_label} 含重复 id {provider.id!r}")
+                    ok = False
+                    break
+                seen.add(provider.id)
+                converted.append(provider)
+            if ok:
+                changes["providers"] = tuple(converted)
+        else:
+            emit(f"dreaming.{providers_label} 必须是列表")
+
+    if not changes:
+        return None
+    candidate = DreamingPolicy(**{
+        **{f.name: getattr(current, f.name) for f in fields(DreamingPolicy)},
+        **changes,
+    })
+    return candidate if _validate(candidate, "dreaming", emit) else None
+
+
 def apply(base: CoreSettings, mapping: Mapping[str, Any], *, warn=None,
           strict: bool = False) -> CoreSettings:
     """Return ``base`` with every recognised key from *mapping* applied.
@@ -507,6 +941,11 @@ def apply(base: CoreSettings, mapping: Mapping[str, Any], *, warn=None,
         cls = _POLICY_FIELDS[name]
         types = _field_types(cls)
         current = getattr(base, name)
+        if name == "dreaming":
+            candidate = _apply_dreaming(current, values, emit)
+            if candidate is not None:
+                replaced[name] = candidate
+            continue
         changes: dict[str, Any] = {}
         nested_changes: dict[str, dict[str, Any]] = {}
         for key, value in values.items():

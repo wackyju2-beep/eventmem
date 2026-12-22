@@ -271,8 +271,23 @@ POST 提交 `{ "text": "完整新原文", "expected": "此前读取的完整原�
 ## Dreaming（认知整理）
 
 沿用现有鉴权（`Authorization: Bearer <token>`）和 `{"error": "..."}` 错误格式。
-Dreaming 使用独立的 `dreaming.llm` 配置；模型不可用或未启用时相关写入接口返回 400，
+Dreaming 使用独立的模型配置（`dreaming.llm`，可选 `dreaming.providers` 多端点与 `dreaming.deep_llm` 独立选择）；
+支持 `openai-chat`、`openai-responses` 与 `anthropic` 协议。模型不可用或未启用时相关写入接口返回 400，
 增量调度安静跳过，不影响普通写入与召回。
+
+### 模型与连接管理
+
+- `POST /api/dream/models`：拉取所选端点的可用模型 ID。Body 可以是
+  `{"provider_id": "..."}`（复用已保存端点与密钥），也可以是表单草稿
+  `{"protocol", "base_url", "path", "api_key", "api_key_env", "timeout"}`；返回
+  `{"ok": true, "models": ["..."], "protocol": "...", "endpoint": "..."}`。由服务端请求远端
+  `/v1/models`（Anthropic 同样支持 `/v1/models`）；凭据只在服务端使用，响应不含密钥。
+- `POST /api/dream/probe`：轻量连通性测试。Body 同上并接受 `model` 与 `reasoning_effort`；
+  返回 `{"ok": true, "protocol": "...", "model": "...", "latency_ms": 123, "endpoint": "..."}`，
+  失败时返回清晰错误与延迟信息。
+
+`provider_id` 与表单草稿可以同时传入（如测试尚未保存的改动），此时表单字段覆盖已保存端点；已保存的密钥在
+更新时留空即保持不变。模型列表与探测结果不会回显 `api_key`、环境变量或认证头。
 
 ### 增量状态与认知条目
 
@@ -292,7 +307,9 @@ Dreaming 使用独立的 `dreaming.llm` 配置；模型不可用或未启用时�
 - `POST /api/dream/estimate`（或 `GET /api/dream/estimate`）body：
   `{"current_project", "project", "mode": "all|range|since_last", "after_ts", "before_ts",
   "custom_prompt", "max_model_calls", "max_tool_calls", "context_tokens", "max_output_tokens",
-  "project_read", "allow_global_prefs", "cross_project_read"}` → 事件数、按项目分布、token/批次/调用估算与可用性。
+  "project_read", "allow_global_prefs", "cross_project_read", "provider_id", "model", "reasoning_effort"}`
+  → 事件数、按项目分布、token/批次/调用估算与可用性。`provider_id`/`model`/`reasoning_effort` 仅覆盖本次运行，
+  不修改全局设置。
 - `POST /api/dream/runs`，body 同 estimate 范围字段 → 同步执行 Deep 运行并返回最终 run（Stage A 分窗发现、
   Stage B 核验与提案）。产物分 `findings`、`verifications`、`conflicts`、`proposals`（含 diff/基线指纹/证据）、
   `followups`、`revision`、`baseline_fp`、`applied`/`rejected` 计数等。
@@ -326,7 +343,7 @@ Dreaming 使用独立的 `dreaming.llm` 配置；模型不可用或未启用时�
 ### 安全边界
 
 - Dreaming 探索工具为只读，并固定绑定当前运行的作用域：只能读取当前项目/允许的全局条目与事件，
-  跨项目读取需显式配置；工具调用受单次运行预算（默认 10 次模型调用、30 次工具调用）和输出大小上限约束。
+  跨项目读取需显式配置；工具调用受单次运行预算（默认 20 次模型调用、30 次工具调用）和输出大小上限约束。
 - 配置读取、运行详情、提案详情与日志会移除 API key、Authorization 等凭据字段并脱敏
   `Bearer`/`sk-` 形式的字符串；不会在错误或运行记录中返回系统提示词或无关项目的私有全文。
 - 管理 API 沿用现有 Bearer 鉴权与 `Origin` 校验；项目范围由服务端强制校验，不信任模型输出的目标。

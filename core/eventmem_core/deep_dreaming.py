@@ -10,7 +10,8 @@ import threading
 import time
 from typing import Any, Mapping, Optional
 
-from .dream_llm import DreamingLLMError, OpenAIChatClient, message_tool_calls
+from .dream_llm import DreamingLLMError, create_client, message_tool_calls
+from .settings import resolve_deep_run_llm, resolve_dreaming_llm
 from .dreaming import (
     ACTIVE_STATUSES,
     CONTEXT_FILE,
@@ -229,7 +230,8 @@ class DeepDreamingEngine:
         self.store = core.store
         self.front = core.front
         self.policy = core.settings.dreaming
-        self.client = client or OpenAIChatClient(self.policy.llm)
+        self._injected_client = client is not None
+        self.client = client or create_client(resolve_dreaming_llm(self.policy, deep=True))
         self.base = DreamingEngine(core, client=self.client)
         self._lock = threading.RLock()
         self._cancel: set[int] = set()
@@ -237,8 +239,41 @@ class DeepDreamingEngine:
 
     # ------------------------------------------------------------- utilities
 
-    def _client_available(self) -> bool:
-        return self.base._client_available()
+    def _client_for_scope(self, scope: Optional[Mapping[str, Any]] = None):
+        """The client selected for one run (per-run overrides win over active config)."""
+        if self._injected_client:
+            return self.client
+        scope = scope or {}
+        config = resolve_deep_run_llm(
+            self.policy,
+            provider_id=str(scope.get("provider_id") or ""),
+            model=str(scope.get("model") or ""),
+            reasoning_effort=(scope.get("reasoning_effort")
+                              if scope.get("reasoning_effort") else None),
+        )
+        if self.client is not None and getattr(self.client, "config", None) == config:
+            return self.client
+        return create_client(config)
+
+    @staticmethod
+    def _available_for(client: Any) -> bool:
+        available = getattr(client, "available", None)
+        if callable(available):
+            try:
+                return bool(available())
+            except Exception:  # noqa: BLE001
+                return False
+        if available is not None:
+            return bool(available)
+        return client is not None
+
+    def _client_available(self, scope: Optional[Mapping[str, Any]] = None) -> bool:
+        if scope is None:
+            return self.base._client_available()
+        try:
+            return self._available_for(self._client_for_scope(scope))
+        except Exception:  # noqa: BLE001 - invalid selection is reported by normalize
+            return False
 
     def _event_fp(self, event_id: int) -> str:
         ev = self.store.get_event(int(event_id))
@@ -286,6 +321,22 @@ class DeepDreamingEngine:
     def _normalize_scope(self, body: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(body, Mapping):
             raise DreamValidationError("request body must be an object")
+        raw_llm = body.get("llm") if isinstance(body.get("llm"), Mapping) else {}
+        if body.get("llm") is not None and not isinstance(body.get("llm"), Mapping):
+            raise DreamValidationError("llm must be an object")
+        provider_id = str(body.get("provider_id", raw_llm.get("provider_id", "")) or "").strip()
+        model = str(body.get("model", raw_llm.get("model", "")) or "").strip()
+        raw_effort = body.get("reasoning_effort", raw_llm.get("reasoning_effort"))
+        if raw_effort is None and "effort" in body:
+            raw_effort = body.get("effort")
+        effort = None if raw_effort is None else (str(raw_effort).strip() or None)
+        try:
+            selected = resolve_deep_run_llm(
+                self.policy, provider_id=provider_id, model=model,
+                reasoning_effort=effort,
+            )
+        except ValueError as exc:
+            raise DreamValidationError(str(exc)) from exc
         project = str(body.get("current_project") or body.get("project") or "").strip() or "*"
         mode = str(body.get("mode") or body.get("scope_mode") or "all").strip().lower()
         if mode in ("current", "project", "current_project"):
@@ -381,10 +432,10 @@ class DeepDreamingEngine:
         def _budget(key: str, default: int) -> int:
             value = body.get(key, raw_budget.get(key, default))
             return _int_value(value, key, minimum=1 if key != "max_tool_calls" else 0)
-        max_model = _budget("max_model_calls", int(self.policy.llm.max_model_calls))
-        max_tool = _budget("max_tool_calls", int(self.policy.llm.max_tool_calls))
-        context_tokens = _budget("context_tokens", int(self.policy.llm.context_tokens))
-        max_output = _budget("max_output_tokens", int(self.policy.llm.max_output_tokens))
+        max_model = _budget("max_model_calls", int(selected.max_model_calls))
+        max_tool = _budget("max_tool_calls", int(selected.max_tool_calls))
+        context_tokens = _budget("context_tokens", int(selected.context_tokens))
+        max_output = _budget("max_output_tokens", int(selected.max_output_tokens))
         if context_tokens < 512:
             raise DreamValidationError("context_tokens must be >= 512")
         if max_output < 64 or max_output >= context_tokens:
@@ -407,6 +458,10 @@ class DeepDreamingEngine:
             "max_tool_calls": max_tool,
             "context_tokens": context_tokens,
             "max_output_tokens": max_output,
+            "provider_id": selected.provider_id,
+            "model": selected.model,
+            "reasoning_effort": selected.reasoning_effort,
+            "protocol": selected.protocol,
             "has_previous": has_previous,
             "previous_run_id": previous_run_id,
         }
@@ -847,13 +902,14 @@ class DeepDreamingEngine:
             if request_tokens > int(scope["context_tokens"]):
                 raise _BudgetExceeded("dreaming context budget exceeded")
             runtime["models"] += 1
+            client = self._client_for_scope(scope)
             call_kwargs: dict[str, Any] = {}
             try:
-                if "max_output_tokens" in inspect.signature(self.client.complete).parameters:
+                if "max_output_tokens" in inspect.signature(client.complete).parameters:
                     call_kwargs["max_output_tokens"] = int(scope["max_output_tokens"])
             except (TypeError, ValueError):
                 pass
-            message = self.client.complete(messages, tools=tools, **call_kwargs)
+            message = client.complete(messages, tools=tools, **call_kwargs)
             self._check_cancel(run_id)
             if not isinstance(message, Mapping):
                 raise DreamingError("dreaming model returned a non-object message")
@@ -1640,7 +1696,7 @@ class DeepDreamingEngine:
         scope = self._normalize_scope(body)
         events = self._gather_events(scope)
         batches = self._plan_batches(events, scope)
-        configured = self._client_available()
+        configured = self._client_available(scope)
         allowed_ids = {int(ev["id"]) for ev in events}
         input_tokens = sum(_est_tokens(self._render_event_line(ev, allowed_ids)) for ev in events)
         calls = 0
@@ -1674,7 +1730,10 @@ class DeepDreamingEngine:
             "available": bool(configured),
             "llm_configured": bool(configured),
             "enabled": bool(self.policy.enabled),
-            "model": self.policy.llm.model,
+            "model": scope.get("model") or self.policy.llm.model,
+            "provider_id": scope.get("provider_id") or "",
+            "reasoning_effort": scope.get("reasoning_effort") or "",
+            "protocol": scope.get("protocol") or "",
             "has_previous": bool(scope.get("has_previous")),
             "no_previous": bool(scope.get("no_previous")),
             "events_count": len(events),
@@ -1700,7 +1759,7 @@ class DeepDreamingEngine:
         scope = self._normalize_scope(body)
         if scope.get("mode") == "since_last" and not scope.get("has_previous"):
             raise DreamValidationError("no previous successful Deep run for this scope")
-        if not self._client_available():
+        if not self._client_available(scope):
             raise DreamValidationError("dreaming.llm is not configured")
         if not self.front.enabled:
             raise DreamValidationError("front memory is not configured")
@@ -2468,8 +2527,6 @@ class DeepDreamingEngine:
                 raise DreamConflictError("run is already running")
             if run.get("status") == "ok" and (run.get("detail") or {}).get("stage_b_done"):
                 return run
-            if not self._client_available():
-                raise DreamValidationError("dreaming.llm is not configured")
             detail = dict(run.get("detail") or {})
             if detail.get("stage_b_done"):
                 detail["stage"] = "done"
@@ -2482,6 +2539,41 @@ class DeepDreamingEngine:
             if isinstance(body, Mapping):
                 scope = dict(detail.get("scope") or {})
                 raw_budget = body.get("budget") if isinstance(body.get("budget"), Mapping) else {}
+                raw_llm = body.get("llm") if isinstance(body.get("llm"), Mapping) else {}
+                if body.get("llm") is not None and not isinstance(body.get("llm"), Mapping):
+                    raise DreamValidationError("llm must be an object")
+                selection_keys = {"provider_id", "provider", "model", "reasoning_effort",
+                                  "effort", "llm"}
+                if any(key in body for key in selection_keys):
+                    provider_id = str(body.get(
+                        "provider_id", body.get("provider", raw_llm.get(
+                            "provider_id", scope.get("provider_id", "")))) or "").strip()
+                    model = str(body.get(
+                        "model", raw_llm.get("model", scope.get("model", ""))) or "").strip()
+                    if "reasoning_effort" in body:
+                        raw_effort = body.get("reasoning_effort")
+                    elif "effort" in body:
+                        raw_effort = body.get("effort")
+                    elif "reasoning_effort" in raw_llm:
+                        raw_effort = raw_llm.get("reasoning_effort")
+                    elif "effort" in raw_llm:
+                        raw_effort = raw_llm.get("effort")
+                    else:
+                        raw_effort = scope.get("reasoning_effort")
+                    effort = None if raw_effort is None else (str(raw_effort).strip() or None)
+                    try:
+                        selected = resolve_deep_run_llm(
+                            self.policy, provider_id=provider_id, model=model,
+                            reasoning_effort=effort,
+                        )
+                    except ValueError as exc:
+                        raise DreamValidationError(str(exc)) from exc
+                    scope.update({
+                        "provider_id": selected.provider_id,
+                        "model": selected.model,
+                        "reasoning_effort": selected.reasoning_effort,
+                        "protocol": selected.protocol,
+                    })
                 for key, minimum in (("max_model_calls", 1), ("max_tool_calls", 0),
                                      ("context_tokens", 512), ("max_output_tokens", 64)):
                     if key in body or key in raw_budget:
@@ -2496,6 +2588,9 @@ class DeepDreamingEngine:
                     raise DreamValidationError(
                         "max_output_tokens must be >= 64 and smaller than context_tokens")
                 detail["scope"] = scope
+            scope = dict(detail.get("scope") or {})
+            if not self._client_available(scope):
+                raise DreamValidationError("dreaming.llm is not configured")
             detail["cancel_requested"] = False
             detail["cancelled"] = False
             detail.pop("budget_exhausted", None)
@@ -2615,8 +2710,6 @@ class DeepDreamingEngine:
             raise DreamValidationError("question is required")
         if len(question) > 4000:
             raise DreamValidationError("question is too long")
-        if not self._client_available():
-            raise DreamValidationError("dreaming.llm is not configured")
         with self._lock:
             run = self.store.dream_run_get(run_id)
             if run is None:
@@ -2627,6 +2720,8 @@ class DeepDreamingEngine:
                 raise DreamConflictError("run must complete before follow-up")
             detail = dict(run.get("detail") or {})
             scope = dict(detail.get("scope") or {})
+            if not self._client_available(scope):
+                raise DreamValidationError("dreaming.llm is not configured")
             old_revision = int(detail.get("revision") or 1)
             new_revision = old_revision + 1
             prior_open = [dict(p) for p in (detail.get("proposals") or [])

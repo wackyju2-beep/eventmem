@@ -37,6 +37,7 @@ const POST_ROUTES = [
   /^mem\/events$/, /^mem\/events\/\d+\/forget$/,
   /^mem\/front\/(preferences|project)$/,
   /^dream\/estimate$/, /^dream\/runs$/,
+  /^dream\/(models|probe)$/,
   /^dream\/runs\/\d+\/(cancel|resume|followup|apply|rollback)$/,
   /^dream\/claims\/[A-Za-z0-9._-]+\/(confirm|restore)$/,
 ]
@@ -51,6 +52,7 @@ const HISTORY_ROUTE = /^(recalibrate|backfill)\//
 /** Deep Dreaming can make several model calls and tool loops before answering. */
 const DREAM_TIMEOUT_MS = 180000
 const DREAM_ROUTE = /^dream\/runs(?:\/\d+\/(?:resume|followup))?$/
+const DREAM_SETUP_ROUTE = /^dream\/(models|probe)$/
 
 const ROUTE_PATH = '/api/eventmem'
 
@@ -159,6 +161,7 @@ function timeoutFor(cfg, route) {
   if (route.startsWith('mem/graph') || route === 'mem/events') return Math.max(base, GRAPH_TIMEOUT_MS)
   if (HISTORY_ROUTE.test(route)) return Math.max(base, HISTORY_TIMEOUT_MS)
   if (DREAM_ROUTE.test(route)) return Math.max(base, DREAM_TIMEOUT_MS)
+  if (DREAM_SETUP_ROUTE.test(route)) return Math.max(base, DREAM_TIMEOUT_MS)
   return base
 }
 

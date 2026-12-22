@@ -433,7 +433,7 @@ test('4-step Spotlight tour auto-opens without blocking on optional APIs, switch
   assert.ok(app.el('#memory-budget-card'));
   assert.equal(app.el('#onboarding-title').textContent, '设置：连接模型与服务');
   assert.equal(app.el('#onboarding-lead').textContent, '在这里管理整理设置、模型后端与记忆预算，也能查看实时日志。');
-  assert.match(app.el('#onboarding-body').textContent, /先到「模型与后端」配置梦境整理或接入本地模型；下载慢可切换国内镜像。/);
+  assert.match(app.el('#onboarding-body').textContent, /先到「模型与后端」或「管理模型与端点」配置梦境整理模型；下载慢可切换国内镜像。/);
   assert.equal(app.el('[data-ems-onboarding-action="next"]').hidden, true);
   assert.equal(app.el('[data-ems-onboarding-action="settings"]').hidden, false);
 
@@ -654,6 +654,7 @@ test('English localization: 4 bilingual steps, settings sub-tabs, mirror choices
   assert.match(stepTexts[2], /Start deep organize/);
   assert.match(stepTexts[3], /Settings: connect models and services/);
   assert.match(stepTexts[3], /Models & backends/);
+  assert.match(stepTexts[3], /Manage models & endpoints/);
   assert.match(stepTexts[3], /local mirror if downloads are slow/);
   const plainEn = /\b(engine|judge|judging|threshold|neighbou?r)\b/i;
   for (let s = 0; s < stepTexts.length; s++) {

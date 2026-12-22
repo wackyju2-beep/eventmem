@@ -428,6 +428,7 @@ const eventmemTheme = (() => {
     .ems-drawer.wide {width:min(100%,760px)}
     .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px}
     .ems-veil.center > .ems-drawer {flex:none; height:auto; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
+    .ems-veil.center > .ems-drawer.wide {width:min(100%,760px)}
     /* The highlight paints the scrim outside its ring; the overlay still keeps focus on the guide. */
     .ems-onboarding-backdrop {position:fixed; inset:0; z-index:13; display:grid; place-items:center; box-sizing:border-box; padding:10px; background:var(--em-overlay); overflow:hidden}
     .ems-onboarding-backdrop[data-spotlight] {background:transparent}
@@ -574,6 +575,21 @@ const eventmemTheme = (() => {
     .ems-dream-settings-card {margin-top:10px; background:var(--em-panel); transition:border-color 180ms,box-shadow 180ms}
     .ems-dream-settings-card[data-focused] {border-color:color-mix(in srgb,var(--em-accent) 55%,var(--em-border)); box-shadow:0 0 0 3px color-mix(in srgb,var(--em-accent) 14%,transparent)}
     .ems-dream-settings-card > .ems-error {margin:8px 0}
+    .ems-provider-manager {display:grid; gap:10px; min-width:0}
+    .ems-provider-form {display:grid; gap:10px; min-width:0; border:1px solid var(--em-border); border-radius:13px; padding:11px; background:var(--em-surface)}
+    .ems-model-head {display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap}
+    .ems-inline-actions {display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+    .ems-model-options {display:flex; flex-wrap:wrap; gap:7px 14px; max-height:180px; overflow:auto; border:1px solid var(--em-border); border-radius:11px; padding:9px 10px; background:var(--em-panel); font:12px/1.5 var(--em-mono)}
+    .ems-model-add {display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap}
+    .ems-model-add .ems-field {flex:1 1 190px}
+    .ems-provider-list {display:grid; gap:8px}
+    .ems-provider-row {display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; border:1px solid var(--em-border); border-radius:12px; padding:10px 11px; background:var(--em-surface)}
+    .ems-provider-main {display:grid; gap:2px; min-width:0}
+    .ems-provider-meta {font:11px/1.45 var(--em-mono); word-break:break-all}
+    .ems-provider-actions {display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+    .ems-provider-notice {color:var(--em-success)}
+    .ems-provider-empty {padding:10px; border:1px dashed var(--em-border); border-radius:11px; text-align:center; font-size:12px}
+
     .ems-service-grid {display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,.8fr); gap:12px; align-items:start}
     .ems-service-main {display:grid; gap:9px; min-width:0}
     .ems-service-side {display:grid; gap:8px; min-width:0}
@@ -758,6 +774,23 @@ const eventmemTheme = (() => {
       最近运行:'Recent runs', '本机运行时与已下载模型':'Local runtimes and downloaded models',
       '重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。':'Restart the eventmem service? It will be briefly unavailable while in-flight work finishes.',
       '暂时无法读取审核条目':'Could not load review items', '暂时无法读取整理记录':'Could not load runs',
+      当前配置:'Current setup', 沿用设置:'Use settings', 默认:'Default', 自定义:'Custom', '关闭（不推理）':'Off',
+      '输入自定义强度，如 minimal':'Enter an effort, e.g. minimal', 自定义思考强度:'Custom effort', '请先填写 Base URL':'Enter a Base URL first',
+      获取到:'Found', 个模型:'models', 未获取到模型:'No models returned', 获取模型列表失败:'Could not fetch models',
+      请先添加或获取模型:'Add or fetch a model first', 连接成功:'Connection succeeded', 连接失败:'Connection failed',
+      请填写端点名称:'Enter an endpoint name', '请填写 Base URL':'Enter a Base URL', '请检查超时、温度和 token 预算。':'Check timeout, temperature and token limits.',
+      已保存端点:'Endpoint saved', 已删除端点:'Endpoint removed', 删除失败:'Delete failed', 模型与端点:'Models & endpoints',
+      名称:'Name', 协议:'Protocol', '留空使用协议默认路径':'Leave blank for the protocol default', '已保存，留空沿用':'Saved; leave blank to keep', 可选:'Optional',
+      默认思考强度:'Default effort', 模型列表:'Model list', '暂无模型，可获取模型列表或手动添加':'No models yet. Fetch the model list or add one manually.',
+      添加模型:'Add model', 输入模型名:'Enter model name', 添加:'Add', 返回列表:'Back to list', 已保存密钥:'Saved key', 暂无端点:'No endpoints yet',
+      新增端点:'New endpoint', '请检查触发阈值、空闲分钟和最长等待。':'Check trigger threshold, idle minutes and max wait.',
+      '请检查模型调优参数（上下文至少 512，最大输出至少 64 且小于上下文）。':'Check token limits: context at least 512, output at least 64 and below context.',
+      '端点名称和 Base URL 不能为空。':'Endpoint name and Base URL are required.',
+      '请检查端点的超时、温度与 token 预算。':'Check the endpoint timeout, temperature and token limits.',
+      可分别指定模型与思考强度:'Set model and effort for automatic and deep runs separately.', 当前生效模型:'Active model', 请选择模型:'Choose a model',
+      思考强度:'Reasoning effort', 管理模型与端点:'Manage models & endpoints', 个端点:'endpoints', 深度整理模型:'Deep organize model', 深度整理思考强度:'Deep organize effort',
+      '密钥与连接参数在「管理模型与端点」中管理。':'Keys and connection details live under “Manage models & endpoints”.', 本次模型:'Model for this run', '模型覆盖（可选）':'Model override (optional)',
+      '留空沿用当前模型':'Leave blank to use the active model',
 
     }
     const KIND_NAMES = { decision:'决定', attempt:'尝试', result:'结果', change:'变更', lesson:'教训' }
@@ -1722,51 +1755,459 @@ const eventmemTheme = (() => {
                       run.error ? dim(run.error, { className:'ems-dim' }) : null,
                       applied !== undefined ? dim(`${t('已应用')} ${applied}`, { className:'ems-dim ems-mono' }) : null))
                 })) : h('div', { className:'ems-dream-empty' }, t(runsView.loading ? '载入中' : '暂无整理记录')))))),
-          deepOpen ? h(DeepDreamDialog, { api, t, locale, notify, projects:projectNames, close:() => setDeepOpen(false), done:id => { setDeepOpen(false); setRunId(id); reloadAll() } }) : null,
+          deepOpen ? h(DeepDreamDialog, { api, t, locale, notify, projects:projectNames, config:dream, close:() => setDeepOpen(false), done:id => { setDeepOpen(false); setRunId(id); reloadAll() } }) : null,
           runId ? h(DeepRunDialog, { runId, api, t, locale, notify, close:() => { setRunId(null); refresh() }, onChanged:() => { reloadAll() } }) : null,
           claimId ? h(ClaimDialog, { claimId, api, t, locale, notify, close:() => setClaimId(null), onChanged:() => { reloadAll(); notify(t('已更新')) } }) : null)
+      }
+      const DREAM_PROTOCOLS = [
+        ['openai-chat', 'OpenAI Chat'],
+        ['openai-responses', 'OpenAI Responses'],
+        ['anthropic', 'Anthropic'],
+      ]
+      const DREAM_EFFORTS = [
+        ['off', '关闭（不推理）'],
+        ['low', 'low'],
+        ['medium', 'medium'],
+        ['high', 'high'],
+        ['xhigh', 'xhigh'],
+        ['max', 'max'],
+      ]
+      function dreamLlmDefaults() {
+        return { provider_id:'', protocol:'openai-chat', base_url:'', path:'', model:'', api_key_env:'', reasoning_effort:'',
+          timeout:120, temperature:0.2, max_model_calls:20, max_tool_calls:30, context_tokens:262144, max_output_tokens:32768 }
+      }
+      function dreamProviderFromConfig(provider) {
+        return {
+          id:String(provider?.id || ''), name:String(provider?.name || ''), protocol:provider?.protocol || 'openai-chat',
+          base_url:String(provider?.base_url || ''), path:String(provider?.path || ''),
+          api_key_env:String(provider?.api_key_env || ''), has_api_key:Boolean(provider?.has_api_key),
+          api_key:'', models:Array.isArray(provider?.models) ? provider.models.filter(Boolean).map(String) : [],
+          timeout:Number(provider?.timeout ?? 120), temperature:Number(provider?.temperature ?? 0.2),
+          reasoning_effort:provider?.reasoning_effort || '',
+          context_tokens:Number(provider?.context_tokens ?? 262144), max_output_tokens:Number(provider?.max_output_tokens ?? 32768),
+        }
+      }
+      function dreamProviderPayload(provider) {
+        const payload = {
+          id:provider.id, name:provider.name, protocol:provider.protocol,
+          base_url:provider.base_url, path:provider.path || '', api_key_env:provider.api_key_env || '',
+          models:[...(provider.models || [])], timeout:Number(provider.timeout), temperature:Number(provider.temperature),
+          reasoning_effort:provider.reasoning_effort || '',
+          context_tokens:Math.round(Number(provider.context_tokens)), max_output_tokens:Math.round(Number(provider.max_output_tokens)),
+        }
+        if (provider.api_key) payload.api_key = provider.api_key
+        return payload
+      }
+      function dreamProviderClean(provider) {
+        const clean = { ...provider }
+        clean.has_api_key = Boolean(provider.has_api_key || provider.api_key)
+        delete clean.api_key
+        return clean
+      }
+      function dreamLlmNormalize(raw, providers) {
+        const base = dreamLlmDefaults()
+        const value = raw && typeof raw === 'object' ? raw : {}
+        const provider = (providers || []).find(item => item.id === value.provider_id)
+        const direct = {
+          ...base,
+          provider_id:String(value.provider_id || ''),
+          protocol:value.protocol || base.protocol,
+          base_url:value.base_url || '',
+          path:String(value.path ?? ''),
+          model:value.model || '',
+          api_key_env:value.api_key_env || '',
+          reasoning_effort:value.reasoning_effort || '',
+          timeout:Number(value.timeout ?? base.timeout),
+          temperature:Number(value.temperature ?? base.temperature),
+          max_model_calls:Number(value.max_model_calls ?? base.max_model_calls),
+          max_tool_calls:Number(value.max_tool_calls ?? base.max_tool_calls),
+          context_tokens:Number(value.context_tokens ?? base.context_tokens),
+          max_output_tokens:Number(value.max_output_tokens ?? base.max_output_tokens),
+        }
+        if (!provider) return direct
+        return {
+          ...direct,
+          protocol:provider.protocol,
+          base_url:provider.base_url || direct.base_url,
+          path:provider.path || direct.path,
+          model:direct.model || (provider.models[0] || ''),
+          api_key_env:provider.api_key_env || direct.api_key_env,
+          timeout:Number(provider.timeout ?? direct.timeout),
+          temperature:Number(provider.temperature ?? direct.temperature),
+          context_tokens:Number(provider.context_tokens ?? direct.context_tokens),
+          max_output_tokens:Number(provider.max_output_tokens ?? direct.max_output_tokens),
+        }
+      }
+      function dreamChoiceRead(value, providers) {
+        if (!value || value === '__follow__') return null
+        const text = String(value)
+        if (text.startsWith('__legacy__::')) return { provider:null, model:text.slice('__legacy__::'.length) }
+        const provider = (providers || []).find(item => item.id && text.startsWith(`${item.id}::`))
+        if (provider) return { provider, model:text.slice(provider.id.length + 2) }
+        const at = text.indexOf('::')
+        return { provider:null, model:at >= 0 ? text.slice(at + 2) : text }
+      }
+      function dreamModelOptions(providers, extraId, extraModel, t) {
+        const options = []
+        const seen = new Set()
+        for (const provider of providers || []) {
+          const models = provider.models?.length ? provider.models : (provider.id === extraId && extraModel ? [extraModel] : [])
+          for (const model of models) {
+            const value = `${provider.id}::${model}`
+            if (seen.has(value)) continue
+            seen.add(value)
+            options.push({ value, label:`${provider.name || provider.id} · ${model}` })
+          }
+        }
+        if (extraModel) {
+          const covered = (providers || []).some(provider => provider.id === extraId && (provider.models || []).includes(extraModel))
+          if (!covered) {
+            const value = extraId ? `${extraId}::${extraModel}` : `__legacy__::${extraModel}`
+            if (!seen.has(value)) options.push({ value, label:`${t('当前配置')} · ${extraModel}` })
+          }
+        }
+        return options
+      }
+      function DreamEffortField({ label, value, onChange, t, disabled, allowFollow, id }) {
+        const current = String(value ?? '')
+        const [custom, setCustom] = useState(() => Boolean(current && current !== '__follow__' && !DREAM_EFFORTS.some(([key]) => key === current)))
+        useEffect(() => {
+          if (current === '__follow__' || (current && DREAM_EFFORTS.some(([key]) => key === current))) setCustom(false)
+          else if (current && current !== '__follow__') setCustom(true)
+        }, [current])
+        const preset = DREAM_EFFORTS.some(([key]) => key === current)
+        const options = []
+        if (allowFollow) options.push(['__follow__', t('沿用设置')])
+        options.push(['', t('默认')])
+        for (const [key, name] of DREAM_EFFORTS) options.push([key, t(name)])
+        options.push(['__custom__', t('自定义')])
+        const selected = custom ? '__custom__' : current
+        const customValue = custom && !preset && current !== '__follow__' ? current : ''
+        const choose = next => {
+          if (next === '__custom__') {
+            setCustom(true)
+            if (!current || current === '__follow__' || preset) onChange('')
+            return
+          }
+          setCustom(false)
+          onChange(next === '__follow__' ? '__follow__' : next)
+        }
+        return h('label', { className:'ems-field' },
+          h('span', null, label),
+          h('select', { className:'ems-input', id, disabled, 'data-effort-select':'', value:selected, onChange:event => choose(event.target.value) },
+            options.map(([key, name]) => h('option', { key, value:key }, name))),
+          selected === '__custom__' ? h('input', { className:'ems-input', type:'text', disabled, value:customValue,
+            placeholder:t('输入自定义强度，如 minimal'), 'aria-label':t('自定义思考强度'), onChange:event => onChange(event.target.value) }) : null)
+      }
+      function ProviderManager({ api, t, notify, providers, onSaved, close }) {
+        const [list, setList] = useState(() => (providers || []).map(dreamProviderFromConfig))
+        const [draft, setDraft] = useState(null)
+        const [fetched, setFetched] = useState([])
+        const [modelInput, setModelInput] = useState('')
+        const [busy, setBusy] = useState('')
+        const [error, setError] = useState('')
+        const [notice, setNotice] = useState('')
+        const begin = provider => {
+          setError(''); setNotice(''); setFetched([]); setModelInput('')
+          setDraft(provider ? dreamProviderFromConfig(provider) : {
+            id:'', name:'', protocol:'openai-chat', base_url:'', path:'', api_key_env:'', api_key:'', has_api_key:false,
+            models:[], timeout:120, temperature:0.2, reasoning_effort:'', context_tokens:262144, max_output_tokens:32768,
+          })
+        }
+        const field = (key, value) => setDraft(previous => ({ ...previous, [key]:value }))
+        const slugId = name => {
+          const base = String(name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'provider'
+          let id = base, n = 2
+          while (list.some(item => item.id === id)) id = `${base}-${n++}`
+          return id
+        }
+        const connection = () => {
+          const body = { protocol:draft.protocol, base_url:draft.base_url.trim(), path:draft.path.trim(),
+            api_key_env:draft.api_key_env.trim(), timeout:Number(draft.timeout) || 120 }
+          if (draft.id) body.provider_id = draft.id
+          if (draft.api_key) body.api_key = draft.api_key
+          return body
+        }
+        const allModels = draft ? [...draft.models, ...fetched.filter(model => !draft.models.includes(model))] : []
+        const toggleModel = (model, checked) => setDraft(previous => ({
+          ...previous,
+          models:checked ? (previous.models.includes(model) ? previous.models : [...previous.models, model]) : previous.models.filter(item => item !== model),
+        }))
+        const addModel = () => {
+          const model = modelInput.trim()
+          if (!model) return
+          setDraft(previous => ({ ...previous, models:previous.models.includes(model) ? previous.models : [...previous.models, model] }))
+          setModelInput('')
+        }
+        const fetchModels = async () => {
+          if (!draft.base_url.trim()) { setError(t('请先填写 Base URL')); return }
+          setBusy('models'); setError(''); setNotice('')
+          try {
+            const result = await api('dream/models', connection())
+            const models = Array.isArray(result?.models) ? result.models.map(String).filter(Boolean) : []
+            setFetched(models)
+            setNotice(models.length ? `${t('获取到')} ${models.length} ${t('个模型')}` : t('未获取到模型'))
+          } catch (e) { setError(`${t('获取模型列表失败')}：${String(e.message || e)}`) }
+          finally { setBusy('') }
+        }
+        const probe = async () => {
+          if (!draft.base_url.trim()) { setError(t('请先填写 Base URL')); return }
+          const model = draft.models[0] || fetched[0] || ''
+          if (!model) { setError(t('请先添加或获取模型')); return }
+          setBusy('probe'); setError(''); setNotice('')
+          try {
+            const result = await api('dream/probe', { ...connection(), model, reasoning_effort:draft.reasoning_effort || '' })
+            const latency = result?.latency_ms ?? result?.latency ?? result?.elapsed_ms
+            setNotice(`${t('连接成功')}${latency != null ? ` · ${latency} ms` : ''}`)
+          } catch (e) { setError(`${t('连接失败')}：${String(e.message || e)}`) }
+          finally { setBusy('') }
+        }
+        const saveProvider = async () => {
+          const name = String(draft.name || '').trim()
+          if (!name) { setError(t('请填写端点名称')); return }
+          if (!String(draft.base_url || '').trim()) { setError(t('请填写 Base URL')); return }
+          const numbers = { timeout:Number(draft.timeout), temperature:Number(draft.temperature),
+            context_tokens:Math.round(Number(draft.context_tokens)), max_output_tokens:Math.round(Number(draft.max_output_tokens)) }
+          if (!Object.values(numbers).every(Number.isFinite) || numbers.timeout < 1 || numbers.temperature < 0 || numbers.temperature > 2
+            || numbers.context_tokens < 512 || numbers.max_output_tokens < 64 || numbers.max_output_tokens >= numbers.context_tokens) {
+            setError(t('请检查超时、温度和 token 预算。')); return
+          }
+          const id = draft.id || slugId(name)
+          const provider = { ...draft, ...numbers, id, name, protocol:draft.protocol || 'openai-chat',
+            base_url:draft.base_url.trim(), path:String(draft.path || '').trim(), api_key_env:String(draft.api_key_env || '').trim(),
+            models:[...draft.models], reasoning_effort:draft.reasoning_effort || '' }
+          const next = list.some(item => item.id === id) ? list.map(item => item.id === id ? provider : item) : [...list, provider]
+          setBusy('save'); setError(''); setNotice('')
+          try {
+            await api('config', { dreaming:{ providers:next.map(dreamProviderPayload) } })
+            const cleaned = next.map(dreamProviderClean)
+            setList(cleaned); onSaved?.(cleaned); setDraft(null); setFetched([]); setModelInput('')
+            notify(t('已保存端点'))
+          } catch (e) { setError(`${t('保存失败')}：${String(e.message || e)}`) }
+          finally { setBusy('') }
+        }
+        const removeProvider = async provider => {
+          const next = list.filter(item => item.id !== provider.id)
+          setBusy(`delete:${provider.id}`); setError(''); setNotice('')
+          try {
+            await api('config', { dreaming:{ providers:next.map(dreamProviderPayload) } })
+            const cleaned = next.map(dreamProviderClean)
+            setList(cleaned); onSaved?.(cleaned); notify(t('已删除端点'))
+          } catch (e) { setError(`${t('删除失败')}：${String(e.message || e)}`) }
+          finally { setBusy('') }
+        }
+        const numberField = (key, label, attrs = {}) => h('label', { key, className:'ems-field' },
+          h('span', null, label),
+          h('input', { className:'ems-input', type:'number', value:draft[key] ?? '', disabled:Boolean(busy),
+            min:attrs.min, max:attrs.max, step:attrs.step,
+            onChange:event => field(key, event.target.value) }))
+        const protocolLabel = value => DREAM_PROTOCOLS.find(([key]) => key === value)?.[1] || value
+        return h(Dialog, { title:t('管理模型与端点'), eyebrow:'DREAMING / MODELS', wide:true, center:true,
+          closeLabel:t('关闭'), close, busy:Boolean(busy) }, () =>
+          h('div', { className:'ems-provider-manager', 'data-provider-manager':'' },
+            error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
+            notice ? dim(notice, { className:'ems-dim ems-provider-notice', role:'status' }) : null,
+            draft ? h('div', { className:'ems-provider-form' },
+              h('div', { className:'ems-form-grid' },
+                h('label', { key:'name', className:'ems-field' }, h('span', null, t('名称')),
+                  h('input', { className:'ems-input', 'data-provider-field':'name', value:draft.name, disabled:Boolean(busy), onChange:event => field('name', event.target.value) })),
+                h('label', { key:'protocol', className:'ems-field' }, h('span', null, t('协议')),
+                  h('select', { className:'ems-input', 'data-provider-field':'protocol', value:draft.protocol, disabled:Boolean(busy), onChange:event => field('protocol', event.target.value) },
+                    DREAM_PROTOCOLS.map(([value, label]) => h('option', { key:value, value }, label)))),
+                h('label', { key:'base_url', className:'ems-field' }, h('span', null, 'Base URL'),
+                  h('input', { className:'ems-input', 'data-provider-field':'base_url', type:'url', value:draft.base_url, disabled:Boolean(busy), placeholder:'http://127.0.0.1:1234', onChange:event => field('base_url', event.target.value) })),
+                h('label', { key:'path', className:'ems-field' }, h('span', null, t('接口路径')),
+                  h('input', { className:'ems-input', 'data-provider-field':'path', value:draft.path, disabled:Boolean(busy), placeholder:t('留空使用协议默认路径'), onChange:event => field('path', event.target.value) })),
+                h('label', { key:'api_key_env', className:'ems-field' }, h('span', null, t('API Key 环境变量')),
+                  h('input', { className:'ems-input', 'data-provider-field':'api_key_env', value:draft.api_key_env, disabled:Boolean(busy), placeholder:'DREAMING_API_KEY', onChange:event => field('api_key_env', event.target.value) })),
+                h('label', { key:'api_key', className:'ems-field' }, h('span', null, 'API Key'),
+                  h('input', { className:'ems-input', 'data-provider-field':'api_key', type:'password', value:draft.api_key, disabled:Boolean(busy), autoComplete:'off',
+                    placeholder:draft.has_api_key ? t('已保存，留空沿用') : t('可选'), onChange:event => field('api_key', event.target.value) })),
+                numberField('timeout', t('超时（秒）'), { min:1, step:1 }),
+                numberField('temperature', t('温度'), { min:0, max:2, step:0.1 }),
+                numberField('context_tokens', t('上下文 token'), { min:512, step:1 }),
+                numberField('max_output_tokens', t('最大输出 token'), { min:64, step:1 }),
+                h('label', { key:'reasoning_effort', className:'ems-field' }, h('span', null, t('默认思考强度')),
+                  h('select', { className:'ems-input', 'data-provider-effort':'', value:draft.reasoning_effort || '', disabled:Boolean(busy), onChange:event => field('reasoning_effort', event.target.value) },
+                    [['', t('默认')], ...DREAM_EFFORTS.map(([value, name]) => [value, t(name)])].map(([value, name]) => h('option', { key:value, value }, name))))),
+              h('div', { className:'ems-model-head' },
+                h('span', { className:'ems-field-label' }, t('模型列表')),
+                h('div', { className:'ems-inline-actions' },
+                  button(t(busy === 'models' ? '获取中' : '获取模型列表'), { 'data-provider-models':'', disabled:Boolean(busy), onClick:fetchModels }),
+                  button(t(busy === 'probe' ? '测试中' : '测试连接'), { 'data-provider-probe':'', disabled:Boolean(busy), onClick:probe }))),
+              allModels.length ? h('div', { className:'ems-model-options' }, allModels.map(model => h('label', { key:model, className:'ems-check' },
+                h('input', { type:'checkbox', className:'ems-check-input', 'data-model-option':model, checked:draft.models.includes(model), disabled:Boolean(busy), onChange:event => toggleModel(model, event.target.checked) }),
+                h('span', null, model))))
+                : dim(t('暂无模型，可获取模型列表或手动添加'), { className:'ems-dim' }),
+              h('div', { className:'ems-model-add' },
+                h('label', { key:'model', className:'ems-field' }, h('span', null, t('添加模型')),
+                  h('input', { className:'ems-input', 'data-provider-model-input':'', value:modelInput, disabled:Boolean(busy), placeholder:t('输入模型名'), onChange:event => setModelInput(event.target.value),
+                    onKeyDown:event => { if (event.key === 'Enter') { event.preventDefault(); addModel() } } })),
+                button(t('添加'), { disabled:Boolean(busy), onClick:addModel })),
+              h('div', { className:'ems-form-actions' },
+                button(t('返回列表'), { disabled:Boolean(busy), onClick:() => { setDraft(null); setFetched([]); setError(''); setNotice('') } }),
+                button(t(busy === 'save' ? '保存中' : '保存端点'), { className:'ems-button strong', 'data-provider-save':'', disabled:Boolean(busy), onClick:saveProvider })))
+              : h(React.Fragment, null,
+                list.length ? h('div', { className:'ems-provider-list' }, list.map(provider => h('div', { key:provider.id, className:'ems-provider-row', 'data-provider-id':provider.id },
+                  h('div', { className:'ems-provider-main' },
+                    h('strong', null, provider.name || provider.id),
+                    dim(`${protocolLabel(provider.protocol)} · ${provider.base_url}`, { className:'ems-provider-meta' }),
+                    dim(`${provider.models.length} ${t('个模型')}${provider.has_api_key ? ` · ${t('已保存密钥')}` : ''}`, { className:'ems-provider-meta' })),
+                  h('div', { className:'ems-provider-actions' },
+                    button(t('编辑'), { 'data-provider-edit':'', disabled:Boolean(busy), onClick:() => begin(provider) }),
+                    button(t('删除'), { 'data-provider-delete':'', disabled:Boolean(busy), onClick:() => removeProvider(provider) })))))
+                  : dim(t('暂无端点'), { className:'ems-dim ems-provider-empty' }),
+                h('div', { className:'ems-form-actions' },
+                  button(t('关闭'), { disabled:Boolean(busy), onClick:close }),
+                  button(t('新增端点'), { className:'ems-button strong', 'data-provider-add':'', disabled:Boolean(busy), onClick:() => begin(null) })))))
       }
       function DreamSettings({ api, t, notify, version }) {
         const view = useResource(api, 'config', version)
         const [form, setForm] = useState(null)
+        const [providersOpen, setProvidersOpen] = useState(false)
         const [busy, setBusy] = useState(false)
         const [error, setError] = useState('')
         useEffect(() => {
-          const d = view.data?.effective?.dreaming
-          if (!d || form) return
-          const llm = d.llm || {}
+          const data = view.data?.effective?.dreaming
+          if (!data || form) return
+          const providers = (data.providers || []).map(dreamProviderFromConfig)
+          const llm = dreamLlmNormalize(data.llm || {}, providers)
+          const deep = data.deep_llm ? dreamLlmNormalize(data.deep_llm, providers) : null
+          const deepChoice = !deep ? '__follow__' : deep.provider_id ? `${deep.provider_id}::${deep.model}` : (deep.model ? `__legacy__::${deep.model}` : '__follow__')
           setForm({
-            enabled:Boolean(d.enabled), events_threshold:d.events_threshold ?? 30, idle_minutes:d.idle_minutes ?? 60,
-            max_wait_hours:d.max_wait_hours ?? 24, custom_prompt:d.custom_prompt || '',
-            llm:{ base_url:llm.base_url || '', path:llm.path || '/v1/chat/completions', model:llm.model || '',
-              api_key_env:llm.api_key_env || '', timeout:llm.timeout ?? 60, temperature:llm.temperature ?? 0.2,
-              max_model_calls:llm.max_model_calls ?? 10, max_tool_calls:llm.max_tool_calls ?? 30,
-              context_tokens:llm.context_tokens ?? 8192, max_output_tokens:llm.max_output_tokens ?? 1200 },
+            enabled:Boolean(data.enabled), events_threshold:data.events_threshold ?? 30, idle_minutes:data.idle_minutes ?? 60,
+            max_wait_hours:data.max_wait_hours ?? 24, custom_prompt:data.custom_prompt || '',
+            providers, llm, deepChoice,
+            deepEffort:deep ? (deep.reasoning_effort || '') : '__follow__',
+            deepLlm:deep || llm,
           })
         }, [view.data, form])
         const field = (key, value) => setForm(previous => ({ ...previous, [key]:value }))
         const llmField = (key, value) => setForm(previous => ({ ...previous, llm:{ ...previous.llm, [key]:value } }))
+        const chooseActive = value => setForm(previous => {
+          if (!value) return previous
+          const parsed = dreamChoiceRead(value, previous.providers)
+          if (!parsed) return previous
+          if (!parsed.provider) {
+            return { ...previous, llm:{ ...previous.llm, provider_id:'', model:parsed.model } }
+          }
+          const provider = parsed.provider
+          return { ...previous, llm:{ ...previous.llm,
+            provider_id:provider.id, protocol:provider.protocol, base_url:provider.base_url,
+            path:provider.path || '', api_key_env:provider.api_key_env || '', model:parsed.model,
+            timeout:Number(provider.timeout), temperature:Number(provider.temperature),
+            context_tokens:Number(provider.context_tokens), max_output_tokens:Number(provider.max_output_tokens),
+            reasoning_effort:previous.llm.provider_id === provider.id ? previous.llm.reasoning_effort : (provider.reasoning_effort || ''),
+          } }
+        })
+        const chooseDeep = value => setForm(previous => {
+          if (value === '__follow__') return { ...previous, deepChoice:'__follow__' }
+          const parsed = dreamChoiceRead(value, previous.providers)
+          if (!parsed) return previous
+          const provider = parsed.provider
+          const nextLlm = provider ? {
+            ...previous.llm, provider_id:provider.id, protocol:provider.protocol, base_url:provider.base_url,
+            path:provider.path || '', api_key_env:provider.api_key_env || '', model:parsed.model,
+            timeout:Number(provider.timeout), temperature:Number(provider.temperature),
+            context_tokens:Number(provider.context_tokens), max_output_tokens:Number(provider.max_output_tokens),
+          } : { ...previous.deepLlm, provider_id:'', model:parsed.model }
+          const previousProvider = dreamChoiceRead(previous.deepChoice, previous.providers)?.provider?.id || ''
+          return { ...previous, deepChoice:value, deepLlm:nextLlm,
+            deepEffort:previousProvider !== (provider?.id || '') ? (provider?.reasoning_effort || '') : (previous.deepEffort === '__follow__' ? '' : previous.deepEffort) }
+        })
+        const applyProviders = next => setForm(previous => {
+          const providers = next.map(dreamProviderFromConfig)
+          const current = previous.llm
+          const selected = providers.find(item => item.id === current.provider_id)
+          const deepParsed = previous.deepChoice === '__follow__' ? null : dreamChoiceRead(previous.deepChoice, previous.providers)
+          const deepOrphaned = Boolean(deepParsed && deepParsed.provider && !providers.some(item => item.id === deepParsed.provider.id))
+          const keepDeep = deepOrphaned ? { deepChoice:'__follow__', deepEffort:'__follow__' } : {}
+          if (selected) {
+            return { ...previous, ...keepDeep, providers, llm:{ ...current,
+              protocol:selected.protocol, base_url:selected.base_url || current.base_url,
+              path:selected.path || current.path, api_key_env:selected.api_key_env || current.api_key_env,
+              model:current.model || (selected.models[0] || ''),
+              timeout:Number(selected.timeout), temperature:Number(selected.temperature),
+              context_tokens:Number(selected.context_tokens), max_output_tokens:Number(selected.max_output_tokens),
+            } }
+          }
+          if (current.provider_id && !selected) {
+            const first = providers[0]
+            if (!first) return { ...previous, ...keepDeep, providers, llm:{ ...current, provider_id:'' } }
+            const model = first.models[0] || current.model || ''
+            return { ...previous, ...keepDeep, providers, llm:{ ...current,
+              provider_id:first.id, protocol:first.protocol, base_url:first.base_url, path:first.path || '',
+              api_key_env:first.api_key_env || '', model, reasoning_effort:first.reasoning_effort || '',
+              timeout:Number(first.timeout), temperature:Number(first.temperature),
+              context_tokens:Number(first.context_tokens), max_output_tokens:Number(first.max_output_tokens),
+            } }
+          }
+          return { ...previous, ...keepDeep, providers }
+        })
         const save = async () => {
           setError('')
-          const numbers = ['events_threshold', 'idle_minutes', 'max_wait_hours']
-          const llmNumbers = ['timeout', 'temperature', 'max_model_calls', 'max_tool_calls', 'context_tokens', 'max_output_tokens']
-          const dreaming = { ...form, llm:{ ...form.llm } }
-          for (const key of numbers) {
-            const value = Number(form[key])
-            if (!Number.isFinite(value) || value < 0) { setError(t('配置项必须是数字。')); return }
-            dreaming[key] = value
+          const events = Number(form.events_threshold), idle = Number(form.idle_minutes), wait = Number(form.max_wait_hours)
+          if (![events, idle, wait].every(Number.isFinite) || events < 1 || idle < 0 || wait < 0) {
+            setError(t('请检查触发阈值、空闲分钟和最长等待。')); return
           }
-          dreaming.events_threshold = Math.max(1, Math.round(dreaming.events_threshold))
-          for (const key of llmNumbers) {
-            const value = Number(form.llm[key])
-            if (!Number.isFinite(value) || value < 0) { setError(t('配置项必须是数字。')); return }
-            dreaming.llm[key] = value
+          const llmNumbers = {
+            timeout:Number(form.llm.timeout), temperature:Number(form.llm.temperature),
+            max_model_calls:Number(form.llm.max_model_calls), max_tool_calls:Number(form.llm.max_tool_calls),
+            context_tokens:Math.round(Number(form.llm.context_tokens)), max_output_tokens:Math.round(Number(form.llm.max_output_tokens)),
+          }
+          if (!Object.values(llmNumbers).every(Number.isFinite) || llmNumbers.timeout < 1 || llmNumbers.temperature < 0 || llmNumbers.temperature > 2
+            || llmNumbers.max_model_calls < 1 || llmNumbers.max_tool_calls < 0 || llmNumbers.context_tokens < 512 || llmNumbers.max_output_tokens < 64
+            || llmNumbers.max_output_tokens >= llmNumbers.context_tokens) {
+            setError(t('请检查模型调优参数（上下文至少 512，最大输出至少 64 且小于上下文）。')); return
+          }
+          const providers = form.providers.map(dreamProviderFromConfig)
+          for (const provider of providers) {
+            if (!provider.name.trim() || !provider.base_url.trim()) { setError(t('端点名称和 Base URL 不能为空。')); return }
+            if (!Number.isFinite(Number(provider.timeout)) || Number(provider.timeout) < 1 || !Number.isFinite(Number(provider.temperature))
+              || Number(provider.temperature) < 0 || Number(provider.temperature) > 2 || Number(provider.context_tokens) < 512
+              || Number(provider.max_output_tokens) < 64 || Number(provider.max_output_tokens) >= Number(provider.context_tokens)) {
+              setError(t('请检查端点的超时、温度与 token 预算。')); return
+            }
+          }
+          const syncedProviders = providers.map(provider => provider.id !== form.llm.provider_id ? provider : {
+            ...provider, protocol:form.llm.protocol, base_url:form.llm.base_url, path:form.llm.path || '',
+            api_key_env:form.llm.api_key_env || '', timeout:llmNumbers.timeout, temperature:llmNumbers.temperature,
+            context_tokens:llmNumbers.context_tokens, max_output_tokens:llmNumbers.max_output_tokens,
+          })
+          const llm = { ...form.llm, ...llmNumbers, api_key_env:form.llm.api_key_env || '',
+            reasoning_effort:form.llm.reasoning_effort === '__follow__' ? '' : form.llm.reasoning_effort }
+          delete llm.api_key
+          delete llm.has_api_key
+          let deepPayload = null
+          if (form.deepChoice !== '__follow__') {
+            const parsed = dreamChoiceRead(form.deepChoice, providers)
+            if (parsed) {
+              const provider = parsed.provider
+              const base = provider ? {
+                provider_id:provider.id, protocol:provider.protocol, base_url:provider.base_url, path:provider.path || '',
+                model:parsed.model, api_key_env:provider.api_key_env || '',
+                timeout:Number(provider.timeout), temperature:Number(provider.temperature),
+                context_tokens:Number(provider.context_tokens), max_output_tokens:Number(provider.max_output_tokens),
+              } : dreamLlmNormalize({ ...form.deepLlm, provider_id:'', model:parsed.model }, [])
+              deepPayload = { ...base,
+                reasoning_effort:form.deepEffort === '__follow__' ? '' : form.deepEffort,
+                max_model_calls:Number(form.deepLlm?.max_model_calls ?? form.llm.max_model_calls),
+                max_tool_calls:Number(form.deepLlm?.max_tool_calls ?? form.llm.max_tool_calls),
+              }
+              delete deepPayload.api_key
+              delete deepPayload.has_api_key
+            }
+          } else if (form.deepEffort && form.deepEffort !== '__follow__') {
+            deepPayload = { ...llm, reasoning_effort:form.deepEffort }
+          }
+          const dreaming = {
+            enabled:Boolean(form.enabled), events_threshold:Math.max(1, Math.round(events)), idle_minutes:idle,
+            max_wait_hours:wait, custom_prompt:form.custom_prompt,
+            providers:syncedProviders.map(dreamProviderPayload), llm, deep_llm:deepPayload,
           }
           setBusy(true)
-          try {
-            await api('config', { dreaming })
-            notify(t('已保存')); view.reload()
-          } catch (e) { setError(`${t('保存失败')}：${String(e.message || e)}`) }
+          try { await api('config', { dreaming }); notify(t('已保存')); view.reload() }
+          catch (e) { setError(`${t('保存失败')}：${String(e.message || e)}`) }
           finally { setBusy(false) }
         }
         const inputField = (key, label, value, change, attrs = {}) => h('label', { key, className:`ems-field${attrs.wide ? ' ems-field-wide' : ''}` },
@@ -1775,57 +2216,111 @@ const eventmemTheme = (() => {
             ...(attrs.min !== undefined ? { min:attrs.min } : {}), ...(attrs.max !== undefined ? { max:attrs.max } : {}),
             ...(attrs.step !== undefined ? { step:attrs.step } : {}), ...(attrs.placeholder ? { placeholder:attrs.placeholder } : {}),
             onChange:event => change(event.target.value) }))
-        return h('section', { className:'ems-subcard ems-dream-settings-card', 'data-settings-section':'dreaming' },
-          h('div', { className:'ems-subcard-head' },
-            h('div', null, h('div', { className:'ems-kicker' }, 'DREAMING'), h('h3', null, t('梦境整理'))),
-            h('span', { className:'ems-dim' }, t('自动整理与深度整理共用这套模型'))),
-          h(DreamNotice, { views:[view], t, retry:view.reload }),
-          !form ? (view.error ? null : dim(t('载入中'))) : h(React.Fragment, null,
-            h('div', { className:'ems-form-grid' },
-              h('label', { className:'ems-check ems-check-wide' },
-                h('input', { type:'checkbox', className:'ems-check-input', checked:form.enabled, disabled:busy, onChange:event => field('enabled', event.target.checked) }),
-                h('span', null, t('自动整理'))),
-              inputField('base_url', 'Base URL', form.llm.base_url, value => llmField('base_url', value), { type:'url', placeholder:'http://127.0.0.1:1234' }),
-              inputField('model', t('模型名'), form.llm.model, value => llmField('model', value)),
-              inputField('api_key_env', t('API Key 环境变量'), form.llm.api_key_env, value => llmField('api_key_env', value), { placeholder:'DREAMING_API_KEY' })),
-            dim(t('只填写环境变量名，不保存密钥。'), { className:'ems-dim ems-form-note' }),
-            h('details', { className:'ems-advanced ems-dream-advanced' },
-              h('summary', null, t('高级选项')),
-              h('div', { className:'ems-form-grid' },
-                inputField('path', t('接口路径'), form.llm.path, value => llmField('path', value)),
-                inputField('events_threshold', t('触发阈值'), form.events_threshold, value => field('events_threshold', value), { type:'number', min:1, step:1 }),
-                inputField('idle_minutes', t('空闲分钟'), form.idle_minutes, value => field('idle_minutes', value), { type:'number', min:0, step:1 }),
-                inputField('max_wait_hours', t('最长等待（小时）'), form.max_wait_hours, value => field('max_wait_hours', value), { type:'number', min:0, step:1 }),
-                inputField('timeout', t('超时（秒）'), form.llm.timeout, value => llmField('timeout', value), { type:'number', min:1, step:1 }),
-                inputField('temperature', t('温度'), form.llm.temperature, value => llmField('temperature', value), { type:'number', min:0, max:2, step:0.1 }),
-                inputField('max_model_calls', t('每次模型调用上限'), form.llm.max_model_calls, value => llmField('max_model_calls', value), { type:'number', min:1, step:1 }),
-                inputField('max_tool_calls', t('每次工具调用上限'), form.llm.max_tool_calls, value => llmField('max_tool_calls', value), { type:'number', min:0, step:1 }),
-                inputField('context_tokens', t('上下文 token'), form.llm.context_tokens, value => llmField('context_tokens', value), { type:'number', min:512, step:1 }),
-                inputField('max_output_tokens', t('最大输出 token'), form.llm.max_output_tokens, value => llmField('max_output_tokens', value), { type:'number', min:64, step:1 }),
-                h('label', { key:'custom_prompt', className:'ems-field ems-field-wide' },
-                  h('span', null, t('自定义提示词')),
-                  h('textarea', { className:'ems-input ems-textarea', rows:3, maxLength:8000, value:form.custom_prompt, disabled:busy, spellCheck:false, onChange:event => field('custom_prompt', event.target.value) })))),
-            error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
-            h('div', { className:'ems-form-actions' },
-              button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save }))))
+        const selectField = (key, label, value, change, options, attrs = {}) => h('label', { key, className:'ems-field' },
+          h('span', null, label),
+          h('select', { className:'ems-input', value, disabled:busy, ...(attrs.attrs || {}), onChange:event => change(event.target.value) },
+            options.map(option => h('option', { key:option.value, value:option.value }, option.label))))
+        const providerMode = form && form.providers.length > 0
+        const activeOptions = form ? dreamModelOptions(form.providers, form.llm.provider_id, form.llm.model, t) : []
+        const activeValue = form ? (form.llm.provider_id ? `${form.llm.provider_id}::${form.llm.model}` : (form.llm.model ? `__legacy__::${form.llm.model}` : '')) : ''
+        const deepOptions = form ? [{ value:'__follow__', label:t('沿用设置') }, ...dreamModelOptions(form.providers, form.deepChoice !== '__follow__' ? (dreamChoiceRead(form.deepChoice, form.providers)?.provider?.id || form.deepLlm?.provider_id || '') : '', form.deepChoice !== '__follow__' ? (dreamChoiceRead(form.deepChoice, form.providers)?.model || form.deepLlm?.model || '') : '', t)] : []
+        return h(React.Fragment, null,
+          h('section', { className:'ems-subcard ems-dream-settings-card', 'data-settings-section':'dreaming' },
+            h('div', { className:'ems-subcard-head' },
+              h('div', null, h('div', { className:'ems-kicker' }, 'DREAMING'), h('h3', null, t('梦境整理'))),
+              h('span', { className:'ems-dim' }, t('可分别指定模型与思考强度'))),
+            h(DreamNotice, { views:[view], t, retry:view.reload }),
+            !form ? (view.error ? null : dim(t('载入中'))) : h(React.Fragment, null,
+              h('div', { className:'ems-form-grid ems-dream-core' },
+                h('label', { className:'ems-check ems-check-wide' },
+                  h('input', { type:'checkbox', className:'ems-check-input', checked:form.enabled, disabled:busy, onChange:event => field('enabled', event.target.checked) }),
+                  h('span', null, t('自动整理'))),
+                providerMode ? h(React.Fragment, null,
+                  selectField('provider_model', t('当前生效模型'), activeValue, chooseActive, activeOptions.length ? [{ value:'', label:t('请选择模型') }, ...activeOptions] : [{ value:'', label:t('请选择模型') }], { attrs:{ 'data-dream-model-select':'' } }),
+                  h(DreamEffortField, { label:t('思考强度'), value:form.llm.reasoning_effort, onChange:value => llmField('reasoning_effort', value), t, disabled:busy }),
+                  selectField('deep_model', t('深度整理模型'), form.deepChoice, chooseDeep, deepOptions, { attrs:{ 'data-deep-model-select':'' } }),
+                  h(DreamEffortField, { label:t('深度整理思考强度'), value:form.deepEffort, onChange:value => field('deepEffort', value), t, disabled:busy, allowFollow:true }))
+                  : h(React.Fragment, null,
+                    inputField('base_url', 'Base URL', form.llm.base_url, value => llmField('base_url', value), { type:'url', placeholder:'http://127.0.0.1:1234' }),
+                    inputField('model', t('模型名'), form.llm.model, value => llmField('model', value)),
+                    inputField('api_key_env', t('API Key 环境变量'), form.llm.api_key_env, value => llmField('api_key_env', value), { placeholder:'DREAMING_API_KEY' }))),
+              h('div', { className:'ems-field ems-field-wide', 'data-provider-entry':'' }, h('span', null, t('管理模型与端点')),
+                h('div', { className:'ems-inline-actions' },
+                  button(t('管理模型与端点'), { 'data-provider-manage':'', disabled:busy, onClick:() => setProvidersOpen(true) }),
+                  dim(`${form.providers.length} ${t('个端点')}`, { className:'ems-dim ems-provider-count' }))),
+              providerMode ? dim(t('密钥与连接参数在「管理模型与端点」中管理。'), { className:'ems-dim ems-form-note' }) : dim(t('只填写环境变量名，不保存密钥。'), { className:'ems-dim ems-form-note' }),
+              h('details', { className:'ems-advanced ems-dream-advanced' },
+                h('summary', null, t('高级选项')),
+                h('div', { className:'ems-form-grid' },
+                  inputField('path', t('接口路径'), form.llm.path, value => llmField('path', value)),
+                  inputField('events_threshold', t('触发阈值'), form.events_threshold, value => field('events_threshold', value), { type:'number', min:1, step:1 }),
+                  inputField('idle_minutes', t('空闲分钟'), form.idle_minutes, value => field('idle_minutes', value), { type:'number', min:0, step:1 }),
+                  inputField('max_wait_hours', t('最长等待（小时）'), form.max_wait_hours, value => field('max_wait_hours', value), { type:'number', min:0, step:1 }),
+                  inputField('timeout', t('超时（秒）'), form.llm.timeout, value => llmField('timeout', value), { type:'number', min:1, step:1 }),
+                  inputField('temperature', t('温度'), form.llm.temperature, value => llmField('temperature', value), { type:'number', min:0, max:2, step:0.1 }),
+                  inputField('max_model_calls', t('每次模型调用上限'), form.llm.max_model_calls, value => llmField('max_model_calls', value), { type:'number', min:1, step:1 }),
+                  inputField('max_tool_calls', t('每次工具调用上限'), form.llm.max_tool_calls, value => llmField('max_tool_calls', value), { type:'number', min:0, step:1 }),
+                  inputField('context_tokens', t('上下文 token'), form.llm.context_tokens, value => llmField('context_tokens', value), { type:'number', min:512, step:1 }),
+                  inputField('max_output_tokens', t('最大输出 token'), form.llm.max_output_tokens, value => llmField('max_output_tokens', value), { type:'number', min:64, step:1 }),
+                  h('label', { key:'custom_prompt', className:'ems-field ems-field-wide' },
+                    h('span', null, t('自定义提示词')),
+                    h('textarea', { className:'ems-input ems-textarea', rows:3, maxLength:8000, value:form.custom_prompt, disabled:busy, spellCheck:false, onChange:event => field('custom_prompt', event.target.value) })))),
+              error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
+              h('div', { className:'ems-form-actions' },
+                button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save })))),
+          providersOpen ? h(ProviderManager, { api, t, notify, providers:form?.providers || [], onSaved:applyProviders, close:() => setProvidersOpen(false) }) : null)
       }
-      function DeepDreamDialog({ api, t, locale, notify, projects, close, done }) {
-        const [form, setForm] = useState({ project:'*', mode:'all', after:'', before:'', prompt:'' })
+      function DeepDreamDialog({ api, t, locale, notify, projects, config, close, done }) {
+        const providers = Array.isArray(config?.providers) ? config.providers.map(dreamProviderFromConfig) : []
+        const deepCfg = config?.deep_llm || null
+        const initialModel = providers.length
+          ? (deepCfg?.provider_id ? `${deepCfg.provider_id}::${deepCfg.model || ''}` : deepCfg?.model ? `__legacy__::${deepCfg.model}` : '__follow__')
+          : (deepCfg?.model || '')
+        const [form, setForm] = useState({ project:'*', mode:'all', after:'', before:'', prompt:'',
+          model:initialModel, effort:deepCfg ? (deepCfg.reasoning_effort || '') : '__follow__' })
         const [estimate, setEstimate] = useState(null)
         const [error, setError] = useState('')
         const [unavailableApi, setUnavailableApi] = useState(false)
         const [busy, setBusy] = useState(false)
         const [estimating, setEstimating] = useState(false)
+        const modelOverridden = providers.length ? form.model !== '__follow__' : Boolean(String(form.model || '').trim())
+        const followEffort = providers.length ? form.model === '__follow__' : !String(form.model || '').trim()
+        const showModelSelect = providers.length > 0
+        const modelOptions = (() => {
+          if (!showModelSelect) return []
+          const list = [{ value:'__follow__', label:t('沿用设置') }, ...dreamModelOptions(providers,
+            deepCfg?.provider_id || '', deepCfg?.model || '', t)]
+          return list
+        })()
+        const setModel = value => setForm(previous => {
+          const next = { ...previous, model:value }
+          if (showModelSelect) {
+            if (value === '__follow__') next.effort = previous.effort === '__follow__' ? '__follow__' : previous.effort
+            else if (previous.effort === '__follow__') next.effort = ''
+          } else {
+            next.effort = String(value || '').trim() ? (previous.effort === '__follow__' ? '' : previous.effort) : '__follow__'
+          }
+          return next
+        })
         const input = () => {
           const body = { project:form.project, mode:form.mode, allow_global_prefs:form.project === '*',
-            cross_project_read:false, modify_current_project:true,
-            max_model_calls:10, max_tool_calls:30, context_tokens:8192, max_output_tokens:1200 }
+            cross_project_read:false, modify_current_project:true }
           if (form.mode === 'range') {
             const after = localTs(form.after); const before = localTs(form.before)
             if (after !== undefined) body.after_ts = after
             if (before !== undefined) body.before_ts = before
           }
           if (form.prompt.trim()) body.custom_prompt = form.prompt.trim()
+          let model = ''
+          if (showModelSelect) {
+            if (form.model !== '__follow__') {
+              const parsed = dreamChoiceRead(form.model, providers)
+              if (parsed?.provider) body.provider_id = parsed.provider.id
+              if (parsed?.model) model = parsed.model
+            }
+          } else if (String(form.model || '').trim()) model = String(form.model).trim()
+          if (model) body.model = model
+          if (form.effort && form.effort !== '__follow__') body.reasoning_effort = form.effort
           return body
         }
         const estimateBody = JSON.stringify(input())
@@ -1872,6 +2367,15 @@ const eventmemTheme = (() => {
                 h('input', { className:'ems-input', type:'datetime-local', value:form.after, onChange:event => field('after', event.target.value) })) : null,
               form.mode === 'range' ? h('label', { className:'ems-field' }, h('span', null, t('结束时间')),
                 h('input', { className:'ems-input', type:'datetime-local', value:form.before, onChange:event => field('before', event.target.value) })) : null,
+              showModelSelect
+                ? h('label', { className:'ems-field' }, h('span', null, t('本次模型')),
+                    h('select', { className:'ems-input', 'data-deep-model-select':'', value:form.model, onChange:event => setModel(event.target.value) },
+                      modelOptions.map(option => h('option', { key:option.value, value:option.value }, option.label))))
+                : h('label', { className:'ems-field' }, h('span', null, t('模型覆盖（可选）')),
+                    h('input', { className:'ems-input', 'data-deep-model-input':'', type:'text', value:form.model,
+                      placeholder:t('留空沿用当前模型'), onChange:event => setModel(event.target.value) })),
+              h(DreamEffortField, { label:t('思考强度'), value:followEffort ? (form.effort || '__follow__') : (form.effort === '__follow__' ? '' : form.effort),
+                onChange:value => field('effort', value), t, allowFollow:followEffort }),
               h('label', { className:'ems-field ems-field-wide' }, h('span', null, t('关注方向（可选）')),
                 h('textarea', { className:'ems-input ems-textarea', rows:3, maxLength:8000, value:form.prompt,
                   placeholder:t('可选：补充本次整理的重点（最多 8000 字）'), onChange:event => field('prompt', event.target.value), spellCheck:false }))),

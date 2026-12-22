@@ -119,7 +119,7 @@ test('dreaming routes keep query strings, bodies, and deep-run timeouts', async 
   assert.deepEqual(calls.at(-1).body, { version: 2 })
   assert.equal(calls.at(-1).options.timeoutMs, 20000)
 
-  for (const route of ['dream/runs', 'dream/runs/7/resume', 'dream/runs/7/followup']) {
+  for (const route of ['dream/runs', 'dream/runs/7/resume', 'dream/runs/7/followup', 'dream/models', 'dream/probe']) {
     const run = await handler(new Request('http://localhost/api/eventmem?path=' + encodeURIComponent(route), {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}) ,
     }))

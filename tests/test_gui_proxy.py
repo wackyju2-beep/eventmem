@@ -190,7 +190,7 @@ def test_daemon_url_reads_the_environment():
 @case
 def test_dream_runs_get_a_long_proxy_timeout():
     for path in ("dream/runs", "/dream/runs", "dream/runs/7/resume",
-                 "dream/runs/7/followup"):
+                 "dream/runs/7/followup", "dream/models", "/dream/probe"):
         check_eq(proxy._timeout_for(path), proxy.LONG_TIMEOUT, f"long timeout for {path}")
     for path in ("dream/runs/7/cancel", "dream/runs/7/apply", "dream/claims/c1/confirm",
                  "dream/status", "dream/claims", "mem/recall"):
