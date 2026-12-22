@@ -15,6 +15,7 @@ const claim = {
 }
 const claimDetail = {
   ...claim, claim:{ ...claim },
+  run_id:7,
   versions:[
     { claim_id:'claim-1', version:1, status:'human_confirmed', text:'旧偏好', created_ts:1699990000, reason:'人工确认' },
     { claim_id:'claim-1', version:2, status:'pending', text:'用中文回答', created_ts:1700000000, reason:'增量整理' },
@@ -22,8 +23,18 @@ const claimDetail = {
   evidence:[{ id:1, event_id:42 }],
   changes:[],
 }
+const conversation = [
+  { role:'system', content:'你是记忆整理助手，只依据事件整理。' },
+  { role:'user', content:'请整理新增记忆' },
+  { role:'assistant', reasoning:'先检索相关事件', content:'', tool_calls:[
+    { id:'call-1', name:'search_events', arguments:JSON.stringify({ query:'中文', api_key:'sk-secret' }) },
+  ] },
+  { role:'tool', name:'search_events', tool_call_id:'call-1', content:'[{"event_id":42}]' },
+  { role:'assistant', content:'找到 1 条相关事件。' },
+]
 const deepRun = {
   id:7, kind:'deep', status:'ok', trigger:'deep', scope:'project:test', started_ts:1700000000, finished_ts:1700000100,
+  conversation,
   detail:{
     stage:'done', stage_b_done:true, applied_count:1, revision:1,
     events_read:3, events_total:3, batch_index:1, batches:[{}], model_calls_total:2, tool_calls_total:3,
@@ -116,6 +127,7 @@ function mount(api, { mode = 'paper' } = {}) {
 test('four top-level spaces, consolidated Dreaming flow, and inline Settings config', async () => {
   const calls = []
   const requests = []
+  let incrementalCalls = 0
   const api = async (route, body) => {
     requests.push({ route, body })
     if (route === 'mem/archive') return { preferences:{ configured:true, text:'- 用中文回答\n' }, projects:[{ id:1, name:'test', events:3, description:'项目', summary:'', context:'' }], sessions:[] }
@@ -136,6 +148,13 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
     if (route === 'mem/events/42') return { id:42, text:'以后都用中文回答', ts:1700000000 }
     if (route === 'dream/claims/claim-1/confirm') { calls.push({ route, body }); return { ok:true } }
     if (route === 'dream/claims/claim-1/restore') { calls.push({ route, body }); return { ok:true } }
+    if (route === 'dream/incremental') {
+      calls.push({ route, body })
+      incrementalCalls += 1
+      return incrementalCalls === 1
+        ? { ok:true, status:'noop', skipped:'no-changes', runs:[] }
+        : { ok:true, status:'ok', runs:[{ id:9 }] }
+    }
     if (route === 'dream/estimate') return {
       available:true, has_previous:true, previous_run_id:7, events_count:3, estimated_batches:1,
       estimated_model_calls:2, max_model_calls:10, max_tool_calls:30, context_tokens:8192,
@@ -170,6 +189,7 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
     const dreaming = document.querySelector('[data-space="dreaming"]')
     assert.match(dreaming.querySelector('.ems-dream-capsule').textContent, /自动整理已开启|条待整理|条待审核/)
     assert.ok(ui.button('开始深度整理', dreaming))
+    assert.ok(ui.button('整理新增', dreaming))
     assert.ok(ui.button('整理设置', dreaming))
     assert.ok(dreaming.textContent.includes('01 / REVIEW'))
     assert.ok(dreaming.textContent.includes('02 / TIMELINE'))
@@ -181,6 +201,17 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
     assert.ok(claimsRequest.route.includes('limit=200'))
     assert.ok(dreaming.querySelector('[aria-label^="审核状态"]'))
     assert.ok(dreaming.querySelector('[aria-label^="项目"]'))
+
+    // "整理新增" calls incremental; skipped/empty states stay quiet and success refreshes.
+    await ui.click(dreaming.querySelector('[data-dream-incremental]'))
+    await ui.waitFor(() => document.querySelector('[data-dream-incremental-notice]')?.textContent.includes('没有待整理的新内容'), 'incremental no-changes notice')
+    assert.deepEqual(calls.find(call => call.route === 'dream/incremental').body, {})
+    await ui.waitFor(() => !document.querySelector('[data-dream-incremental]').disabled, 'incremental button ready')
+    const claimsBefore = requests.filter(call => call.route.startsWith('dream/claims?')).length
+    await ui.click(document.querySelector('[data-dream-incremental]'))
+    await ui.waitFor(() => document.querySelector('[data-dream-incremental-notice]')?.textContent.includes('已整理新增'), 'incremental success notice')
+    await ui.waitFor(() => requests.filter(call => call.route.startsWith('dream/claims?')).length > claimsBefore, 'claims reload after organize')
+    assert.equal(document.querySelector('.ems-dream-incremental-error'), null)
 
     // Direct confirm carries the version rendered on the row.
     await ui.click(document.querySelector('[data-claim-confirm]'))
@@ -197,6 +228,16 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
     await ui.waitFor(() => document.querySelector('[role="dialog"]'), 'claim detail opens')
     assert.ok(document.querySelector('[role="dialog"]').textContent.includes('旧偏好'))
     assert.ok(document.querySelector('[role="dialog"]').textContent.includes('#42'))
+    await ui.waitFor(() => document.querySelector('[data-conversation="claim"] .ems-conversation-msg'), 'claim conversation loads from run')
+    const claimConversation = document.querySelector('[data-conversation="claim"]')
+    assert.equal(claimConversation.tagName, 'DETAILS', 'conversation is an expandable details block')
+    assert.equal(claimConversation.open, false, 'conversation starts collapsed')
+    assert.ok(claimConversation.querySelector('summary').textContent.includes('对话过程'))
+    assert.ok(claimConversation.textContent.includes('你是记忆整理助手'))
+    assert.ok(claimConversation.textContent.includes('先检索相关事件'))
+    assert.ok(claimConversation.textContent.includes('search_events'))
+    assert.ok(claimConversation.textContent.includes('找到 1 条相关事件。'))
+    assert.equal(claimConversation.textContent.includes('sk-secret'), false, 'tool arguments redact api keys')
     assertUnifiedControls(document.querySelector('[role="dialog"]'), 'claim detail')
     await ui.click(document.querySelector('[aria-label="关闭"]'))
     await ui.flush(20)
@@ -205,6 +246,19 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
     await ui.click(document.querySelector('[data-run-id="7"]'))
     await ui.waitFor(() => document.querySelector('[role="dialog"]')?.textContent.includes('待处理提案'), 'run detail loads')
     assert.ok(document.querySelector('[role="dialog"]').textContent.includes('新条目'))
+    const runConversation = document.querySelector('[data-conversation="run"]')
+    assert.ok(runConversation, 'run detail renders conversation')
+    assert.equal(runConversation.tagName, 'DETAILS')
+    assert.equal(runConversation.open, false, 'conversation starts collapsed')
+    assert.ok(runConversation.querySelector('summary').textContent.includes('对话过程'))
+    assert.ok(runConversation.textContent.includes('系统提示'))
+    assert.ok(runConversation.textContent.includes('你是记忆整理助手'))
+    assert.ok(runConversation.textContent.includes('思考过程'))
+    assert.ok(runConversation.textContent.includes('先检索相关事件'))
+    assert.ok(runConversation.textContent.includes('工具调用'))
+    assert.ok(runConversation.textContent.includes('search_events'))
+    assert.ok(runConversation.textContent.includes('找到 1 条相关事件。'))
+    assert.equal(runConversation.textContent.includes('sk-secret'), false, 'run conversation redacts api keys')
     assertUnifiedControls(document.querySelector('[role="dialog"]'), 'run detail')
     await ui.click(document.querySelector('[aria-label="关闭"]'))
     await ui.flush(20)
@@ -246,6 +300,16 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
     assert.ok(advanced, 'advanced options are a details block')
     assert.equal(advanced.open, false, 'advanced options start collapsed')
     assert.ok(advanced.querySelector('summary').textContent.includes('高级选项'))
+    // Endpoint parameters live in the Provider manager, never in this task card.
+    assert.equal(dreamConfig.querySelectorAll('[data-provider-field]').length, 0, 'no endpoint inputs in task card')
+    for (const label of ['接口路径', '超时', '温度', '上下文 token', '最大输出 token']) {
+      assert.equal(advanced.textContent.includes(label), false, `advanced settings no longer duplicate ${label}`)
+    }
+    const advancedControls = [...advanced.querySelectorAll('input, textarea')]
+    assert.equal(advancedControls.length, 6, 'advanced settings keep task-level fields only')
+    for (const control of advancedControls) {
+      assert.ok(control.className.split(/\s+/).includes('ems-input'), 'advanced control uses ems-input')
+    }
     // Every form control on the Settings page uses the unified form classes.
     assertUnifiedControls(settings, 'settings')
     assert.ok(ui.button('保存', dreamConfig))
@@ -253,11 +317,16 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
     await ui.waitFor(() => calls.some(call => call.route === 'config' && call.body), 'config save sent')
     const saved = calls.find(call => call.route === 'config' && call.body)
     assert.equal(saved.body.dreaming.enabled, true)
-    assert.equal(saved.body.dreaming.llm.api_key_env, 'TEST_KEY')
     assert.equal(saved.body.dreaming.llm.provider_id, 'local')
     assert.equal(saved.body.dreaming.llm.model, 'local-model')
-    assert.equal(saved.body.dreaming.providers.length, 2)
+    assert.equal(saved.body.dreaming.llm.reasoning_effort, 'medium')
+    assert.equal(saved.body.dreaming.llm.max_model_calls, 20)
+    assert.equal(saved.body.dreaming.llm.max_tool_calls, 30)
+    for (const key of ['path', 'timeout', 'temperature', 'context_tokens', 'max_output_tokens', 'protocol', 'base_url', 'api_key_env']) {
+      assert.equal(Object.hasOwn(saved.body.dreaming.llm, key), false, `settings save leaves endpoint param ${key} alone`)
+    }
     assert.equal(saved.body.dreaming.deep_llm, null)
+    assert.equal(Object.hasOwn(saved.body.dreaming, 'providers'), false, 'settings save does not resend providers')
     assert.equal(JSON.stringify(saved.body.dreaming).includes('api_key"'), false)
     assert.equal(Object.hasOwn(saved.body.dreaming.llm, 'api_key'), false)
   } finally {
@@ -296,7 +365,7 @@ test('all dream endpoints 404 collapse into one clear notice with one retry', as
   }
 })
 
-test('provider manager CRUD, active/deep models, and reasoning effort save cleanly', async () => {
+test('provider manager folds advanced JSON, clears keys explicitly, and settings only save task fields', async () => {
   const calls = []
   const api = async (route, body) => {
     calls.push({ route, body })
@@ -322,6 +391,10 @@ test('provider manager CRUD, active/deep models, and reasoning effort save clean
     await ui.waitFor(() => document.querySelector('[data-settings-section="dreaming"]'), 'dreaming config card renders')
     let dreamConfig = document.querySelector('[data-settings-section="dreaming"]')
     assert.equal(dreamConfig.querySelector('.ems-provider-count').textContent.trim(), '2 个端点')
+    assert.equal(dreamConfig.querySelectorAll('[data-provider-field]').length, 0, 'settings card no longer edits endpoint params')
+    for (const label of ['接口路径', '超时（秒）', '温度', '上下文 token', '最大输出 token']) {
+      assert.equal([...dreamConfig.querySelectorAll('label, .ems-field')].some(node => node.textContent.includes(label)), false, `settings card does not show ${label}`)
+    }
     await ui.click(ui.button('管理模型与端点', dreamConfig))
     await ui.waitFor(() => document.querySelector('[data-provider-manager]'), 'provider manager opens')
     const manager = document.querySelector('[data-provider-manager]')
@@ -329,16 +402,40 @@ test('provider manager CRUD, active/deep models, and reasoning effort save clean
     assert.ok(manager.querySelector('[data-provider-id="local"]'))
     assert.ok(manager.querySelector('[data-provider-id="openai"]').textContent.includes('已保存密钥'))
 
+    // New endpoint: core fields + explicit advanced JSON validation.
     await ui.click(ui.button('新增端点', manager))
     await ui.waitFor(() => manager.querySelector('.ems-provider-form'), 'provider editor opens')
-    const form = manager.querySelector('.ems-provider-form')
-    const field = name => form.querySelector(`[data-provider-field="${name}"]`)
+    let form = manager.querySelector('.ems-provider-form')
+    assertUnifiedControls(form, 'provider editor')
+    let field = name => form.querySelector(`[data-provider-field="${name}"]`)
+    assert.ok(field('context_tokens'), 'context tokens field present')
+    assert.ok(field('max_output_tokens'), 'max output tokens field present')
+    assert.ok(form.querySelector('[data-provider-effort]'), 'default effort field present')
+    const advanced = form.querySelector('[data-provider-advanced]')
+    assert.ok(advanced, 'advanced configuration section present')
+    assert.equal(advanced.open, false, 'advanced configuration is collapsed by default')
+    assert.equal(advanced.querySelector('summary').textContent.trim(), '高级配置')
+    let advancedJson = form.querySelector('[data-provider-advanced-json]')
+    assert.ok(advancedJson, 'advanced JSON editor present')
+    assert.deepEqual(JSON.parse(advancedJson.value), { path:'', timeout:120, temperature:0.2, extra_body:{} })
     await ui.setValue(field('name'), 'Anthropic')
     await ui.setValue(field('protocol'), 'anthropic')
     await ui.setValue(field('base_url'), 'https://api.anthropic.com')
-    await ui.setValue(field('path'), '/v1/messages')
     await ui.setValue(field('api_key_env'), 'ANTHROPIC_API_KEY')
     await ui.setValue(field('api_key'), 'sk-test')
+    await ui.setValue(field('context_tokens'), 200000)
+    await ui.setValue(field('max_output_tokens'), 16000)
+    await ui.setValue(form.querySelector('[data-provider-effort]'), 'high')
+    await ui.setValue(advancedJson, '{bad')
+    await ui.click(ui.button('保存端点', manager))
+    await ui.waitFor(() => manager.querySelector('.ems-error')?.textContent.includes('高级配置不是合法的 JSON。'), 'invalid JSON blocked')
+    assert.equal(manager.querySelectorAll('[role="alert"]').length, 1, 'single advanced JSON error')
+    assert.equal(calls.filter(call => call.route === 'config' && call.body?.dreaming?.providers).length, 0, 'invalid JSON is not submitted')
+    await ui.setValue(advancedJson, JSON.stringify({ path:'/v1/messages', timeout:0, temperature:0.2, extra_body:{} }))
+    await ui.click(ui.button('保存端点', manager))
+    await ui.waitFor(() => manager.querySelector('.ems-error')?.textContent.includes('高级配置的 timeout 必须是不小于 1 的数字。'), 'advanced timeout validated')
+    assert.equal(calls.filter(call => call.route === 'config' && call.body?.dreaming?.providers).length, 0, 'invalid timeout is not submitted')
+    await ui.setValue(advancedJson, JSON.stringify({ path:'/v1/messages', timeout:100, temperature:0.3, extra_body:{ top_p:0.9 } }))
     await ui.click(ui.button('获取模型列表', manager))
     await ui.waitFor(() => calls.some(call => call.route === 'dream/models'), 'models fetched')
     const modelsReq = calls.find(call => call.route === 'dream/models')
@@ -346,7 +443,9 @@ test('provider manager CRUD, active/deep models, and reasoning effort save clean
     assert.equal(modelsReq.body.base_url, 'https://api.anthropic.com')
     assert.equal(modelsReq.body.path, '/v1/messages')
     assert.equal(modelsReq.body.api_key, 'sk-test')
-    assert.equal(modelsReq.body.timeout, 120)
+    assert.equal(modelsReq.body.timeout, 100)
+    assert.equal(modelsReq.body.temperature, 0.3)
+    assert.deepEqual(modelsReq.body.extra_body, { top_p:0.9 })
     await ui.waitFor(() => manager.querySelector('[data-model-option="claude-a"]'), 'fetched models render')
     await ui.click(manager.querySelector('[data-model-option="claude-a"]'))
     await ui.setValue(manager.querySelector('[data-provider-model-input]'), 'claude-c')
@@ -359,11 +458,12 @@ test('provider manager CRUD, active/deep models, and reasoning effort save clean
     assert.equal(probeReq.body.model, 'claude-a')
     assert.equal(probeReq.body.api_key, 'sk-test')
     assert.equal(probeReq.body.protocol, 'anthropic')
+    assert.equal(probeReq.body.path, '/v1/messages')
     await ui.waitFor(() => manager.querySelector('.ems-provider-notice')?.textContent.includes('123 ms'), 'probe notice shows latency')
     await ui.click(ui.button('保存端点', manager))
     await ui.waitFor(() => calls.some(call => call.route === 'config' && call.body?.dreaming?.providers), 'provider config saved')
     await ui.waitFor(() => manager.querySelector('[data-provider-id="anthropic"]'), 'new provider row renders')
-    const providerSave = calls.find(call => call.route === 'config' && call.body?.dreaming?.providers)
+    const providerSave = calls.filter(call => call.route === 'config' && call.body?.dreaming?.providers).at(-1)
     const added = providerSave.body.dreaming.providers.find(provider => provider.name === 'Anthropic')
     assert.equal(added.id, 'anthropic')
     assert.equal(added.protocol, 'anthropic')
@@ -372,9 +472,12 @@ test('provider manager CRUD, active/deep models, and reasoning effort save clean
     assert.equal(added.api_key_env, 'ANTHROPIC_API_KEY')
     assert.equal(added.api_key, 'sk-test')
     assert.deepEqual(added.models, ['claude-a', 'claude-c'])
-    assert.equal(added.timeout, 120)
-    assert.equal(added.context_tokens, 262144)
-    assert.equal(added.max_output_tokens, 32768)
+    assert.equal(added.timeout, 100)
+    assert.equal(added.temperature, 0.3)
+    assert.deepEqual(added.extra_body, { top_p:0.9 })
+    assert.equal(added.reasoning_effort, 'high')
+    assert.equal(added.context_tokens, 200000)
+    assert.equal(added.max_output_tokens, 16000)
     assert.equal(Object.hasOwn(providerSave.body.dreaming.providers.find(provider => provider.id === 'openai'), 'api_key'), false)
     assert.ok(manager.querySelector('[data-provider-id="anthropic"]').textContent.includes('已保存密钥'))
     await ui.click(ui.button('关闭', manager))
@@ -382,6 +485,67 @@ test('provider manager CRUD, active/deep models, and reasoning effort save clean
 
     dreamConfig = document.querySelector('[data-settings-section="dreaming"]')
     assert.equal(dreamConfig.querySelector('.ems-provider-count').textContent.trim(), '3 个端点')
+
+    // Existing endpoint: blank key keeps the stored key; only an explicit clear sends clear_api_key.
+    await ui.click(ui.button('管理模型与端点', dreamConfig))
+    await ui.waitFor(() => document.querySelector('[data-provider-manager]'), 'provider manager reopens')
+    const manager2 = document.querySelector('[data-provider-manager]')
+    const openaiRow = manager2.querySelector('[data-provider-id="openai"]')
+    await ui.click(openaiRow.querySelector('[data-provider-edit]'))
+    await ui.waitFor(() => manager2.querySelector('.ems-provider-form'), 'existing provider editor opens')
+    form = manager2.querySelector('.ems-provider-form')
+    assertUnifiedControls(form, 'existing provider editor')
+    field = name => form.querySelector(`[data-provider-field="${name}"]`)
+    const clearKey = form.querySelector('[data-provider-clear-key]')
+    assert.ok(clearKey, 'clear key button is shown for a saved key')
+    assert.equal(clearKey.textContent.trim(), '清除密钥')
+    assert.equal(clearKey.getAttribute('aria-pressed'), 'false')
+    assert.equal(field('api_key').value, '')
+    assert.equal(field('api_key').placeholder, '已保存，留空沿用')
+    assert.equal(field('context_tokens').value, '262144')
+    assert.equal(field('max_output_tokens').value, '32768')
+    assert.equal(form.querySelector('[data-provider-effort]').value, 'high')
+    let providerSaves = calls.filter(call => call.route === 'config' && call.body?.dreaming?.providers).length
+    await ui.click(form.querySelector('[data-provider-save]'))
+    await ui.waitFor(() => calls.filter(call => call.route === 'config' && call.body?.dreaming?.providers).length > providerSaves, 'unchanged provider saved')
+    await ui.waitFor(() => !manager2.querySelector('.ems-provider-form'), 'provider editor closes after save')
+    let openaiSaved = calls.filter(call => call.route === 'config' && call.body?.dreaming?.providers).at(-1).body.dreaming.providers.find(provider => provider.id === 'openai')
+    assert.equal(Object.hasOwn(openaiSaved, 'clear_api_key'), false, 'unchanged saved key is not cleared')
+    assert.equal(Object.hasOwn(openaiSaved, 'api_key'), false, 'saved key is never echoed back')
+    assert.equal(openaiSaved.path, '/v1/responses')
+    assert.equal(openaiSaved.timeout, 120)
+    assert.equal(openaiSaved.temperature, 0.2)
+    assert.deepEqual(openaiSaved.extra_body, {})
+    assert.equal(openaiSaved.context_tokens, 262144)
+    assert.equal(openaiSaved.max_output_tokens, 32768)
+    assert.equal(openaiSaved.reasoning_effort, 'high')
+    assert.ok(manager2.querySelector('[data-provider-id="openai"]').textContent.includes('已保存密钥'))
+    await ui.click(manager2.querySelector('[data-provider-id="openai"] [data-provider-edit]'))
+    await ui.waitFor(() => manager2.querySelector('.ems-provider-form'), 'existing provider editor reopens')
+    form = manager2.querySelector('.ems-provider-form')
+    field = name => form.querySelector(`[data-provider-field="${name}"]`)
+    await ui.setValue(field('api_key'), 'sk-new')
+    await ui.waitFor(() => form.querySelector('[data-provider-clear-key]').getAttribute('aria-pressed') === 'false', 'typing a new key cancels clear')
+    await ui.setValue(field('api_key'), '')
+    await ui.click(form.querySelector('[data-provider-clear-key]'))
+    await ui.waitFor(() => form.querySelector('[data-provider-clear-key]').getAttribute('aria-pressed') === 'true', 'clear key toggles on')
+    assert.equal(form.querySelector('[data-provider-clear-key]').textContent.trim(), '取消清除')
+    assert.ok(form.textContent.includes('已标记清除密钥，保存后生效。'))
+    providerSaves = calls.filter(call => call.route === 'config' && call.body?.dreaming?.providers).length
+    await ui.click(form.querySelector('[data-provider-save]'))
+    await ui.waitFor(() => calls.filter(call => call.route === 'config' && call.body?.dreaming?.providers).length > providerSaves, 'clear key saved')
+    await ui.waitFor(() => !manager2.querySelector('.ems-provider-form'), 'provider editor closes after key clear')
+    openaiSaved = calls.filter(call => call.route === 'config' && call.body?.dreaming?.providers).at(-1).body.dreaming.providers.find(provider => provider.id === 'openai')
+    assert.equal(openaiSaved.clear_api_key, true, 'explicit clear sends clear_api_key')
+    assert.equal(Object.hasOwn(openaiSaved, 'api_key'), false, 'clear never carries a key value')
+    assert.equal(openaiSaved.context_tokens, 262144)
+    assert.equal(openaiSaved.max_output_tokens, 32768)
+    assert.equal(openaiSaved.reasoning_effort, 'high')
+    assert.equal(manager2.querySelector('[data-provider-id="openai"]').textContent.includes('已保存密钥'), false, 'cleared key no longer marked saved')
+    await ui.click(ui.button('关闭', manager2))
+    await ui.waitFor(() => !document.querySelector('[data-provider-manager]'), 'provider manager closes after key clear')
+
+    dreamConfig = document.querySelector('[data-settings-section="dreaming"]')
     await ui.setValue(dreamConfig.querySelector('[data-dream-model-select]'), 'openai::gpt-5')
     await ui.waitFor(() => dreamConfig.querySelectorAll('[data-effort-select]')[0].value === 'high', 'active provider effort default applied')
     await ui.setValue(dreamConfig.querySelectorAll('[data-effort-select]')[0], 'low')
@@ -393,21 +557,20 @@ test('provider manager CRUD, active/deep models, and reasoning effort save clean
     const saved = calls.filter(call => call.route === 'config' && call.body?.dreaming?.llm).at(-1).body.dreaming
     assert.equal(saved.llm.provider_id, 'openai')
     assert.equal(saved.llm.model, 'gpt-5')
-    assert.equal(saved.llm.protocol, 'openai-responses')
-    assert.equal(saved.llm.base_url, 'https://api.openai.com')
-    assert.equal(saved.llm.path, '/v1/responses')
-    assert.equal(saved.llm.api_key_env, 'OPENAI_API_KEY')
     assert.equal(saved.llm.reasoning_effort, 'low')
-    assert.equal(saved.llm.timeout, 120)
-    assert.equal(saved.llm.context_tokens, 262144)
-    assert.equal(saved.llm.max_output_tokens, 32768)
+    assert.equal(saved.llm.max_model_calls, 20)
+    assert.equal(saved.llm.max_tool_calls, 30)
     assert.equal(saved.deep_llm.provider_id, 'openai')
     assert.equal(saved.deep_llm.model, 'gpt-5-mini')
     assert.equal(saved.deep_llm.reasoning_effort, 'xhigh')
     assert.equal(saved.deep_llm.max_model_calls, 20)
     assert.equal(saved.deep_llm.max_tool_calls, 30)
-    assert.equal(saved.providers.length, 3)
-    assert.equal(JSON.stringify(saved).includes('"api_key"'), false, 'subsequent settings save never echoes stored keys')
+    for (const key of ['path', 'timeout', 'temperature', 'context_tokens', 'max_output_tokens', 'protocol', 'base_url', 'api_key_env']) {
+      assert.equal(Object.hasOwn(saved.llm, key), false, `settings save must not write back llm.${key}`)
+      assert.equal(Object.hasOwn(saved.deep_llm, key), false, `settings save must not write back deep_llm.${key}`)
+    }
+    assert.equal(Object.hasOwn(saved, 'providers'), false, 'settings save must not overwrite endpoint providers')
+    assert.equal(JSON.stringify(saved).includes('"api_key"'), false, 'settings save never carries keys')
     assert.equal(Object.hasOwn(saved.llm, 'api_key'), false)
     assert.equal(Object.hasOwn(saved.deep_llm, 'api_key'), false)
   } finally {
@@ -462,6 +625,205 @@ test('Deep start dialog sends per-run provider, model and effort override', asyn
     assert.equal(run.body.reasoning_effort, 'high')
     assert.equal(run.body.allow_global_prefs, true)
     assert.equal(run.body.cross_project_read, false)
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test('incremental organize maps skipped states quietly and shows a single error', async () => {
+  const calls = []
+  let incremental = 0
+  const api = async (route, body) => {
+    calls.push({ route, body })
+    if (route === 'mem/archive') return { preferences:{ configured:true, text:'' }, projects:[], sessions:[] }
+    if (route === 'stats') return { kinds:{} }
+    if (route === 'status') return { ok:true, backends:[], runs:[] }
+    if (route === 'dream/status') return { enabled:true, llm_configured:true, scopes:[] }
+    if (route === 'dream/runs?limit=20') return { runs:[] }
+    if (route.startsWith('dream/claims?')) return { claims:[] }
+    if (route === 'dream/incremental') {
+      incremental += 1
+      if (incremental === 1) return { ok:true, status:'unavailable', skipped:'disabled', runs:[] }
+      if (incremental === 2) return { ok:true, status:'unavailable', skipped:'llm-unavailable', runs:[] }
+      if (incremental === 3) return { ok:true, status:'unavailable', skipped:'front-memory-unavailable', runs:[] }
+      if (incremental === 4) throw Object.assign(new Error('busy'), { status:409 })
+      if (incremental === 5) throw Object.assign(new Error('upstream failed'), { status:502 })
+      return { ok:true, status:'ok', runs:[] }
+    }
+    return {}
+  }
+  const ui = mount(api)
+  try {
+    await ui.render()
+    await ui.flush(30)
+    await ui.click(document.querySelector('.ems-command [data-segment="dreaming"]'))
+    await ui.waitFor(() => document.querySelector('[data-dream-incremental]'), 'organize new button renders')
+    const organize = document.querySelector('[data-dream-incremental]')
+    assert.equal(organize.textContent.trim(), '整理新增')
+    assert.equal(ui.button('开始深度整理', document), ui.button('开始深度整理', document), 'deep organize remains available')
+    assert.ok(ui.button('整理设置', document), 'organize settings remains available')
+    const notice = () => document.querySelector('[data-dream-incremental-notice]')
+    const error = () => document.querySelector('[data-dream-incremental-error]')
+    const clickOrganize = async () => {
+      await ui.click(organize)
+      await ui.waitFor(() => !organize.disabled, 'organize button enabled again')
+    }
+
+    await clickOrganize()
+    assert.equal(notice()?.textContent.trim(), '自动整理未开启')
+    assert.equal(error(), null)
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 0, 'skipped disabled is a quiet notice')
+
+    await clickOrganize()
+    assert.equal(notice()?.textContent.trim(), '未配置模型')
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 0, 'skipped llm is a quiet notice')
+
+    await clickOrganize()
+    assert.equal(notice()?.textContent.trim(), '档案未启用')
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 0, 'skipped archive is a quiet notice')
+
+    await clickOrganize()
+    await ui.waitFor(() => error()?.textContent.includes('已有整理任务正在运行'), '409 busy error shown')
+    assert.equal(notice(), null, 'error clears the quiet notice')
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 1, 'single 409 alert')
+
+    await clickOrganize()
+    await ui.waitFor(() => error()?.textContent.includes('模型调用失败：upstream failed'), '502 upstream error shown')
+    assert.equal(notice(), null, 'error clears the quiet notice')
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 1, 'single 502 alert')
+
+    await clickOrganize()
+    await ui.waitFor(() => notice()?.textContent.trim() === '已整理新增', 'success notice shown')
+    assert.equal(error(), null, 'success clears the error')
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 0)
+
+    const incrementalCalls = calls.filter(call => call.route === 'dream/incremental')
+    assert.equal(incrementalCalls.length, 6)
+    assert.ok(incrementalCalls.every(call => call.body && Object.keys(call.body).length === 0), 'incremental posts an empty body')
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test('claim review rejects with version, revises with conversation context, and updates status', async () => {
+  const calls = []
+  const state = { status:'proposed', version:4, text:'新偏好', reviseCalls:0 }
+  const claim2 = { id:'claim-2', scope:'project:test', project:'test', status:state.status, version:state.version, text:state.text,
+    file:'context.md', section:'notes', updated_ts:1700000000, evidence:[{ event_id:42 }] }
+  const claimDetail2 = () => ({ ...claim2, claim:{ ...claim2 }, run_id:8, versions:[
+    { claim_id:'claim-2', version:3, status:'human_confirmed', text:'旧偏好', created_ts:1699990000, reason:'人工确认' },
+    { claim_id:'claim-2', version:state.version, status:state.status, text:state.text, created_ts:1700000000, reason:'增量整理' },
+  ], evidence:[{ id:2, event_id:42 }], changes:[] })
+  const api = async (route, body) => {
+    calls.push({ route, body })
+    if (route === 'mem/archive') return { preferences:{ configured:true, text:'' }, projects:[{ id:1, name:'test', events:42, description:'', summary:'', context:'' }], sessions:[] }
+    if (route === 'stats') return { kinds:{} }
+    if (route === 'status') return { ok:true, backends:[], runs:[] }
+    if (route === 'dream/status') return { enabled:true, llm_configured:true, scopes:[] }
+    if (route === 'dream/runs?limit=20') return { runs:[{ id:8, kind:'incremental', status:'ok', trigger:'schedule', scope:'project:test',
+      started_ts:1700000000, finished_ts:1700000060, detail:{ stage:'done', applied_count:0 } }] }
+    if (route === 'dream/runs/8') return { id:8, kind:'incremental', status:'ok', conversation, detail:{ stage:'done' } }
+    if (route.startsWith('dream/claims?')) return { claims:[{ ...claim2, status:state.status, version:state.version, text:state.text }] }
+    if (route === 'dream/claims/claim-2') return claimDetail2()
+    if (route === 'dream/claims/claim-2/confirm') throw Object.assign(new Error('version conflict'), { status:409 })
+    if (route === 'dream/claims/claim-2/reject') {
+      state.status = 'rejected'
+      return { ok:true, claim:{ ...claim2, status:'rejected', version:state.version } }
+    }
+    if (route === 'dream/claims/claim-2/revise') {
+      state.reviseCalls += 1
+      if (state.reviseCalls === 2) throw Object.assign(new Error('upstream down'), { status:502 })
+      state.version += 1
+      state.text = '新偏好（修订）'
+      return { ok:true, claim:{ ...claim2, status:state.status, version:state.version, text:state.text }, run_id:8, reply:'已按意见修订',
+        conversation:[...conversation, { role:'user', content:'请改得更简洁' }, { role:'assistant', content:'已按意见修订。' }] }
+    }
+    if (route === 'mem/events/42') return { id:42, ts:1700000000, text:'原文' }
+    return {}
+  }
+  const ui = mount(api)
+  try {
+    await ui.render()
+    await ui.flush(30)
+    await ui.click(document.querySelector('.ems-command [data-segment="dreaming"]'))
+    await ui.waitFor(() => document.querySelector('[data-claim-id="claim-2"]'), 'claim row renders')
+    assertUnifiedControls(document.querySelector('.ems-dream-wrap'), 'dreaming page')
+    const row = () => document.querySelector('[data-claim-id="claim-2"]')
+    assert.ok(row().textContent.includes('待确认提案'))
+    assert.ok(row().textContent.includes('版本 v4'))
+    const dialog = () => [...document.querySelectorAll('[role="dialog"]')].at(-1)
+
+    // Details: conversation view starts collapsed, is secret-free, and uses the top-level run_id.
+    await ui.click(row().querySelector('[data-claim-action="details"]'))
+    await ui.waitFor(() => dialog()?.querySelector('[data-conversation="claim"] .ems-conversation-msg'), 'claim conversation renders')
+    const detailConvo = dialog().querySelector('[data-conversation="claim"]')
+    assert.equal(detailConvo.tagName, 'DETAILS')
+    assert.equal(detailConvo.open, false)
+    assert.equal(detailConvo.querySelector('summary').textContent.trim(), '对话过程 · 5')
+    assert.ok(detailConvo.textContent.includes('先检索相关事件'))
+    assert.ok(detailConvo.textContent.includes('找到 1 条相关事件。'))
+    assert.equal(detailConvo.textContent.includes('sk-secret'), false, 'claim conversation never leaks keys')
+    assertUnifiedControls(dialog(), 'claim dialog')
+    await ui.click(dialog().querySelector('[aria-label="关闭"]'))
+    await ui.flush(40)
+
+    // Revise: starts in conversation context, sends the rendered version, appends the reply.
+    await ui.click(row().querySelector('[data-claim-action="revise"]'))
+    await ui.waitFor(() => dialog()?.querySelector('[data-claim-revise-form]'), 'revise form opens')
+    assert.equal(document.querySelectorAll('[role="dialog"]').length, 1, 'revise reuses a single dialog')
+    const reviseConvo = dialog().querySelector('[data-conversation="claim-revise"]')
+    assert.ok(reviseConvo, 'revise view renders conversation')
+    assert.equal(reviseConvo.open, true, 'revise view expands conversation')
+    assert.equal(reviseConvo.querySelector('summary').textContent.trim(), '对话过程 · 5')
+    await ui.waitFor(() => reviseConvo.textContent.includes('先检索相关事件'), 'revise conversation loads')
+    assert.equal(reviseConvo.textContent.includes('sk-secret'), false, 'revise conversation never leaks keys')
+    assert.equal(dialog().querySelector('[data-claim-revise-submit]').disabled, true, 'empty revision cannot be submitted')
+    await ui.setValue(dialog().querySelector('[data-claim-revise-input]'), '请改得更简洁')
+    await ui.waitFor(() => !dialog().querySelector('[data-claim-revise-submit]').disabled, 'revision submit enables')
+    await ui.click(dialog().querySelector('[data-claim-revise-submit]'))
+    await ui.waitFor(() => calls.some(call => call.route === 'dream/claims/claim-2/revise'), 'revise request sent')
+    assert.deepEqual(calls.find(call => call.route === 'dream/claims/claim-2/revise').body, { version:4, question:'请改得更简洁' })
+    await ui.waitFor(() => dialog().querySelector('[data-claim-revise-reply]')?.textContent.includes('已按意见修订'), 'revise reply shown')
+    assert.ok(dialog().querySelector('.ems-dream-text').textContent.includes('新偏好（修订）'), 'claim text updates in place')
+    assert.ok(dialog().textContent.includes('版本 5'), 'claim version updates')
+    await ui.waitFor(() => dialog().querySelector('[data-conversation="claim-revise"]').textContent.includes('已按意见修订。'), 'new conversation turn appended')
+    assert.equal(dialog().querySelector('[data-conversation="claim-revise"] summary').textContent.trim(), '对话过程 · 7')
+
+    // Second revise fails with a single 502 alert and keeps the updated claim.
+    await ui.setValue(dialog().querySelector('[data-claim-revise-input]'), '再改一次')
+    await ui.waitFor(() => !dialog().querySelector('[data-claim-revise-submit]').disabled, 'second revision enables')
+    await ui.click(dialog().querySelector('[data-claim-revise-submit]'))
+    await ui.waitFor(() => dialog().querySelector('[data-claim-error]')?.textContent.includes('模型调用失败：upstream down'), '502 revise error shown')
+    assert.deepEqual(calls.filter(call => call.route === 'dream/claims/claim-2/revise').at(-1).body, { version:5, question:'再改一次' })
+    assert.equal(dialog().querySelectorAll('[role="alert"]').length, 1, 'single revise error')
+    assert.equal(dialog().querySelector('[data-claim-revise-reply]'), null, 'reply clears for the failed revision')
+    assert.ok(dialog().querySelector('.ems-dream-text').textContent.includes('新偏好（修订）'), 'failed revision keeps the prior claim text')
+    await ui.click(document.querySelector('[aria-label="关闭"]'))
+    await ui.flush(40)
+
+    // Row reflects the revised claim and the 409 confirm error stays a single alert.
+    await ui.waitFor(() => row()?.textContent.includes('新偏好（修订）'), 'claim row refreshed after revise')
+    assert.ok(row().textContent.includes('版本 v5'))
+    await ui.click(row().querySelector('[data-claim-confirm]'))
+    await ui.waitFor(() => document.querySelector('.ems-dream-review .ems-error')?.textContent.includes('版本已过期，条目已被更新，请刷新后重试。'), '409 confirm message shown')
+    assert.deepEqual(calls.find(call => call.route === 'dream/claims/claim-2/confirm').body, { version:5 })
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 1, 'single confirm conflict alert')
+    assert.ok(row().textContent.includes('新偏好（修订）'), 'stale confirm keeps the refreshed row')
+
+    // Inline reject confirmation sends the rendered version and optional reason.
+    await ui.click(row().querySelector('[data-claim-action="reject"]'))
+    await ui.waitFor(() => row().querySelector('[data-claim-reject-confirm]'), 'inline reject confirmation opens')
+    assert.equal(document.querySelector('.ems-dream-review .ems-error'), null, 'new action clears the previous error')
+    assertUnifiedControls(row(), 'inline reject confirmation')
+    await ui.setValue(row().querySelector('[data-claim-reject-reason]'), '重复提案')
+    await ui.click(row().querySelector('[data-claim-reject-confirm-submit]'))
+    await ui.waitFor(() => calls.some(call => call.route === 'dream/claims/claim-2/reject'), 'reject sent')
+    assert.deepEqual(calls.find(call => call.route === 'dream/claims/claim-2/reject').body, { version:5, reason:'重复提案' })
+    await ui.waitFor(() => row()?.textContent.includes('已驳回'), 'rejected status refreshes')
+    await ui.waitFor(() => !row()?.querySelector('[data-claim-reject-confirm]'), 'inline reject confirmation closes')
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 0, 'reject success leaves no alert')
+    assert.equal(row().querySelector('[data-claim-action="reject"]').disabled, true, 'rejected claim cannot be rejected again')
+    assert.equal(row().querySelector('[data-claim-confirm]').disabled, true, 'rejected claim cannot be confirmed again')
   } finally {
     await ui.cleanup()
   }

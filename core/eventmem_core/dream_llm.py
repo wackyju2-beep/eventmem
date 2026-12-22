@@ -23,6 +23,7 @@ import urllib.request
 from dataclasses import replace
 from typing import Any, Mapping, Optional
 
+from .extra_body import safe_extra_body
 from .settings import DREAM_EFFORTS, DreamingLLM, dreaming_path
 
 
@@ -32,8 +33,6 @@ ANTHROPIC_VERSION = "2023-06-01"
 _OPENAI_EFFORT = {"off": "none"}
 #: Anthropic's extended-thinking budget tokens for known effort names.
 _ANTHROPIC_BUDGETS = {"low": 1024, "medium": 4096, "high": 8192, "xhigh": 16384, "max": 32768}
-
-
 class DreamingLLMError(RuntimeError):
     """The Dreaming model was unreachable or answered unusably."""
 
@@ -194,8 +193,67 @@ def _effort(config: DreamingLLM) -> str:
     return str(config.reasoning_effort or "").strip()
 
 
+def _reasoning_enabled(config: DreamingLLM) -> bool:
+    """True when the configured effort asks the endpoint to think before answering."""
+    effort = _effort(config).lower()
+    return bool(effort) and effort != "off"
+
+
 def _openai_effort(effort: str) -> str:
-    return _OPENAI_EFFORT.get(effort, effort)
+    return _OPENAI_EFFORT.get(effort.lower(), effort)
+
+
+def _extra_body(config: DreamingLLM) -> dict[str, Any]:
+    return safe_extra_body(getattr(config, "extra_body", None))
+
+
+def _merge_extra_body(payload: dict[str, Any], config: DreamingLLM) -> dict[str, Any]:
+    """Shallow-merge provider-specific body options without replacing credentials."""
+    for key, value in _extra_body(config).items():
+        payload[key] = value
+    return payload
+
+
+def _block_text(blocks: Any) -> str:
+    """Join plain text blocks, ignoring typed reasoning/summary blocks."""
+    if isinstance(blocks, str):
+        return blocks
+    if not isinstance(blocks, (list, tuple)):
+        return ""
+    parts: list[str] = []
+    for block in blocks:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, Mapping):
+            kind = str(block.get("type") or "")
+            # Only plain text blocks count as assistant output.  Reasoning,
+            # summary and provider-specific typed blocks are never concatenated
+            # into the JSON/tool-call payload.
+            if kind not in ("", "text", "output_text"):
+                continue
+            text = block.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+    return "".join(parts)
+
+
+def _reasoning_text(value: Any) -> str:
+    """Extract private reasoning text for display without leaking it into content."""
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, (list, tuple)):
+        return ""
+    parts: list[str] = []
+    for block in value:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, Mapping):
+            for key in ("text", "thinking", "summary"):
+                text = block.get(key)
+                if isinstance(text, str):
+                    parts.append(text)
+                    break
+    return "".join(parts)
 
 
 def _model_ids(data: Any) -> list[str]:
@@ -271,7 +329,7 @@ class _BaseClient:
         self._require()
         config = replace(self.config, reasoning_effort="")
         client = create_client(config)
-        max_output = max(16, min(64, int(config.max_output_tokens or 32)))
+        max_output = max(16, min(256, int(config.max_output_tokens or 256)))
         started = time.monotonic()
         message = client.complete([{"role": "user", "content": "Reply with OK."}],
                                   tools=None, max_output_tokens=max_output)
@@ -316,15 +374,19 @@ class OpenAIChatClient(_BaseClient):
                 normalized.append({"role": role, "content": _text(message.get("content"))})
             else:
                 normalized.append({"role": role, "content": _text(message.get("content"))})
+        thinking = _reasoning_enabled(self.config)
         payload: dict[str, Any] = {
             "model": self.config.model,
             "messages": normalized,
-            "temperature": self.config.temperature,
         }
+        if not thinking:
+            payload["temperature"] = self.config.temperature
         max_output = int(max_output_tokens if max_output_tokens is not None
                          else (self.config.max_output_tokens or 0))
         if max_output > 0:
-            payload["max_completion_tokens"] = max_output
+            # OpenAI reasoning models reject max_tokens; compatible gateways still
+            # expect max_tokens whenever reasoning is not requested.
+            payload["max_completion_tokens" if thinking else "max_tokens"] = max_output
         if tools:
             specs = _tool_specs(tools)
             if specs:
@@ -333,7 +395,7 @@ class OpenAIChatClient(_BaseClient):
         effort = _effort(self.config)
         if effort:
             payload["reasoning_effort"] = _openai_effort(effort)
-        return payload
+        return _merge_extra_body(payload, self.config)
 
     def _parse(self, data: Any) -> dict[str, Any]:
         try:
@@ -347,6 +409,11 @@ class OpenAIChatClient(_BaseClient):
         out: dict[str, Any] = {"role": "assistant", "content": content or None}
         if calls:
             out["tool_calls"] = calls
+        reasoning = message.get("reasoning_content")
+        if not isinstance(reasoning, str):
+            reasoning = message.get("reasoning") if isinstance(message.get("reasoning"), str) else None
+        if reasoning:
+            out["reasoning"] = reasoning
         return out
 
 
@@ -405,8 +472,9 @@ class OpenAIResponsesClient(_BaseClient):
         payload: dict[str, Any] = {
             "model": self.config.model,
             "input": items,
-            "temperature": self.config.temperature,
         }
+        if not _reasoning_enabled(self.config):
+            payload["temperature"] = self.config.temperature
         if instructions:
             payload["instructions"] = "\n\n".join(instructions)
         max_output = int(max_output_tokens if max_output_tokens is not None
@@ -426,19 +494,29 @@ class OpenAIResponsesClient(_BaseClient):
         effort = _effort(self.config)
         if effort:
             payload["reasoning"] = {"effort": _openai_effort(effort)}
-        return payload
+        return _merge_extra_body(payload, self.config)
 
     def _parse(self, data: Any) -> dict[str, Any]:
         if not isinstance(data, Mapping):
             raise DreamingLLMError("dreaming.llm returned an invalid response")
         output = data.get("output")
         texts: list[str] = []
+        reasoning: list[str] = []
         calls: list[dict[str, Any]] = []
         if isinstance(output, list):
             for item in output:
                 if not isinstance(item, Mapping):
                     continue
                 kind = str(item.get("type") or "")
+                # Reasoning items are not assistant text; keep them in a separate
+                # field so they cannot break JSON/tool-call parsing downstream.
+                if kind == "reasoning":
+                    part = _reasoning_text(item.get("summary") or item.get("content"))
+                    if not part and isinstance(item.get("text"), str):
+                        part = item["text"]
+                    if part:
+                        reasoning.append(part)
+                    continue
                 if kind == "function_call":
                     args = item.get("arguments", "")
                     if isinstance(args, (Mapping, list)):
@@ -450,7 +528,7 @@ class OpenAIResponsesClient(_BaseClient):
                                      "arguments": str(args if args is not None else "")},
                     })
                     continue
-                if kind == "output_text" and isinstance(item.get("text"), str):
+                if kind in ("output_text", "text") and isinstance(item.get("text"), str):
                     texts.append(item["text"])
                     continue
                 if kind == "message" or "content" in item:
@@ -458,9 +536,7 @@ class OpenAIResponsesClient(_BaseClient):
                     if isinstance(content, str):
                         texts.append(content)
                     elif isinstance(content, list):
-                        for block in content:
-                            if isinstance(block, Mapping) and isinstance(block.get("text"), str):
-                                texts.append(block["text"])
+                        texts.append(_block_text(content))
         if not calls and not texts:
             fallback = data.get("output_text")
             if isinstance(fallback, str) and fallback:
@@ -470,6 +546,8 @@ class OpenAIResponsesClient(_BaseClient):
         if not calls and not texts:
             raise DreamingLLMError("dreaming.llm returned an invalid response")
         out: dict[str, Any] = {"role": "assistant", "content": "".join(texts) or None}
+        if reasoning:
+            out["reasoning"] = "".join(reasoning)
         if calls:
             out["tool_calls"] = calls
         return out
@@ -574,7 +652,7 @@ class AnthropicClient(_BaseClient):
                 payload["thinking"] = {"type": "disabled"}
             elif effort and effort not in _ANTHROPIC_BUDGETS:
                 payload["output_config"] = {"effort": effort}
-        return payload
+        return _merge_extra_body(payload, self.config)
 
     def _parse(self, data: Any) -> dict[str, Any]:
         if not isinstance(data, Mapping):
@@ -583,6 +661,7 @@ class AnthropicClient(_BaseClient):
         if not isinstance(blocks, list):
             raise DreamingLLMError("dreaming.llm returned an invalid response")
         texts: list[str] = []
+        reasoning: list[str] = []
         calls: list[dict[str, Any]] = []
         for idx, block in enumerate(blocks):
             if not isinstance(block, Mapping):
@@ -590,6 +669,10 @@ class AnthropicClient(_BaseClient):
             kind = str(block.get("type") or "")
             if kind == "text":
                 texts.append(str(block.get("text") or ""))
+            elif kind == "thinking":
+                thought = block.get("thinking")
+                if isinstance(thought, str) and thought:
+                    reasoning.append(thought)
             elif kind == "tool_use":
                 raw_input = block.get("input")
                 args = (raw_input if isinstance(raw_input, str)
@@ -603,6 +686,8 @@ class AnthropicClient(_BaseClient):
         if not calls and not texts:
             raise DreamingLLMError("dreaming.llm returned an invalid response")
         out: dict[str, Any] = {"role": "assistant", "content": "".join(texts) or None}
+        if reasoning:
+            out["reasoning"] = "".join(reasoning)
         if calls:
             out["tool_calls"] = calls
         return out

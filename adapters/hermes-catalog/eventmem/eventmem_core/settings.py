@@ -21,6 +21,8 @@ import re
 from typing import Any, Mapping, Optional
 from urllib.parse import urlsplit, urlunsplit
 
+from .extra_body import validate_extra_body
+
 __all__ = [
     "KINDS",
     "RELS",
@@ -209,6 +211,8 @@ class DreamingProvider:
     #: ``max_tool_calls`` (per-run Deep overrides follow the chosen provider).
     context_tokens: int = 262144
     max_output_tokens: int = 32768
+    #: Provider-specific request-body fields; never replaces credentials or headers.
+    extra_body: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -230,6 +234,8 @@ class DreamingLLM:
     #: Deep Dreaming 按模型实际上下文窗口扣除指令、工具和输出预留后装入事件。
     context_tokens: int = 262144
     max_output_tokens: int = 32768
+    #: Provider-specific request-body fields; never replaces credentials or headers.
+    extra_body: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -444,6 +450,7 @@ def resolve_dreaming_llm(policy: DreamingPolicy, *, deep: bool = False) -> Dream
         temperature=provider.temperature,
         context_tokens=provider.context_tokens,
         max_output_tokens=provider.max_output_tokens,
+        extra_body=dict(provider.extra_body or {}),
     )
 
 
@@ -490,6 +497,7 @@ def resolve_deep_run_llm(policy: DreamingPolicy, *, provider_id: str = "",
             temperature=chosen.temperature,
             context_tokens=chosen.context_tokens,
             max_output_tokens=chosen.max_output_tokens,
+            extra_body=dict(chosen.extra_body or {}),
         )
     elif model:
         base = DreamingLLM(**{
@@ -691,6 +699,11 @@ def _validate(policy: Any, name: str, warn) -> None:
         if not policy.id or any(ch.isspace() for ch in policy.id):
             warn(f"{name}.id 不能为空或包含空白；已忽略")
             return False
+        try:
+            validate_extra_body(policy.extra_body, f"{name}.extra_body")
+        except ValueError as exc:
+            warn(f"{name}: {exc}；已忽略")
+            return False
         if policy.protocol not in DREAM_PROTOCOLS:
             warn(f"{name}.protocol={policy.protocol!r} 必须是 {'/'.join(DREAM_PROTOCOLS)}；已忽略")
             return False
@@ -713,6 +726,11 @@ def _validate(policy: Any, name: str, warn) -> None:
             warn(f"{name}.temperature 必须在 0–2；已忽略")
             return False
     if isinstance(policy, DreamingLLM):
+        try:
+            validate_extra_body(policy.extra_body, f"{name}.extra_body")
+        except ValueError as exc:
+            warn(f"{name}: {exc}；用默认值")
+            return False
         if policy.protocol not in DREAM_PROTOCOLS:
             warn(f"{name}.protocol={policy.protocol!r} 必须是 {'/'.join(DREAM_PROTOCOLS)}；用默认值")
             return False
@@ -767,7 +785,7 @@ def merge(base: Optional[dict], incoming: Optional[dict]) -> dict:
     for key, value in (incoming or {}).items():
         if value is None:
             out.pop(key, None)
-        elif isinstance(value, dict) and isinstance(out.get(key), dict):
+        elif isinstance(value, dict) and isinstance(out.get(key), dict) and key != "extra_body":
             out[key] = merge(out[key], value)
         else:
             out[key] = value
@@ -779,7 +797,7 @@ def _flatten(mapping: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
     flat: dict[str, Any] = {}
     for key, value in mapping.items():
         path = f"{prefix}{key}"
-        if isinstance(value, Mapping):
+        if isinstance(value, Mapping) and key != "extra_body":
             flat.update(_flatten(value, prefix=f"{path}."))
         else:
             flat[path] = value
@@ -814,11 +832,21 @@ def _provider_from(raw: Any, existing: Optional[DreamingProvider], label: str,
         if existing is not None else {}
     )
     for key, value in raw.items():
+        if key.startswith("has_") or key.startswith("clear_"):
+            # UI-only control hints; the Hermes adapter resolves credentials separately.
+            continue
         if key == "models":
             try:
                 changes["models"] = _as_models(value)
             except (TypeError, ValueError) as exc:
                 emit(f"{label}.models={value!r} 无法解析（{exc}）")
+                return None
+            continue
+        if key == "extra_body":
+            try:
+                changes["extra_body"] = validate_extra_body(value, f"{label}.extra_body")
+            except ValueError as exc:
+                emit(f"{label}: {exc}")
                 return None
             continue
         if key not in types:
@@ -863,6 +891,12 @@ def _apply_dreaming(current: DreamingPolicy, values: Mapping[str, Any], emit) ->
         field_types = _field_types(cls)
         if leaf not in field_types:
             emit(f"未知配置项 dreaming.{key}（已忽略）")
+            return
+        if leaf == "extra_body":
+            try:
+                target[leaf] = validate_extra_body(value, f"dreaming.{key}")
+            except ValueError as exc:
+                emit(f"dreaming.{key}: {exc}；用默认值")
             return
         try:
             target[leaf] = (_as_effort(value) if leaf == "reasoning_effort"

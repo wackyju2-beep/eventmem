@@ -43,7 +43,9 @@ TIMEOUT = 15.0
 #: may hit slow remote endpoints, so these routes get a much longer deadline; the
 #: desktop host awaits the proxy in a thread pool.
 LONG_TIMEOUT = 180.0
-_DREAM_LONG_ROUTE = re.compile(r"^(?:dream/runs(?:/\d+/(?:resume|followup))?|dream/(?:models|probe))$")
+_DREAM_LONG_ROUTE = re.compile(
+    r"^(?:dream/runs(?:/\d+/(?:resume|followup))?|dream/(?:models|probe|incremental)"
+    r"|dream/claims/[A-Za-z0-9._-]+/revise)$")
 
 
 def _timeout_for(path: str) -> float:

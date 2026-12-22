@@ -337,6 +337,7 @@ class FileStore:
         _carry_provider_keys(merged, self.load())
         clean = build(self.home, db=self.db, section={}, warn=None)
         apply(clean, merged, strict=True)      # raises ValueError; nothing written
+        _strip_clear_flags(merged)
         write_overrides(merged, self.home)
         logger.info("eventmem: settings.yaml updated (%s)", ", ".join(sorted(mapping)))
         return self.load()
@@ -360,7 +361,8 @@ def _carry_provider_keys(merged: dict, current: CoreSettings) -> None:
         for item in items:
             if isinstance(item, dict):
                 provider = existing.get(str(item.get("id") or "").strip())
-                if (provider is not None and provider.api_key
+                clear = bool(item.get("clear_api_key"))
+                if (not clear and provider is not None and provider.api_key
                         and not str(item.get("api_key") or "").strip()):
                     env_given = "api_key_env" in item
                     env = str(item.get("api_key_env") or "").strip() if env_given else None
@@ -384,3 +386,19 @@ def _carry_provider_keys(merged: dict, current: CoreSettings) -> None:
             replaced, changed = fill(items)
             if changed:
                 merged[key] = replaced
+
+
+def _strip_clear_flags(merged: dict) -> None:
+    """Remove the write-only ``clear_api_key`` control from persisted YAML."""
+    def strip(items: list) -> list:
+        return [{k: v for k, v in item.items() if k != "clear_api_key"}
+                if isinstance(item, dict) else item for item in items]
+
+    dreaming = merged.get("dreaming")
+    if isinstance(dreaming, dict):
+        for name in ("providers", "profiles"):
+            if isinstance(dreaming.get(name), list):
+                dreaming[name] = strip(dreaming[name])
+    for key in ("dreaming.providers", "dreaming.profiles"):
+        if isinstance(merged.get(key), list):
+            merged[key] = strip(merged[key])

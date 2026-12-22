@@ -303,6 +303,12 @@ function mountApp({
       if (currentGraphError) return { ok: false, status: 500, json: async () => ({ error: currentGraphError }) };
       return { ok: true, json: async () => structuredClone(currentGraph) };
     }
+    if (u.includes('api/mem/events/') && u.endsWith('/forget') && opts.method === 'POST') {
+      const id = Number(new URL('http://x/' + u).pathname.split('/').slice(-2)[0]);
+      currentGraph.events = currentGraph.events.filter((x) => x.id !== id);
+      currentGraph.edges = currentGraph.edges.filter((e) => e.src !== id && e.dst !== id);
+      return { ok: true, json: async () => ({ ok: true, id, removed: 1 }) };
+    }
     if (u.includes('api/mem/events/')) {
       const id = Number(u.split('/').pop());
       const ev = currentGraph.events.find((x) => x.id === id);
@@ -804,6 +810,42 @@ test('Star Chart tab loads real graph, pans on blank drag, zooms on wheel, inspe
   // Clear search restores all nodes with 0 edges remaining
   app.el('#graph-search-clear').click();
   assert.match(app.el('#graph-stats').textContent, /2 节点 · 0 边/);
+});
+
+test('Star Chart node details confirm before forgetting a memory and refresh graph/stats', async (t) => {
+  const app = mountApp({ seen: true });
+  t.after(() => app.close());
+
+  app.window.showTab('graph');
+  await app.tick(25);
+  assert.match(app.el('#graph-stats').textContent, /2 节点 · 1 边/);
+
+  app.el('#graph-search-input').value = '#1';
+  app.el('#graph-search-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+  await app.tick(25);
+  assert.equal(app.el('#graph-inspector').hidden, false);
+  assert.ok(app.el('#graph-node-forget-btn'), 'node inspector offers forgetting the memory');
+  assert.equal(app.el('#graph-edge-delete-btn'), null, 'node inspector no longer exposes delete controls');
+
+  // Danger action requires an inline second confirmation; cancel keeps the memory.
+  app.el('#graph-node-forget-btn').click();
+  assert.equal(app.el('#graph-node-forget-confirm').hidden, false);
+  assert.equal(app.el('#graph-node-forget-btn').hidden, true);
+  assert.match(app.el('#graph-node-forget-confirm').textContent, /确认遗忘这条记忆？相关连边和整理证据会一并移除/);
+  app.el('#graph-node-forget-cancel').click();
+  assert.equal(app.el('#graph-node-forget-confirm').hidden, true);
+  assert.equal(app.el('#graph-node-forget-btn').hidden, false);
+  assert.equal(app.fetchCalls.some((c) => c.url.includes('/forget')), false, 'cancel must not forget');
+
+  // Confirm -> authenticated POST, detail closes, graph and counts refresh.
+  app.el('#graph-node-forget-btn').click();
+  app.el('#graph-node-forget-submit').click();
+  await app.tick(60);
+  const forgetCall = app.fetchCalls.find((c) => c.method === 'POST' && c.url.includes('api/mem/events/1/forget'));
+  assert.ok(forgetCall, 'forget must POST to the event forget endpoint');
+  assert.deepEqual(forgetCall.body, {});
+  assert.equal(app.el('#graph-inspector').hidden, true);
+  assert.match(app.el('#graph-stats').textContent, /1 节点 · 0 边/);
 });
 
 test('blocked localStorage auto-opens once without crashing and Guide always reopens from step 1; legacy hashes land on 4 tabs', async (t) => {

@@ -301,6 +301,30 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-dream-row-actions {display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding-top:2px}
 .ems-dream-empty {border:1px dashed var(--em-border); border-radius:12px; padding:12px; text-align:center; color:var(--em-text-secondary); font-size:12px}
 .ems-dream-open {margin-left:auto; color:var(--em-text-secondary); font:11px var(--em-mono)}
+.ems-dream-incremental-notice,.ems-dream-incremental-error {margin:0}
+.ems-dream-reject {display:grid; gap:8px; margin:8px 0; padding:9px 10px; border:1px solid color-mix(in srgb,var(--em-warning) 42%,var(--em-border)); border-radius:12px; background:var(--em-surface)}
+.ems-dream-reply {display:grid; gap:5px; margin:8px 0; padding:9px 10px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-surface)}
+.ems-dream-reply > strong {font-size:12px; color:var(--em-text-secondary)}
+.ems-dream-revise {display:grid; gap:8px; margin:9px 0}
+.ems-dream-revise .ems-edit-actions {margin:0}
+.ems-conversation {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; padding:8px 10px; background:var(--em-panel)}
+.ems-conversation summary {cursor:pointer; font-weight:600; font-size:12px}
+.ems-conversation[open] summary {margin-bottom:8px}
+.ems-conversation-list {display:grid; gap:7px}
+.ems-conversation-msg {display:grid; gap:5px; min-width:0; padding:7px 9px; border:1px solid var(--em-border); border-radius:10px; background:var(--em-surface)}
+.ems-conversation-msg[data-role='system'] {border-style:dashed; background:var(--ems-inset)}
+.ems-conversation-msg[data-role='user'] {border-color:color-mix(in srgb,var(--em-accent) 40%,var(--em-border))}
+.ems-conversation-head {display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:11px}
+.ems-conversation-head strong {font:600 11px/1.4 var(--em-mono); color:var(--em-text-secondary); letter-spacing:.04em}
+.ems-conversation-block {display:grid; gap:3px; min-width:0}
+.ems-conversation-text {white-space:pre-wrap; overflow-wrap:anywhere; font-size:12.5px; line-height:1.55}
+.ems-conversation-reasoning {color:var(--em-text-secondary); font-size:12px}
+.ems-conversation-call {display:grid; gap:3px; min-width:0}
+.ems-conversation-call > span {font-size:11px; color:var(--em-text-secondary)}
+.ems-conversation-args {max-height:160px}
+.ems-conversation-empty {padding:7px 2px; font-size:12px}
+.ems-provider-advanced .ems-field {margin:0 0 6px}
+.ems-provider-advanced-json {min-height:132px; font:11px/1.55 var(--em-mono)}
 .ems-subcard {border:1px solid var(--em-border); border-radius:13px; padding:11px; background:var(--em-surface); margin:0 0 10px; min-width:0}
 .ems-subcard-head {display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:9px}
 .ems-subcard-head h3 {margin:3px 0 0; font-size:14px; line-height:1.3}

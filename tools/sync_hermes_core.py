@@ -17,7 +17,7 @@ CORE = ROOT / "core" / "eventmem_core"
 DEST = ROOT / "adapters" / "hermes-catalog" / "eventmem"
 
 ADAPTER_FILES = ("__init__.py", "extract.py", "host.py", "provider.py", "settings.py", "tools.py")
-CORE_FILES = ("__init__.py", "core.py", "dream_llm.py", "dreaming.py", "embed.py", "front_memory.py", "graph_metadata.py", "i18n.py", "jev.py", "nightly.py",
+CORE_FILES = ("__init__.py", "core.py", "dream_llm.py", "dreaming.py", "embed.py", "extra_body.py", "front_memory.py", "graph_metadata.py", "i18n.py", "jev.py", "nightly.py",
               "providers.py", "recall.py", "schema.py", "settings.py", "store.py", "wakeup.py")
 
 
@@ -236,6 +236,7 @@ def _core_content(name: str) -> bytes:
                 'import math\n'
                 'from typing import Any, Mapping, Optional\n'
                 'from urllib.parse import urlsplit\n\n'
+                'from .extra_body import validate_extra_body\n\n'
                 '__all__ = [\n'
                 '    "KINDS",\n'
                 '    "RELS",\n'
@@ -263,6 +264,7 @@ def _core_content(name: str) -> bytes:
                 'import re\n'
                 'from typing import Any, Mapping, Optional\n'
                 'from urllib.parse import urlsplit, urlunsplit\n\n'
+                'from .extra_body import validate_extra_body\n\n'
                 '__all__ = [\n'
                 '    "KINDS",\n'
                 '    "RELS",\n'
@@ -355,101 +357,129 @@ def _core_content(name: str) -> bytes:
                 '            reasoning_effort=chosen_effort,\n',
             ),
             (
-                'def _provider_from(raw: Any, existing: Optional[DreamingProvider], label: str,\n'
-                '                   emit) -> Optional[DreamingProvider]:\n'
-                '    if not isinstance(raw, Mapping):\n'
-                '        emit(f"{label} 必须是对象")\n'
-                '        return None\n'
-                '    types = _field_types(DreamingProvider)\n'
-                '    # Start from the current provider so partial updates keep untouched fields (and an\n'
-                '    # omitted / blank api_key keeps the stored secret).\n'
-                '    changes: dict[str, Any] = (\n'
-                '        {f.name: getattr(existing, f.name) for f in fields(DreamingProvider)}\n'
-                '        if existing is not None else {}\n'
-                '    )\n'
-                '    for key, value in raw.items():\n'
-                '        if key == "has_api_key":  # read-only hint injected by config_view\n'
-                '            continue\n'
-                '        if key == "models":\n'
-                '            try:\n'
-                '                changes["models"] = _as_models(value)\n'
-                '            except (TypeError, ValueError) as exc:\n'
-                '                emit(f"{label}.models={value!r} 无法解析（{exc}）")\n'
-                '                return None\n'
-                '            continue\n'
-                '        if key not in types:\n'
-                '            emit(f"未知配置项 {label}.{key}（已忽略）")\n'
-                '            return None\n'
-                '        if key == "api_key":\n'
-                '            # UI config views never echo the secret; blank / omitted means "keep existing".\n'
-                '            if value is None or not str(value).strip():\n'
-                '                continue\n'
-                '            changes["api_key"] = str(value)\n'
-                '            continue\n'
-                '        if key == "reasoning_effort":\n'
-                '            effort = _as_effort(value)\n'
-                '            if not _effort_ok(effort):\n'
-                '                emit(f"{label}.reasoning_effort={value!r} 不可识别")\n'
-                '                return None\n'
-                '            changes[key] = effort\n'
-                '            continue\n'
-                '        try:\n'
-                '            changes[key] = coerce(types[key], value)\n'
-                '        except (TypeError, ValueError) as exc:\n'
-                '            emit(f"{label}.{key}={value!r} 无法解析（{exc}）")\n'
-                '            return None\n'
-                '    if "api_key" not in changes:\n'
-                '        changes["api_key"] = existing.api_key if existing is not None else ""\n'
-                '    if not str(changes.get("name", "")).strip():\n'
-                '        changes["name"] = str(changes.get("id") or (existing.name if existing else "")).strip()\n'
-                '    try:\n'
-                '        provider = DreamingProvider(**changes)\n'
-                '    except TypeError as exc:\n'
-                '        emit(f"{label} 无法构造（{exc}）")\n'
-                '        return None\n'
-                '    return provider if _validate(provider, label, emit) else None\n',
-                'def _provider_from(raw: Any, existing: Optional[DreamingProvider], label: str,\n'
-                '                   emit) -> Optional[DreamingProvider]:\n'
-                '    if not isinstance(raw, Mapping):\n'
-                '        emit(f"{label} 必须是对象")\n'
-                '        return None\n'
-                '    types = _field_types(DreamingProvider)\n'
-                '    # Start from the current provider so partial updates keep untouched fields.\n'
-                '    changes: dict[str, Any] = (\n'
-                '        {f.name: getattr(existing, f.name) for f in fields(DreamingProvider)}\n'
-                '        if existing is not None else {}\n'
-                '    )\n'
-                '    for key, value in raw.items():\n'
-                '        if key == "models":\n'
-                '            try:\n'
-                '                changes["models"] = _as_models(value)\n'
-                '            except (TypeError, ValueError) as exc:\n'
-                '                emit(f"{label}.models={value!r} 无法解析（{exc}）")\n'
-                '                return None\n'
-                '            continue\n'
-                '        if key not in types:\n'
-                '            emit(f"未知配置项 {label}.{key}（已忽略）")\n'
-                '            return None\n'
-                '        if key == "reasoning_effort":\n'
-                '            effort = _as_effort(value)\n'
-                '            if not _effort_ok(effort):\n'
-                '                emit(f"{label}.reasoning_effort={value!r} 不可识别")\n'
-                '                return None\n'
-                '            changes[key] = effort\n'
-                '            continue\n'
-                '        try:\n'
-                '            changes[key] = coerce(types[key], value)\n'
-                '        except (TypeError, ValueError) as exc:\n'
-                '            emit(f"{label}.{key}={value!r} 无法解析（{exc}）")\n'
-                '            return None\n'
-                '    if not str(changes.get("name", "")).strip():\n'
-                '        changes["name"] = str(changes.get("id") or (existing.name if existing else "")).strip()\n'
-                '    try:\n'
-                '        provider = DreamingProvider(**changes)\n'
-                '    except TypeError as exc:\n'
-                '        emit(f"{label} 无法构造（{exc}）")\n'
-                '        return None\n'
-                '    return provider if _validate(provider, label, emit) else None\n',
+                """def _provider_from(raw: Any, existing: Optional[DreamingProvider], label: str,
+                   emit) -> Optional[DreamingProvider]:
+    if not isinstance(raw, Mapping):
+        emit(f"{label} 必须是对象")
+        return None
+    types = _field_types(DreamingProvider)
+    # Start from the current provider so partial updates keep untouched fields (and an
+    # omitted / blank api_key keeps the stored secret).
+    changes: dict[str, Any] = (
+        {f.name: getattr(existing, f.name) for f in fields(DreamingProvider)}
+        if existing is not None else {}
+    )
+    clear_key = False
+    for key, value in raw.items():
+        if key == "has_api_key":  # read-only hint injected by config_view
+            continue
+        if key == "clear_api_key":
+            if not isinstance(value, bool):
+                emit(f"{label}.clear_api_key 必须是布尔值")
+                return None
+            clear_key = value
+            continue
+        if key == "models":
+            try:
+                changes["models"] = _as_models(value)
+            except (TypeError, ValueError) as exc:
+                emit(f"{label}.models={value!r} 无法解析（{exc}）")
+                return None
+            continue
+        if key == "extra_body":
+            try:
+                changes["extra_body"] = validate_extra_body(value, f"{label}.extra_body")
+            except ValueError as exc:
+                emit(f"{label}: {exc}")
+                return None
+            continue
+        if key not in types:
+            emit(f"未知配置项 {label}.{key}（已忽略）")
+            return None
+        if key == "api_key":
+            # UI config views never echo the secret; blank / omitted means "keep existing".
+            if clear_key or value is None or not str(value).strip():
+                continue
+            changes["api_key"] = str(value)
+            continue
+        if key == "reasoning_effort":
+            effort = _as_effort(value)
+            if not _effort_ok(effort):
+                emit(f"{label}.reasoning_effort={value!r} 不可识别")
+                return None
+            changes[key] = effort
+            continue
+        try:
+            changes[key] = coerce(types[key], value)
+        except (TypeError, ValueError) as exc:
+            emit(f"{label}.{key}={value!r} 无法解析（{exc}）")
+            return None
+    if clear_key:
+        changes["api_key"] = ""
+    elif "api_key" not in changes:
+        changes["api_key"] = existing.api_key if existing is not None else ""
+    if not str(changes.get("name", "")).strip():
+        changes["name"] = str(changes.get("id") or (existing.name if existing else "")).strip()
+    try:
+        provider = DreamingProvider(**changes)
+    except TypeError as exc:
+        emit(f"{label} 无法构造（{exc}）")
+        return None
+    return provider if _validate(provider, label, emit) else None
+""",
+                """def _provider_from(raw: Any, existing: Optional[DreamingProvider], label: str,
+                   emit) -> Optional[DreamingProvider]:
+    if not isinstance(raw, Mapping):
+        emit(f"{label} 必须是对象")
+        return None
+    types = _field_types(DreamingProvider)
+    # Start from the current provider so partial updates keep untouched fields.
+    changes: dict[str, Any] = (
+        {f.name: getattr(existing, f.name) for f in fields(DreamingProvider)}
+        if existing is not None else {}
+    )
+    for key, value in raw.items():
+        if key.startswith("has_") or key.startswith("clear_"):
+            # UI-only control hints; the Hermes adapter resolves credentials separately.
+            continue
+        if key == "models":
+            try:
+                changes["models"] = _as_models(value)
+            except (TypeError, ValueError) as exc:
+                emit(f"{label}.models={value!r} 无法解析（{exc}）")
+                return None
+            continue
+        if key == "extra_body":
+            try:
+                changes["extra_body"] = validate_extra_body(value, f"{label}.extra_body")
+            except ValueError as exc:
+                emit(f"{label}: {exc}")
+                return None
+            continue
+        if key not in types:
+            emit(f"未知配置项 {label}.{key}（已忽略）")
+            return None
+        if key == "reasoning_effort":
+            effort = _as_effort(value)
+            if not _effort_ok(effort):
+                emit(f"{label}.reasoning_effort={value!r} 不可识别")
+                return None
+            changes[key] = effort
+            continue
+        try:
+            changes[key] = coerce(types[key], value)
+        except (TypeError, ValueError) as exc:
+            emit(f"{label}.{key}={value!r} 无法解析（{exc}）")
+            return None
+    if not str(changes.get("name", "")).strip():
+        changes["name"] = str(changes.get("id") or (existing.name if existing else "")).strip()
+    try:
+        provider = DreamingProvider(**changes)
+    except TypeError as exc:
+        emit(f"{label} 无法构造（{exc}）")
+        return None
+    return provider if _validate(provider, label, emit) else None
+""",
             ),
             (
                 '# --------------------------------------------------------------------------- validation\n\n'

@@ -128,6 +128,37 @@ test('dreaming routes keep query strings, bodies, and deep-run timeouts', async 
     assert.equal(calls.at(-1).options.timeoutMs, 180000)
   }
 
+  const incremental = await handler(new Request('http://localhost/api/eventmem?path=' + encodeURIComponent('dream/incremental'), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
+  }))
+  assert.equal(incremental.status, 200)
+  assert.equal(calls.at(-1).path, '/api/dream/incremental')
+  assert.deepEqual(calls.at(-1).body, {})
+  assert.equal(calls.at(-1).options.timeoutMs, 180000)
+
+  const reject = await handler(new Request('http://localhost/api/eventmem?path=' + encodeURIComponent('dream/claims/claim-1/reject'), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version: 3 }),
+  }))
+  assert.equal(reject.status, 200)
+  assert.equal(calls.at(-1).path, '/api/dream/claims/claim-1/reject')
+  assert.deepEqual(calls.at(-1).body, { version: 3 })
+  assert.equal(calls.at(-1).options.timeoutMs, 20000)
+
+  const revise = await handler(new Request('http://localhost/api/eventmem?path=' + encodeURIComponent('dream/claims/claim-1/revise'), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version: 3, question: '更简洁一些' }),
+  }))
+  assert.equal(revise.status, 200)
+  assert.equal(calls.at(-1).path, '/api/dream/claims/claim-1/revise')
+  assert.deepEqual(calls.at(-1).body, { version: 3, question: '更简洁一些' })
+  assert.equal(calls.at(-1).options.timeoutMs, 180000)
+
+  for (const route of ['dream/claims/claim-2', 'dream/runs/7']) {
+    const detail = await handler(new Request('http://localhost/api/eventmem?path=' + encodeURIComponent(route)))
+    assert.equal(detail.status, 200)
+    assert.equal(calls.at(-1).path, '/api/' + route)
+    assert.equal(calls.at(-1).options.timeoutMs, 20000)
+  }
+
   const fragment = await handler(new Request('http://localhost/api/eventmem?path=' + encodeURIComponent('dream/claims?x=1#bad')))
   assert.equal(fragment.status, 404)
   const unknown = await handler(new Request('http://localhost/api/eventmem?path=' + encodeURIComponent('dream/claims/x/delete')))

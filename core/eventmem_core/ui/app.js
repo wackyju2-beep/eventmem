@@ -284,6 +284,30 @@ const UI_EN = {
   "保存端点": "Save endpoint",
   "端点统一保存接口、密钥与模型列表；保存后可在设置与深度整理中直接选择模型。":
     "Endpoints store the endpoint, key, and model list together; after saving, pick their models in Settings and Deep organize.",
+  "整理新增": "Organize new",
+  "待确认 / 待决定": "Open / undecided",
+  "已驳回": "Rejected",
+  "在这里确认或恢复条目；点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。":
+    "Confirm or restore entries here; choose “Start Deep Dreaming” for a deep pass on one project, or “Organize settings” to configure the model.",
+  "记忆维护": "Memory maintenance",
+  "清理抽取失败的回合记录，或清空连边与判定后重跑；不影响已保存的事件与档案。":
+    "Clear turn records whose extraction failed, or clear edges and decisions to re-run; saved events and archives are unaffected.",
+  "这些回合没有写进任何记忆。修好抽取模型后点「清除」。":
+    "These turns wrote no memories. Fix the extractor model, then click Clear.",
+  "清空全部边和已判对，游标归零；下一轮会从头重判。":
+    "Clear all edges and judged pairs; the cursor resets so the next pass re-judges from scratch.",
+  "接口路径、超时、温度与上下文/输出预算由模型提供方统一管理；请在「管理模型与端点」的高级配置中调整。":
+    "Endpoint path, timeout, temperature and context/output budgets are managed by the model endpoint; adjust them under Advanced in Manage models & endpoints.",
+  "每个端点保存接口、密钥与模型列表；保存后可在设置与深度整理中直接选择模型。":
+    "Each endpoint stores its API, key and model list; once saved you can pick its models directly in Settings and Deep Dreaming.",
+  "清除已保存密钥": "Clear saved key",
+  "默认思考强度": "Default reasoning effort",
+  "上下文 token": "Context tokens",
+  "最大输出 token": "Max output tokens",
+  "高级配置 JSON": "Advanced config JSON",
+  "接口路径、超时、温度与额外请求参数。路径留空使用协议默认路径；留空对象字段表示使用默认值。":
+    "Endpoint path, timeout, temperature and extra request params. Leave path blank to use the protocol default; omitted fields use defaults.",
+  "请求参数（JSON）": "Request params (JSON)",
 };
 
 const KIND_EN = {
@@ -438,6 +462,7 @@ function showTab(name) {
   } else {
     location.hash = target;
   }
+  if (target !== "dreaming") hideDreamIncrementalNotice();
   refresh(target);
 }
 
@@ -456,6 +481,7 @@ async function refreshSettings() {
     refreshModels().catch((e) => toast(e.message, "err")),
     refreshBackends().catch((e) => toast(e.message, "err")),
     refreshSchedule().catch((e) => toast(e.message, "err")),
+    refreshOverview().catch((e) => toast(e.message, "err")),
   ]);
   if (settingsSubTab === "logs") refreshLogs().catch((e) => toast(e.message, "err"));
 }
@@ -850,6 +876,7 @@ $("notice-clear").onclick = async () => {
     const r = await api("/api/notices/clear", {});
     toast(isEn() ? `Cleared ${r.cleared ?? 0} notice(s)` : `已清除 ${r.cleared ?? 0} 条警告`, "ok");
     refresh("archive");
+    refreshOverview().catch(() => {});
   } catch (e) {
     toast(e.message, "err");
   }
@@ -866,6 +893,7 @@ $("edges-clear").onclick = async () => {
       ? `Cleared ${r.edges} edges and ${r.pairs} pair records; cursor reset.`
       : `已清空 ${r.edges} 条边、${r.pairs} 对判定记录；游标归零，下一轮从头重判`;
     refresh("archive");
+    refreshOverview().catch(() => {});
   } catch (e) {
     $("edges-msg").textContent = "";
     toast(e.message, "err");
@@ -1467,6 +1495,10 @@ let dreamClaimsError = "";
 let dreamClaimsPromise = null;
 let dreamClaimFilter = "open";
 let dreamProjectFilter = "";
+let dreamRejectingClaimId = "";
+let dreamRejectReasonText = "";
+let dreamClaimBusyKey = "";
+let dreamClaimActionErrorText = "";
 let dreamUnavailable = false;
 let dreamRequestError = false;
 let dreamLastError = "";
@@ -1487,6 +1519,22 @@ function noteDreamError(err) {
 function hideDreamError() {
   const box = $("dream-error");
   if (box) box.style.display = "none";
+}
+
+function showDreamClaimActionError(msg) {
+  dreamClaimActionErrorText = String(msg || "");
+  const el = $("dream-claims-action-error");
+  if (!el) return;
+  el.textContent = dreamClaimActionErrorText;
+  el.style.display = dreamClaimActionErrorText ? "" : "none";
+}
+
+function hideDreamIncrementalNotice() {
+  const notice = $("dream-incremental-notice");
+  if (notice) { notice.textContent = ""; notice.style.display = "none"; }
+  const err = $("dream-incremental-error");
+  if (err) err.style.display = "none";
+  if ($("dream-incremental-error-text")) $("dream-incremental-error-text").textContent = "";
 }
 
 function showDreamError(message) {
@@ -1522,6 +1570,65 @@ async function refreshDreaming() {
     renderDreamingOps();
   })().finally(() => { dreamRefreshPromise = null; });
   return dreamRefreshPromise;
+}
+
+function showDreamIncrementalNotice(message) {
+  hideDreamIncrementalNotice();
+  if (!message) return;
+  const el = $("dream-incremental-notice");
+  if (!el) return;
+  el.textContent = message;
+  el.style.display = "";
+  if (el.scrollIntoView) {
+    try { el.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch { /* ignore */ }
+  }
+}
+
+function showDreamIncrementalError(message) {
+  hideDreamIncrementalNotice();
+  if (!message) return;
+  if ($("dream-incremental-error-text")) $("dream-incremental-error-text").textContent = message;
+  if ($("dream-incremental-error")) $("dream-incremental-error").style.display = "";
+}
+
+async function runDreamIncremental() {
+  const btn = $("dream-incremental-btn");
+  if (!btn || btn.disabled) return;
+  const oldLabel = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = t("整理中…", "Organizing…");
+  hideDreamIncrementalNotice();
+  try {
+    const r = await api("/api/dream/incremental", {});
+    const status = String(r?.status || "ok");
+    if (status === "ok") {
+      toast(t("已整理新增记忆", "New memories organized"), "ok");
+      await refreshDreaming();
+      await refreshOverview().catch(() => {});
+    } else {
+      const skipped = String((r && r.skipped) || status || "");
+      showDreamIncrementalNotice(dreamIncrementalNotice(skipped));
+      await refreshDreaming();
+      await refreshOverview().catch(() => {});
+    }
+  } catch (e) {
+    if (e?.status === 404 || isDreamMissingError(e)) {
+      dreamUnavailable = true;
+      showDreamError(dreamMissingMessage());
+      hideDreamIncrementalNotice();
+      renderDreamPanel();
+      renderDreamClaims();
+      renderDreamingOps();
+      return;
+    }
+    showDreamIncrementalError(dreamIncrementalFailure(e));
+    if (e?.status === 409) {
+      await refreshDreaming().catch(() => {});
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldLabel || t("整理新增", "Organize new");
+  }
 }
 
 function dreamStatusLabel(status) {
@@ -1563,6 +1670,7 @@ function dreamClaimStatusLabel(status) {
     candidate: t("候选假设", "Candidate hypothesis"),
     proposed: t("待确认提案", "Proposed change"),
     detached: t("已脱离", "Detached"),
+    rejected: t("已驳回", "Rejected"),
   }[status] || String(status || "—");
 }
 
@@ -1574,6 +1682,7 @@ function dreamClaimStatusTone(status) {
     candidate: "warn",
     proposed: "warn",
     detached: "bad",
+    rejected: "bad",
   }[status] || "";
 }
 
@@ -1807,6 +1916,110 @@ function renderDreamProjects() {
   sel.value = current;
 }
 
+function dreamActionStatus(error) {
+  return Number(error?.status ?? error?.statusCode ?? error?.data?.status ?? 0);
+}
+
+function dreamConflictFailure(error) {
+  return dreamActionStatus(error) === 409 || /\b409\b|conflict/i.test(String(error?.message || ""));
+}
+
+function dreamClaimActionError(error) {
+  const status = dreamActionStatus(error);
+  const message = String(error?.message || error || "");
+  if (dreamConflictFailure(error)) return t("版本已过期，条目已被更新，请刷新后重试。", "This version is stale; the entry was updated. Refresh and try again.");
+  if (status === 404 || /\b404\b|not[ _-]?found/i.test(message)) return t("条目不存在或已被移除。", "The entry no longer exists or was removed.");
+  if (status === 502 || /\b502\b|bad gateway/i.test(message)) return t("模型调用失败：", "Model call failed: ") + message;
+  return t("操作失败：", "Action failed: ") + message;
+}
+
+function dreamIncrementalNotice(skipped) {
+  return {
+    "no-changes": t("没有待整理的新内容", "No new content to organize"),
+    disabled: t("自动整理未开启", "Automatic organization is off"),
+    "llm-unavailable": t("未配置模型", "No model configured"),
+    "front-memory-unavailable": t("档案未启用", "Archive is not enabled"),
+    conflict: t("已有整理任务正在运行", "An organization run is already in progress"),
+  }[skipped] || t("当前无法整理", "Cannot organize right now");
+}
+
+function dreamIncrementalFailure(error) {
+  const status = dreamActionStatus(error);
+  const message = String(error?.message || error || "");
+  if (dreamConflictFailure(error)) return t("已有整理任务正在运行", "An organization run is already in progress");
+  if (status === 502 || /\b502\b|bad gateway/i.test(message)) return t("模型调用失败：", "Model call failed: ") + message;
+  return t("整理未完成：", "Organize failed: ") + message;
+}
+
+function dreamConversationLabel(role) {
+  if (role === "system") return t("系统提示", "System");
+  if (role === "user") return t("用户", "User");
+  if (role === "assistant") return t("助手", "Assistant");
+  if (role === "tool") return t("工具", "Tool");
+  return role || t("消息", "Message");
+}
+
+function dreamConversationSecretFree(value) {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(dreamConversationSecretFree);
+  return Object.keys(value).reduce((out, key) => {
+    if (/api[_-]?key|authorization|password|secret|credential/i.test(key)) return out;
+    out[key] = dreamConversationSecretFree(value[key]);
+    return out;
+  }, {});
+}
+
+function dreamConversationArguments(call) {
+  const raw = call?.arguments;
+  if (typeof raw === "string") {
+    try { return JSON.stringify(dreamConversationSecretFree(JSON.parse(raw))); }
+    catch { return raw; }
+  }
+  if (raw === undefined || raw === null) return "";
+  try { return JSON.stringify(dreamConversationSecretFree(raw)); } catch { return String(raw); }
+}
+
+function dreamRunConversation(run) {
+  if (Array.isArray(run?.conversation)) return run.conversation;
+  if (Array.isArray(run?.detail?.conversation)) return run.detail.conversation;
+  return [];
+}
+
+function dreamConversationHtml(messages, opts = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  const open = opts.open ? " open" : "";
+  const testId = opts.testId || "claim";
+  const empty = opts.loading ? t("加载对话中…", "Loading conversation…") : t("暂无对话记录", "No conversation recorded");
+  const body = list.length
+    ? `<div class="ems-conversation-list">${list.map((message, index) => {
+      const role = String(message?.role || "");
+      const calls = Array.isArray(message?.tool_calls) ? message.tool_calls : [];
+      const parts = [];
+      if (message?.reasoning) {
+        parts.push(`<div class="ems-conversation-block"><div class="ems-dim">${esc(t("思考过程", "Reasoning"))}</div><div class="ems-conversation-text ems-conversation-reasoning">${esc(String(message.reasoning))}</div></div>`);
+      }
+      if (message?.content) {
+        parts.push(`<div class="ems-conversation-block"><div class="ems-conversation-text">${esc(String(message.content))}</div></div>`);
+      }
+      if (calls.length) {
+        parts.push(`<div class="ems-conversation-block"><div class="ems-dim">${esc(t("工具调用", "Tool calls"))}</div>${calls.map((toolCall, callIndex) => `
+          <div class="ems-conversation-call" data-call-index="${callIndex}">
+            <span class="ems-mono">${esc(String(toolCall?.name || ""))}</span>
+            <pre class="dream-diff ems-conversation-args">${esc(dreamConversationArguments(toolCall))}</pre>
+          </div>`).join("")}</div>`);
+      }
+      return `<div class="ems-conversation-msg" data-role="${esc(role || "unknown")}" data-index="${index}">
+        <div class="ems-conversation-head"><strong>${esc(dreamConversationLabel(role))}</strong>${message?.name ? `<span class="ems-dim ems-mono">${esc(String(message.name))}</span>` : ""}${message?.tool_call_id ? `<span class="ems-dim ems-mono">#${esc(String(message.tool_call_id))}</span>` : ""}</div>
+        ${parts.join("")}
+      </div>`;
+    }).join("")}</div>`
+    : `<div class="ems-conversation-empty ems-dim">${esc(empty)}</div>`;
+  return `<details class="ems-conversation" data-conversation="${esc(testId)}"${open}>
+    <summary>${esc(t("对话过程", "Conversation"))}${list.length ? `<span class="ems-dim ems-mono"> · ${list.length}</span>` : ""}</summary>
+    ${body}
+  </details>`;
+}
+
 async function refreshDreamClaims() {
   const containers = dreamClaimContainers();
   if (!containers.length) return;
@@ -1814,8 +2027,8 @@ async function refreshDreamClaims() {
   dreamClaimsPromise = (async () => {
     try {
       const params = new URLSearchParams();
-      if (dreamClaimFilter === "open") params.set("status", "pending,candidate,proposed");
-      else if (dreamClaimFilter && dreamClaimFilter !== "all") params.set("status", dreamClaimFilter);
+      if (dreamClaimFilter === "open") params.set("statuses", "pending,candidate,proposed");
+      else if (dreamClaimFilter && dreamClaimFilter !== "all") params.set("statuses", dreamClaimFilter);
       if (dreamProjectFilter) params.set("project", dreamProjectFilter);
       params.set("limit", "200");
       const q = `?${params.toString()}`;
@@ -1838,6 +2051,8 @@ function renderDreamClaims() {
   const containers = dreamClaimContainers();
   if (!containers.length) return;
   if ($("dream-claims-count")) $("dream-claims-count").textContent = String(dreamClaims.length);
+  showDreamClaimActionError(dreamClaimActionErrorText);
+  const busyNow = Boolean(dreamClaimBusyKey);
   const html = dreamUnavailable
     ? `<div class="sub">${esc(t("梦境数据暂不可用。", "Dreaming data is unavailable."))}</div>`
     : dreamClaimsError
@@ -1847,23 +2062,41 @@ function renderDreamClaims() {
         : dreamClaims.map((claim) => {
         const status = String(claim.status || "");
         const scope = String(claim.scope || "*");
+        const claimId = String(claim.id ?? "");
+        const reviewable = ["pending", "candidate", "proposed"].includes(status);
         const statusPill = `<span class="pill ${dreamClaimStatusTone(status)}">${esc(dreamClaimStatusLabel(status))}</span>`;
-        const canConfirm = ["pending", "candidate", "proposed"].includes(status);
-        const canRestore = status === "detached" || (claim.versions || []).length > 1;
-        return `<div class="dream-claim-item" data-claim-id="${esc(claim.id)}" data-claim-version="${esc(claim.version ?? "")}">
+        const rejectOpen = dreamRejectingClaimId === claimId;
+        const rowBusy = busyNow && String(dreamClaimBusyKey).startsWith(`${claimId}:`);
+        const disabled = busyNow || rowBusy ? "disabled" : "";
+        return `<div class="dream-claim-item${rowBusy ? " busy" : ""}" data-claim-id="${esc(claimId)}" data-claim-version="${esc(claim.version ?? "")}">
           <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:4px">
             ${statusPill}
             <span class="sub">${esc(scope === "*" ? t("全局", "Global") : scope)} / ${esc(claim.file || "")} / ${esc(claim.section || "summary")}</span>
-            <span class="sub">${esc(claim.id)}</span>
-            <span class="sub">v${esc(claim.version ?? "—")}</span>
+            <span class="sub">${esc(claimId)}</span>
+            <span class="sub">版本 v${esc(claim.version ?? "—")}</span>
             ${claim.project ? `<span class="sub">${esc(claim.project)}</span>` : ""}
             <span class="spacer"></span>
-            <button type="button" class="btn ghost" data-claim-action="detail">${esc(t("详情", "Details"))}</button>
-            ${canConfirm ? `<button type="button" class="btn" data-claim-action="confirm">${esc(t("确认", "Confirm"))}</button>` : ""}
-            ${canRestore ? `<button type="button" class="btn" data-claim-action="restore">${esc(t("恢复", "Restore"))}</button>` : ""}
           </div>
-          <div>${esc(claim.text || "")}</div>
+          <div><span data-dream-claim-text="${esc(claimId)}">${esc(claim.text || "")}</span></div>
           <div class="sub" style="margin-top:4px">${esc(t("证据", "Evidence"))} ${(claim.evidence || []).length} · ${esc(t("版本", "Versions"))} ${(claim.versions || []).length}</div>
+          <div class="ems-edit-actions dream-claim-actions" style="margin-top:8px">
+            <button type="button" class="btn ghost" data-claim-action="details">${esc(t("详情", "Details"))}</button>
+            <button type="button" class="btn" data-claim-action="confirm" data-claim-confirm ${reviewable && !disabled ? "" : "disabled"}>${esc(t("确认", "Confirm"))}</button>
+            <button type="button" class="btn" data-claim-action="reject" data-claim-reject ${reviewable && !disabled && !rejectOpen ? "" : "disabled"}>${esc(t("驳回", "Reject"))}</button>
+            <button type="button" class="btn" data-claim-action="revise" data-claim-revise ${reviewable && !disabled ? "" : "disabled"}>${esc(t("驳回并让模型重改", "Reject & ask model to revise"))}</button>
+            <button type="button" class="btn ghost" data-claim-action="restore" ${disabled}>${esc(t("恢复", "Restore"))}</button>
+          </div>
+          ${rejectOpen ? `<div class="ems-dream-reject" data-claim-reject-confirm>
+            <div class="ems-conversation-text">${esc(t("确认驳回这条待审核内容？", "Reject this pending entry?"))}</div>
+            <div class="ems-field ems-field-wide">
+              <label class="ems-label" for="claim-reject-reason-${esc(claimId)}">${esc(t("驳回原因（可选）", "Rejection reason (optional)"))}</label>
+              <textarea id="claim-reject-reason-${esc(claimId)}" class="ems-input ems-textarea" rows="2" maxlength="1000" data-claim-reject-reason placeholder="${esc(t("可补充原因，便于后续追溯", "Optional: add a reason for future reference"))}">${esc(dreamRejectReasonText)}</textarea>
+            </div>
+            <div class="ems-edit-actions">
+              <button type="button" class="btn" data-claim-reject-cancel ${disabled}>${esc(t("取消", "Cancel"))}</button>
+              <button type="button" class="btn primary" data-claim-reject-confirm-submit ${disabled}>${esc(t("确认驳回", "Reject entry"))}</button>
+            </div>
+          </div>` : ""}
         </div>`;
       }).join("");
   containers.forEach((list) => {
@@ -1871,32 +2104,74 @@ function renderDreamClaims() {
     if (dreamClaimsError) return;
     list.querySelectorAll(".dream-claim-item").forEach((row) => {
       const claimId = row.dataset.claimId;
+      const claim = dreamClaims.find((c) => String(c.id) === claimId);
+      if (!claim) return;
+      const rawVersion = row.dataset.claimVersion;
+      const parsedVersion = Number(rawVersion);
+      const renderedVersion = rawVersion !== "" && Number.isInteger(parsedVersion) ? parsedVersion : claim.version;
+      const act = async (action, extra) => {
+        if (dreamClaimBusyKey) return;
+        dreamClaimBusyKey = `${claimId}:${action}`;
+        showDreamClaimActionError("");
+        renderDreamClaims();
+        try {
+          const body = action === "confirm" || action === "reject" ? { version: renderedVersion, ...(extra || {}) } : (extra || {});
+          await api(`/api/dream/claims/${encodeURIComponent(claimId)}/${action}`, body);
+          toast(action === "confirm" ? t("已确认条目", "Claim confirmed") : action === "reject" ? t("已驳回", "Rejected") : t("已恢复条目", "Claim restored"), "ok");
+          if (action === "reject") { dreamRejectingClaimId = ""; dreamRejectReasonText = ""; }
+          await refreshDreaming();
+        } catch (e) {
+          showDreamClaimActionError(dreamClaimActionError(e));
+          if (dreamConflictFailure(e)) await refreshDreaming().catch(() => {});
+        } finally {
+          dreamClaimBusyKey = "";
+          renderDreamClaims();
+        }
+      };
       row.querySelectorAll("[data-claim-action]").forEach((btn) => {
-        btn.onclick = async () => {
+        btn.onclick = () => {
           const action = btn.dataset.claimAction;
-          if (action === "detail") {
+          if (action === "details" || action === "detail") {
+            showDreamClaimActionError("");
             openDreamClaimModal(claimId);
             return;
           }
-          if (action === "confirm" && !window.confirm(t(`确认条目 ${claimId}？`, `Confirm claim ${claimId}?`))) return;
-          if (action === "restore" && !window.confirm(t(`恢复条目 ${claimId} 的最近确认版本？`, `Restore the latest confirmed version of ${claimId}?`))) return;
-          btn.disabled = true;
-          try {
-            const rawVersion = row.dataset.claimVersion;
-            const parsedVersion = Number(rawVersion);
-            const body = action === "confirm" && rawVersion !== "" && Number.isInteger(parsedVersion)
-              ? { version: parsedVersion }
-              : {};
-            await api(`/api/dream/claims/${encodeURIComponent(claimId)}/${action}`, body);
-            toast(action === "confirm" ? t("已确认条目", "Claim confirmed") : t("已恢复条目", "Claim restored"), "ok");
-            await refreshDreaming();
-          } catch (e) {
-            const diff = e.data && e.data.latest_diff ? `\n${e.data.latest_diff}` : "";
-            toast(String(e.message || e) + diff, "err");
-            btn.disabled = false;
+          if (action === "revise") {
+            showDreamClaimActionError("");
+            openDreamClaimModal(claimId, { startRevise: true });
+            return;
           }
+          if (action === "reject") {
+            showDreamClaimActionError("");
+            dreamRejectingClaimId = claimId;
+            dreamRejectReasonText = "";
+            renderDreamClaims();
+            return;
+          }
+          if (action === "confirm") return act("confirm");
+          if (action === "restore") return act("restore");
         };
       });
+      const rejectReasonEl = row.querySelector("[data-claim-reject-reason]");
+      if (rejectReasonEl) {
+        rejectReasonEl.oninput = () => { dreamRejectReasonText = rejectReasonEl.value; };
+      }
+      const rejectCancel = row.querySelector("[data-claim-reject-cancel]");
+      if (rejectCancel) {
+        rejectCancel.onclick = () => {
+          dreamRejectingClaimId = "";
+          dreamRejectReasonText = "";
+          dreamClaimActionErrorText = "";
+          renderDreamClaims();
+        };
+      }
+      const rejectSubmit = row.querySelector("[data-claim-reject-confirm-submit]");
+      if (rejectSubmit) {
+        rejectSubmit.onclick = () => {
+          const reason = String(rejectReasonEl?.value ?? dreamRejectReasonText ?? "").trim();
+          return act("reject", reason ? { reason } : null);
+        };
+      }
     });
   });
 }
@@ -1908,27 +2183,61 @@ async function refreshArchiveDataOnly() {
   } catch { /* archive refresh is best-effort after claim actions */ }
 }
 
-function openDreamClaimModal(claimId) {
+function openDreamClaimModal(claimId, opts = {}) {
+  const startRevise = Boolean(opts && opts.startRevise);
   openArchiveModal(t("认知条目详情", "Claim details"), (body) => {
     body.innerHTML = `<div class="sub">${esc(t("载入中…", "Loading…"))}</div>`;
-    const load = async () => {
-      const c = await api(`/api/dream/claims/${encodeURIComponent(claimId)}`);
+    const claimKey = encodeURIComponent(claimId);
+    const state = {
+      claim: null, versions: [], evidence: [], changes: [],
+      conversation: [], revisedConversation: null,
+      conversationLoading: false, revising: startRevise, rejectOpen: false,
+      reviseText: "", rejectReason: "", reply: "", actionError: "", busy: false, loadSeq: 0,
+    };
+    const messagesForView = () => state.revisedConversation || state.conversation;
+
+    const render = () => {
+      const c = state.claim;
+      if (!c) {
+        body.innerHTML = `<div class="archive-error ems-error" role="alert" data-claim-error>${esc(state.actionError || t("载入失败", "Failed to load"))}</div>`;
+        return;
+      }
       const status = String(c.status || "");
-      const versions = Array.isArray(c.versions) ? c.versions : [];
-      const evidence = Array.isArray(c.evidence) ? c.evidence : [];
-      const changes = Array.isArray(c.changes) ? c.changes : [];
-      body.innerHTML = `
-        <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">
-          <span class="pill ${dreamClaimStatusTone(status)}">${esc(dreamClaimStatusLabel(status))}</span>
-          <span class="sub">${esc(c.scope === "*" ? t("全局", "Global") : (c.scope || "*"))} / ${esc(c.file || "")} / ${esc(c.section || "summary")}</span>
-          <span class="sub">${esc(c.id || claimId)}</span>
-          <span class="sub">v${esc(c.version ?? "—")}</span>
+      const reviewable = ["pending", "candidate", "proposed"].includes(status);
+      const versions = state.versions;
+      const evidence = state.evidence;
+      const changes = state.changes;
+      const messages = messagesForView();
+      const convoTestId = state.revising ? "claim-revise" : "claim";
+      const convoHtml = dreamConversationHtml(messages, {
+        open: state.revising, loading: state.conversationLoading, testId: convoTestId,
+      });
+      const rejectPanel = state.rejectOpen ? `<div class="ems-dream-reject" data-claim-reject-confirm>
+        <div class="ems-conversation-text">${esc(t("确认驳回这条待审核内容？", "Reject this pending entry?"))}</div>
+        <div class="ems-field ems-field-wide">
+          <label class="ems-label" for="claim-reject-reason">${esc(t("驳回原因（可选）", "Rejection reason (optional)"))}</label>
+          <textarea id="claim-reject-reason" class="ems-input ems-textarea" rows="2" maxlength="1000" data-claim-reject-reason placeholder="${esc(t("可补充原因，便于后续追溯", "Optional: add a reason for future reference"))}">${esc(state.rejectReason)}</textarea>
         </div>
-        <label class="ems-label">${esc(t("当前文本", "Current text"))}</label>
-        <div class="archive-doc">${esc(c.text || "")}</div>
-        <div class="sub" style="margin:8px 0">${esc(t("指纹", "Fingerprint"))}: ${esc(c.text_sha || "—")}</div>
-        <label class="ems-label">${esc(t("证据", "Evidence"))} (${evidence.length})</label>
-        <div class="dream-evidence" id="dream-claim-evidence">${evidence.length ? "" : `<div class="sub">—</div>`}</div>
+        <div class="ems-edit-actions">
+          <button type="button" class="btn" data-claim-reject-cancel ${state.busy ? "disabled" : ""}>${esc(t("取消", "Cancel"))}</button>
+          <button type="button" class="btn primary" data-claim-reject-confirm-submit ${state.busy ? "disabled" : ""}>${esc(state.busy ? t("正在驳回…", "Rejecting…") : t("确认驳回", "Reject entry"))}</button>
+        </div>
+      </div>` : "";
+      const replyBlock = state.reply
+        ? `<div class="ems-dream-reply" role="status" data-claim-revise-reply><strong>${esc(t("修改结果", "Revision result"))}</strong><div class="ems-conversation-text">${esc(state.reply)}</div></div>`
+        : "";
+      const reviseView = `${convoHtml}
+        <div class="ems-dream-revise" data-claim-revise-form>
+          <div class="ems-field ems-field-wide">
+            <label class="ems-label" for="claim-revise-input">${esc(t("修改意见", "Revision notes"))}</label>
+            <textarea id="claim-revise-input" class="ems-input ems-textarea" rows="4" maxlength="4000" data-claim-revise-input placeholder="${esc(t("说明希望模型如何修改这条内容", "Describe how the model should revise this entry"))}">${esc(state.reviseText)}</textarea>
+          </div>
+          <div class="ems-edit-actions">
+            <button type="button" class="btn" data-claim-revise-cancel ${state.busy ? "disabled" : ""}>${esc(t("返回条目", "Back to claim"))}</button>
+            <button type="button" class="btn primary" data-claim-revise-submit ${state.busy || !state.reviseText.trim() ? "disabled" : ""}>${esc(state.busy ? t("正在提交…", "Submitting…") : t("提交修改意见", "Submit revision"))}</button>
+          </div>
+        </div>`;
+      const normalView = `${convoHtml}
         <label class="ems-label" style="margin-top:10px">${esc(t("版本历史", "Version history"))} (${versions.length})</label>
         <div class="dream-claim-versions">${versions.slice().reverse().map((v) => `
           <div class="dream-claim-version">
@@ -1936,12 +2245,17 @@ function openDreamClaimModal(claimId) {
               <strong>v${esc(v.version)}</strong>
               <span class="pill ${String(v.status) === "human_confirmed" || String(v.status) === "deep_verified" ? "ok" : ""}">${esc(dreamClaimStatusLabel(v.status))}</span>
               <span class="sub">${esc(when(v.created_ts))}</span>
+              ${Number(v.version) === Number(c.version) ? `<span class="sub">${esc(t("当前版本", "Current version"))}</span>` : ""}
               <span class="spacer"></span>
-              <button type="button" class="btn ghost" data-restore-version="${esc(v.version)}">${esc(t("恢复到此版本", "Restore this version"))}</button>
+              <button type="button" class="btn ghost" data-restore-version="${esc(v.version)}" ${state.busy ? "disabled" : ""}>${esc(t("恢复此版本", "Restore this version"))}</button>
             </div>
             <div style="margin-top:4px">${esc(v.text || "")}</div>
             ${v.reason ? `<div class="sub">${esc(v.reason)}</div>` : ""}
           </div>`).join("") || `<div class="sub">—</div>`}</div>
+        <label class="ems-label" style="margin-top:10px">${esc(t("证据", "Evidence"))} (${evidence.length})</label>
+        <div class="dream-evidence" id="dream-claim-evidence">${evidence.length
+          ? evidence.map((ev) => `<div class="dream-evidence-item"><button type="button" class="link-btn" data-peek-event="${ev.event_id}">#${ev.event_id}</button>${ev.role ? ` <span class="sub">${esc(ev.role)}</span>` : ""}</div>`).join("")
+          : `<div class="sub">—</div>`}</div>
         <label class="ems-label" style="margin-top:10px">${esc(t("变更记录", "Changes"))} (${changes.length})</label>
         <div class="dream-claim-changes">${changes.slice().reverse().map((ch) => `
           <div class="dream-evidence-item">
@@ -1950,39 +2264,205 @@ function openDreamClaimModal(claimId) {
             <span class="sub">${esc(when(ch.created_ts))}${ch.run_id ? ` · run #${esc(ch.run_id)}` : ""}</span>
             ${ch.reason ? `<div class="sub">${esc(ch.reason)}</div>` : ""}
             ${ch.diff ? `<pre class="dream-diff">${esc(ch.diff)}</pre>` : ""}
-          </div>`).join("") || `<div class="sub">—</div>`}</div>
-        <div class="archive-error" id="dream-claim-err" style="display:none"></div>`;
+          </div>`).join("") || `<div class="sub">—</div>`}</div>`;
+      body.innerHTML = `
+        ${state.actionError ? `<div class="archive-error ems-error" role="alert" data-claim-error style="margin-bottom:8px">${esc(state.actionError)}</div>` : ""}
+        <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <span class="pill ${dreamClaimStatusTone(status)}">${esc(dreamClaimStatusLabel(status))}</span>
+          <span class="sub">${esc(c.scope === "*" ? t("全局", "Global") : (c.scope || "*"))}${c.project ? ` · ${esc(c.project)}` : ""} / ${esc(c.file || "")} / ${esc(c.section || "summary")}</span>
+          <span class="sub">${esc(c.id || claimId)}</span>
+          <span class="sub">${esc(t("版本", "Version"))} ${esc(c.version ?? "—")}</span>
+        </div>
+        <div class="archive-doc ems-dream-text" data-dream-claim-text="${esc(c.id || claimId)}">${esc(c.text || "—")}</div>
+        <div class="ems-edit-actions row" style="margin-top:8px;flex-wrap:wrap">
+          ${reviewable ? `<button type="button" class="btn primary" data-claim-action="confirm" data-claim-confirm ${state.busy ? "disabled" : ""}>${esc(t("确认此版本", "Confirm this version"))}</button>` : ""}
+          ${reviewable && !state.rejectOpen ? `<button type="button" class="btn" data-claim-reject ${state.busy ? "disabled" : ""}>${esc(t("驳回", "Reject"))}</button>` : ""}
+          ${reviewable && !state.revising ? `<button type="button" class="btn" data-claim-revise ${state.busy ? "disabled" : ""}>${esc(t("驳回并让模型重改", "Reject & ask model to revise"))}</button>` : ""}
+          <button type="button" class="btn" data-claim-action="restore" ${state.busy ? "disabled" : ""}>${esc(t("恢复到最近确认版本", "Restore latest confirmed version"))}</button>
+        </div>
+        ${rejectPanel}
+        ${replyBlock}
+        ${state.revising ? reviseView : normalView}`;
+      body.querySelectorAll("[data-claim-confirm]").forEach((btn) => { btn.onclick = () => submitConfirm(); });
+      body.querySelectorAll("[data-claim-reject]").forEach((btn) => {
+        btn.onclick = () => { state.actionError = ""; state.rejectOpen = true; state.rejectReason = ""; render(); };
+      });
+      body.querySelectorAll("[data-claim-revise]").forEach((btn) => {
+        btn.onclick = () => { state.actionError = ""; state.revising = true; state.reply = ""; render(); };
+      });
+      const rejectReasonEl = body.querySelector("[data-claim-reject-reason]");
+      if (rejectReasonEl) rejectReasonEl.oninput = () => { state.rejectReason = rejectReasonEl.value; };
+      const rejectCancel = body.querySelector("[data-claim-reject-cancel]");
+      if (rejectCancel) rejectCancel.onclick = () => { state.actionError = ""; state.rejectOpen = false; state.rejectReason = ""; render(); };
+      body.querySelectorAll("[data-claim-reject-confirm-submit]").forEach((btn) => { btn.onclick = () => submitReject(); });
+      const reviseEl = body.querySelector("[data-claim-revise-input]");
+      if (reviseEl) {
+        reviseEl.oninput = () => {
+          state.reviseText = reviseEl.value;
+          const submit = body.querySelector("[data-claim-revise-submit]");
+          if (submit) submit.disabled = state.busy || !reviseEl.value.trim();
+        };
+      }
+      const reviseCancel = body.querySelector("[data-claim-revise-cancel]");
+      if (reviseCancel) reviseCancel.onclick = () => { state.actionError = ""; state.revising = false; state.reviseText = ""; render(); };
+      body.querySelectorAll("[data-claim-revise-submit]").forEach((btn) => { btn.onclick = () => submitRevise(); });
+      body.querySelectorAll('[data-claim-action="restore"]').forEach((btn) => { btn.onclick = () => submitRestore(null); });
+      body.querySelectorAll("[data-restore-version]").forEach((btn) => {
+        btn.onclick = () => submitRestore(Number(btn.dataset.restoreVersion));
+      });
       const evBox = body.querySelector("#dream-claim-evidence");
-      if (evidence.length) {
-        evBox.innerHTML = evidence.map((ev) => `<div class="dream-evidence-item">
-          <button type="button" class="link-btn" data-peek-event="${ev.event_id}">#${ev.event_id}</button>
-          ${ev.role ? ` <span class="sub">${esc(ev.role)}</span>` : ""}
-        </div>`).join("");
+      if (evBox) {
         evBox.querySelectorAll("[data-peek-event]").forEach((b) => {
           b.onclick = () => peekDreamEvent(Number(b.dataset.peekEvent), evBox);
         });
       }
-      const showErr = (msg) => {
-        const el = body.querySelector("#dream-claim-err");
-        if (el) { el.textContent = msg; el.style.display = msg ? "" : "none"; }
-      };
-      body.querySelectorAll("[data-restore-version]").forEach((btn) => {
-        btn.onclick = async () => {
-          const version = Number(btn.dataset.restoreVersion);
-          if (!window.confirm(t(`恢复到版本 v${version}？`, `Restore version v${version}?`))) return;
-          btn.disabled = true;
-          try {
-            await api(`/api/dream/claims/${encodeURIComponent(claimId)}/restore`, { version });
-            toast(t("已恢复版本", "Version restored"), "ok");
-            await Promise.all([load(), refreshDreaming()]);
-          } catch (e) {
-            showErr(String(e.message || e));
-            btn.disabled = false;
-          }
-        };
-      });
     };
-    load().catch((e) => { body.innerHTML = `<div class="archive-error">${esc(String(e.message || e))}</div>`; });
+
+    const load = async (loadOpts = {}) => {
+      const seq = ++state.loadSeq;
+      if (!loadOpts.keepError) state.actionError = "";
+      try {
+        const raw = await api(`/api/dream/claims/${claimKey}`);
+        if (seq !== state.loadSeq) return;
+        const c = raw && raw.claim && typeof raw.claim === "object" ? { ...raw, ...raw.claim } : (raw || {});
+        state.claim = c;
+        state.versions = Array.isArray(raw?.versions) ? raw.versions : (Array.isArray(c.versions) ? c.versions : []);
+        state.evidence = Array.isArray(raw?.evidence) ? raw.evidence : (Array.isArray(c.evidence) ? c.evidence : []);
+        state.changes = Array.isArray(raw?.changes) ? raw.changes : (Array.isArray(c.changes) ? c.changes : []);
+        state.revisedConversation = null;
+        const direct = Array.isArray(raw?.conversation) ? raw.conversation
+          : (Array.isArray(c.conversation) ? c.conversation : null);
+        const lastRunId = c.last_run_id ?? c.run_id ?? raw?.last_run_id ?? raw?.run_id;
+        if (direct) {
+          state.conversation = direct;
+          state.conversationLoading = false;
+          render();
+          return;
+        }
+        state.conversation = [];
+        state.conversationLoading = Boolean(lastRunId != null);
+        render();
+        if (lastRunId != null) {
+          try {
+            const run = await api(`/api/dream/runs/${encodeURIComponent(lastRunId)}`);
+            if (seq !== state.loadSeq) return;
+            state.conversation = dreamRunConversation(run);
+          } catch {
+            if (seq === state.loadSeq) state.conversation = [];
+          }
+          state.conversationLoading = false;
+          if (seq === state.loadSeq) render();
+        }
+      } catch (e) {
+        if (seq !== state.loadSeq) return;
+        state.actionError = state.actionError || dreamClaimActionError(e);
+        state.claim = state.claim || null;
+        render();
+      }
+    };
+
+    const submitConfirm = async () => {
+      if (state.busy || !state.claim) return;
+      state.busy = true;
+      state.actionError = "";
+      render();
+      try {
+        await api(`/api/dream/claims/${claimKey}/confirm`, { version: state.claim.version });
+        toast(t("已确认条目", "Claim confirmed"), "ok");
+        state.busy = false;
+        await load();
+        await refreshDreaming().catch(() => {});
+      } catch (e) {
+        state.busy = false;
+        state.actionError = dreamClaimActionError(e);
+        if (dreamConflictFailure(e)) await load({ keepError: true });
+        else render();
+      }
+    };
+
+    const submitReject = async () => {
+      if (state.busy || !state.claim) return;
+      const input = body.querySelector("[data-claim-reject-reason]");
+      const reason = String(input?.value ?? state.rejectReason ?? "").trim();
+      state.busy = true;
+      state.actionError = "";
+      render();
+      try {
+        const reqBody = reason ? { version: state.claim.version, reason } : { version: state.claim.version };
+        await api(`/api/dream/claims/${claimKey}/reject`, reqBody);
+        toast(t("已驳回", "Rejected"), "ok");
+        closeArchiveModal();
+        refreshDreaming().catch(() => {});
+      } catch (e) {
+        state.busy = false;
+        state.actionError = dreamClaimActionError(e);
+        if (dreamConflictFailure(e)) await load({ keepError: true });
+        else render();
+      }
+    };
+
+    const submitRevise = async () => {
+      if (state.busy || !state.claim) return;
+      const input = body.querySelector("[data-claim-revise-input]");
+      const question = String(input?.value ?? state.reviseText ?? "").trim();
+      if (!question) {
+        state.actionError = t("请填写修改意见。", "Enter revision notes.");
+        render();
+        return;
+      }
+      state.busy = true;
+      state.actionError = "";
+      state.reply = "";
+      render();
+      try {
+        const result = await api(`/api/dream/claims/${claimKey}/revise`, { version: state.claim.version, question });
+        if (result?.claim && typeof result.claim === "object") state.claim = { ...state.claim, ...result.claim };
+        const run = result?.run && typeof result.run === "object" ? result.run : null;
+        let conv = Array.isArray(result?.conversation) ? result.conversation : null;
+        if (!conv) conv = dreamRunConversation(run);
+        if (!conv) {
+          const rid = result?.run_id ?? run?.id;
+          if (rid != null) {
+            try { conv = dreamRunConversation(await api(`/api/dream/runs/${encodeURIComponent(rid)}`)); } catch { /* keep previous conversation */ }
+          }
+        }
+        if (conv) state.revisedConversation = conv;
+        state.reply = String(result?.reply ?? "").trim() || t("已提交修改意见", "Revision submitted");
+        state.reviseText = "";
+        toast(t("已提交修改意见", "Revision submitted"), "ok");
+        state.busy = false;
+        render();
+        refreshDreaming().catch(() => {});
+      } catch (e) {
+        state.busy = false;
+        state.reply = "";
+        state.actionError = dreamClaimActionError(e);
+        if (dreamConflictFailure(e)) await load({ keepError: true });
+        else render();
+      }
+    };
+
+    const submitRestore = async (version) => {
+      if (state.busy || !state.claim) return;
+      state.busy = true;
+      state.actionError = "";
+      render();
+      try {
+        const reqBody = version != null ? { version } : {};
+        await api(`/api/dream/claims/${claimKey}/restore`, reqBody);
+        toast(t("已恢复条目", "Claim restored"), "ok");
+        state.busy = false;
+        await load();
+        await refreshDreaming().catch(() => {});
+      } catch (e) {
+        state.busy = false;
+        state.actionError = dreamClaimActionError(e);
+        if (dreamConflictFailure(e)) await load({ keepError: true });
+        else render();
+      }
+    };
+
+    load();
   });
 }
 
@@ -2375,6 +2855,7 @@ function openIncrementalRunModal(runId) {
         <label class="ems-label">${esc(t("范围", "Scope"))}</label>
         <div>${esc(dreamScopeLabel(d.scope || { project: run.scope }))}</div>
         ${run.error ? `<label class="ems-label" style="margin-top:8px">${esc(t("错误", "Error"))}</label><div class="archive-error">${esc(run.error)}</div>` : ""}
+        <div style="margin-top:10px">${dreamConversationHtml(dreamRunConversation(run), { testId: "run" })}</div>
         <label class="ems-label" style="margin-top:8px">${esc(t("运行详情", "Run detail"))}</label>
         <pre class="dream-diff">${esc(JSON.stringify(d, null, 2))}</pre>`;
     }).catch((e) => {
@@ -2474,6 +2955,7 @@ function openDreamRunModal(runId) {
         ${findings.length ? `<details class="advanced" style="margin-bottom:8px"><summary>${esc(t("Stage A 发现", "Stage A findings"))} (${findings.length})</summary><div class="archive-doc">${findings.map((f) => `<div>• ${esc(f.statement || f.text || "")} <span class="sub">[${esc((f.event_ids || []).join(", "))}]</span></div>`).join("")}</div></details>` : ""}
         ${(d.key_points || []).length ? `<details class="advanced" style="margin-bottom:8px"><summary>${esc(t("要点与待查问题", "Key points & open questions"))}</summary><div class="archive-doc">${esc((d.key_points || []).join("\n"))}${(d.open_questions || []).length ? `\n${esc(t("待查问题", "Open questions"))}:\n${esc((d.open_questions || []).join("\n"))}` : ""}</div></details>` : ""}
         ${(d.followups || []).length ? `<details class="advanced" style="margin-bottom:8px"><summary>${esc(t("Follow-up 记录", "Follow-ups"))} (${(d.followups || []).length})</summary><div class="archive-doc">${d.followups.map((f) => `${esc(t("问", "Q"))}: ${esc(f.question || "")}\n${esc(t("答", "A"))}: ${esc(f.answer || "—")}`).join("\n\n")}</div></details>` : ""}
+        <div style="margin-bottom:10px">${dreamConversationHtml(dreamRunConversation(run), { testId: "run" })}</div>
         <div id="dream-run-peek" class="dream-evidence" style="margin-bottom:8px"></div>
         <h3 style="margin:10px 0 6px;font-size:14px">${esc(t("核验结果", "Verification results"))} (${verifications.length})</h3>
         <div id="dream-run-verifications">${verifications.length ? verifications.map(renderVerification).join("") : `<div class="sub">${esc(t("本轮没有核验结果。", "No verification results in this run."))}</div>`}</div>
@@ -2890,12 +3372,8 @@ function dreamBudgetFields() {
     return Number.isFinite(value) ? value : fallback;
   };
   return {
-    timeout: Math.max(1, num("dreaming-timeout", old.timeout ?? 120)),
-    temperature: Math.max(0, num("dreaming-temperature", old.temperature ?? 0.2)),
     max_model_calls: Math.max(1, Math.round(num("dreaming-max-model-calls", old.max_model_calls ?? 20))),
     max_tool_calls: Math.max(0, Math.round(num("dreaming-max-tool-calls", old.max_tool_calls ?? 30))),
-    context_tokens: Math.max(512, Math.round(num("dreaming-context-tokens", old.context_tokens ?? 262144))),
-    max_output_tokens: Math.max(64, Math.round(num("dreaming-max-output-tokens", old.max_output_tokens ?? 32768))),
   };
 }
 
@@ -2907,7 +3385,6 @@ function dreamLegacyLlmFields(effort) {
   return {
     base_url: ($("dreaming-base-url")?.value || "").trim(),
     protocol,
-    path: ($("dreaming-path")?.value || "").trim(),
     model: ($("dreaming-model")?.value || "").trim(),
     api_key_env: ($("dreaming-api-key-env")?.value || "").trim(),
     reasoning_effort: effort,
@@ -2925,10 +3402,6 @@ function dreamBuildLlmPayload() {
     if (provider) {
       return {
         provider_id: provider.id,
-        protocol: provider.protocol || "openai-chat",
-        base_url: String(provider.base_url || ""),
-        path: String(provider.path || ""),
-        api_key_env: String(provider.api_key_env || ""),
         model: model || "",
         reasoning_effort: effort,
         ...dreamBudgetFields(),
@@ -2962,10 +3435,6 @@ function dreamBuildDeepPayload(activeLlm) {
   if (!provider) return effort ? { ...activeLlm, reasoning_effort: effort } : null;
   return {
     provider_id: provider.id,
-    protocol: provider.protocol || "openai-chat",
-    base_url: String(provider.base_url || ""),
-    path: String(provider.path || ""),
-    api_key_env: String(provider.api_key_env || ""),
     model: model || "",
     reasoning_effort: effort,
     ...dreamBudgetFields(),
@@ -3005,18 +3474,13 @@ function renderDreamingConfig(cfg) {
   set("dreaming-threshold", d.events_threshold);
   set("dreaming-idle", d.idle_minutes);
   set("dreaming-max-wait", d.max_wait_hours);
-  set("dreaming-timeout", llm.timeout);
   const protocol = DREAM_PROTOCOL_OPTIONS.some(([value]) => value === llm.protocol) ? llm.protocol : "openai-chat";
   set("dreaming-protocol", protocol);
   set("dreaming-base-url", llm.base_url);
-  set("dreaming-path", llm.path || dreamDefaultPath(protocol));
   set("dreaming-model", llm.model);
   set("dreaming-api-key-env", llm.api_key_env);
-  set("dreaming-temperature", llm.temperature);
   set("dreaming-max-model-calls", llm.max_model_calls);
   set("dreaming-max-tool-calls", llm.max_tool_calls);
-  set("dreaming-context-tokens", llm.context_tokens);
-  set("dreaming-max-output-tokens", llm.max_output_tokens);
   set("dreaming-custom-prompt", d.custom_prompt || "");
   renderDreamingProviderSummary();
   renderDreamingModelSelect(d, providers);
@@ -3030,6 +3494,7 @@ function renderDreamingConfig(cfg) {
 const DREAM_PROVIDER_FIELDS = [
   "id", "name", "protocol", "base_url", "path", "api_key_env", "models",
   "timeout", "temperature", "reasoning_effort", "context_tokens", "max_output_tokens",
+  "extra_body",
 ];
 
 function dreamNewProviderDraft() {
@@ -3049,6 +3514,8 @@ function dreamNewProviderDraft() {
     reasoning_effort: "",
     context_tokens: 262144,
     max_output_tokens: 32768,
+    extra_body: {},
+    clear_api_key: false,
   };
 }
 
@@ -3056,10 +3523,15 @@ function dreamProviderPayload(p) {
   const out = {};
   for (const key of DREAM_PROVIDER_FIELDS) {
     if (p && p[key] !== undefined && p[key] !== null) {
-      out[key] = Array.isArray(p[key]) ? p[key].map((m) => String(m)) : p[key];
+      if (key === "extra_body") {
+        if (typeof p[key] === "object" && !Array.isArray(p[key])) out[key] = { ...p[key] };
+      } else {
+        out[key] = Array.isArray(p[key]) ? p[key].map((m) => String(m)) : p[key];
+      }
     }
   }
   if (p && p.api_key) out.api_key = String(p.api_key);
+  else if (p && p.clear_api_key) out.clear_api_key = true;
   return out;
 }
 
@@ -3149,13 +3621,22 @@ function renderDreamProviderModalFields() {
   set("provider-name", draft.name || "");
   set("provider-protocol", draft.protocol || "openai-chat");
   set("provider-base-url", draft.base_url || "");
-  set("provider-path", draft.path || "");
   set("provider-api-key", "");
   set("provider-api-key-env", draft.api_key_env || "");
-  set("provider-timeout", draft.timeout ?? 120);
-  set("provider-temperature", draft.temperature ?? 0.2);
   set("provider-context-tokens", draft.context_tokens ?? 262144);
   set("provider-max-output-tokens", draft.max_output_tokens ?? 32768);
+  const advancedJson = $("provider-advanced-json");
+  if (advancedJson) {
+    const text = JSON.stringify({
+      path: String(draft.path || ""),
+      timeout: Number.isFinite(Number(draft.timeout)) ? Number(draft.timeout) : 120,
+      temperature: Number.isFinite(Number(draft.temperature)) ? Number(draft.temperature) : 0.2,
+      extra_body: draft.extra_body && typeof draft.extra_body === "object" && !Array.isArray(draft.extra_body)
+        ? draft.extra_body : {},
+    }, null, 2);
+    advancedJson.value = text;
+    advancedJson.dataset.draftJson = text;
+  }
   const effortSel = $("provider-reasoning-effort");
   if (effortSel) {
     const effort = String(draft.reasoning_effort || "").trim();
@@ -3165,20 +3646,38 @@ function renderDreamProviderModalFields() {
     if (effortSel.selectedIndex < 0) effortSel.value = "";
   }
   set("provider-model-input", "");
-  const keyState = $("provider-key-state");
-  if (keyState) {
-    keyState.textContent = draft.id
-      ? (draft.has_api_key
-        ? t("已保存密钥；留空则保持不变", "A key is saved; leave blank to keep it")
-        : t("尚未保存密钥", "No key saved"))
-      : t("密钥只写不读，保存后不会回显", "Key is write-only and never shown again");
-  }
+  dreamRenderProviderKeyState();
   const delBtn = $("provider-delete-btn");
   if (delBtn) delBtn.hidden = !draft.id;
   dreamSetProviderError("");
   dreamProviderTestMsg("");
   renderDreamProviderList();
   renderDreamProviderModels();
+}
+
+function dreamRenderProviderKeyState() {
+  const draft = dreamProviderDraft || dreamNewProviderDraft();
+  const keyState = $("provider-key-state");
+  if (keyState) {
+    if (draft.clear_api_key) {
+      keyState.textContent = t("保存后将清除已保存密钥", "The saved key will be removed on save");
+    } else {
+      keyState.textContent = draft.id
+        ? (draft.has_api_key
+          ? t("已保存密钥；留空则保持不变", "A key is saved; leave blank to keep it")
+          : t("尚未保存密钥", "No key saved"))
+        : t("密钥只写不读，保存后不会回显", "Key is write-only and never shown again");
+    }
+  }
+  const clearBtn = $("provider-clear-key-btn");
+  if (clearBtn) {
+    const canClear = Boolean(draft.id && draft.has_api_key);
+    clearBtn.hidden = !canClear;
+    clearBtn.textContent = draft.clear_api_key
+      ? t("取消清除密钥", "Keep saved key")
+      : t("清除已保存密钥", "Remove saved key");
+    clearBtn.setAttribute("aria-pressed", draft.clear_api_key ? "true" : "false");
+  }
 }
 
 function renderDreamProviderModal() {
@@ -3208,8 +3707,65 @@ function editDreamProvider(id) {
     reasoning_effort: p.reasoning_effort || "",
     context_tokens: p.context_tokens ?? fresh.context_tokens,
     max_output_tokens: p.max_output_tokens ?? fresh.max_output_tokens,
+    extra_body: p.extra_body && typeof p.extra_body === "object" && !Array.isArray(p.extra_body) ? { ...p.extra_body } : {},
+    clear_api_key: false,
   };
+  const adv = $("provider-advanced");
+  if (adv) adv.open = false;
   renderDreamProviderModal();
+}
+
+function dreamParseProviderAdvanced(draft) {
+  const defaults = {
+    path: String(draft.path || ""),
+    timeout: Number.isFinite(Number(draft.timeout)) ? Number(draft.timeout) : 120,
+    temperature: Number.isFinite(Number(draft.temperature)) ? Number(draft.temperature) : 0.2,
+    extra_body: draft.extra_body && typeof draft.extra_body === "object" && !Array.isArray(draft.extra_body)
+      ? { ...draft.extra_body } : {},
+  };
+  const advancedJson = $("provider-advanced-json");
+  const raw = advancedJson ? String(advancedJson.value || "").trim() : "";
+  if (!raw) return defaults;
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    throw new Error(t("高级配置不是合法 JSON：", "Advanced config is not valid JSON: ") + String(e?.message || e));
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(t("高级配置必须是 JSON 对象", "Advanced config must be a JSON object"));
+  }
+  const allowed = new Set(["path", "timeout", "temperature", "extra_body"]);
+  const unknown = Object.keys(parsed).filter((k) => !allowed.has(k));
+  if (unknown.length) {
+    throw new Error(t("高级配置包含未知字段：", "Advanced config has unknown fields: ") + unknown.join(", "));
+  }
+  const out = { ...defaults };
+  if (Object.prototype.hasOwnProperty.call(parsed, "path")) {
+    if (typeof parsed.path !== "string") throw new Error(t("高级配置 path 必须是字符串", "Advanced config path must be a string"));
+    out.path = parsed.path.trim();
+  }
+  if (Object.prototype.hasOwnProperty.call(parsed, "timeout")) {
+    const value = Number(parsed.timeout);
+    if (!Number.isFinite(value) || value <= 0) {
+      throw new Error(t("高级配置 timeout 需为大于 0 的数字", "Advanced config timeout must be a number > 0"));
+    }
+    out.timeout = value;
+  }
+  if (Object.prototype.hasOwnProperty.call(parsed, "temperature")) {
+    const value = Number(parsed.temperature);
+    if (!Number.isFinite(value) || value < 0 || value > 2) {
+      throw new Error(t("高级配置 temperature 需在 0 到 2 之间", "Advanced config temperature must be between 0 and 2"));
+    }
+    out.temperature = value;
+  }
+  if (Object.prototype.hasOwnProperty.call(parsed, "extra_body")) {
+    if (!parsed.extra_body || typeof parsed.extra_body !== "object" || Array.isArray(parsed.extra_body)) {
+      throw new Error(t("高级配置 extra_body 必须是 JSON 对象", "Advanced config extra_body must be a JSON object"));
+    }
+    out.extra_body = parsed.extra_body;
+  }
+  return out;
 }
 
 function dreamSyncProviderDraftFromForm() {
@@ -3217,8 +3773,8 @@ function dreamSyncProviderDraftFromForm() {
   draft.name = ($("provider-name")?.value || "").trim();
   draft.protocol = $("provider-protocol")?.value || "openai-chat";
   draft.base_url = ($("provider-base-url")?.value || "").trim();
-  draft.path = ($("provider-path")?.value || "").trim();
   draft.api_key = ($("provider-api-key")?.value || "").trim();
+  if (draft.api_key) draft.clear_api_key = false;
   draft.api_key_env = ($("provider-api-key-env")?.value || "").trim();
   const numberField = (id, fallback) => {
     const raw = $(id)?.value;
@@ -3227,10 +3783,19 @@ function dreamSyncProviderDraftFromForm() {
     return Number.isFinite(value) ? value : NaN;
   };
   draft.reasoning_effort = $("provider-reasoning-effort")?.value || "";
-  draft.timeout = numberField("provider-timeout", draft.timeout ?? 120);
-  draft.temperature = numberField("provider-temperature", draft.temperature ?? 0.2);
   draft.context_tokens = numberField("provider-context-tokens", draft.context_tokens ?? 262144);
   draft.max_output_tokens = numberField("provider-max-output-tokens", draft.max_output_tokens ?? 32768);
+  const advanced = $("provider-advanced");
+  const advancedJson = $("provider-advanced-json");
+  const rawAdvanced = advancedJson ? String(advancedJson.value || "").trim() : "";
+  const renderedAdvanced = advancedJson ? String(advancedJson.dataset.draftJson || "").trim() : "";
+  if ((advanced && advanced.open) || (rawAdvanced && rawAdvanced !== renderedAdvanced)) {
+    const parsed = dreamParseProviderAdvanced(draft);
+    draft.path = parsed.path;
+    draft.timeout = parsed.timeout;
+    draft.temperature = parsed.temperature;
+    draft.extra_body = parsed.extra_body;
+  }
   return draft;
 }
 
@@ -3242,10 +3807,14 @@ function dreamProviderConnectionBody(extra = {}) {
     api_key_env: draft.api_key_env || "",
     path: draft.path || "",
     timeout: Number.isFinite(draft.timeout) ? draft.timeout : 120,
+    temperature: Number.isFinite(draft.temperature) ? draft.temperature : 0.2,
+    extra_body: draft.extra_body && typeof draft.extra_body === "object" && !Array.isArray(draft.extra_body)
+      ? draft.extra_body : {},
     ...extra,
   };
   if (draft.id && dreamProviderById(draft.id)) body.provider_id = draft.id;
   if (draft.api_key) body.api_key = draft.api_key;
+  else if (draft.clear_api_key) body.clear_api_key = true;
   return body;
 }
 
@@ -3286,7 +3855,15 @@ async function pullDreamProviderModels() {
 async function probeDreamProvider() {
   const btn = $("provider-test-btn");
   dreamSetProviderError("");
-  const draft = dreamSyncProviderDraftFromForm();
+  let draft;
+  try {
+    draft = dreamSyncProviderDraftFromForm();
+  } catch (e) {
+    const message = String(e?.message || e);
+    dreamSetProviderError(message);
+    dreamProviderTestMsg(t("连接失败：", "Connection failed: ") + message, "err");
+    return;
+  }
   const model = (draft.models && draft.models[0]) || (($("provider-model-input")?.value || "").trim());
   if (!model) {
     dreamSetProviderError(t("请先选择或填写一个模型", "Select or enter a model first"));
@@ -3313,7 +3890,13 @@ async function probeDreamProvider() {
 async function saveDreamProvider() {
   const btn = $("provider-save-btn");
   dreamSetProviderError("");
-  const draft = dreamSyncProviderDraftFromForm();
+  let draft;
+  try {
+    draft = dreamSyncProviderDraftFromForm();
+  } catch (e) {
+    dreamSetProviderError(String(e?.message || e));
+    return;
+  }
   if (!draft.name) {
     dreamSetProviderError(t("请填写端点名称", "Enter an endpoint name"));
     return;
@@ -3352,7 +3935,10 @@ async function saveDreamProvider() {
   payload.reasoning_effort = draft.reasoning_effort || "";
   payload.context_tokens = Math.round(Number(draft.context_tokens));
   payload.max_output_tokens = Math.round(Number(draft.max_output_tokens));
+  payload.extra_body = draft.extra_body && typeof draft.extra_body === "object" && !Array.isArray(draft.extra_body)
+    ? draft.extra_body : {};
   if (draft.api_key) payload.api_key = draft.api_key;
+  else if (draft.clear_api_key) payload.clear_api_key = true;
   const next = [];
   for (const p of providers) {
     if (String(p.id) === String(id)) next.push(dreamProviderPayload(payload));
@@ -3382,6 +3968,8 @@ async function saveDreamProvider() {
       reasoning_effort: savedProvider?.reasoning_effort || payload.reasoning_effort || "",
       context_tokens: savedProvider?.context_tokens ?? payload.context_tokens ?? fresh.context_tokens,
       max_output_tokens: savedProvider?.max_output_tokens ?? payload.max_output_tokens ?? fresh.max_output_tokens,
+      extra_body: savedProvider?.extra_body || payload.extra_body || {},
+      clear_api_key: false,
     };
     renderDreamingConfig(saved);
     renderDreamProviderModal();
@@ -3425,6 +4013,8 @@ function openDreamEndpointsModal() {
   dreamProviderDraft = dreamNewProviderDraft();
   const modal = $("dream-providers-modal");
   if (!modal) return;
+  const adv = $("provider-advanced");
+  if (adv) adv.open = false;
   renderDreamProviderModal();
   modal.hidden = false;
   modal.classList.add("on");
@@ -3489,6 +4079,7 @@ if ($("engine-dreaming-card") && $("dreaming-save-btn")) {
 }
 
 if ($("dream-open-btn")) $("dream-open-btn").onclick = () => openDreamConfigModal({});
+if ($("dream-incremental-btn")) $("dream-incremental-btn").onclick = () => runDreamIncremental();
 if ($("dream-settings-btn")) {
   $("dream-settings-btn").onclick = () => {
     showTab("settings");
@@ -3544,6 +4135,8 @@ if ($("dream-providers-modal")) {
 if ($("dream-provider-add")) {
   $("dream-provider-add").onclick = () => {
     dreamProviderDraft = dreamNewProviderDraft();
+    const adv = $("provider-advanced");
+    if (adv) adv.open = false;
     renderDreamProviderModal();
   };
 }
@@ -3559,6 +4152,35 @@ if ($("provider-protocol")) {
     if (!dreamProviderDraft) return;
     dreamProviderDraft.protocol = $("provider-protocol").value || "openai-chat";
     dreamProviderDraft.path = "";
+    const advancedJson = $("provider-advanced-json");
+    if (advancedJson) {
+      const raw = String(advancedJson.value || "").trim();
+      const rendered = String(advancedJson.dataset.draftJson || "").trim();
+      if (!raw || raw === rendered) {
+        const text = JSON.stringify({
+          path: "",
+          timeout: Number.isFinite(Number(dreamProviderDraft.timeout)) ? Number(dreamProviderDraft.timeout) : 120,
+          temperature: Number.isFinite(Number(dreamProviderDraft.temperature)) ? Number(dreamProviderDraft.temperature) : 0.2,
+          extra_body: dreamProviderDraft.extra_body && typeof dreamProviderDraft.extra_body === "object" && !Array.isArray(dreamProviderDraft.extra_body)
+            ? dreamProviderDraft.extra_body : {},
+        }, null, 2);
+        advancedJson.value = text;
+        advancedJson.dataset.draftJson = text;
+      }
+    }
+  };
+}
+if ($("provider-clear-key-btn")) {
+  $("provider-clear-key-btn").onclick = () => {
+    const draft = dreamProviderDraft || (dreamProviderDraft = dreamNewProviderDraft());
+    if (!draft.id || !draft.has_api_key) return;
+    draft.clear_api_key = !draft.clear_api_key;
+    if (draft.clear_api_key) {
+      draft.api_key = "";
+      const keyInput = $("provider-api-key");
+      if (keyInput) keyInput.value = "";
+    }
+    dreamRenderProviderKeyState();
   };
 }
 if ($("provider-model-input")) {
@@ -4080,7 +4702,61 @@ async function selectGraphNode(id) {
       <div>
         <label class="ems-label" style="margin-top:4px">${esc(t("关联关系边", "Connected edges"))} (${connected.length})</label>
         <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px">${edgesHtml}</div>
+      </div>
+      <div class="graph-node-forget" style="margin-top:10px">
+        <button type="button" class="btn danger" id="graph-node-forget-btn" data-forget-event="${esc(node.id)}">${esc(t("遗忘此记忆", "Forget this memory"))}</button>
+        <div class="ems-error" id="graph-node-forget-confirm" data-forget-confirm hidden style="margin-top:8px">
+          <div>${esc(t("确认遗忘这条记忆？相关连边和整理证据会一并移除", "Forget this memory? Related edges and organization evidence will also be removed."))}</div>
+          <div class="row" style="margin-top:8px">
+            <button type="button" class="btn" id="graph-node-forget-cancel">${esc(t("取消", "Cancel"))}</button>
+            <button type="button" class="btn danger" id="graph-node-forget-submit" data-forget-confirm-submit>${esc(t("确认遗忘", "Forget"))}</button>
+          </div>
+        </div>
+        <div class="sub" id="graph-node-forget-msg" data-forget-error role="alert" hidden style="margin-top:6px"></div>
       </div>`;
+    const forgetBtn = body.querySelector("#graph-node-forget-btn");
+    const forgetConfirm = body.querySelector("#graph-node-forget-confirm");
+    const forgetMsg = body.querySelector("#graph-node-forget-msg");
+    const forgetSubmit = body.querySelector("#graph-node-forget-submit");
+    const forgetCancel = body.querySelector("#graph-node-forget-cancel");
+    const showForgetMsg = (msg) => {
+      if (!forgetMsg) return;
+      forgetMsg.textContent = msg || "";
+      forgetMsg.hidden = !msg;
+    };
+    if (forgetBtn && forgetConfirm) {
+      forgetBtn.onclick = () => {
+        showForgetMsg("");
+        forgetConfirm.hidden = false;
+        forgetBtn.hidden = true;
+      };
+    }
+    if (forgetCancel) {
+      forgetCancel.onclick = () => {
+        forgetConfirm.hidden = true;
+        if (forgetBtn) forgetBtn.hidden = false;
+        showForgetMsg("");
+      };
+    }
+    if (forgetSubmit) {
+      forgetSubmit.onclick = async () => {
+        forgetSubmit.disabled = true;
+        showForgetMsg("");
+        try {
+          await api(`/api/mem/events/${encodeURIComponent(node.id)}/forget`, {});
+          toast(t("已遗忘", "Memory forgotten"), "ok");
+          graphState.semanticHits = null;
+          if ($("graph-search-input")) $("graph-search-input").value = "";
+          if ($("graph-search-clear")) $("graph-search-clear").style.display = "none";
+          closeGraphInspector();
+          await refreshGraph();
+          await refreshOverview().catch(() => {});
+        } catch (e) {
+          showForgetMsg(t("遗忘失败：", "Could not forget memory: ") + String(e?.message || e));
+          forgetSubmit.disabled = false;
+        }
+      };
+    }
     body.querySelectorAll("button[data-edge-key]").forEach((btn) => {
       btn.onclick = () => {
         const edge = graphState.edges.find((e) => e.key === btn.dataset.edgeKey);

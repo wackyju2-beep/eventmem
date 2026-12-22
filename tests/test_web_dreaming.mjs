@@ -119,6 +119,7 @@ function defaultClaims() {
     {
       id: 'c1', version: 3, status: 'pending', scope: '*', file: 'preferences.md', section: 'preferences',
       text: '优先复现再修改', evidence: [{ event_id: 1, role: 'support' }],
+      run_id: 8, last_run_id: 8, run_kind: 'deep',
       versions: [
         { version: 1, status: 'candidate', created_ts: 1700000000, text: '旧版本一' },
         { version: 2, status: 'proposed', created_ts: 1700000100, text: '旧版本二' },
@@ -134,6 +135,14 @@ function defaultClaims() {
 }
 
 function deepRun(over = {}) {
+  const conversation = [
+    { role: 'system', content: '系统提示：整理记忆' },
+    { role: 'user', content: '用户问题：最近有哪些决定？' },
+    { role: 'assistant', content: '我先看看事件。', reasoning: '需要检索相关事件', tool_calls: [
+      { id: 'call-1', name: 'search_events', arguments: '{"query":"决定","limit":5}' },
+    ] },
+    { role: 'tool', tool_call_id: 'call-1', name: 'search_events', content: '{"events":[1,2]}' },
+  ];
   const base = {
     id: 8,
     kind: 'deep',
@@ -158,6 +167,7 @@ function deepRun(over = {}) {
       key_points: [],
       open_questions: [],
       followups: [],
+      conversation,
       conflicts: [],
       verification_conflicts: [],
       auto_apply_conflicts: [],
@@ -166,8 +176,13 @@ function deepRun(over = {}) {
   return {
     ...base,
     ...over,
+    conversation: over.conversation || conversation,
     detail: { ...base.detail, ...(over.detail || {}) },
   };
+}
+
+function dreamRunConversation(run) {
+  return run?.conversation || run?.detail?.conversation || [];
 }
 
 function mountApp({
@@ -180,6 +195,8 @@ function mountApp({
   configError = '',
   providers = null,
   dreaming = null,
+  incrementalResult = null,
+  stats = null,
 } = {}) {
   const dom = new JSDOM(HTML, { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
@@ -196,11 +213,17 @@ function mountApp({
   }
   let currentClaims = structuredClone(claims);
   let currentRuns = structuredClone(runs);
+  let currentStats = {
+    events: 2, edges: 1, pairs: 1, kinds: { '决定': 1, '结果': 1 }, projects: [],
+    ...(stats ? structuredClone(stats) : {}),
+  };
   let currentDreamStatus = structuredClone(dreamStatusData) || {
     enabled: true, llm_configured: true, next_trigger_ts: null, last_run: null, pending_changes: 2,
   };
   let currentDream404 = dream404;
   let currentConfigError = configError;
+  let currentIncrementalResult = incrementalResult || { ok: true, status: 'ok', runs: [{ id: 10, kind: 'incremental', status: 'ok' }] };
+  let currentIncrementalError = null;
 
   if (seen) window.localStorage.setItem(KEY, 'done');
   window.HTMLCanvasElement.prototype.getContext = () => null;
@@ -219,7 +242,16 @@ function mountApp({
       return json(200, lang === 'en' ? { lang: 'en', map: {} } : { lang: 'zh', map: {} });
     }
     if (u.includes('api/health')) return json(200, { schema: 12, pid: 101, db: 'test.db', instance_id: 'inst-1' });
-    if (u.includes('api/stats')) return json(200, { events: 2, edges: 1, pairs: 1, kinds: { '决定': 1, '结果': 1 }, projects: [] });
+    if (u.includes('api/stats')) return json(200, structuredClone(currentStats));
+    if (p === '/api/edges/clear' && isPost) {
+      currentStats.edges = 0;
+      currentStats.pairs = 0;
+      return json(200, { ok: true, edges: 5, pairs: 9 });
+    }
+    if (p === '/api/notices/clear' && isPost) {
+      currentStats.failures = { count: 0, last: [] };
+      return json(200, { ok: true, cleared: 2 });
+    }
     if (u.includes('api/status')) return json(200, { backends: [], runs: [], paused: false });
     if (u.includes('api/models')) return json(200, structuredClone(DEFAULT_MODELS));
     if (u.includes('api/job')) return json(200, { job: { state: 'idle', done: 0, total: 0 } });
@@ -238,7 +270,12 @@ function mountApp({
               const old = oldById.get(p.id) || {};
               const out = { ...p };
               delete out.api_key;
-              out.has_api_key = Boolean(p.api_key || old.has_api_key || old.api_key);
+              if (out.clear_api_key) {
+                out.has_api_key = false;
+                delete out.clear_api_key;
+              } else {
+                out.has_api_key = Boolean(p.api_key || old.has_api_key || old.api_key);
+              }
               return out;
             });
           }
@@ -319,21 +356,56 @@ function mountApp({
       if (p === '/api/dream/status') return json(200, structuredClone(currentDreamStatus));
       if (p === '/api/dream/claims' && !isPost) {
         const q = new URL('http://x/' + u).searchParams;
-        const status = q.get('status');
-        const statuses = status ? status.split(',') : null;
+        const statuses = q.get('statuses') || q.get('status');
+        const statusList = statuses ? statuses.split(',') : null;
         const project = q.get('project');
         const list = currentClaims.filter((c) =>
-          (!statuses || statuses.includes(c.status)) && (!project || c.project === project || c.scope === project));
+          (!statusList || statusList.includes(c.status)) && (!project || c.project === project || c.scope === project));
         return json(200, { claims: structuredClone(list) });
       }
-      const claimAction = p.match(/^\/api\/dream\/claims\/([^/]+)\/(confirm|restore)$/);
+      if (p === '/api/dream/incremental' && isPost) {
+        if (currentIncrementalError) return json(currentIncrementalError.status, { error: currentIncrementalError.error });
+        return json(200, structuredClone(currentIncrementalResult));
+      }
+      const claimAction = p.match(/^\/api\/dream\/claims\/([^/]+)\/(confirm|restore|reject|revise)$/);
       if (claimAction && isPost) {
         const id = decodeURIComponent(claimAction[1]);
         const claim = currentClaims.find((c) => c.id === id);
         if (!claim) return json(404, { error: 'not found' });
-        claim.status = claimAction[2] === 'confirm' ? 'human_confirmed' : 'human_confirmed';
-        if (claimAction[2] === 'confirm' && body && body.version != null) {
+        const kind = claimAction[2];
+        if (['confirm', 'reject', 'revise'].includes(kind) && body && body.version != null && Number(body.version) !== Number(claim.version)) {
           if (body.version !== claim.version) return json(409, { error: 'version conflict', latest_diff: '- a\n+ b' });
+        }
+        if (kind === 'confirm') {
+          claim.status = 'human_confirmed';
+          return json(200, { ok: true, claim: structuredClone(claim) });
+        }
+        if (kind === 'restore') {
+          claim.status = 'human_confirmed';
+          return json(200, { ok: true, claim: structuredClone(claim) });
+        }
+        if (kind === 'reject') {
+          claim.status = 'rejected';
+          claim.reject_reason = body?.reason || '';
+          return json(200, { ok: true, claim: structuredClone(claim) });
+        }
+        if (kind === 'revise') {
+          claim.version = Number(claim.version || 1) + 1;
+          claim.text = `修订后：${body?.question || ''}`;
+          claim.status = 'pending';
+          claim.reject_reason = '';
+          const revisedRun = deepRun({ id: 11, kind: 'deep', status: 'ok' });
+          const revisedConversation = [
+            ...revisedRun.conversation,
+            { role: 'assistant', content: '已按意见重改，待你确认' },
+          ];
+          revisedRun.conversation = revisedConversation;
+          revisedRun.detail = { ...revisedRun.detail, conversation: revisedConversation };
+          currentRuns = [revisedRun, ...currentRuns];
+          return json(200, {
+            ok: true, claim: structuredClone(claim), run: structuredClone(revisedRun),
+            conversation: structuredClone(revisedConversation), reply: '已按意见重改，待你确认',
+          });
         }
         return json(200, { ok: true, claim: structuredClone(claim) });
       }
@@ -341,7 +413,14 @@ function mountApp({
       if (claimDetail && !isPost) {
         const id = decodeURIComponent(claimDetail[1]);
         const claim = currentClaims.find((c) => c.id === id);
-        return claim ? json(200, structuredClone(claim)) : json(404, { error: 'not found' });
+        if (!claim) return json(404, { error: 'not found' });
+        const run = currentRuns.find((r) => r.id === (claim.last_run_id ?? claim.run_id));
+        return json(200, {
+          ...structuredClone(claim),
+          conversation: structuredClone((run && dreamRunConversation(run)) || []),
+          run_id: claim.run_id ?? claim.last_run_id ?? null,
+          run_kind: claim.run_kind || null,
+        });
       }
       const runAction = p.match(/^\/api\/dream\/runs\/(\d+)\/(resume|rollback|followup|apply)$/);
       if (runAction && isPost) {
@@ -401,6 +480,10 @@ function mountApp({
       return json(200, { ok: true });
     }
     if (u.includes('api/mem/archive')) return json(200, structuredClone(currentArchive));
+    if (u.includes('api/mem/events/') && isPost && p.endsWith('/forget')) {
+      const id = Number(p.split('/').slice(-2)[0]);
+      return json(200, { ok: true, id, removed: 1 });
+    }
     if (u.includes('api/mem/events/')) {
       const id = Number(p.split('/').pop());
       return json(200, { id, kind: '决定', ts: 1700000100, project: 'alpha-proj', text: 'Evidence event ' + id });
@@ -422,6 +505,8 @@ function mountApp({
     dom, window, el, all, tick, close, fetchCalls,
     setDream404: (v) => { currentDream404 = v; },
     setConfigError: (v) => { currentConfigError = v; },
+    setIncremental: (v) => { currentIncrementalResult = structuredClone(v); currentIncrementalError = null; },
+    setIncrementalError: (v) => { currentIncrementalError = v; },
     setRuns: (next) => { currentRuns = structuredClone(next); },
     setClaims: (next) => { currentClaims = structuredClone(next); },
   };
@@ -441,12 +526,11 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   // All Dreaming/Settings form controls use the unified classes; no bare legacy inputs.
   for (const id of ['dreaming-enabled', 'dreaming-model-select', 'dreaming-effort', 'dreaming-effort-custom',
     'dreaming-deep-model', 'dreaming-deep-effort', 'dreaming-deep-effort-custom',
-    'dreaming-base-url', 'dreaming-model', 'dreaming-api-key-env', 'dreaming-protocol', 'dreaming-path',
-    'dreaming-threshold', 'dreaming-idle', 'dreaming-max-wait', 'dreaming-timeout', 'dreaming-temperature',
-    'dreaming-max-model-calls', 'dreaming-max-tool-calls', 'dreaming-context-tokens', 'dreaming-max-output-tokens',
+    'dreaming-base-url', 'dreaming-model', 'dreaming-api-key-env', 'dreaming-protocol',
+    'dreaming-threshold', 'dreaming-idle', 'dreaming-max-wait', 'dreaming-max-model-calls', 'dreaming-max-tool-calls',
     'dreaming-custom-prompt', 'dream-cfg-project', 'dream-cfg-mode', 'dream-cfg-prompt', 'dream-cfg-model',
     'dream-cfg-effort', 'dream-cfg-effort-custom', 'provider-name', 'provider-protocol', 'provider-base-url',
-    'provider-api-key', 'provider-api-key-env', 'provider-model-input']) {
+    'provider-api-key', 'provider-api-key-env', 'provider-model-input', 'provider-advanced-json']) {
     const re = new RegExp(`<[^>]*id="${id}"[^>]*>`);
     const tag = HTML.match(re)?.[0] || '';
     assert.ok(tag, `missing element #${id}`);
@@ -460,6 +544,15 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   for (const tab of ['dream-provider-add', 'provider-save-btn', 'provider-test-btn', 'provider-delete-btn', 'provider-models-pull', 'provider-model-add']) {
     assert.match(HTML, new RegExp(`id="${tab}"`), `missing #${tab}`);
   }
+  assert.match(HTML, /<details id="provider-advanced"[^>]*class="advanced"/);
+  assert.doesNotMatch(HTML, /<details[^>]*id="provider-advanced"[^>]*open/);
+  assert.match(HTML, /id="provider-clear-key-btn"/);
+  // Endpoint parameters are managed in the provider's advanced config, not the standalone settings card.
+  for (const id of ['dreaming-path', 'dreaming-timeout', 'dreaming-temperature', 'dreaming-context-tokens', 'dreaming-max-output-tokens',
+    'provider-path', 'provider-timeout', 'provider-temperature']) {
+    assert.doesNotMatch(HTML, new RegExp(`id="${id}"`), `#${id} must no longer be a standalone field`);
+  }
+  assert.match(HTML, /id="dreaming-provider-advanced-hint"/);
   // Provider manager and the launch modal are opaque overlays, closed by default.
   assert.match(HTML, /<div class="modal-backdrop" id="dream-providers-modal" hidden aria-hidden="true">[\s\S]*?<div class="modal modal-dream-providers"/);
   assert.match(STYLE_CSS, /\.modal\.modal-dream-providers\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*32px\)/);
@@ -472,17 +565,32 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   assert.equal((HTML.match(/id="archive-pulse-card"/g) || []).length, 1, 'Archive keeps its pulse card');
   assert.match(HTML, /id="tab-dreaming"[\s\S]*?id="dream-claims-card"[\s\S]*?id="dream-ops-card"[\s\S]*?<\/section>/);
   assert.match(HTML, /<section id="tab-dreaming">[\s\S]*?<div class="archive-kicker">01 \/ REVIEW<\/div>[\s\S]*?data-i18n="待审核"[\s\S]*?<div class="archive-kicker">02 \/ TIMELINE<\/div>[\s\S]*?data-i18n="整理记录"/);
-  // Compact Dreaming top bar: status pill + actions only; no hero kicker, title or mechanism blurb.
+  // Dreaming top section restores kicker, title, blurb, status pill and actions.
   const heroMatch = HTML.match(/<div class="card dream-hero"[\s\S]*?<div class="card" id="dream-claims-card"/);
   assert.ok(heroMatch, 'dream hero card must precede claims card');
   const heroHtml = heroMatch[0];
-  assert.doesNotMatch(heroHtml, /archive-kicker/);
-  assert.doesNotMatch(heroHtml, /<h2/);
-  assert.doesNotMatch(heroHtml, /模型在后台整理零散记忆/);
+  assert.match(heroHtml, /<div class="archive-kicker">DREAMING<\/div>/);
+  assert.match(heroHtml, /<h2[^>]*data-i18n="梦境整理"[^>]*>梦境整理<\/h2>/);
+  assert.match(heroHtml, /data-i18n="在这里确认或恢复条目；点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。"/);
+  assert.match(heroHtml, /id="dream-incremental-btn"[^>]*data-i18n="整理新增"/);
+  assert.match(heroHtml, /id="dream-incremental-notice"[^>]*style="display:none/);
+  assert.match(heroHtml, /id="dream-incremental-error"[^>]*style="display:none/);
   assert.match(heroHtml, /id="dream-status-pill"/);
   assert.match(heroHtml, /id="dream-open-btn"/);
   assert.match(heroHtml, /id="dream-run-panel"/);
-  assert.match(HTML, /id="tab-settings"[\s\S]*?id="engine-dreaming-card"[\s\S]*?id="dreaming-advanced"[\s\S]*?id="dreaming-path"[\s\S]*?id="memory-budget-card"/);
+  assert.match(HTML, /id="tab-settings"[\s\S]*?id="engine-dreaming-card"[\s\S]*?id="dreaming-advanced"[\s\S]*?id="dreaming-max-model-calls"[\s\S]*?id="memory-budget-card"/);
+  // Memory-maintenance card owns failed-turn notices and edge/decision reset, not the Archive tab.
+  const maintenanceHtml = HTML.match(/<div class="card" id="settings-maintenance-card"[\s\S]*?<\/div>\s*<\/div>\s*<div class="card" id="memory-budget-card"/)?.[0]
+    || HTML.slice(HTML.indexOf('id="settings-maintenance-card"'), HTML.indexOf('id="memory-budget-card"'));
+  for (const id of ['notice-card', 'notice-count', 'notices', 'notice-clear', 'edges-clear', 'edges-msg']) {
+    assert.ok(maintenanceHtml.includes(`id="${id}"`), `memory-maintenance card must contain #${id}`);
+  }
+  assert.ok(HTML.indexOf('id="settings-service-card"') < HTML.indexOf('id="settings-maintenance-card"'));
+  assert.ok(HTML.indexOf('id="settings-maintenance-card"') < HTML.indexOf('id="memory-budget-card"'));
+  const archiveTabHtml = HTML.match(/<section id="tab-archive"[^>]*>[\s\S]*?<\/section>/)?.[0] || '';
+  assert.ok(archiveTabHtml.includes('id="archive-pulse-card"'), 'Archive keeps its pulse card');
+  assert.doesNotMatch(archiveTabHtml, /id="notice-card"|id="edges-clear"/);
+  assert.match(HTML, /<option value="rejected"[^>]*data-i18n="已驳回"/);
   assert.ok(HTML.indexOf('id="engine-dreaming-card"') < HTML.indexOf('id="memory-budget-card"'));
   assert.ok(HTML.indexOf('id="memory-budget-card"') < HTML.indexOf('id="settings-logs-pane"'));
   // No custom inline modal backdrop CSS with translucency; modal backdrop is hidden-only via [hidden].
@@ -517,10 +625,15 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   assert.match(app.el('#dream-claims-card').textContent, /待审核/);
   assert.match(app.el('#dream-ops-card').textContent, /02 \/ TIMELINE/);
   assert.match(app.el('#dream-ops-card').textContent, /整理记录/);
-  assert.doesNotMatch(app.el('#dream-hero-card').textContent, /Deep Dreaming|DREAMING/);
+  assert.match(app.el('#dream-hero-card').textContent, /DREAMING/);
+  assert.match(app.el('#dream-hero-card').textContent, /梦境整理/);
+  assert.match(app.el('#dream-hero-card').textContent, /在这里确认或恢复条目/);
+  assert.equal(app.el('#dream-incremental-notice').style.display, 'none');
+  assert.equal(app.el('#dream-incremental-error').style.display, 'none');
   // Advanced options are collapsed by default, core fields visible outside <details>.
   assert.equal(app.el('#dreaming-advanced').open, false);
-  assert.equal(app.el('#dreaming-advanced').contains(app.el('#dreaming-path')), true);
+  assert.equal(app.el('#dreaming-advanced').contains(app.el('#dreaming-custom-prompt')), true);
+  assert.equal(app.el('#dreaming-advanced').contains(app.el('#dreaming-max-model-calls')), true);
   assert.equal(app.el('#dreaming-advanced').contains(app.el('#dreaming-model')), false);
   assert.equal(app.el('#dreaming-advanced').contains(app.el('#dreaming-custom-prompt')), true);
   // Legacy direct fields stay outside advanced so old configs remain fully editable.
@@ -533,6 +646,7 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   assert.equal(app.el('#dreaming-deep-model').closest('details'), null);
   assert.equal(app.el('#dreaming-model-select').closest('details'), null);
   assert.equal(app.el('#dreaming-effort').closest('details'), null);
+  assert.equal(app.el('#dreaming-provider-advanced-hint').hidden, false);
   assert.equal(app.el('#dream-providers-modal').hidden, true);
   assert.equal(app.el('#dreaming-enabled').type, 'checkbox');
   assert.equal(app.el('#dreaming-enabled').classList.contains('ems-check'), false);
@@ -568,16 +682,14 @@ test('Legacy Dreaming config without providers stays editable and saves direct l
   assert.equal(app.el('#dreaming-model').value, 'lev');
   assert.equal(app.el('#dreaming-api-key-env').value, '');
   assert.equal(app.el('#dreaming-advanced').open, false);
-  assert.equal(app.el('#dreaming-path').value, '/v1/chat/completions');
+  for (const id of ['dreaming-path', 'dreaming-timeout', 'dreaming-temperature', 'dreaming-context-tokens', 'dreaming-max-output-tokens']) {
+    assert.equal(app.el('#' + id), null, `endpoint config #${id} lives in provider advanced config, not standalone fields`);
+  }
   assert.equal(app.el('#dreaming-threshold').value, '50');
   assert.equal(app.el('#dreaming-idle').value, '60');
   assert.equal(app.el('#dreaming-max-wait').value, '12');
-  assert.equal(app.el('#dreaming-timeout').value, '60');
-  assert.equal(app.el('#dreaming-temperature').value, '0.2');
   assert.equal(app.el('#dreaming-max-model-calls').value, '40');
   assert.equal(app.el('#dreaming-max-tool-calls').value, '80');
-  assert.equal(app.el('#dreaming-context-tokens').value, '8192');
-  assert.equal(app.el('#dreaming-max-output-tokens').value, '2048');
   assert.equal(app.el('#dreaming-custom-prompt').value, '');
   assert.equal(app.el('#recall-user-preferences-chars').value, '3000');
   assert.equal(app.el('#recall-budget-tokens').value, '600');
@@ -604,16 +716,11 @@ test('Legacy Dreaming config without providers stays editable and saves direct l
   app.el('#dreaming-effort').value = 'high';
   app.el('#dreaming-effort').dispatchEvent(new app.window.Event('change'));
   app.el('#dreaming-advanced').open = true;
-  app.el('#dreaming-path').value = '/responses';
   app.el('#dreaming-threshold').value = '25';
   app.el('#dreaming-idle').value = '15';
   app.el('#dreaming-max-wait').value = '6';
-  app.el('#dreaming-timeout').value = '45';
-  app.el('#dreaming-temperature').value = '0.35';
   app.el('#dreaming-max-model-calls').value = '12';
   app.el('#dreaming-max-tool-calls').value = '24';
-  app.el('#dreaming-context-tokens').value = '4096';
-  app.el('#dreaming-max-output-tokens').value = '1024';
   app.el('#dreaming-custom-prompt').value = '强调决策';
   app.el('#recall-user-preferences-chars').value = '1200';
   app.el('#recall-budget-tokens').value = '800';
@@ -631,16 +738,11 @@ test('Legacy Dreaming config without providers stays editable and saves direct l
     provider_id: '',
     protocol: 'openai-responses',
     base_url: 'http://127.0.0.1:9999/v1',
-    path: '/responses',
     model: 'qwen2.5-7b-instruct',
     api_key_env: 'DREAM_KEY',
     reasoning_effort: 'high',
-    timeout: 45,
-    temperature: 0.35,
     max_model_calls: 12,
     max_tool_calls: 24,
-    context_tokens: 4096,
-    max_output_tokens: 1024,
   });
   assert.equal(saveCall.body.dreaming.deep_llm, null, 'deep follows current -> null');
   assert.deepEqual(saveCall.body.dreaming.providers, []);
@@ -722,6 +824,7 @@ test('Provider manager: add/edit/delete/save payloads, write-only api_key, pull 
   assert.deepEqual(probeCall.body, {
     provider_id: 'openai', protocol: 'openai-chat', base_url: 'https://api.openai.com/v1',
     api_key_env: 'OPENAI_API_KEY', path: '/chat/completions', model: 'gpt-4o', timeout: 120,
+    temperature: 0.2, extra_body: {},
   });
   assert.match(app.el('#provider-test-msg').textContent, /连接成功/);
   assert.match(app.el('#provider-test-msg').textContent, /gpt-4o/);
@@ -924,20 +1027,21 @@ test('Settings saves provider-backed active model, preset/custom effort, and dee
   assert.equal(saveCall.body.dreaming.llm.provider_id, 'claude');
   assert.equal(saveCall.body.dreaming.llm.model, 'claude-sonnet-4');
   assert.equal(saveCall.body.dreaming.llm.reasoning_effort, 'budget', 'custom short token accepted');
-  assert.equal(saveCall.body.dreaming.llm.protocol, 'anthropic');
-  assert.equal(saveCall.body.dreaming.llm.base_url, 'https://api.anthropic.com');
-  assert.equal(saveCall.body.dreaming.llm.path, '/v1/messages');
-  assert.equal(saveCall.body.dreaming.llm.api_key_env, 'ANTHROPIC_API_KEY');
   assert.equal(saveCall.body.dreaming.llm.max_model_calls, 40);
   assert.equal(saveCall.body.dreaming.llm.max_tool_calls, 80);
-  assert.equal(saveCall.body.dreaming.llm.context_tokens, 8192);
-  assert.equal(saveCall.body.dreaming.llm.max_output_tokens, 2048);
+  // Provider-backed selection sends only the selection + task budgets; backend resolves endpoint params.
+  for (const key of ['protocol', 'base_url', 'path', 'api_key_env', 'timeout', 'temperature', 'context_tokens', 'max_output_tokens']) {
+    assert.equal(key in saveCall.body.dreaming.llm, false, `provider mode must not send ${key}`);
+  }
   assert.ok(saveCall.body.dreaming.deep_llm, 'explicit deep selection maps to deep_llm object');
   assert.equal(saveCall.body.dreaming.deep_llm.provider_id, 'openai');
   assert.equal(saveCall.body.dreaming.deep_llm.model, 'o3-mini');
   assert.equal(saveCall.body.dreaming.deep_llm.reasoning_effort, 'xhigh');
-  assert.equal(saveCall.body.dreaming.deep_llm.protocol, 'openai-chat');
-  assert.equal(saveCall.body.dreaming.deep_llm.base_url, 'https://api.openai.com/v1');
+  assert.equal(saveCall.body.dreaming.deep_llm.max_model_calls, 40);
+  assert.equal(saveCall.body.dreaming.deep_llm.max_tool_calls, 80);
+  for (const key of ['protocol', 'base_url', 'path', 'api_key_env', 'context_tokens', 'max_output_tokens']) {
+    assert.equal(key in saveCall.body.dreaming.deep_llm, false, `deep provider mode must not send ${key}`);
+  }
   assert.equal('api_key' in saveCall.body.dreaming.deep_llm, false);
   assert.equal('has_api_key' in saveCall.body.dreaming.deep_llm, false);
   assert.equal(saveCall.body.dreaming.providers.length, 2);
@@ -970,7 +1074,9 @@ test('Settings saves provider-backed active model, preset/custom effort, and dee
   assert.equal(saveCall.body.dreaming.deep_llm.provider_id, 'claude');
   assert.equal(saveCall.body.dreaming.deep_llm.model, 'claude-sonnet-4');
   assert.equal(saveCall.body.dreaming.deep_llm.reasoning_effort, 'high');
-  assert.equal(saveCall.body.dreaming.deep_llm.protocol, 'anthropic');
+  assert.equal(saveCall.body.dreaming.deep_llm.max_model_calls, 40);
+  assert.equal(saveCall.body.dreaming.deep_llm.max_tool_calls, 80);
+  assert.equal('protocol' in saveCall.body.dreaming.deep_llm, false);
   assert.equal('api_key' in saveCall.body.dreaming.deep_llm, false);
   assert.equal('has_api_key' in saveCall.body.dreaming.deep_llm, false);
 
@@ -1134,7 +1240,7 @@ test('Claims review (confirm sends version, detail modal, filter) and run action
   // Default filter groups pending/candidate/proposed and the matching claim renders.
   assert.equal(app.el('#dream-claims-filter').value, 'open');
   const claimsCall = app.fetchCalls.filter((c) => c.path === '/api/dream/claims').at(-1);
-  assert.ok(decodeURIComponent(claimsCall.url).includes('status=pending,candidate,proposed'));
+  assert.ok(decodeURIComponent(claimsCall.url).includes('statuses=pending,candidate,proposed'));
   assert.equal(app.el('#dream-claims-count').textContent, '1');
   assert.match(app.el('#dream-claims-list').textContent, /优先复现再修改/);
   assert.doesNotMatch(app.el('#dream-claims-list').textContent, /已确认条目/);
@@ -1155,7 +1261,7 @@ test('Claims review (confirm sends version, detail modal, filter) and run action
   app.el('#dream-claims-filter').dispatchEvent(new app.window.Event('change'));
   await app.tick(60);
   assert.equal(app.el('#dream-claims-count').textContent, '2');
-  app.el('[data-claim-action="detail"]').click();
+  app.el('[data-claim-action="details"]').click();
   await app.tick(60);
   assert.equal(app.el('#archive-detail-modal').classList.contains('on'), true);
   assert.equal(app.el('#archive-detail-title').textContent, '认知条目详情');
@@ -1221,6 +1327,386 @@ test('Claims review (confirm sends version, detail modal, filter) and run action
   assert.deepEqual(applyCall.body.decisions, [{ claim_id: 'c1', action: 'accept' }]);
   assert.match(app.el('#toast').textContent, /提案已处理/);
   assert.match(app.el('#archive-detail-body').textContent, /已接受/);
+});
+
+test('Incremental organize: button refreshes on success, shows short skipped note, surfaces busy/model errors, merges 404', async (t) => {
+  const app = mountApp({ lang: 'zh' });
+  t.after(() => app.close());
+  await app.tick(40);
+  app.el('nav button[data-tab="dreaming"]').click();
+  await app.tick(80);
+
+  const btn = app.el('#dream-incremental-btn');
+  assert.ok(btn);
+  assert.equal(btn.textContent.trim(), '整理新增');
+  assert.equal(app.el('#dream-incremental-notice').style.display, 'none');
+  assert.equal(app.el('#dream-incremental-error').style.display, 'none');
+  // Deep start / settings remain in the action bar.
+  assert.ok(app.el('#dream-open-btn') || app.el('[data-dream-start]'));
+  assert.ok(app.el('#dream-settings-btn'));
+
+  const countCalls = (path, method) => app.fetchCalls.filter((c) => c.path === path && c.method === method).length;
+  const before = {
+    claims: countCalls('/api/dream/claims', 'GET'),
+    runs: countCalls('/api/dream/runs', 'GET'),
+    status: countCalls('/api/dream/status', 'GET'),
+  };
+  btn.click();
+  await app.tick(120);
+  const incCall = lastCall(app, 'POST', '/api/dream/incremental');
+  assert.ok(incCall);
+  assert.deepEqual(incCall.body, {});
+  assert.match(app.el('#toast').textContent, /已整理新增记忆/);
+  assert.equal(app.el('#dream-incremental-notice').style.display, 'none');
+  assert.equal(app.el('#dream-incremental-error').style.display, 'none');
+  assert.ok(countCalls('/api/dream/claims', 'GET') > before.claims, 'claims refreshed after incremental');
+  assert.ok(countCalls('/api/dream/runs', 'GET') > before.runs, 'runs refreshed after incremental');
+  assert.ok(countCalls('/api/dream/status', 'GET') > before.status, 'status refreshed after incremental');
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.textContent.trim(), '整理新增');
+
+  // Quiet skipped notes: one short line, no error block, no toast.
+  app.setIncremental({ ok: true, status: 'noop', skipped: 'no-changes', runs: [] });
+  btn.click();
+  await app.tick(110);
+  assert.equal(app.el('#dream-incremental-notice').style.display, '');
+  assert.equal(app.el('#dream-incremental-notice').textContent.trim(), '没有待整理的新内容');
+  assert.equal(app.el('#dream-incremental-error').style.display, 'none');
+
+  app.setIncremental({ ok: true, status: 'unavailable', skipped: 'llm-unavailable', runs: [] });
+  btn.click();
+  await app.tick(110);
+  assert.equal(app.el('#dream-incremental-notice').textContent.trim(), '未配置模型');
+  assert.equal(app.el('#dream-incremental-error').style.display, 'none');
+
+  // Upstream/model failures show a single error line without the notice.
+  app.setIncrementalError({ status: 502, error: 'upstream timeout' });
+  btn.click();
+  await app.tick(110);
+  assert.equal(app.el('#dream-incremental-error').style.display, '');
+  assert.match(app.el('#dream-incremental-error-text').textContent, /模型调用失败：.*upstream timeout/);
+  assert.equal(app.el('#dream-incremental-notice').style.display, 'none');
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.textContent.trim(), '整理新增');
+
+  // 409 busy reports one concise line and refreshes dream state.
+  const runsBeforeBusy = countCalls('/api/dream/runs', 'GET');
+  app.setIncrementalError({ status: 409, error: 'busy' });
+  btn.click();
+  await app.tick(120);
+  assert.equal(app.el('#dream-incremental-error').style.display, '');
+  assert.match(app.el('#dream-incremental-error-text').textContent, /已有整理任务正在运行/);
+  assert.ok(countCalls('/api/dream/runs', 'GET') > runsBeforeBusy, 'busy refreshes dream state');
+
+  // 404 merges into the single missing-endpoint hint, no duplicate incremental error.
+  const missing = mountApp({ lang: 'zh', dream404: true });
+  t.after(() => missing.close());
+  await missing.tick(60);
+  missing.el('nav button[data-tab="dreaming"]').click();
+  await missing.tick(80);
+  missing.el('#dream-incremental-btn').click();
+  await missing.tick(100);
+  assert.ok(lastCall(missing, 'POST', '/api/dream/incremental'));
+  assert.equal(missing.el('#dream-error').style.display, '');
+  assert.match(missing.el('#dream-error-text').textContent, /尚未启用梦境接口/);
+  assert.equal(missing.el('#dream-incremental-error').style.display, 'none');
+  assert.equal(missing.el('#dream-incremental-notice').style.display, 'none');
+});
+
+test('Claim reject/revise send rendered versions, reject reason, and show conversation in detail/revise', async (t) => {
+  const app = mountApp({ lang: 'zh' });
+  t.after(() => app.close());
+  await app.tick(40);
+  app.el('nav button[data-tab="dreaming"]').click();
+  await app.tick(80);
+
+  // Detail: collapsed conversation by default, with ordered roles/reasoning/tool calls.
+  app.el('#dream-claims-list [data-claim-id="c1"] [data-claim-action="details"]').click();
+  await app.tick(80);
+  assert.equal(app.el('#archive-detail-modal').classList.contains('on'), true);
+  let convo = app.el('#archive-detail-body details[data-conversation="claim"]');
+  assert.ok(convo, 'claim detail shows a conversation disclosure');
+  assert.equal(convo.open, false, 'conversation is collapsed by default');
+  const convoText = convo.textContent;
+  assert.match(convoText, /系统提示：整理记忆/);
+  assert.match(convoText, /用户问题：最近有哪些决定？/);
+  assert.match(convoText, /我先看看事件。/);
+  assert.match(convoText, /思考过程/);
+  assert.match(convoText, /需要检索相关事件/);
+  assert.match(convoText, /工具调用/);
+  assert.match(convoText, /search_events/);
+  assert.match(convoText, /\{"query":"决定","limit":5\}/);
+  assert.ok(convo.querySelectorAll('.ems-conversation-msg').length >= 4);
+  assert.equal(app.el('#archive-detail-body').textContent.includes('undefined'), false);
+
+  // Revise: opens the conversation + input; version sent is the rendered one (3).
+  app.el('#archive-detail-body [data-claim-revise]').click();
+  await app.tick(20);
+  convo = app.el('#archive-detail-body details[data-conversation="claim-revise"]');
+  assert.ok(convo);
+  assert.equal(convo.open, true, 'revise mode expands the conversation context');
+  const input = app.el('#claim-revise-input');
+  const submit = app.el('[data-claim-revise-submit]');
+  assert.equal(submit.disabled, true, 'empty revision notes cannot be submitted');
+  input.value = '请更简洁';
+  input.dispatchEvent(new app.window.Event('input'));
+  assert.equal(submit.disabled, false);
+  submit.click();
+  await app.tick(120);
+  const reviseCall = lastCall(app, 'POST', '/api/dream/claims/c1/revise');
+  assert.ok(reviseCall);
+  assert.deepEqual(reviseCall.body, { version: 3, question: '请更简洁' });
+  const revisedBody = app.el('#archive-detail-body').textContent;
+  assert.match(revisedBody, /修订后：请更简洁/);
+  assert.match(revisedBody, /版本 4/);
+  assert.ok(app.el('#archive-detail-body [data-claim-revise-reply]'));
+  assert.match(app.el('#archive-detail-body [data-claim-revise-reply]').textContent, /已按意见重改，待你确认/);
+  const revisedConvo = app.el('#archive-detail-body details[data-conversation="claim-revise"]').textContent;
+  assert.match(revisedConvo, /已按意见重改，待你确认/, 'revision refreshes the conversation');
+
+  // Stale reject from the still-open modal sends the rendered v4, gets 409, reloads the newer v5.
+  const staleClaims = defaultClaims();
+  staleClaims[0].version = 5;
+  staleClaims[0].text = '先到先得的新版本';
+  app.setClaims(staleClaims);
+  app.el('#archive-detail-body [data-claim-reject]').click();
+  await app.tick(20);
+  const modalReason = app.el('#archive-detail-body [data-claim-reject-reason]');
+  modalReason.value = '证据不足';
+  modalReason.dispatchEvent(new app.window.Event('input'));
+  app.el('#archive-detail-body [data-claim-reject-confirm-submit]').click();
+  await app.tick(120);
+  const staleReject = lastCall(app, 'POST', '/api/dream/claims/c1/reject');
+  assert.deepEqual(staleReject.body, { version: 4, reason: '证据不足' });
+  assert.match(app.el('#archive-detail-body [data-claim-error]').textContent, /版本已过期，条目已被更新，请刷新后重试。/);
+  assert.match(app.el('#archive-detail-body').textContent, /先到先得的新版本/);
+  assert.match(app.el('#archive-detail-body').textContent, /版本 5/);
+  app.el('#archive-detail-close').click();
+  await app.tick(20);
+
+  // Refresh list (filter change) -> row now rendered at v5; reject with reason uses v5.
+  app.el('#dream-claims-filter').value = 'all';
+  app.el('#dream-claims-filter').dispatchEvent(new app.window.Event('change'));
+  await app.tick(100);
+  const row = app.el('#dream-claims-list [data-claim-id="c1"]');
+  assert.equal(row.dataset.claimVersion, '5');
+  row.querySelector('[data-claim-action="reject"]').click();
+  await app.tick(20);
+  const rowReject = app.el('#dream-claims-list [data-claim-reject-confirm]');
+  assert.ok(rowReject);
+  const rowReason = rowReject.querySelector('[data-claim-reject-reason]');
+  rowReason.value = '证据不足';
+  rowReason.dispatchEvent(new app.window.Event('input'));
+  rowReject.querySelector('[data-claim-reject-confirm-submit]').click();
+  await app.tick(120);
+  const rejectCall = lastCall(app, 'POST', '/api/dream/claims/c1/reject');
+  assert.deepEqual(rejectCall.body, { version: 5, reason: '证据不足' });
+  assert.match(app.el('#toast').textContent, /已驳回/);
+
+  // Rejected status label and filter; rejected entry leaves the pending queue.
+  const rejectedOption = [...app.el('#dream-claims-filter').options].find((o) => o.value === 'rejected');
+  assert.ok(rejectedOption, 'filter offers rejected');
+  assert.equal(rejectedOption.textContent, '已驳回');
+  assert.match(app.el('#dream-claims-list').textContent, /已驳回/);
+  app.el('#dream-claims-filter').value = 'rejected';
+  app.el('#dream-claims-filter').dispatchEvent(new app.window.Event('change'));
+  await app.tick(100);
+  assert.ok(app.el('#dream-claims-list [data-claim-id="c1"]'));
+  assert.equal(app.el('#dream-claims-list').textContent.includes('已确认条目'), false);
+
+  // A claim with no run shows the quiet empty conversation state, still collapsed.
+  app.el('#dream-claims-filter').value = 'all';
+  app.el('#dream-claims-filter').dispatchEvent(new app.window.Event('change'));
+  await app.tick(100);
+  app.el('#dream-claims-list [data-claim-id="c2"] [data-claim-action="details"]').click();
+  await app.tick(80);
+  const emptyConvo = app.el('#archive-detail-body details[data-conversation="claim"]');
+  assert.ok(emptyConvo);
+  assert.equal(emptyConvo.open, false);
+  assert.match(emptyConvo.textContent, /暂无对话记录/);
+});
+
+test('Run detail shows conversation in its own collapsed section', async (t) => {
+  const app = mountApp({ lang: 'zh' });
+  t.after(() => app.close());
+  await app.tick(40);
+  app.el('nav button[data-tab="dreaming"]').click();
+  await app.tick(80);
+  // Open the deep run from the run panel or ops list.
+  const openRun = app.el('#dreaming-ops-list [data-open-dream-run="8"]') || app.el('[data-open-dream-run="8"]');
+  assert.ok(openRun);
+  openRun.click();
+  await app.tick(80);
+  const convo = app.el('#archive-detail-body details[data-conversation="run"]');
+  assert.ok(convo, 'run detail includes conversation disclosure');
+  assert.equal(convo.open, false, 'run conversation is collapsed by default');
+  assert.match(convo.textContent, /search_events/);
+  assert.match(convo.textContent, /工具调用/);
+  assert.match(convo.textContent, /系统提示：整理记忆/);
+  // Manually expand for reading.
+  convo.open = true;
+  assert.equal(convo.open, true);
+});
+
+test('Provider manager advanced JSON edits endpoint params, validates, and clears saved key', async (t) => {
+  const app = mountApp({
+    lang: 'zh', providers: providerFixture(),
+    dreaming: { llm: { provider_id: 'openai', model: 'gpt-4o' } },
+  });
+  t.after(() => app.close());
+  await app.tick(40);
+  app.el('nav button[data-tab="settings"]').click();
+  await app.tick(60);
+  app.el('#dreaming-providers-btn').click();
+  await app.tick(30);
+  app.el('#provider-list .provider-item[data-edit-provider="openai"]').click();
+  await app.tick(20);
+
+  assert.equal(app.el('#provider-path'), null, 'endpoint path is no longer a top-level input');
+  assert.equal(app.el('#provider-timeout'), null);
+  assert.equal(app.el('#provider-temperature'), null);
+  assert.equal(app.el('#provider-advanced').open, false, 'advanced config is collapsed by default');
+  const rawInput = app.el('#provider-advanced-json');
+  const initialAdvanced = JSON.parse(rawInput.value);
+  assert.deepEqual(initialAdvanced, { path: '/chat/completions', timeout: 120, temperature: 0.2, extra_body: {} });
+
+  // Core visual fields: context/output budgets + default effort.
+  app.el('#provider-context-tokens').value = '131072';
+  app.el('#provider-max-output-tokens').value = '4096';
+  app.el('#provider-reasoning-effort').value = 'high';
+  // Advanced JSON: edit path/timeout/temperature/extra_body.
+  app.el('#provider-advanced').open = true;
+  const nextAdvanced = {
+    path: '/custom/chat/completions', timeout: 90, temperature: 0.7,
+    extra_body: { top_p: 0.9, reasoning: { effort: 'high' } },
+  };
+  rawInput.value = JSON.stringify(nextAdvanced);
+  app.el('#provider-save-btn').click();
+  await app.tick(100);
+  let saveCall = lastCall(app, 'POST', '/api/config');
+  let saved = saveCall.body.dreaming.providers.find((p) => p.id === 'openai');
+  assert.equal(saved.path, '/custom/chat/completions');
+  assert.equal(saved.timeout, 90);
+  assert.equal(saved.temperature, 0.7);
+  assert.deepEqual(saved.extra_body, nextAdvanced.extra_body);
+  assert.equal(saved.context_tokens, 131072);
+  assert.equal(saved.max_output_tokens, 4096);
+  assert.equal(saved.reasoning_effort, 'high');
+  assert.ok(!('api_key' in saved));
+  assert.ok(!('has_api_key' in saved));
+  assert.ok(!('clear_api_key' in saved));
+  assert.equal(app.el('#provider-api-key').value, '');
+  assert.match(app.el('#provider-test-msg').textContent, /端点已保存/);
+
+  // Probe uses the saved advanced values.
+  app.el('#provider-test-btn').click();
+  await app.tick(100);
+  const probeCall = lastCall(app, 'POST', '/api/dream/probe');
+  assert.equal(probeCall.body.path, '/custom/chat/completions');
+  assert.equal(probeCall.body.timeout, 90);
+  assert.equal(probeCall.body.temperature, 0.7);
+  assert.deepEqual(probeCall.body.extra_body, nextAdvanced.extra_body);
+  assert.equal(probeCall.body.model, 'gpt-4o');
+
+  // Collapsed advanced section keeps the previous endpoint values untouched.
+  app.el('#provider-advanced').open = false;
+  app.el('#provider-save-btn').click();
+  await app.tick(100);
+  saveCall = lastCall(app, 'POST', '/api/config');
+  saved = saveCall.body.dreaming.providers.find((p) => p.id === 'openai');
+  assert.equal(saved.path, '/custom/chat/completions');
+  assert.equal(saved.timeout, 90);
+  assert.equal(saved.temperature, 0.7);
+  assert.deepEqual(saved.extra_body, nextAdvanced.extra_body);
+
+  // Invalid JSON and unknown keys block saving without a config POST.
+  const postsBefore = app.fetchCalls.filter((c) => c.path === '/api/config' && c.method === 'POST').length;
+  app.el('#provider-advanced').open = true;
+  rawInput.value = '{bad';
+  app.el('#provider-save-btn').click();
+  await app.tick(30);
+  assert.match(app.el('#dream-providers-error').textContent, /高级配置不是合法 JSON/);
+  assert.equal(app.fetchCalls.filter((c) => c.path === '/api/config' && c.method === 'POST').length, postsBefore);
+  rawInput.value = JSON.stringify({ ...nextAdvanced, nope: 1 });
+  app.el('#provider-save-btn').click();
+  await app.tick(30);
+  assert.match(app.el('#dream-providers-error').textContent, /高级配置包含未知字段：nope/);
+  assert.equal(app.fetchCalls.filter((c) => c.path === '/api/config' && c.method === 'POST').length, postsBefore);
+
+  // Clear saved secret: button toggles, payload uses clear_api_key and never echoes a key.
+  rawInput.value = JSON.stringify(nextAdvanced);
+  app.el('#provider-advanced').open = false;
+  const clearBtn = app.el('#provider-clear-key-btn');
+  assert.ok(clearBtn);
+  assert.equal(clearBtn.hidden, false);
+  assert.match(app.el('#provider-key-state').textContent, /已保存密钥/);
+  clearBtn.click();
+  assert.equal(app.el('#provider-key-state').textContent, '保存后将清除已保存密钥');
+  assert.equal(clearBtn.textContent.trim(), '取消清除密钥');
+  app.el('#provider-save-btn').click();
+  await app.tick(100);
+  saveCall = lastCall(app, 'POST', '/api/config');
+  saved = saveCall.body.dreaming.providers.find((p) => p.id === 'openai');
+  assert.equal(saved.clear_api_key, true);
+  assert.ok(!('api_key' in saved));
+  for (const p of saveCall.body.dreaming.providers) {
+    assert.ok(!('api_key' in p));
+    assert.ok(!('has_api_key' in p));
+  }
+  assert.match(app.el('#provider-key-state').textContent, /尚未保存密钥/);
+  assert.equal(app.el('#provider-clear-key-btn').hidden, true);
+  assert.equal(app.el('#provider-api-key').value, '');
+  assert.equal(app.el('#dream-providers-modal').textContent.includes('sk-'), false);
+});
+
+test('Settings -> maintenance hosts notices and edge clearing controls moved out of Archive', async (t) => {
+  const app = mountApp({
+    lang: 'zh',
+    stats: {
+      failures: {
+        count: 2,
+        last: [{ ts: 1700000000, reason: 'unparsable', detail: 'bad json', session: 'sess-1' }],
+      },
+    },
+  });
+  t.after(() => app.close());
+  await app.tick(80);
+  app.el('nav button[data-tab="settings"]').click();
+  await app.tick(80);
+  const settings = app.el('#tab-settings');
+  const archive = app.el('#tab-archive');
+  assert.ok(app.el('#settings-maintenance-card'));
+  for (const id of ['settings-maintenance-card', 'notice-card', 'notice-clear', 'notices', 'edges-clear', 'edges-msg']) {
+    assert.ok(settings.querySelector(`#${id}`), `settings hosts #${id}`);
+    assert.equal(archive.querySelector(`#${id}`), null, `archive no longer hosts #${id}`);
+  }
+  assert.match(app.el('#settings-maintenance-card').textContent, /记忆维护/);
+  assert.match(app.el('#settings-maintenance-card').textContent, /回合记忆抽取失败/);
+  assert.match(app.el('#settings-maintenance-card').textContent, /清空连边并重跑/);
+  // Failure notice is visible and lists the failed round.
+  assert.equal(app.el('#notice-card').style.display, '');
+  assert.match(app.el('#notice-count').textContent, /（2 次）/);
+  assert.match(app.el('#notices').textContent, /输出无法解析/);
+  assert.match(app.el('#notices').textContent, /bad json/);
+
+  // Clear edges posts to the same endpoint and reports inline.
+  app.window.confirm = () => true;
+  app.el('#edges-clear').click();
+  await app.tick(120);
+  const edgesCall = lastCall(app, 'POST', '/api/edges/clear');
+  assert.ok(edgesCall);
+  assert.deepEqual(edgesCall.body, {});
+  assert.equal(app.el('#edges-msg').textContent, '已清空 5 条边、9 对判定记录；游标归零，下一轮从头重判');
+  assert.equal(app.el('#edges-clear').disabled, false);
+
+  // Clear notices posts and refreshes the hidden failure card.
+  app.el('#notice-clear').click();
+  await app.tick(120);
+  const noticeCall = lastCall(app, 'POST', '/api/notices/clear');
+  assert.ok(noticeCall);
+  assert.deepEqual(noticeCall.body, {});
+  assert.match(app.el('#toast').textContent, /已清除 2 条警告/);
+  assert.equal(app.el('#notice-card').style.display, 'none');
 });
 
 test('All /api/dream/* 404 -> one unified error on Dreaming (zh + en), unavailable placeholders, retry recovers; Archive unaffected', async (t) => {

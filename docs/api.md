@@ -279,12 +279,13 @@ Dreaming 使用独立的模型配置（`dreaming.llm`，可选 `dreaming.provide
 
 - `POST /api/dream/models`：拉取所选端点的可用模型 ID。Body 可以是
   `{"provider_id": "..."}`（复用已保存端点与密钥），也可以是表单草稿
-  `{"protocol", "base_url", "path", "api_key", "api_key_env", "timeout"}`；返回
+  `{"protocol", "base_url", "path", "api_key", "api_key_env", "timeout", "temperature", "extra_body"}`；返回
   `{"ok": true, "models": ["..."], "protocol": "...", "endpoint": "..."}`。由服务端请求远端
-  `/v1/models`（Anthropic 同样支持 `/v1/models`）；凭据只在服务端使用，响应不含密钥。
+  `/v1/models`（Anthropic 同样支持 `/v1/models`）；凭据只在服务端使用，响应不含密钥。草稿也接受
+  `clear_api_key: true` 以显式丢弃已保存的密钥。
 - `POST /api/dream/probe`：轻量连通性测试。Body 同上并接受 `model` 与 `reasoning_effort`；
   返回 `{"ok": true, "protocol": "...", "model": "...", "latency_ms": 123, "endpoint": "..."}`，
-  失败时返回清晰错误与延迟信息。
+  失败时返回清晰错误与延迟信息。探测请求的 `max_tokens`/`max_completion_tokens` 为 256。
 
 `provider_id` 与表单草稿可以同时传入（如测试尚未保存的改动），此时表单字段覆盖已保存端点；已保存的密钥在
 更新时留空即保持不变。模型列表与探测结果不会回显 `api_key`、环境变量或认证头。
@@ -297,10 +298,18 @@ Dreaming 使用独立的模型配置（`dreaming.llm`，可选 `dreaming.provide
 - `GET /api/dream/claims?status=pending&project=alpha&file=context.md&limit=200` →
   `{"claims": [...]}`；支持 `status` 或 `statuses`（逗号分隔多个状态）、`scope`、`project`、`file`。
 - `GET /api/dream/claims/<id>` → 条目详情（当前文本、指纹、`versions`、`evidence`、`changes`）。
+  可能包含 `conversation`（对话过程）；没有时前端可按 `last_run_id` 读取对应 run 的 `conversation`。
 - `POST /api/dream/claims/<id>/confirm`，body `{"version": 当前版本}`（兼容 `base_version`）→ 将 `pending`
   置为 `human_confirmed`；`candidate` 提升为 `human_confirmed` 并写入 Markdown；`proposed` 仅允许无替代的
   `RETIRE` 待确认提案。版本已变化时返回 **409** 与最新版本/差异，不覆盖新内容。
 - `POST /api/dream/claims/<id>/restore`，body `{"version": 可选}` → 恢复指定/最近确认版本。
+- `POST /api/dream/claims/<id>/reject`，body `{"version": 当前版本, "reason": 可选}` → 将 `pending` /
+  `candidate` / `proposed` 标为 `rejected` 并移出待审队列；版本已变化时返回 **409**（`details.version` 为最新版本）。
+- `POST /api/dream/claims/<id>/revise`，body `{"version": 当前版本, "question": "修改意见"}` → 让模型基于历史
+  对话与证据重改这一条待审记忆。增量条目走保存的上下文续改，深度条目复用对应 run 的 follow-up 历史；返回
+  `{"ok": true, "claim": {...}, "conversation": [...], "reply": "...", "run_id": ...}`，修订后的提案/条目回到待审状态。
+- `POST /api/dream/incremental`，body `{}` → 立即排队并等待一次增量整理；有变更时同步返回
+  `{"ok": true, "runs": [...]}`，无变更返回 `{"ok": true, "skipped": "no-changes", "runs": []}`，已有整理在跑时返回 **409**。
 
 ### Deep Dreaming
 
@@ -314,6 +323,7 @@ Dreaming 使用独立的模型配置（`dreaming.llm`，可选 `dreaming.provide
   Stage B 核验与提案）。产物分 `findings`、`verifications`、`conflicts`、`proposals`（含 diff/基线指纹/证据）、
   `followups`、`revision`、`baseline_fp`、`applied`/`rejected` 计数等。
 - `GET /api/dream/runs?limit=50` → `{"runs": [...]}`；`GET /api/dream/runs/<id>` → run 详情。
+  run 详情与条目详情附带脱敏后的 `conversation`（system/user/assistant 消息、可选 reasoning 与工具调用）。
 - `POST /api/dream/runs/<id>/cancel` → 请求取消暂停中的运行。
 - `POST /api/dream/runs/<id>/resume`，body 可覆盖 `max_model_calls`/`max_tool_calls` →
   从暂停处继续（已花预算按 run 累计）。

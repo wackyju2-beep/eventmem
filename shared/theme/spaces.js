@@ -118,6 +118,28 @@ const EN = {
   待审核:'Review', 整理记录:'Run history', 待确认:'Pending review', 待决定:'To decide', 全部待审:'All pending',
   '自动整理已开启':'Auto organize on', '已是最新':'Up to date', '条待整理':'to organize', '自动整理已关闭':'Auto organize off', '未配置模型':'Model not configured',
   条待审核:'to review', 目标项目:'Project', 改动内容:'Change', 来源事件:'Source events', 暂无来源事件:'No source events', 详情:'Details',
+  整理新增:'Organize new', 整理中:'Organizing…', 已整理新增:'New changes organized', 没有待整理的新内容:'No new changes to organize',
+  自动整理未开启:'Auto organize is off', 档案未启用:'Archive is not enabled', 已有整理任务正在运行:'A run is already in progress',
+  当前无法整理:'Cannot organize right now', 整理未完成:'Organize failed', 驳回:'Reject', 已驳回:'Rejected', 驳回并让模型重改:'Reject & ask model to revise',
+  '版本已过期，条目已被更新，请刷新后重试。':'This entry was updated (stale version). Refresh and try again.',
+  '条目不存在或已被移除。':'This entry does not exist or was removed.', 模型调用失败:'Model request failed',
+  修改意见:'Revision notes', '请填写修改意见。':'Enter revision notes.', 提交修改意见:'Submit revision', 返回条目:'Back to claim',
+  '正在提交…':'Submitting…', 说明希望模型如何修改这条内容:'Describe how the model should revise this entry', 修改结果:'Revision result', 已提交修改意见:'Revision submitted',
+  对话过程:'Conversation', 系统提示:'System prompt', 用户:'User', 助手:'Assistant', 工具:'Tool', 消息:'Message', 思考过程:'Reasoning',
+  工具调用:'Tool calls', '加载对话中…':'Loading conversation…', 暂无对话记录:'No conversation yet', 工具结果:'Tool result',
+  '确认驳回这条待审核内容？':'Reject this pending entry?', '驳回原因（可选）':'Rejection reason (optional)',
+  '可补充原因，便于后续追溯':'Optional: add a reason for future reference', '正在驳回…':'Rejecting…', '确认驳回':'Reject entry',
+  高级配置:'Advanced configuration', '高级配置（JSON）':'Advanced configuration (JSON)', 清除密钥:'Clear key', 取消清除:'Cancel clear',
+  '已标记清除密钥，保存后生效。':'Key will be cleared when you save.', '填写新密钥后保存即替换；留空沿用已保存密钥。':'Enter a new key to replace the saved one; leave blank to keep it.',
+  '以 JSON 编辑 path、timeout、temperature 与 extra_body。不展开时保持原有值不变。':'Edit path, timeout, temperature and extra_body as JSON. Values stay unchanged unless you edit them.',
+  '高级配置不是合法的 JSON。':'Advanced configuration is not valid JSON.', '高级配置必须是 JSON 对象。':'Advanced configuration must be a JSON object.',
+  '高级配置的 path 必须是字符串。':'Advanced configuration "path" must be a string.',
+  '高级配置的 timeout 必须是不小于 1 的数字。':'Advanced configuration "timeout" must be a number of at least 1.',
+  '高级配置的 temperature 必须在 0 到 2 之间。':'Advanced configuration "temperature" must be between 0 and 2.',
+  '高级配置的 extra_body 必须是 JSON 对象。':'Advanced configuration "extra_body" must be a JSON object.',
+  '请填写有效的模型调用与工具调用上限。':'Enter valid model and tool call limits.',
+  遗忘此记忆:'Forget this memory', '确认遗忘这条记忆？相关连边和整理证据会一并移除':'Forget this memory? Related edges and organization evidence will also be removed.',
+  已遗忘:'Memory forgotten', 遗忘失败:'Could not forget memory',
   暂无待审核条目:'Nothing to review.', 暂无整理记录:'No runs yet.', 自动整理:'Auto organize', 深度整理:'Deep organize',
   整理详情:'Run details', 待确认或待决定:'Pending / to decide', 全部待审项:'All pending', '待确认 / 待决定':'Pending / to decide',
   '当前后台服务尚未启用梦境接口，请重启或更新后台服务。':'The background service does not expose Dreaming yet. Restart or update it and try again.',
@@ -816,7 +838,7 @@ function createSpaces(React) {
   }
   const CLAIM_STATUS_LABELS = {
     pending:'待验证', human_confirmed:'已人工确认', deep_verified:'深度已验证',
-    candidate:'候选假设', proposed:'待确认提案', detached:'已脱离',
+    candidate:'候选假设', proposed:'待确认提案', detached:'已脱离', rejected:'已驳回',
   }
   const RUN_STATUS_LABELS = {
     running:'正在运行', ok:'已成功', partial:'已部分完成', error:'失败', cancelled:'已取消', paused:'等待中', queued:'排队中',
@@ -837,21 +859,162 @@ function createSpaces(React) {
     const key = CLAIM_STATUS_LABELS[status] || status || '—'
     return h('span', { className:'ems-dream-status', 'data-status':status || 'unknown' }, t(key))
   }
-  function ClaimDialog({ claimId, api, t, locale, notify, close, onChanged }) {
+  const actionStatus = error => Number(error?.status || error?.statusCode || 0)
+  const conflictFailure = error => actionStatus(error) === 409 || /\b409\b|conflict/i.test(String(error?.message || error))
+  function claimActionError(error, t) {
+    const status = actionStatus(error)
+    const message = String(error?.message || error)
+    if (conflictFailure(error)) return t('版本已过期，条目已被更新，请刷新后重试。')
+    if (status === 404 || /\b404\b|not[ _-]?found/i.test(message)) return t('条目不存在或已被移除。')
+    if (status === 502 || /\b502\b|bad gateway/i.test(message)) return `${t('模型调用失败')}：${message}`
+    return `${t('操作失败')}：${message}`
+  }
+  function incrementalNotice(skipped, t) {
+    if (skipped === 'no-changes') return t('没有待整理的新内容')
+    if (skipped === 'disabled') return t('自动整理未开启')
+    if (skipped === 'llm-unavailable') return t('未配置模型')
+    if (skipped === 'front-memory-unavailable') return t('档案未启用')
+    if (skipped === 'conflict') return t('已有整理任务正在运行')
+    return t('当前无法整理')
+  }
+  function incrementalFailure(error, t) {
+    const view = { status:actionStatus(error), error:String(error?.message || error) }
+    if (dreamUnavailable(view)) return t('当前后台服务尚未启用梦境接口，请重启或更新后台服务。')
+    if (actionStatus(error) === 409 || conflictFailure(error)) return t('已有整理任务正在运行')
+    if (actionStatus(error) === 502 || /\b502\b|bad gateway/i.test(view.error)) return `${t('模型调用失败')}：${view.error}`
+    return `${t('整理未完成')}：${view.error}`
+  }
+  function conversationLabel(role, t) {
+    if (role === 'system') return t('系统提示')
+    if (role === 'user') return t('用户')
+    if (role === 'assistant') return t('助手')
+    if (role === 'tool') return t('工具')
+    return role || t('消息')
+  }
+  function conversationSecretFree(value) {
+    if (value === null || typeof value !== 'object') return value
+    if (Array.isArray(value)) return value.map(conversationSecretFree)
+    return Object.keys(value).reduce((out, key) => {
+      if (/api[_-]?key|authorization|password|secret|credential/i.test(key)) return out
+      out[key] = conversationSecretFree(value[key])
+      return out
+    }, {})
+  }
+  function conversationArguments(call) {
+    const raw = call?.arguments
+    if (typeof raw === 'string') {
+      try { return JSON.stringify(conversationSecretFree(JSON.parse(raw))) }
+      catch { return raw }
+    }
+    if (raw === undefined || raw === null) return ''
+    try { return JSON.stringify(conversationSecretFree(raw)) } catch { return String(raw) }
+  }
+  function ConversationView({ messages, t, open = false, loading = false, testId = '' }) {
+    const list = Array.isArray(messages) ? messages : []
+    return h('details', { className:'ems-conversation', 'data-conversation':testId, open:open || undefined },
+      h('summary', null, t('对话过程'), list.length ? h('span', { className:'ems-dim ems-mono' }, ` · ${list.length}`) : null),
+      list.length ? h('div', { className:'ems-conversation-list' }, list.map((message, index) => {
+        const role = String(message?.role || '')
+        const calls = Array.isArray(message?.tool_calls) ? message.tool_calls : []
+        return h('div', { key:`${index}:${role}`, className:'ems-conversation-msg', 'data-role':role || 'unknown' },
+          h('div', { className:'ems-conversation-head' },
+            h('strong', null, conversationLabel(role, t)),
+            message?.name ? h('span', { className:'ems-dim ems-mono' }, String(message.name)) : null,
+            message?.tool_call_id ? h('span', { className:'ems-dim ems-mono' }, `#${String(message.tool_call_id)}`) : null),
+          message?.reasoning ? h('div', { className:'ems-conversation-block' },
+            dim(t('思考过程')), h('div', { className:'ems-conversation-text ems-conversation-reasoning' }, String(message.reasoning))) : null,
+          message?.content ? h('div', { className:'ems-conversation-block' },
+            h('div', { className:'ems-conversation-text' }, String(message.content))) : null,
+          calls.length ? h('div', { className:'ems-conversation-block' }, dim(t('工具调用')),
+            calls.map((toolCall, callIndex) => h('div', { key:`call:${callIndex}`, className:'ems-conversation-call' },
+              h('span', { className:'ems-mono' }, String(toolCall?.name || '')),
+              h('pre', { className:'ems-dream-diff ems-conversation-args' }, conversationArguments(toolCall))))) : null)
+      })) : h('div', { className:'ems-conversation-empty ems-dim' }, t(loading ? '加载对话中…' : '暂无对话记录')))
+  }
+  function ClaimDialog({ claimId, api, t, locale, notify, close, onChanged, startRevise = false }) {
     const view = useResource(api, `dream/claims/${claimId}`)
     const [busy, setBusy] = useState(false)
     const [actionError, setActionError] = useState('')
     const [peek, setPeek] = useState(null)
     const [peekError, setPeekError] = useState('')
-    const data = view.data
-    const claim = data?.claim || data
-    const runAction = async (path, body, message) => {
+    const [detailPatch, setDetailPatch] = useState(null)
+    const [revising, setRevising] = useState(Boolean(startRevise))
+    const [reviseText, setReviseText] = useState('')
+    const [rejecting, setRejecting] = useState(false)
+    const [rejectReason, setRejectReason] = useState('')
+    const [reply, setReply] = useState('')
+    const [conversation, setConversation] = useState([])
+    const [conversationLoading, setConversationLoading] = useState(false)
+    const [revisedConversation, setRevisedConversation] = useState(null)
+    const base = view.data || {}
+    const patch = detailPatch ? (detailPatch.claim ? detailPatch : { claim:detailPatch }) : null
+    const data = patch ? { ...base, ...patch, claim:{ ...(base.claim || {}), ...patch.claim } } : base
+    const claim = data.claim || data
+    const claimConversation = Array.isArray(data.conversation) ? data.conversation
+      : (Array.isArray(claim?.conversation) ? claim.conversation : null)
+    const lastRunId = claim?.last_run_id ?? claim?.run_id ?? data?.last_run_id ?? data?.run_id
+    useEffect(() => {
+      if (Array.isArray(claimConversation)) { setConversation(claimConversation); setConversationLoading(false); return undefined }
+      if (!lastRunId) { setConversation([]); setConversationLoading(false); return undefined }
+      let live = true
+      setConversationLoading(true)
+      api(`dream/runs/${lastRunId}`).then(result => {
+        if (!live) return
+        setConversation(Array.isArray(result?.conversation) ? result.conversation
+          : (Array.isArray(result?.detail?.conversation) ? result.detail.conversation : []))
+        setConversationLoading(false)
+      }).catch(() => { if (live) { setConversation([]); setConversationLoading(false) } })
+      return () => { live = false }
+    }, [api, claimId, claimConversation, lastRunId])
+    const messages = revisedConversation || conversation
+    const reviewable = ['pending', 'candidate', 'proposed'].includes(claim?.status)
+    const runAction = async (path, body, message, options = {}) => {
+      if (busy) return
       setBusy(true); setActionError('')
       try {
         await api(`dream/claims/${claimId}/${path}`, body || {})
-        notify(t(message)); view.reload(); if (onChanged) onChanged()
-      } catch (error) { setActionError(dreamErrorText(error, t)) }
-      finally { setBusy(false) }
+        notify(t(message))
+        if (options.closeAfter) { if (onChanged) onChanged(); close(); return }
+        view.reload(); if (onChanged) onChanged()
+      } catch (error) {
+        setActionError(claimActionError(error, t))
+        if (conflictFailure(error)) view.reload()
+      } finally { setBusy(false) }
+    }
+    const submitRevise = async () => {
+      if (busy) return
+      const question = reviseText.trim()
+      if (!question) { setActionError(t('请填写修改意见。')); return }
+      setBusy(true); setActionError(''); setReply('')
+      try {
+        const result = await api(`dream/claims/${claimId}/revise`, { version:claim.version, question })
+        if (result?.claim && typeof result.claim === 'object') setDetailPatch(result.claim)
+        const run = result?.run && typeof result.run === 'object' ? result.run : null
+        const runConversation = Array.isArray(run?.conversation) ? run.conversation
+          : (Array.isArray(run?.detail?.conversation) ? run.detail.conversation : null)
+        if (Array.isArray(result?.conversation)) setRevisedConversation(result.conversation)
+        else if (runConversation) setRevisedConversation(runConversation)
+        else if (result?.run_id ?? run?.id) {
+          try {
+            const fetched = await api(`dream/runs/${result.run_id ?? run.id}`)
+            const messages = Array.isArray(fetched?.conversation) ? fetched.conversation
+              : (Array.isArray(fetched?.detail?.conversation) ? fetched.detail.conversation : null)
+            if (messages) setRevisedConversation(messages)
+          } catch { /* keep the previous conversation */ }
+        }
+        setReply(String(result?.reply ?? '').trim() || t('已提交修改意见'))
+        setReviseText('')
+        notify(t('已提交修改意见'))
+        view.reload(); if (onChanged) onChanged()
+      } catch (error) {
+        setActionError(claimActionError(error, t))
+        if (conflictFailure(error)) view.reload()
+      } finally { setBusy(false) }
+    }
+    const submitReject = async () => {
+      const reason = rejectReason.trim()
+      const body = reason ? { version:claim.version, reason } : { version:claim.version }
+      await runAction('reject', body, '已驳回', { closeAfter:true })
     }
     const peekEvent = async id => {
       setPeek(null); setPeekError('')
@@ -861,7 +1024,7 @@ function createSpaces(React) {
     return h(Dialog, { title:t('条目详情'), eyebrow:'DREAMING / CLAIM', wide:true, closeLabel:t('关闭'), close, busy }, () =>
       h(React.Fragment, null,
         h(DreamNotice, { views:[view], t, retry:view.reload }),
-        actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
+        actionError ? h('div', { className:'ems-error', role:'alert', 'data-claim-error':'' }, actionError) : null,
         claim ? h(React.Fragment, null,
           h('div', { className:'ems-chips' },
             h(DreamStatus, { status:claim.status, t }),
@@ -869,32 +1032,57 @@ function createSpaces(React) {
             dim(`${t('版本')} ${claim.version}`, { className:'ems-dim ems-mono' })),
           h('div', { className:'ems-dream-text', 'data-dream-claim-text':claim.id }, claim.text || '—'),
           h('div', { className:'ems-edit-actions' },
-            ['pending', 'candidate', 'proposed'].includes(claim.status)
-              ? button(t('确认此版本'), { className:'ems-button strong', disabled:busy, 'data-claim-confirm':'', onClick:() => runAction('confirm', { version:claim.version }, '已确认') }) : null,
+            reviewable ? button(t('确认此版本'), { className:'ems-button strong', disabled:busy, 'data-claim-confirm':'', onClick:() => runAction('confirm', { version:claim.version }, '已确认') }) : null,
+            reviewable && !rejecting ? button(t('驳回'), { disabled:busy, 'data-claim-reject':'', onClick:() => { setActionError(''); setRejecting(true); setRejectReason('') } }) : null,
+            reviewable && !revising ? button(t('驳回并让模型重改'), { disabled:busy, 'data-claim-revise':'', onClick:() => { setActionError(''); setReply(''); setRevising(true) } }) : null,
             button(t('恢复到最近确认版本'), { disabled:busy, onClick:() => runAction('restore', {}, '已恢复') })),
-          h('h3', null, t('版本历史')),
-          h('div', { className:'ems-dream-list' }, (data.versions || []).slice().reverse().map(version => h('div', { className:'ems-dream-row', key:`${version.claim_id || claim.id}:${version.version}` },
-            h('div', { className:'ems-dream-row-main' },
-              h('strong', null, `v${version.version}`), h(DreamStatus, { status:version.status, t }),
-              version.version === claim.version ? dim(t('当前版本'), { className:'ems-dim ems-mono' }) : null),
-            h('div', { className:'ems-dream-row-text' }, version.text || '—'),
-            version.reason ? dim(version.reason) : null,
-            h('div', { className:'ems-dream-row-foot' },
-              dim(guardDate(version.created_ts, locale), { className:'ems-dim ems-mono' }),
-              version.version === claim.version ? null : button(t('恢复此版本'), { disabled:busy, onClick:() => runAction('restore', { version:version.version }, '已恢复') }))))),
-          h('h3', null, t('证据')),
-          (data.evidence || []).length ? h('div', { className:'ems-chips' }, data.evidence.map(item => button(`#${item.event_id}`, {
-            key:item.id, title:t('点击查看事件'), onClick:() => peekEvent(item.event_id),
-          }))) : dim(t('暂无证据')),
-          peekError ? h('div', { className:'ems-error', role:'alert' }, peekError) : null,
-          peek ? h('div', { className:'ems-dream-peek' },
-            dim(`${t('事件原文')} · #${peek.id ?? ''} · ${guardDate(peek.ts, locale)}`, { className:'ems-dim ems-mono' }),
-            h('div', { className:'ems-document' }, peek.text || '—')) : null,
-          h('h3', null, t('变更记录')),
-          (data.changes || []).length ? h('div', { className:'ems-dream-list' }, data.changes.map(change => h('div', { className:'ems-dream-row', key:change.id },
-            h('div', { className:'ems-dream-row-main' }, h('strong', null, change.operation), h(DreamStatus, { status:change.status, t })),
-            change.reason ? dim(change.reason) : null,
-            dim(guardDate(change.created_ts, locale), { className:'ems-dim ems-mono' })))) : dim(t('暂无变更记录'))) : null))
+          rejecting ? h('div', { className:'ems-dream-reject', 'data-claim-reject-confirm':'' },
+            h('div', { className:'ems-conversation-text' }, t('确认驳回这条待审核内容？')),
+            h('label', { className:'ems-field ems-field-wide' }, t('驳回原因（可选）'),
+              h('textarea', { className:'ems-input ems-textarea', rows:2, maxLength:1000, value:rejectReason, disabled:busy,
+                placeholder:t('可补充原因，便于后续追溯'), 'data-claim-reject-reason':'',
+                onChange:event => setRejectReason(event.target.value) })),
+            h('div', { className:'ems-edit-actions' },
+              button(t('取消'), { disabled:busy, onClick:() => { setRejecting(false); setRejectReason('') } }),
+              button(t(busy ? '正在驳回…' : '确认驳回'), { className:'ems-button strong', disabled:busy, 'data-claim-reject-confirm-submit':'', onClick:submitReject }))) : null,
+          reply ? h('div', { className:'ems-dream-reply', role:'status', 'data-claim-revise-reply':'' },
+            h('strong', null, t('修改结果')),
+            h('div', { className:'ems-conversation-text' }, reply)) : null,
+          revising ? h(React.Fragment, null,
+            h(ConversationView, { messages, t, open:true, loading:conversationLoading, testId:'claim-revise' }),
+            h('div', { className:'ems-dream-revise', 'data-claim-revise-form':'' },
+              h('label', { className:'ems-field ems-field-wide' }, t('修改意见'),
+                h('textarea', { className:'ems-input ems-textarea', rows:4, maxLength:4000, value:reviseText, disabled:busy,
+                  placeholder:t('说明希望模型如何修改这条内容'), 'data-claim-revise-input':'',
+                  onChange:event => setReviseText(event.target.value) })),
+              h('div', { className:'ems-edit-actions' },
+                button(t('返回条目'), { disabled:busy, onClick:() => { setActionError(''); setRevising(false) } }),
+                button(t(busy ? '正在提交…' : '提交修改意见'), { className:'ems-button strong', disabled:busy || !reviseText.trim(), 'data-claim-revise-submit':'', onClick:submitRevise }))))
+            : h(React.Fragment, null,
+              h(ConversationView, { messages, t, loading:conversationLoading, testId:'claim' }),
+              h('h3', null, t('版本历史')),
+              h('div', { className:'ems-dream-list' }, (data.versions || []).slice().reverse().map(version => h('div', { className:'ems-dream-row', key:`${version.claim_id || claim.id}:${version.version}` },
+                h('div', { className:'ems-dream-row-main' },
+                  h('strong', null, `v${version.version}`), h(DreamStatus, { status:version.status, t }),
+                  version.version === claim.version ? dim(t('当前版本'), { className:'ems-dim ems-mono' }) : null),
+                h('div', { className:'ems-dream-row-text' }, version.text || '—'),
+                version.reason ? dim(version.reason) : null,
+                h('div', { className:'ems-dream-row-foot' },
+                  dim(guardDate(version.created_ts, locale), { className:'ems-dim ems-mono' }),
+                  version.version === claim.version ? null : button(t('恢复此版本'), { disabled:busy, onClick:() => runAction('restore', { version:version.version }, '已恢复') }))))),
+              h('h3', null, t('证据')),
+              (data.evidence || []).length ? h('div', { className:'ems-chips' }, data.evidence.map(item => button(`#${item.event_id}`, {
+                key:item.id, title:t('点击查看事件'), onClick:() => peekEvent(item.event_id),
+              }))) : dim(t('暂无证据')),
+              peekError ? h('div', { className:'ems-error', role:'alert' }, peekError) : null,
+              peek ? h('div', { className:'ems-dream-peek' },
+                dim(`${t('事件原文')} · #${peek.id ?? ''} · ${guardDate(peek.ts, locale)}`, { className:'ems-dim ems-mono' }),
+                h('div', { className:'ems-document' }, peek.text || '—')) : null,
+              h('h3', null, t('变更记录')),
+              (data.changes || []).length ? h('div', { className:'ems-dream-list' }, data.changes.map(change => h('div', { className:'ems-dream-row', key:change.id },
+                h('div', { className:'ems-dream-row-main' }, h('strong', null, change.operation), h(DreamStatus, { status:change.status, t })),
+                change.reason ? dim(change.reason) : null,
+                dim(guardDate(change.created_ts, locale), { className:'ems-dim ems-mono' })))) : dim(t('暂无变更记录')))) : null))
   }
   function DeepRunDialog({ runId, api, t, locale, notify, close, onChanged }) {
     const [run, setRun] = useState(null)
@@ -926,6 +1114,7 @@ function createSpaces(React) {
     }, [load])
     const detail = run?.detail || {}
     const proposals = detail.proposals || []
+    const conversation = Array.isArray(run?.conversation) ? run.conversation : detail.conversation
     const open = proposals.filter(p => p.status === 'open')
     const openKey = run ? `${run.id}:${detail.revision || 1}:${open.map(p => p.claim_id).join(',')}` : ''
     useEffect(() => {
@@ -984,6 +1173,7 @@ function createSpaces(React) {
               ? h(React.Fragment, null, dim(t('确认回滚？将撤销本次运行已写入的变动。')), button(t('返回'), { disabled:busy, onClick:() => setConfirmRollback(false) }),
                 button(t('回滚'), { className:'ems-button strong', disabled:busy, onClick:() => { setConfirmRollback(false); return post('rollback', { idempotency_key:`rollback:${runId}:${Date.now()}` }, '已回滚已应用的提案') } }))
               : button(t('回滚已应用'), { disabled:busy, onClick:() => setConfirmRollback(true) })) : null),
+          h(ConversationView, { messages:conversation, t, testId:'run' }),
           (detail.conflicts || []).length ? h(React.Fragment, null, h('h3', null, `${t('冲突')} · ${detail.conflicts.length}`),
             h('div', { className:'ems-dream-list' }, detail.conflicts.map((conflict, i) => h('div', { className:'ems-dream-row', key:`conflict:${i}` },
               h('div', { className:'ems-dream-row-main' }, h('strong', null, conflict.claim_id || conflict.file || '—'), h('span', null, conflict.reason || '')),
@@ -1037,10 +1227,16 @@ function createSpaces(React) {
     const [deepOpen, setDeepOpen] = useState(false)
     const [runId, setRunId] = useState(null)
     const [claimId, setClaimId] = useState(null)
+    const [claimRevise, setClaimRevise] = useState(false)
     const [claimStatus, setClaimStatus] = useState('open')
     const [projectFilter, setProjectFilter] = useState('all')
     const [busyClaim, setBusyClaim] = useState('')
+    const [rejectingId, setRejectingId] = useState('')
+    const [rejectReason, setRejectReason] = useState('')
     const [actionError, setActionError] = useState('')
+    const [organizing, setOrganizing] = useState(false)
+    const [organizeNotice, setOrganizeNotice] = useState('')
+    const [organizeError, setOrganizeError] = useState('')
     const data = statusView.data
     const dream = configView.data?.effective?.dreaming
     const scopes = data?.scopes || []
@@ -1065,14 +1261,35 @@ function createSpaces(React) {
       : dream?.enabled === false ? 'off' : (pendingChanges > 0 || pendingClaims > 0) ? 'warn' : 'ok'
     const refresh = () => { statusView.reload(); configView.reload(); runsView.reload(); claimsView.reload() }
     const reloadAll = () => { setTick(n => n + 1); statusView.reload(); runsView.reload() }
-    const actClaim = async (claim, action) => {
+    const organizeNew = async () => {
+      if (organizing) return
+      setOrganizing(true); setOrganizeError(''); setOrganizeNotice(''); setActionError('')
+      try {
+        const result = await api('dream/incremental', {})
+        if (result?.skipped) {
+          setOrganizeNotice(incrementalNotice(result.skipped, t))
+          reloadAll()
+          return
+        }
+        const applied = Array.isArray(result?.runs) ? result.runs.length : 0
+        setOrganizeNotice(applied ? `${t('已整理新增')} · ${applied}` : t('已整理新增'))
+        notify(t('已整理新增'))
+        reloadAll()
+      } catch (error) { setOrganizeError(incrementalFailure(error, t)) }
+      finally { setOrganizing(false) }
+    }
+    const actClaim = async (claim, action, extra) => {
       setActionError(''); setBusyClaim(`${claim.id}:${action}`)
       try {
-        const body = action === 'confirm' ? { version:claim.version } : {}
+        const body = action === 'confirm' || action === 'reject' ? { version:claim.version, ...(extra || {}) } : (extra || {})
         await api(`dream/claims/${claim.id}/${action}`, body)
-        notify(t(action === 'confirm' ? '已确认' : '已恢复'))
+        notify(t(action === 'confirm' ? '已确认' : action === 'reject' ? '已驳回' : '已恢复'))
+        setRejectingId(''); setRejectReason('')
         reloadAll()
-      } catch (error) { setActionError(dreamErrorText(error, t)) }
+      } catch (error) {
+        setActionError(claimActionError(error, t))
+        if (conflictFailure(error)) reloadAll()
+      }
       finally { setBusyClaim('') }
     }
     return h(React.Fragment, null,
@@ -1082,7 +1299,10 @@ function createSpaces(React) {
             statusDot(capsuleState === 'ok'), capsule),
           h('div', { className:'ems-dream-top-actions' },
             button(t('开始深度整理'), { className:'ems-button strong', 'data-dream-start':'', onClick:() => setDeepOpen(true) }),
+            button(t(organizing ? '整理中' : '整理新增'), { 'data-dream-incremental':'', disabled:organizing, 'aria-busy':organizing || undefined, onClick:organizeNew }),
             button(t('整理设置'), { 'data-dream-settings':'', onClick: () => openSettings?.() }))),
+        organizeNotice ? dim(organizeNotice, { className:'ems-dim ems-dream-incremental-notice', role:'status', 'data-dream-incremental-notice':'' }) : null,
+        organizeError ? h('div', { className:'ems-error ems-dream-incremental-error', role:'alert', 'data-dream-incremental-error':'' }, organizeError) : null,
         h(DreamNotice, { views:dreamViews, t, retry:refresh, forcedUnavailable:unavailable }),
         h('div', { className:'ems-bento ems-dream-bento' },
           h(Card, { label:'01 / REVIEW', title:t('待审核'), nth:0, className:'ems-dream-review', tour:'dream-review',
@@ -1115,8 +1335,21 @@ function createSpaces(React) {
                   dim(`${t('版本')} v${claim.version}`, { className:'ems-dim ems-mono' })),
                 h('div', { className:'ems-dream-row-actions' },
                   button(t('确认'), { className:'ems-button strong', disabled:Boolean(busyClaim) || !reviewable, 'data-claim-confirm':'', onClick:() => actClaim(claim, 'confirm') }),
-                  button(t('详情'), { 'data-claim-action':'details', onClick:() => { setActionError(''); setClaimId(claim.id) } }),
-                  button(t('恢复'), { disabled:Boolean(busyClaim), 'data-claim-action':'restore', onClick:() => actClaim(claim, 'restore') })))
+                  button(t('驳回'), { disabled:Boolean(busyClaim) || !reviewable || rejectingId === claim.id, 'data-claim-action':'reject', 'data-claim-reject':'', onClick:() => { setActionError(''); setRejectingId(claim.id); setRejectReason('') } }),
+                  button(t('驳回并让模型重改'), { disabled:Boolean(busyClaim) || !reviewable, 'data-claim-action':'revise', 'data-claim-revise':'', onClick:() => { setActionError(''); setClaimRevise(true); setClaimId(claim.id) } }),
+                  button(t('详情'), { 'data-claim-action':'details', onClick:() => { setActionError(''); setClaimRevise(false); setClaimId(claim.id) } }),
+                  button(t('恢复'), { disabled:Boolean(busyClaim), 'data-claim-action':'restore', onClick:() => actClaim(claim, 'restore') })),
+                rejectingId === claim.id ? h('div', { className:'ems-dream-reject', 'data-claim-reject-confirm':'' },
+                  h('div', { className:'ems-conversation-text' }, t('确认驳回这条待审核内容？')),
+                  h('label', { className:'ems-field ems-field-wide' }, t('驳回原因（可选）'),
+                    h('textarea', { className:'ems-input ems-textarea', rows:2, maxLength:1000, value:rejectReason,
+                      placeholder:t('可补充原因，便于后续追溯'), 'data-claim-reject-reason':'',
+                      onChange:event => setRejectReason(event.target.value) })),
+                  h('div', { className:'ems-edit-actions' },
+                    button(t('取消'), { onClick:() => { setRejectingId(''); setRejectReason('') } }),
+                    button(t(busyClaim === `${claim.id}:reject` ? '正在驳回…' : '确认驳回'), { className:'ems-button strong', disabled:Boolean(busyClaim),
+                      'data-claim-reject-confirm-submit':'',
+                      onClick:() => { const reason = rejectReason.trim(); return actClaim(claim, 'reject', reason ? { reason } : null) } }))) : null)
             })) : h('div', { className:'ems-dream-empty' }, t(claimsView.loading ? '载入中' : '暂无待审核条目'))),
           h(Card, { label:'02 / TIMELINE', title:t('整理记录'), nth:1, className:'ems-dream-history' },
             runs.length ? h('div', { className:'ems-dream-list ems-dream-run-list' }, runs.map(run => {
@@ -1135,7 +1368,7 @@ function createSpaces(React) {
             })) : h('div', { className:'ems-dream-empty' }, t(runsView.loading ? '载入中' : '暂无整理记录')))))),
       deepOpen ? h(DeepDreamDialog, { api, t, locale, notify, projects:projectNames, config:dream, close:() => setDeepOpen(false), done:id => { setDeepOpen(false); setRunId(id); reloadAll() } }) : null,
       runId ? h(DeepRunDialog, { runId, api, t, locale, notify, close:() => { setRunId(null); refresh() }, onChanged:() => { reloadAll() } }) : null,
-      claimId ? h(ClaimDialog, { claimId, api, t, locale, notify, close:() => setClaimId(null), onChanged:() => { reloadAll(); notify(t('已更新')) } }) : null)
+      claimId ? h(ClaimDialog, { key:claimId, claimId, startRevise:claimRevise, api, t, locale, notify, close:() => { setClaimId(null); setClaimRevise(false) }, onChanged:() => { reloadAll() } }) : null)
   }
   const DREAM_PROTOCOLS = [
     ['openai-chat', 'OpenAI Chat'],
@@ -1155,6 +1388,7 @@ function createSpaces(React) {
       timeout:120, temperature:0.2, max_model_calls:20, max_tool_calls:30, context_tokens:262144, max_output_tokens:32768 }
   }
   function dreamProviderFromConfig(provider) {
+    const extraBody = provider?.extra_body && typeof provider.extra_body === 'object' && !Array.isArray(provider.extra_body) ? provider.extra_body : {}
     return {
       id:String(provider?.id || ''), name:String(provider?.name || ''), protocol:provider?.protocol || 'openai-chat',
       base_url:String(provider?.base_url || ''), path:String(provider?.path || ''),
@@ -1163,23 +1397,41 @@ function createSpaces(React) {
       timeout:Number(provider?.timeout ?? 120), temperature:Number(provider?.temperature ?? 0.2),
       reasoning_effort:provider?.reasoning_effort || '',
       context_tokens:Number(provider?.context_tokens ?? 262144), max_output_tokens:Number(provider?.max_output_tokens ?? 32768),
+      extra_body:extraBody, clear_api_key:false,
     }
   }
+  function dreamProviderAdvanced(provider) {
+    const extraBody = provider?.extra_body && typeof provider.extra_body === 'object' && !Array.isArray(provider.extra_body) ? provider.extra_body : {}
+    return {
+      path:String(provider?.path || ''),
+      timeout:Number(provider?.timeout ?? 120),
+      temperature:Number(provider?.temperature ?? 0.2),
+      extra_body:extraBody,
+    }
+  }
+  function dreamProviderAdvancedJson(provider) {
+    return JSON.stringify(dreamProviderAdvanced(provider), null, 2)
+  }
   function dreamProviderPayload(provider) {
+    const extraBody = provider?.extra_body && typeof provider.extra_body === 'object' && !Array.isArray(provider.extra_body) ? provider.extra_body : {}
     const payload = {
       id:provider.id, name:provider.name, protocol:provider.protocol,
       base_url:provider.base_url, path:provider.path || '', api_key_env:provider.api_key_env || '',
       models:[...(provider.models || [])], timeout:Number(provider.timeout), temperature:Number(provider.temperature),
       reasoning_effort:provider.reasoning_effort || '',
       context_tokens:Math.round(Number(provider.context_tokens)), max_output_tokens:Math.round(Number(provider.max_output_tokens)),
+      extra_body:extraBody,
     }
     if (provider.api_key) payload.api_key = provider.api_key
+    else if (provider.clear_api_key) payload.clear_api_key = true
     return payload
   }
   function dreamProviderClean(provider) {
     const clean = { ...provider }
-    clean.has_api_key = Boolean(provider.has_api_key || provider.api_key)
+    clean.has_api_key = provider.clear_api_key && !provider.api_key ? false : Boolean(provider.has_api_key || provider.api_key)
     delete clean.api_key
+    delete clean.clear_api_key
+    delete clean.extra_body_json
     return clean
   }
   function dreamLlmNormalize(raw, providers) {
@@ -1287,10 +1539,12 @@ function createSpaces(React) {
     const [notice, setNotice] = useState('')
     const begin = provider => {
       setError(''); setNotice(''); setFetched([]); setModelInput('')
-      setDraft(provider ? dreamProviderFromConfig(provider) : {
+      const draftBase = provider ? dreamProviderFromConfig(provider) : {
         id:'', name:'', protocol:'openai-chat', base_url:'', path:'', api_key_env:'', api_key:'', has_api_key:false,
         models:[], timeout:120, temperature:0.2, reasoning_effort:'', context_tokens:262144, max_output_tokens:32768,
-      })
+        extra_body:{},
+      }
+      setDraft({ ...draftBase, extra_body_json:dreamProviderAdvancedJson(draftBase) })
     }
     const field = (key, value) => setDraft(previous => ({ ...previous, [key]:value }))
     const slugId = name => {
@@ -1299,9 +1553,24 @@ function createSpaces(React) {
       while (list.some(item => item.id === id)) id = `${base}-${n++}`
       return id
     }
-    const connection = () => {
-      const body = { protocol:draft.protocol, base_url:draft.base_url.trim(), path:draft.path.trim(),
-        api_key_env:draft.api_key_env.trim(), timeout:Number(draft.timeout) || 120 }
+    const parseAdvanced = () => {
+      let parsed
+      try { parsed = JSON.parse(String(draft.extra_body_json ?? '')) }
+      catch { setError(t('高级配置不是合法的 JSON。')); return null }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { setError(t('高级配置必须是 JSON 对象。')); return null }
+      const path = parsed.path === undefined ? '' : parsed.path
+      if (typeof path !== 'string') { setError(t('高级配置的 path 必须是字符串。')); return null }
+      const timeout = Number(parsed.timeout ?? 120)
+      const temperature = Number(parsed.temperature ?? 0.2)
+      const extraBody = parsed.extra_body === undefined ? {} : parsed.extra_body
+      if (!Number.isFinite(timeout) || timeout < 1) { setError(t('高级配置的 timeout 必须是不小于 1 的数字。')); return null }
+      if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) { setError(t('高级配置的 temperature 必须在 0 到 2 之间。')); return null }
+      if (!extraBody || typeof extraBody !== 'object' || Array.isArray(extraBody)) { setError(t('高级配置的 extra_body 必须是 JSON 对象。')); return null }
+      return { path:path.trim(), timeout, temperature, extra_body:extraBody }
+    }
+    const connection = advanced => {
+      const body = { protocol:draft.protocol, base_url:draft.base_url.trim(), path:advanced.path,
+        api_key_env:draft.api_key_env.trim(), timeout:advanced.timeout, temperature:advanced.temperature, extra_body:advanced.extra_body }
       if (draft.id) body.provider_id = draft.id
       if (draft.api_key) body.api_key = draft.api_key
       return body
@@ -1319,9 +1588,11 @@ function createSpaces(React) {
     }
     const fetchModels = async () => {
       if (!draft.base_url.trim()) { setError(t('请先填写 Base URL')); return }
+      const advanced = parseAdvanced()
+      if (!advanced) return
       setBusy('models'); setError(''); setNotice('')
       try {
-        const result = await api('dream/models', connection())
+        const result = await api('dream/models', connection(advanced))
         const models = Array.isArray(result?.models) ? result.models.map(String).filter(Boolean) : []
         setFetched(models)
         setNotice(models.length ? `${t('获取到')} ${models.length} ${t('个模型')}` : t('未获取到模型'))
@@ -1332,9 +1603,11 @@ function createSpaces(React) {
       if (!draft.base_url.trim()) { setError(t('请先填写 Base URL')); return }
       const model = draft.models[0] || fetched[0] || ''
       if (!model) { setError(t('请先添加或获取模型')); return }
+      const advanced = parseAdvanced()
+      if (!advanced) return
       setBusy('probe'); setError(''); setNotice('')
       try {
-        const result = await api('dream/probe', { ...connection(), model, reasoning_effort:draft.reasoning_effort || '' })
+        const result = await api('dream/probe', { ...connection(advanced), model, reasoning_effort:draft.reasoning_effort || '' })
         const latency = result?.latency_ms ?? result?.latency ?? result?.elapsed_ms
         setNotice(`${t('连接成功')}${latency != null ? ` · ${latency} ms` : ''}`)
       } catch (e) { setError(`${t('连接失败')}：${String(e.message || e)}`) }
@@ -1344,16 +1617,19 @@ function createSpaces(React) {
       const name = String(draft.name || '').trim()
       if (!name) { setError(t('请填写端点名称')); return }
       if (!String(draft.base_url || '').trim()) { setError(t('请填写 Base URL')); return }
-      const numbers = { timeout:Number(draft.timeout), temperature:Number(draft.temperature),
-        context_tokens:Math.round(Number(draft.context_tokens)), max_output_tokens:Math.round(Number(draft.max_output_tokens)) }
-      if (!Object.values(numbers).every(Number.isFinite) || numbers.timeout < 1 || numbers.temperature < 0 || numbers.temperature > 2
-        || numbers.context_tokens < 512 || numbers.max_output_tokens < 64 || numbers.max_output_tokens >= numbers.context_tokens) {
-        setError(t('请检查超时、温度和 token 预算。')); return
+      const advanced = parseAdvanced()
+      if (!advanced) return
+      const contextTokens = Math.round(Number(draft.context_tokens))
+      const maxOutputTokens = Math.round(Number(draft.max_output_tokens))
+      if (!Number.isFinite(contextTokens) || !Number.isFinite(maxOutputTokens) || contextTokens < 512 || maxOutputTokens < 64 || maxOutputTokens >= contextTokens) {
+        setError(t('请检查模型调优参数（上下文至少 512，最大输出至少 64 且小于上下文）。')); return
       }
       const id = draft.id || slugId(name)
-      const provider = { ...draft, ...numbers, id, name, protocol:draft.protocol || 'openai-chat',
-        base_url:draft.base_url.trim(), path:String(draft.path || '').trim(), api_key_env:String(draft.api_key_env || '').trim(),
-        models:[...draft.models], reasoning_effort:draft.reasoning_effort || '' }
+      const provider = { ...draft, id, name, protocol:draft.protocol || 'openai-chat',
+        base_url:draft.base_url.trim(), path:advanced.path, timeout:advanced.timeout, temperature:advanced.temperature,
+        extra_body:advanced.extra_body, api_key_env:String(draft.api_key_env || '').trim(),
+        models:[...draft.models], reasoning_effort:draft.reasoning_effort || '',
+        context_tokens:contextTokens, max_output_tokens:maxOutputTokens }
       const next = list.some(item => item.id === id) ? list.map(item => item.id === id ? provider : item) : [...list, provider]
       setBusy('save'); setError(''); setNotice('')
       try {
@@ -1374,11 +1650,6 @@ function createSpaces(React) {
       } catch (e) { setError(`${t('删除失败')}：${String(e.message || e)}`) }
       finally { setBusy('') }
     }
-    const numberField = (key, label, attrs = {}) => h('label', { key, className:'ems-field' },
-      h('span', null, label),
-      h('input', { className:'ems-input', type:'number', value:draft[key] ?? '', disabled:Boolean(busy),
-        min:attrs.min, max:attrs.max, step:attrs.step,
-        onChange:event => field(key, event.target.value) }))
     const protocolLabel = value => DREAM_PROTOCOLS.find(([key]) => key === value)?.[1] || value
     return h(Dialog, { title:t('管理模型与端点'), eyebrow:'DREAMING / MODELS', wide:true, center:true,
       closeLabel:t('关闭'), close, busy:Boolean(busy) }, () =>
@@ -1394,17 +1665,21 @@ function createSpaces(React) {
                 DREAM_PROTOCOLS.map(([value, label]) => h('option', { key:value, value }, label)))),
             h('label', { key:'base_url', className:'ems-field' }, h('span', null, 'Base URL'),
               h('input', { className:'ems-input', 'data-provider-field':'base_url', type:'url', value:draft.base_url, disabled:Boolean(busy), placeholder:'http://127.0.0.1:1234', onChange:event => field('base_url', event.target.value) })),
-            h('label', { key:'path', className:'ems-field' }, h('span', null, t('接口路径')),
-              h('input', { className:'ems-input', 'data-provider-field':'path', value:draft.path, disabled:Boolean(busy), placeholder:t('留空使用协议默认路径'), onChange:event => field('path', event.target.value) })),
             h('label', { key:'api_key_env', className:'ems-field' }, h('span', null, t('API Key 环境变量')),
               h('input', { className:'ems-input', 'data-provider-field':'api_key_env', value:draft.api_key_env, disabled:Boolean(busy), placeholder:'DREAMING_API_KEY', onChange:event => field('api_key_env', event.target.value) })),
-            h('label', { key:'api_key', className:'ems-field' }, h('span', null, 'API Key'),
-              h('input', { className:'ems-input', 'data-provider-field':'api_key', type:'password', value:draft.api_key, disabled:Boolean(busy), autoComplete:'off',
-                placeholder:draft.has_api_key ? t('已保存，留空沿用') : t('可选'), onChange:event => field('api_key', event.target.value) })),
-            numberField('timeout', t('超时（秒）'), { min:1, step:1 }),
-            numberField('temperature', t('温度'), { min:0, max:2, step:0.1 }),
-            numberField('context_tokens', t('上下文 token'), { min:512, step:1 }),
-            numberField('max_output_tokens', t('最大输出 token'), { min:64, step:1 }),
+            h('div', { key:'api_key', className:'ems-field' },
+              h('span', null, 'API Key'),
+              h('div', { className:'ems-inline-actions' },
+                h('input', { className:'ems-input', 'data-provider-field':'api_key', type:'password', value:draft.api_key, disabled:Boolean(busy), autoComplete:'off',
+                  placeholder:draft.has_api_key ? t('已保存，留空沿用') : t('可选'),
+                  onChange:event => { const value = event.target.value; setDraft(previous => ({ ...previous, api_key:value, clear_api_key:value ? false : previous.clear_api_key })) } }),
+                draft.has_api_key ? button(t(draft.clear_api_key ? '取消清除' : '清除密钥'), { 'data-provider-clear-key':'', 'aria-pressed':draft.clear_api_key ? 'true' : 'false', disabled:Boolean(busy),
+                  onClick:() => { setError(''); setNotice(''); field('clear_api_key', !draft.clear_api_key) } }) : null),
+              draft.has_api_key && draft.clear_api_key ? dim(t('已标记清除密钥，保存后生效。')) : null),
+            h('label', { key:'context_tokens', className:'ems-field' }, h('span', null, t('上下文 token')),
+              h('input', { className:'ems-input', 'data-provider-field':'context_tokens', type:'number', value:draft.context_tokens, disabled:Boolean(busy), min:512, step:1, onChange:event => field('context_tokens', event.target.value) })),
+            h('label', { key:'max_output_tokens', className:'ems-field' }, h('span', null, t('最大输出 token')),
+              h('input', { className:'ems-input', 'data-provider-field':'max_output_tokens', type:'number', value:draft.max_output_tokens, disabled:Boolean(busy), min:64, step:1, onChange:event => field('max_output_tokens', event.target.value) })),
             h('label', { key:'reasoning_effort', className:'ems-field' }, h('span', null, t('默认思考强度')),
               h('select', { className:'ems-input', 'data-provider-effort':'', value:draft.reasoning_effort || '', disabled:Boolean(busy), onChange:event => field('reasoning_effort', event.target.value) },
                 [['', t('默认')], ...DREAM_EFFORTS.map(([value, name]) => [value, t(name)])].map(([value, name]) => h('option', { key:value, value }, name))))),
@@ -1422,6 +1697,12 @@ function createSpaces(React) {
               h('input', { className:'ems-input', 'data-provider-model-input':'', value:modelInput, disabled:Boolean(busy), placeholder:t('输入模型名'), onChange:event => setModelInput(event.target.value),
                 onKeyDown:event => { if (event.key === 'Enter') { event.preventDefault(); addModel() } } })),
             button(t('添加'), { disabled:Boolean(busy), onClick:addModel })),
+          h('details', { key:'advanced', className:'ems-advanced ems-provider-advanced', 'data-provider-advanced':'' },
+            h('summary', null, t('高级配置')),
+            dim(t('以 JSON 编辑 path、timeout、temperature 与 extra_body。不展开时保持原有值不变。'), { className:'ems-dim ems-form-note' }),
+            h('label', { key:'advanced_json', className:'ems-field ems-field-wide' }, h('span', null, t('高级配置（JSON）')),
+              h('textarea', { className:'ems-input ems-textarea ems-mono', 'data-provider-advanced-json':'', rows:8, spellCheck:false, value:draft.extra_body_json, disabled:Boolean(busy),
+                onChange:event => field('extra_body_json', event.target.value) }))),
           h('div', { className:'ems-form-actions' },
             button(t('返回列表'), { disabled:Boolean(busy), onClick:() => { setDraft(null); setFetched([]); setError(''); setNotice('') } }),
             button(t(busy === 'save' ? '保存中' : '保存端点'), { className:'ems-button strong', 'data-provider-save':'', disabled:Boolean(busy), onClick:saveProvider })))
@@ -1528,16 +1809,6 @@ function createSpaces(React) {
       if (![events, idle, wait].every(Number.isFinite) || events < 1 || idle < 0 || wait < 0) {
         setError(t('请检查触发阈值、空闲分钟和最长等待。')); return
       }
-      const llmNumbers = {
-        timeout:Number(form.llm.timeout), temperature:Number(form.llm.temperature),
-        max_model_calls:Number(form.llm.max_model_calls), max_tool_calls:Number(form.llm.max_tool_calls),
-        context_tokens:Math.round(Number(form.llm.context_tokens)), max_output_tokens:Math.round(Number(form.llm.max_output_tokens)),
-      }
-      if (!Object.values(llmNumbers).every(Number.isFinite) || llmNumbers.timeout < 1 || llmNumbers.temperature < 0 || llmNumbers.temperature > 2
-        || llmNumbers.max_model_calls < 1 || llmNumbers.max_tool_calls < 0 || llmNumbers.context_tokens < 512 || llmNumbers.max_output_tokens < 64
-        || llmNumbers.max_output_tokens >= llmNumbers.context_tokens) {
-        setError(t('请检查模型调优参数（上下文至少 512，最大输出至少 64 且小于上下文）。')); return
-      }
       const providers = form.providers.map(dreamProviderFromConfig)
       for (const provider of providers) {
         if (!provider.name.trim() || !provider.base_url.trim()) { setError(t('端点名称和 Base URL 不能为空。')); return }
@@ -1547,41 +1818,46 @@ function createSpaces(React) {
           setError(t('请检查端点的超时、温度与 token 预算。')); return
         }
       }
-      const syncedProviders = providers.map(provider => provider.id !== form.llm.provider_id ? provider : {
-        ...provider, protocol:form.llm.protocol, base_url:form.llm.base_url, path:form.llm.path || '',
-        api_key_env:form.llm.api_key_env || '', timeout:llmNumbers.timeout, temperature:llmNumbers.temperature,
-        context_tokens:llmNumbers.context_tokens, max_output_tokens:llmNumbers.max_output_tokens,
-      })
-      const llm = { ...form.llm, ...llmNumbers, api_key_env:form.llm.api_key_env || '',
-        reasoning_effort:form.llm.reasoning_effort === '__follow__' ? '' : form.llm.reasoning_effort }
-      delete llm.api_key
-      delete llm.has_api_key
+      // 端点级参数（path/timeout/temperature/extra_body/token 预算）只在「管理模型与端点」维护；
+      // 设置卡只提交任务级字段与模型/强度选择，连 providers 也不回写，避免覆盖端点配置。
+      const taskFields = {
+        reasoning_effort:form.llm.reasoning_effort === '__follow__' ? '' : form.llm.reasoning_effort,
+        max_model_calls:Number(form.llm.max_model_calls), max_tool_calls:Number(form.llm.max_tool_calls),
+      }
+      if (!Number.isFinite(taskFields.max_model_calls) || !Number.isFinite(taskFields.max_tool_calls)
+        || taskFields.max_model_calls < 1 || taskFields.max_tool_calls < 0) {
+        setError(t('请填写有效的模型调用与工具调用上限。')); return
+      }
+      const llm = { ...taskFields, provider_id:form.llm.provider_id || '', model:form.llm.model || '' }
+      if (!llm.provider_id) {
+        llm.protocol = form.llm.protocol || 'openai-chat'
+        llm.base_url = form.llm.base_url || ''
+        llm.api_key_env = form.llm.api_key_env || ''
+      }
       let deepPayload = null
       if (form.deepChoice !== '__follow__') {
         const parsed = dreamChoiceRead(form.deepChoice, providers)
         if (parsed) {
           const provider = parsed.provider
-          const base = provider ? {
-            provider_id:provider.id, protocol:provider.protocol, base_url:provider.base_url, path:provider.path || '',
-            model:parsed.model, api_key_env:provider.api_key_env || '',
-            timeout:Number(provider.timeout), temperature:Number(provider.temperature),
-            context_tokens:Number(provider.context_tokens), max_output_tokens:Number(provider.max_output_tokens),
-          } : dreamLlmNormalize({ ...form.deepLlm, provider_id:'', model:parsed.model }, [])
-          deepPayload = { ...base,
+          const deepTask = {
             reasoning_effort:form.deepEffort === '__follow__' ? '' : form.deepEffort,
             max_model_calls:Number(form.deepLlm?.max_model_calls ?? form.llm.max_model_calls),
             max_tool_calls:Number(form.deepLlm?.max_tool_calls ?? form.llm.max_tool_calls),
           }
-          delete deepPayload.api_key
-          delete deepPayload.has_api_key
+          if (provider) {
+            deepPayload = { provider_id:provider.id, model:parsed.model, ...deepTask }
+          } else {
+            const legacy = dreamLlmNormalize({ ...form.deepLlm, provider_id:'', model:parsed.model }, [])
+            deepPayload = { provider_id:'', protocol:legacy.protocol, base_url:legacy.base_url, model:parsed.model,
+              api_key_env:legacy.api_key_env || '', ...deepTask }
+          }
         }
       } else if (form.deepEffort && form.deepEffort !== '__follow__') {
         deepPayload = { ...llm, reasoning_effort:form.deepEffort }
       }
       const dreaming = {
         enabled:Boolean(form.enabled), events_threshold:Math.max(1, Math.round(events)), idle_minutes:idle,
-        max_wait_hours:wait, custom_prompt:form.custom_prompt,
-        providers:syncedProviders.map(dreamProviderPayload), llm, deep_llm:deepPayload,
+        max_wait_hours:wait, custom_prompt:form.custom_prompt, llm, deep_llm:deepPayload,
       }
       setBusy(true)
       try { await api('config', { dreaming }); notify(t('已保存')); view.reload() }
@@ -1630,16 +1906,11 @@ function createSpaces(React) {
           h('details', { className:'ems-advanced ems-dream-advanced' },
             h('summary', null, t('高级选项')),
             h('div', { className:'ems-form-grid' },
-              inputField('path', t('接口路径'), form.llm.path, value => llmField('path', value)),
               inputField('events_threshold', t('触发阈值'), form.events_threshold, value => field('events_threshold', value), { type:'number', min:1, step:1 }),
               inputField('idle_minutes', t('空闲分钟'), form.idle_minutes, value => field('idle_minutes', value), { type:'number', min:0, step:1 }),
               inputField('max_wait_hours', t('最长等待（小时）'), form.max_wait_hours, value => field('max_wait_hours', value), { type:'number', min:0, step:1 }),
-              inputField('timeout', t('超时（秒）'), form.llm.timeout, value => llmField('timeout', value), { type:'number', min:1, step:1 }),
-              inputField('temperature', t('温度'), form.llm.temperature, value => llmField('temperature', value), { type:'number', min:0, max:2, step:0.1 }),
               inputField('max_model_calls', t('每次模型调用上限'), form.llm.max_model_calls, value => llmField('max_model_calls', value), { type:'number', min:1, step:1 }),
               inputField('max_tool_calls', t('每次工具调用上限'), form.llm.max_tool_calls, value => llmField('max_tool_calls', value), { type:'number', min:0, step:1 }),
-              inputField('context_tokens', t('上下文 token'), form.llm.context_tokens, value => llmField('context_tokens', value), { type:'number', min:512, step:1 }),
-              inputField('max_output_tokens', t('最大输出 token'), form.llm.max_output_tokens, value => llmField('max_output_tokens', value), { type:'number', min:64, step:1 }),
               h('label', { key:'custom_prompt', className:'ems-field ems-field-wide' },
                 h('span', null, t('自定义提示词')),
                 h('textarea', { className:'ems-input ems-textarea', rows:3, maxLength:8000, value:form.custom_prompt, disabled:busy, spellCheck:false, onChange:event => field('custom_prompt', event.target.value) })))),

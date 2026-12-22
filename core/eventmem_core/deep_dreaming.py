@@ -25,6 +25,9 @@ from .dreaming import (
     USER_FILE,
     _READ_TOOLS,
     _TOOL_OUTPUT_CHARS,
+    _conversation_entries,
+    _conversation_entry,
+    _conversation_history_text,
     _has_correction,
     _add_item_line,
     _heading_section,
@@ -892,8 +895,11 @@ class DeepDreamingEngine:
     def _complete(self, run_id: int, scope: Mapping[str, Any], messages: list[dict[str, Any]],
                   tools: list[dict[str, Any]], state: Any, runtime: dict[str, int],
                   allowed_ids: set[int],
-                  allowed_names: Optional[set[str]] = None) -> dict[str, Any]:
+                  allowed_names: Optional[set[str]] = None,
+                  transcript: Optional[list[dict[str, Any]]] = None) -> dict[str, Any]:
         limit = int(scope["max_model_calls"])
+        if transcript is not None:
+            transcript.extend(_conversation_entry(m) for m in messages)
         while True:
             self._check_cancel(run_id)
             if runtime["models"] >= limit:
@@ -920,7 +926,12 @@ class DeepDreamingEngine:
                 messages.append({"role": "assistant", "content": message.get("content"),
                                  "tool_calls": message.get("tool_calls")})
                 messages.extend(tool_messages)
+                if transcript is not None:
+                    transcript.append(_conversation_entry(message))
+                    transcript.extend(_conversation_entry(m) for m in tool_messages)
                 continue
+            if transcript is not None:
+                transcript.append(_conversation_entry(message))
             return _parse_json_object(message.get("content"))
 
     # ------------------------------------------------------ stage A parsing
@@ -1834,6 +1845,16 @@ class DeepDreamingEngine:
     def _save_checkpoint(self, run_id: int, detail: dict[str, Any],
                          runtime: Mapping[str, int], *, status: Optional[str] = None,
                          finished_ts: Optional[float] = None, error: Optional[str] = None) -> None:
+        # A forgotten event must never be resurrected by an in-flight checkpoint.
+        # The conversation transcript can contain raw event bodies, so drop it when
+        # any event selected by this run disappeared while the run was in progress.
+        if detail.get("conversation"):
+            try:
+                if any(self.store.get_event(int(eid)) is None
+                       for eid in (detail.get("event_ids") or [])):
+                    detail["conversation"] = []
+            except (TypeError, ValueError):
+                pass
         latest = self.store.dream_run_get(run_id)
         latest_detail = (latest or {}).get("detail")
         if isinstance(latest_detail, dict):
@@ -2181,6 +2202,10 @@ class DeepDreamingEngine:
         if not detail.get("batches") and ordered_events:
             detail["batches"] = self._plan_batches(ordered_events, scope)
         batches = detail.get("batches") or []
+        conversation = detail.get("conversation")
+        if not isinstance(conversation, list):
+            conversation = []
+            detail["conversation"] = conversation
         try:
             # Zero-event run: finish cleanly without model calls.
             if not ordered_events:
@@ -2226,7 +2251,8 @@ class DeepDreamingEngine:
                     if batch_events:
                         data = self._complete(run_id, scope, messages, _STAGE_A_TOOLS,
                                               state, runtime, allowed_ids,
-                                              allowed_names=_STAGE_A_TOOL_NAMES)
+                                              allowed_names=_STAGE_A_TOOL_NAMES,
+                                              transcript=conversation)
                         parsed = self._parse_stage_a(data, allowed_ids)
                         parsed["findings"] = self._live_findings(scope, parsed["findings"])
                         detail.setdefault("batch_findings", []).append({
@@ -2275,7 +2301,8 @@ class DeepDreamingEngine:
                             "no batch findings were dropped (raise context_tokens)")
                     data = self._complete(run_id, scope, messages, _STAGE_A_TOOLS,
                                           state, runtime, allowed_ids,
-                                          allowed_names=_STAGE_A_TOOL_NAMES)
+                                          allowed_names=_STAGE_A_TOOL_NAMES,
+                                          transcript=conversation)
                     final_a = self._parse_stage_a(data, allowed_ids)
                     final_a["findings"] = self._live_findings(scope, final_a["findings"])
                 elif detail.get("batch_findings"):
@@ -2343,7 +2370,8 @@ class DeepDreamingEngine:
                     b_messages = self._stage_b_messages(scope, context, batch_claims,
                                                         batch_findings)
                     b_data = self._complete(run_id, scope, b_messages, _READ_TOOLS,
-                                            state, runtime, allowed_ids)
+                                            state, runtime, allowed_ids,
+                                            transcript=conversation)
                     if not isinstance(b_data, Mapping):
                         raise DreamValidationError("stage B response must be a JSON object")
                     self._validate_stage_b_batch(
@@ -2720,6 +2748,10 @@ class DeepDreamingEngine:
                 raise DreamConflictError("run must complete before follow-up")
             detail = dict(run.get("detail") or {})
             scope = dict(detail.get("scope") or {})
+            conversation = detail.get("conversation")
+            if not isinstance(conversation, list):
+                conversation = []
+                detail["conversation"] = conversation
             if not self._client_available(scope):
                 raise DreamValidationError("dreaming.llm is not configured")
             old_revision = int(detail.get("revision") or 1)
@@ -2741,7 +2773,8 @@ class DeepDreamingEngine:
                 if self._event_readable(scope, int(x))
             }
             try:
-                data = self._complete(run_id, scope, messages, _READ_TOOLS, state, runtime, allowed_ids)
+                data = self._complete(run_id, scope, messages, _READ_TOOLS, state, runtime,
+                                      allowed_ids, transcript=conversation)
             except _BudgetExceeded as exc:
                 raise DreamConflictError(str(exc)) from exc
             except _Cancelled as exc:
@@ -2822,8 +2855,161 @@ class DeepDreamingEngine:
                 }]
                 detail["model_calls_total"] = int(detail.get("model_calls_total", 0) or 0) + runtime["models"]
                 detail["tool_calls_total"] = int(detail.get("tool_calls_total", 0) or 0) + runtime["tools"]
+                detail["conversation"] = conversation
                 self._save_checkpoint(run_id, detail, runtime)
             return self.store.dream_run_get(run_id)
+
+    def revise_claim(self, claim_id: str, body: Mapping[str, Any], *,
+                     now: Optional[float] = None) -> dict[str, Any]:
+        """Revise one pending claim through the run's follow-up history."""
+        if not isinstance(body, Mapping):
+            raise DreamValidationError("request body must be an object")
+        question = str(body.get("question") or "").strip()
+        if not question:
+            raise DreamValidationError("question is required")
+        if len(question) > 4000:
+            raise DreamValidationError("question is too long")
+        now = float(now if now is not None else _now())
+        claim = self.store.dream_claim_get(claim_id)
+        if claim is None:
+            raise KeyError(claim_id)
+        version = body.get("version")
+        if version is not None:
+            if isinstance(version, bool) or not isinstance(version, int):
+                raise DreamValidationError("version must be an integer")
+            if int(version) != int(claim["version"]):
+                raise DreamConflictError("claim version is stale",
+                                         details={"version": int(claim["version"])})
+        if claim["status"] not in ("pending", "candidate", "proposed"):
+            raise DreamValidationError(f"claim status {claim['status']!r} cannot be revised")
+        run_id = claim.get("last_run_id")
+        run = self.store.dream_run_get(int(run_id)) if run_id is not None else None
+        if run is None or run.get("kind") != "deep":
+            # A pending claim created by incremental dreaming may also be the target
+            # of an open proposal from a completed deep run; keep using the run's
+            # follow-up history in that case instead of falling back to a stateless
+            # incremental revision.
+            for candidate in self.store.dream_runs(limit=100):
+                if candidate.get("kind") != "deep" or candidate.get("status") != "ok":
+                    continue
+                proposals_open = (candidate.get("detail") or {}).get("proposals") or []
+                if any(str(p.get("claim_id") or "") == claim_id
+                       and p.get("status") == "open" for p in proposals_open):
+                    run, run_id = candidate, candidate["id"]
+                    break
+        if run is None or run.get("kind") != "deep":
+            return self.base.revise_claim(claim_id, body, now=now)
+        if run.get("status") != "ok":
+            raise DreamConflictError("run must complete before follow-up")
+        scope = dict((run.get("detail") or {}).get("scope") or {})
+        if not self._client_available(scope):
+            raise DreamingLLMError("dreaming model is not configured")
+        focused = (
+            f"请修订待审记忆 {claim_id}（文件 {claim['file']}，章节 {claim['section']}）。\n"
+            f"当前文本：{claim['text']}\n用户意见：{question}\n"
+            "只针对这条待审记忆给出修订提案，尽量复用原 claim 与证据；"
+            "若需改动文本，请返回对应的 add/modify 提案，new_text 为修订后的完整文本，"
+            "不要改动其他待审记忆。"
+        )
+        try:
+            updated_run = self.followup(int(run_id), {"question": focused})
+        except DreamingLLMError:
+            raise
+        detail = dict((updated_run or {}).get("detail") or self.store.dream_run_get(int(run_id)).get("detail") or {})
+        conversation = _conversation_entries(detail.get("conversation"))
+        revision = int(detail.get("revision") or 0)
+        proposals = list(detail.get("proposals") or [])
+        target = None
+        for proposal in reversed(proposals):
+            if (proposal.get("status") == "open"
+                    and int(proposal.get("revision") or 0) == revision
+                    and str(proposal.get("claim_id") or "") == claim_id):
+                target = proposal
+                break
+        if target is None:
+            matches = [p for p in proposals
+                       if p.get("status") == "open"
+                       and int(p.get("revision") or 0) == revision
+                       and p.get("operation") == "add"
+                       and str(p.get("scope") or "") == str(claim["scope"])
+                       and str(p.get("file") or "") == str(claim["file"])
+                       and str(p.get("section") or "") == str(claim["section"])]
+            if matches:
+                target = dict(matches[-1])
+                old_cid = str(target.get("claim_id") or "")
+                if old_cid and old_cid != claim_id:
+                    target["claim_id"] = claim_id
+                    target["id"] = f"p{run_id}_{revision}_{claim_id}"
+                    target["new_claim"] = False
+                    target["base_version"] = 0
+                    # Fold the fresh candidate into the existing claim id.
+                    for idx, proposal in enumerate(proposals):
+                        if (proposal.get("claim_id") == old_cid
+                                and proposal.get("status") == "open"
+                                and int(proposal.get("revision") or 0) == revision):
+                            proposals[idx] = target
+                            break
+                    fresh = self.store.dream_claim_get(old_cid)
+                    if fresh is not None and fresh["status"] == "candidate":
+                        try:
+                            self.base.reject_claim(
+                                old_cid, version=int(fresh["version"]),
+                                reason="superseded by in-place revision",
+                            )
+                        except (DreamConflictError, DreamValidationError):
+                            pass
+        updated = claim
+        if target is not None:
+            new_text = str(target.get("new_text") or "").strip()
+            if new_text and new_text != str(claim["text"]):
+                with self.base._lock:
+                    updated = self.base._record_claim_revision(
+                        claim, new_text, conversation=conversation, now=now,
+                        reason=f"revised via deep follow-up: {question}"[:500],
+                        run_id=int(run_id),
+                    )
+                if target.get("operation") == "modify":
+                    target["base_version"] = int(updated["version"])
+            else:
+                with self.base._lock:
+                    self.base._execute_intent(
+                        kind="revise", scope=str(claim["scope"]), files=[],
+                        plan={"type": "ops", "ops": [
+                            {"op": "claim_update", "claim_id": claim_id,
+                             "fields": {
+                                 "conversation": json.dumps(conversation, ensure_ascii=False),
+                                 "updated_ts": now}},
+                        ]},
+                        now=now, run_id=int(run_id), claim_id=claim_id,
+                    )
+                updated = self.store.dream_claim_get(claim_id) or claim
+        else:
+            with self.base._lock:
+                self.base._execute_intent(
+                    kind="revise", scope=str(claim["scope"]), files=[],
+                    plan={"type": "ops", "ops": [
+                        {"op": "claim_update", "claim_id": claim_id,
+                         "fields": {
+                             "conversation": json.dumps(conversation, ensure_ascii=False),
+                             "updated_ts": now}},
+                    ]},
+                    now=now, run_id=int(run_id), claim_id=claim_id,
+                )
+            updated = self.store.dream_claim_get(claim_id) or claim
+        detail["proposals"] = proposals
+        self._save_checkpoint(int(run_id), detail, {"models": 0, "tools": 0})
+        followups = detail.get("followups") or []
+        reply = ""
+        if followups:
+            reply = str(followups[-1].get("answer") or "").strip()
+        if not reply:
+            reply = "已按意见修订" if target is not None else "模型未提出修改，已保留当前文本"
+        return {
+            "claim": updated,
+            "conversation": conversation,
+            "reply": reply,
+            "run_id": int(run_id),
+        }
 
     # ---------------------------------------------------------------- apply
 

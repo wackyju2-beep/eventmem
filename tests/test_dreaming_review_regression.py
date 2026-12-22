@@ -543,10 +543,15 @@ class DreamReview(unittest.TestCase):
             version: 7, file: "context.md", text: "发布目标为 B"}];
         const dreamClaimsError = "", t = x => x, esc = String;
         const dreamClaimStatusTone = String, dreamClaimStatusLabel = String;
+        let dreamClaimActionErrorText = "", dreamClaimBusyKey = "";
+        let dreamRejectingClaimId = "", dreamRejectReasonText = "";
+        const showDreamClaimActionError = () => {};
+        const dreamClaimActionError = e => String(e?.message || e);
+        const dreamConflictFailure = () => false;
         const window = {confirm: () => true};
         const btn = {dataset:{claimAction:"confirm"}};
         const row = {dataset:{claimId:"example",claimVersion:"7",version:"7"},
-                     querySelectorAll: () => [btn]};
+                     querySelector: () => null, querySelectorAll: () => [btn]};
         const list = {querySelectorAll: () => [row]};
         const dreamClaimContainers = () => [list];
         const toast = value => notices.push(value);

@@ -96,15 +96,18 @@ Dreaming 使用独立的模型配置，支持 OpenAI Chat Completions、OpenAI R
 | `llm.timeout` | `120.0` | 单次请求超时（秒） |
 | `llm.max_model_calls` | `20` | 单次运行模型调用上限 |
 | `llm.max_tool_calls` | `30` | 单次运行只读工具调用上限 |
-| `llm.temperature` | `0.2` | 采样温度 |
+| `llm.temperature` | `0.2` | 采样温度；Chat/Responses 启用思考强度时省略该字段 |
 | `llm.context_tokens` | `262144` | 上下文预算（默认 256K）；Deep 单次运行可覆盖 |
 | `llm.max_output_tokens` | `32768` | 单次模型输出上限（默认 32K）；OpenAI 协议作为 `max_completion_tokens`/`max_output_tokens` 发送，Anthropic 作为 `max_tokens` 发送；同时计入上下文预算 |
+| `llm.extra_body` | `{}` | 附加请求体字段，浅合并进最终 payload；不能覆盖鉴权/请求头字段（`api_key`、`authorization`、`headers` 等） |
 | `custom_prompt` | `""` | 追加到 Deep 各阶段系统提示后的补充说明 |
-| `providers` | `[]` | 多个 API 端点，每个端点包含 `id`、`name`、`protocol`、`base_url`、`path`、`api_key_env` / `api_key`、`models`、`reasoning_effort`、`context_tokens`、`max_output_tokens`、`timeout`、`temperature` |
+| `providers` | `[]` | 多个 API 端点，每个端点包含 `id`、`name`、`protocol`、`base_url`、`path`、`api_key_env` / `api_key`、`models`、`reasoning_effort`、`context_tokens`、`max_output_tokens`、`timeout`、`temperature`、`extra_body` |
 | `deep_llm` | `null` | Deep 独立选择；结构同 `llm`，未设置时沿用 `llm` 的端点/模型 |
 
 `providers[].api_key` 为只写字段：管理 API 只返回 `has_api_key`，不返回明文；留空更新时保留已保存的密钥，
-切换 `api_key_env` 时丢弃旧的明文密钥。端点的 `models` 可在设置页通过「获取模型列表」拉取后勾选，或手动添加。
+切换 `api_key_env` 时丢弃旧的明文密钥；提交 `clear_api_key: true` 可显式清除已保存的密钥。端点的 `models`
+可在设置页通过「获取模型列表」拉取后勾选，或手动添加。Chat 启用思考强度时发送 `max_completion_tokens`，
+未启用时发送 `max_tokens`；Responses 的思考项（reasoning）会被忽略，只提取 `output_text`/`text` 与工具调用。
 `deep_llm` 可单独指定端点/模型与 `reasoning_effort`；若只覆盖模型而省略端点，会优先匹配拥有该模型的端点。
 
 最小配置示例见 [`examples/dreaming.yaml`](../examples/dreaming.yaml)。`dreaming.llm` 未配置或未启用时相关状态接口仍可用，

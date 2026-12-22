@@ -103,10 +103,11 @@ from . import worker as W
 from .archive import read_archive
 from .core import EventMem, check_vector_compat
 from .decision import from_pack
-from .dreaming import DreamValidationError, DreamingEngine
+from .dreaming import DreamValidationError, DreamingEngine, _conversation_entries
 from .deep_dreaming import DeepDreamingEngine, DreamConflictError
 from .dream_llm import DreamingLLMError, create_client
 from .embed import build_encoder
+from .extra_body import validate_extra_body
 from .front_memory import (FrontConflict, FrontMemory, FrontPartialWrite,
                            FrontStorageError, PreferencesOverBudget)
 from .graph_metadata import enrich_graph_projects
@@ -656,9 +657,16 @@ class Daemon:
         return self.dream_engine().maybe_run(now=now)
 
     def run_dream_once(self, *, trigger: str = "manual", scope: Optional[str] = None,
-                       now: Optional[float] = None) -> dict[str, Any]:
-        with self._dream_lock:
+                       now: Optional[float] = None, wait: bool = True) -> dict[str, Any]:
+        if wait:
+            with self._dream_lock:
+                return self.dream_engine().run_once(trigger=trigger, scope=scope, now=now)
+        if not self._dream_lock.acquire(blocking=False):
+            raise DreamConflictError("dreaming is already running")
+        try:
             return self.dream_engine().run_once(trigger=trigger, scope=scope, now=now)
+        finally:
+            self._dream_lock.release()
 
     def _dream_connection_config(self, body: Any, *,
                                  require_model: bool) -> tuple[DreamingLLM, str]:
@@ -690,6 +698,7 @@ class Daemon:
                 temperature=provider.temperature,
                 context_tokens=provider.context_tokens,
                 max_output_tokens=provider.max_output_tokens,
+                extra_body=dict(provider.extra_body or {}),
             )
         elif not provider_id and not (raw.get("base_url") or raw.get("protocol")):
             base = resolve_dreaming_llm(policy, deep=bool(raw.get("deep")))
@@ -708,6 +717,8 @@ class Daemon:
         new_key = str(raw.get("api_key") or "").strip()
         if new_key:
             api_key = new_key
+        if raw.get("clear_api_key") and not new_key:
+            api_key = ""
         env_given = "api_key_env" in raw
         base_env = str(base.api_key_env or "").strip()
         api_key_env = str(raw.get("api_key_env") or "").strip() if env_given else base_env
@@ -722,6 +733,15 @@ class Daemon:
             raise ValueError("model is required")
         reasoning = (raw.get("reasoning_effort") if "reasoning_effort" in raw
                      else base.reasoning_effort)
+        extra_body = dict(base.extra_body or {})
+        if "extra_body" in raw:
+            extra_body = validate_extra_body(raw.get("extra_body"), "extra_body")
+        context_tokens = int(raw.get("context_tokens") or base.context_tokens or 262144)
+        max_output_tokens = int(raw.get("max_output_tokens") or base.max_output_tokens or 32768)
+        if context_tokens < 1024:
+            raise ValueError("context_tokens must be at least 1024")
+        if max_output_tokens < 64:
+            raise ValueError("max_output_tokens must be at least 64")
         config = DreamingLLM(
             provider_id=provider_id or base.provider_id or "",
             protocol=protocol,
@@ -734,6 +754,9 @@ class Daemon:
             timeout=float(raw.get("timeout") or base.timeout or 120),
             temperature=float(raw["temperature"]) if raw.get("temperature") is not None
             else float(base.temperature),
+            context_tokens=context_tokens,
+            max_output_tokens=max_output_tokens,
+            extra_body=extra_body,
         )
         return config, config.provider_id
 
@@ -804,6 +827,17 @@ class Daemon:
             claim = engine.get_claim(tail[1])
             if claim is None:
                 return 404, {"error": "claim not found"}
+            conversation = _conversation_entries(claim.get("conversation"))
+            if not conversation:
+                run_id = claim.get("last_run_id")
+                if run_id is not None:
+                    run = engine.store.dream_run_get(int(run_id))
+                    if run is not None:
+                        detail = run.get("detail") if isinstance(run.get("detail"), dict) else {}
+                        conversation = _conversation_entries(detail.get("conversation"))
+                        if not conversation:
+                            conversation = _conversation_entries(run.get("conversation"))
+            claim["conversation"] = conversation
             return 200, claim
         if method == "POST" and len(tail) == 3 and tail[0] == "claims" and tail[2] == "confirm":
             version = body.get("version") if isinstance(body, dict) else None
@@ -832,6 +866,56 @@ class Daemon:
                 return 400, {"error": str(exc)}
             except FrontConflict as exc:
                 return 409, {"error": str(exc)}
+        if method == "POST" and len(tail) == 3 and tail[0] == "claims" and tail[2] == "reject":
+            version = body.get("version") if isinstance(body, dict) else None
+            if version is None:
+                return 400, {"error": "version is required"}
+            reason = str(body.get("reason") or "") if isinstance(body, dict) else ""
+            try:
+                claim = engine.reject_claim(tail[1], version=version, reason=reason)
+                return 200, {"ok": True, **claim, "claim": claim}
+            except KeyError:
+                return 404, {"error": "claim not found"}
+            except DreamConflictError as exc:
+                return 409, {"error": str(exc), "latest_diff": exc.latest_diff,
+                             **({"details": exc.details} if exc.details else {})}
+            except (DreamValidationError, ValueError) as exc:
+                return 400, {"error": str(exc)}
+            except FrontConflict as exc:
+                return 409, {"error": str(exc)}
+        if method == "POST" and len(tail) == 3 and tail[0] == "claims" and tail[2] == "revise":
+            try:
+                deep = self.deep_dream_engine()
+                result = deep.revise_claim(tail[1], body if isinstance(body, dict) else {})
+                return 200, {"ok": True, **result}
+            except KeyError:
+                return 404, {"error": "claim not found"}
+            except DreamConflictError as exc:
+                return 409, {"error": str(exc), "latest_diff": exc.latest_diff,
+                             **({"details": exc.details} if exc.details else {})}
+            except DreamingLLMError as exc:
+                return 502, {"error": str(exc)}
+            except (DreamValidationError, ValueError) as exc:
+                if "not found" in str(exc):
+                    return 404, {"error": str(exc)}
+                return 400, {"error": str(exc)}
+            except FrontConflict as exc:
+                return 409, {"error": str(exc)}
+        if method == "POST" and tail == ["incremental"]:
+            try:
+                result = self.run_dream_once(trigger="manual", wait=False)
+                if isinstance(result, dict) and result.get("skipped"):
+                    return 200, {"ok": True, "skipped": result["skipped"], "runs": []}
+                runs = result.get("runs") if isinstance(result, dict) else []
+                if not isinstance(runs, list):
+                    runs = []
+                if not runs:
+                    return 200, {"ok": True, "skipped": "no-changes", "runs": []}
+                return 200, {"ok": True, "runs": runs}
+            except DreamConflictError as exc:
+                return 409, {"error": str(exc)}
+            except Exception as exc:  # noqa: BLE001
+                return _error(exc)
         if method == "GET" and tail == ["runs"]:
             limit = 50
             if isinstance(body, dict) and body.get("limit"):
@@ -903,6 +987,11 @@ class Daemon:
             run = engine.store.dream_run_get(run_id)
             if run is None:
                 return 404, {"error": "run not found"}
+            detail = run.get("detail") if isinstance(run.get("detail"), dict) else {}
+            conversation = _conversation_entries(detail.get("conversation"))
+            if not conversation:
+                conversation = _conversation_entries(run.get("conversation"))
+            run["conversation"] = conversation
             return 200, run
         if method == "POST" and len(tail) == 3 and tail[0] == "runs":
             run_id_raw = tail[1]

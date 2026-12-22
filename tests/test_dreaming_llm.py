@@ -136,7 +136,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(call["timeout"], 7.0)
         body = call["body"]
         self.assertEqual(body["model"], "fake-model")
-        self.assertEqual(body["temperature"], 0.3)
+        self.assertNotIn("temperature", body)
         self.assertEqual(body["max_completion_tokens"], 32768)
         self.assertEqual(body["reasoning_effort"], "high")
         self.assertEqual(body["tool_choice"], "auto")
@@ -169,10 +169,21 @@ class ProtocolTests(unittest.TestCase):
         transport = FakeTransport(chat_response("ok"))
         self.complete(config(max_output_tokens=0), transport)
         self.assertNotIn("max_completion_tokens", transport.calls[0]["body"])
+        self.assertNotIn("max_tokens", transport.calls[0]["body"])
         transport = FakeTransport(chat_response("ok"))
         self.complete(config(), transport, tools=None, max_output_tokens=1234)
-        self.assertEqual(transport.calls[0]["body"]["max_completion_tokens"], 1234)
+        self.assertEqual(transport.calls[0]["body"]["max_tokens"], 1234)
+        self.assertNotIn("max_completion_tokens", transport.calls[0]["body"])
+        self.assertEqual(transport.calls[0]["body"]["temperature"], 0.3)
         self.assertNotIn("tools", transport.calls[0]["body"])
+
+        transport = FakeTransport(chat_response("ok"))
+        self.complete(config(reasoning_effort="medium"), transport,
+                      tools=None, max_output_tokens=1234)
+        body = transport.calls[0]["body"]
+        self.assertEqual(body["max_completion_tokens"], 1234)
+        self.assertNotIn("max_tokens", body)
+        self.assertNotIn("temperature", body)
 
     def test_responses_roundtrip(self):
         first = {"output": [{
@@ -323,7 +334,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_probe_is_plain_tiny_completion(self):
         cases = [
-            ("openai-chat", "http://127.0.0.1:9/v1", chat_response("OK"), "max_completion_tokens",
+            ("openai-chat", "http://127.0.0.1:9/v1", chat_response("OK"), "max_tokens",
              "http://127.0.0.1:9/v1/chat/completions"),
             ("openai-responses", "https://api.openai.com/v1",
              {"output_text": "OK"}, "max_output_tokens",
@@ -341,7 +352,9 @@ class ProtocolTests(unittest.TestCase):
                     result = create_client(cfg).probe()
                 body = transport.calls[0]["body"]
                 self.assertEqual(transport.calls[0]["url"], expected_url)
-                self.assertEqual(body[budget_key], 64)
+                self.assertEqual(body[budget_key], 256)
+                if protocol == "openai-chat":
+                    self.assertNotIn("max_completion_tokens", body)
                 self.assertNotIn("reasoning_effort", body)
                 self.assertNotIn("reasoning", body)
                 self.assertNotIn("thinking", body)
@@ -359,6 +372,34 @@ class ProtocolTests(unittest.TestCase):
                 self.assertEqual(result["protocol"], protocol)
                 self.assertEqual(result["reply"], "OK")
                 self.assertIsInstance(result["latency_ms"], int)
+
+    def test_extra_body_merges_for_every_protocol_without_credentials(self):
+        extra = {
+            "top_p": 0.8,
+            "api_key": "sk-evil",
+            "headers": {"X-Test": "1"},
+            "nested": {"keep": 1, "access_token": "bad"},
+        }
+        responses = {
+            "openai-chat": chat_response("ok"),
+            "openai-responses": {
+                "output": [{"type": "message", "content": [
+                    {"type": "output_text", "text": "ok"}]}],
+            },
+            "anthropic": {"content": [{"type": "text", "text": "ok"}]},
+        }
+        for protocol, response in responses.items():
+            with self.subTest(protocol=protocol):
+                cfg = config(protocol=protocol, extra_body=extra)
+                transport = FakeTransport(response)
+                self.complete(cfg, transport)
+                body = transport.calls[0]["body"]
+                self.assertEqual(body["top_p"], 0.8)
+                self.assertEqual(body["nested"], {"keep": 1})
+                self.assertNotIn("api_key", body)
+                self.assertNotIn("headers", body)
+                self.assertNotIn("access_token", json.dumps(body))
+                self.assertNotIn("extra_body", body)
 
     def test_list_models_urls_dedupe_and_errors(self):
         cases = [
@@ -655,6 +696,45 @@ class ProviderSettingsTests(unittest.TestCase):
 
         cleared = apply(good, {"dreaming": {"providers": None}}, strict=True)
         self.assertEqual(cleared.dreaming.providers, ())
+        for bad in (
+            {"dreaming": {"llm": {"extra_body": {"api_key": "x"}}}},
+            {"dreaming": {"llm": {"extra_body": {"headers": {"X": "1"}}}}},
+            {"dreaming": {"llm": {"extra_body": ["not", "an", "object"]}}},
+            {"dreaming": {"providers": [{
+                "id": "p1", "base_url": "http://host/v1",
+                "extra_body": {"Authorization": "Bearer x"},
+            }]}},
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    apply(base, bad, strict=True)
+
+    def test_apply_extra_body_roundtrip_preserves_and_merges_per_provider(self):
+        first = apply(CoreSettings(), {"dreaming": {
+            "providers": [{
+                "id": "p1", "name": "One", "protocol": "openai-responses",
+                "base_url": "https://api.example.test/v1", "api_key": "sk-secret",
+                "models": ["m1"], "extra_body": {"top_p": 0.7, "nested": {"k": 1}},
+            }],
+            "llm": {"provider_id": "p1", "model": "m1",
+                    "extra_body": {"top_p": 0.5}},
+        }}, strict=True)
+        self.assertEqual(first.dreaming.providers[0].extra_body,
+                         {"top_p": 0.7, "nested": {"k": 1}})
+        resolved = resolve_dreaming_llm(first.dreaming)
+        self.assertEqual(resolved.extra_body, {"top_p": 0.7, "nested": {"k": 1}})
+
+        # Editing the provider form without extra_body keeps the stored mapping.
+        renamed = apply(first, {"dreaming": {"providers": [{
+            "id": "p1", "name": "Renamed",
+        }]}})
+        self.assertEqual(renamed.dreaming.providers[0].extra_body,
+                         {"top_p": 0.7, "nested": {"k": 1}})
+        # The selection override still works when the provider has its own mapping.
+        override = apply(renamed, {"dreaming": {"llm": {
+            "provider_id": "p1", "model": "m1", "extra_body": {"top_p": 0.9},
+        }}})
+        self.assertEqual(override.dreaming.llm.extra_body, {"top_p": 0.9})
 
     def test_settings_file_keeps_secret_until_env_switch(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -688,6 +768,16 @@ class ProviderSettingsTests(unittest.TestCase):
             }]}})
             self.assertEqual(third.dreaming.providers[0].api_key, "")
             self.assertEqual(third.dreaming.providers[0].api_key_env, "NEW_ENV")
+            self.assertNotIn("sk-ant-secret", Path(sf.path).read_text(encoding="utf-8"))
+
+            # The UI's explicit clear control removes the stored literal.
+            fourth = sf.write({"dreaming": {"providers": [{
+                "id": "p1", "name": "Renamed", "protocol": "anthropic",
+                "base_url": "https://api.anthropic.com", "models": ["claude-x"],
+                "api_key_env": "NEW_ENV", "clear_api_key": True,
+            }]}})
+            self.assertEqual(fourth.dreaming.providers[0].api_key, "")
+            self.assertNotIn("clear_api_key", Path(sf.path).read_text(encoding="utf-8"))
             self.assertNotIn("sk-ant-secret", Path(sf.path).read_text(encoding="utf-8"))
 
             # Invalid writes are rejected before touching the YAML file.

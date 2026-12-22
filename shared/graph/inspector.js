@@ -229,9 +229,10 @@ function createInspector(React, Choice) {
         action(t('编辑记忆'), () => setEditing(true)),
         h('div', { ref: deleteRef, className: 'em-ins-delete', onBlur: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setConfirmDelete(false) } },
           confirmDelete ? h(React.Fragment, null,
-            action(t('确认删除'), () => run(() => api.deleteEvent(atom.id), () => { onClose(); return '' }), busy, 'danger'),
-            action(t('取消'), () => setConfirmDelete(false), busy))
-            : action(t('删除'), () => setConfirmDelete(true), busy, 'subtle-danger'))),
+            action(t('确认遗忘'), () => run(() => api.deleteEvent(atom.id), () => { onClose(); return '' }), busy, 'danger'),
+            action(t('取消'), () => setConfirmDelete(false), busy),
+            h('div', { className: 'em-ins-delete-note' }, t('确认遗忘这条记忆？相关连边和整理证据会一并移除')))
+            : action(t('遗忘此记忆'), () => setConfirmDelete(true), busy, 'subtle-danger'))),
       editing && h(React.Fragment, null,
       h('div', { className: 'em-ins-fields em-ins-fields-atom' },
         h(Choice, { t, fit: true, label: t('类型'), value: kind, options: choices(kinds, t), onChange: setKind, disabled: busy }),
@@ -412,7 +413,8 @@ const INSPECTOR_CSS = String.raw`
 .em-ins-kind{padding:1px 6px;border-radius:99px;color:var(--em-text-primary);background:color-mix(in srgb,var(--em-ins-mark,var(--em-accent)) 18%,var(--em-surface));font-size:12px}
 .em-ins-text{inline-size:100%;min-block-size:72px;padding:8px 10px;resize:vertical}
 .em-ins-action{padding:5px 10px;min-block-size:30px}
-.em-ins-delete{display:flex;gap:6px;margin-inline-start:auto}
+.em-ins-delete{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;margin-inline-start:auto}
+.em-ins-delete-note{flex-basis:100%;font-size:11px;line-height:1.4;color:var(--em-text-secondary);text-align:end}
 .em-ins-action[data-variant=subtle-danger]{color:var(--em-text-secondary)}
 .em-ins-action[data-variant=subtle-danger]:not(:disabled):hover{color:var(--em-danger,var(--em-kind-lesson));border-color:var(--em-danger,var(--em-kind-lesson));background:color-mix(in srgb,var(--em-danger,var(--em-kind-lesson)) 12%,var(--em-surface))}
 .em-ins-action[data-variant=primary]{border-color:color-mix(in srgb,var(--em-accent) 48%,var(--em-border));background:color-mix(in srgb,var(--em-accent) 20%,var(--em-surface));font-weight:650}

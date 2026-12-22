@@ -50,6 +50,78 @@ _TEMPORARY_CUES = (
 )
 
 
+def _conversation_entry(message: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalize one model/tool message for the persisted conversation view."""
+    role = str(message.get("role") or "assistant")
+    content = message.get("content")
+    if content is None:
+        content_text = ""
+    elif isinstance(content, str):
+        content_text = content
+    else:
+        content_text = json.dumps(content, ensure_ascii=False)
+    entry: dict[str, Any] = {"role": role, "content": content_text}
+    if role == "assistant":
+        reasoning = message.get("reasoning")
+        if isinstance(reasoning, str) and reasoning:
+            entry["reasoning"] = reasoning
+        calls = message_tool_calls(message)
+        if calls:
+            entry["tool_calls"] = [
+                {
+                    "id": str(call.get("id") or ""),
+                    "name": str(call.get("name") or ""),
+                    "arguments": call.get("arguments")
+                    if isinstance(call.get("arguments"), str)
+                    else json.dumps(call.get("arguments") or {}, ensure_ascii=False),
+                }
+                for call in calls
+            ]
+    elif role == "tool":
+        if message.get("name"):
+            entry["name"] = str(message.get("name"))
+        if message.get("tool_call_id"):
+            entry["tool_call_id"] = str(message.get("tool_call_id"))
+    return entry
+
+
+def _conversation_entries(raw: Any) -> list[dict[str, Any]]:
+    """Decode a stored conversation (JSON string or list) into normalized entries."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            return []
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        if isinstance(item, Mapping):
+            out.append(_conversation_entry(item))
+    return out
+
+
+def _conversation_history_text(entries: list[dict[str, Any]], limit: int = 12000) -> str:
+    """Compact human-readable history used in focused revision prompts."""
+    lines: list[str] = []
+    for item in entries:
+        role = str(item.get("role") or "")
+        if role == "system":
+            continue
+        if role == "tool":
+            continue
+        label = {"user": "用户", "assistant": "助手"}.get(role, role or "消息")
+        text = str(item.get("content") or "").strip()
+        if item.get("tool_calls"):
+            names = ", ".join(str(c.get("name") or "") for c in item["tool_calls"]
+                              if isinstance(c, Mapping))
+            text = (text + " " if text else "") + f"[调用工具: {names}]"
+        if text:
+            lines.append(f"{label}: {text}")
+    joined = "\n".join(lines)
+    return joined[-limit:] if len(joined) > limit else joined
+
+
 class DreamingError(RuntimeError):
     """A run-level failure; the cursor must not advance."""
 
@@ -1815,6 +1887,7 @@ class DreamingEngine:
             event_snapshot: dict[int, tuple[str, str]] = {}
             counter = {"models": 0, "tools": 0}
             state = self.core.new_recall_state()
+            conversation: list[dict[str, Any]] = []
             max_models = max(1, int(getattr(self.policy.llm, "max_model_calls", 10) or 10))
             final_message: Optional[dict[str, Any]] = None
             try:
@@ -1859,6 +1932,7 @@ class DreamingEngine:
                             hi = mid - 1
                     changes = changes[:lo]
                 messages, full_claims = _incremental_messages(changes)
+                conversation = [_conversation_entry(m) for m in messages]
                 self._capture_event_state(event_snapshot,
                                           [c.get("event_id") for c in changes])
                 for claim in full_claims:
@@ -1884,6 +1958,8 @@ class DreamingEngine:
                         messages.append({"role": "assistant", "content": message.get("content"),
                                          "tool_calls": message.get("tool_calls")})
                         messages.extend(tool_messages)
+                        conversation.append(_conversation_entry(message))
+                        conversation.extend(_conversation_entry(m) for m in tool_messages)
                         if (_est_tokens(messages) + _est_tokens(_READ_TOOLS)
                                 + max_output > context_limit):
                             shrink_attempts += 1
@@ -1891,6 +1967,7 @@ class DreamingEngine:
                                 raise DreamingError("dreaming context budget exceeded")
                             changes = changes[:max(1, len(changes) // 2)]
                             messages, full_claims = _incremental_messages(changes)
+                            conversation = [_conversation_entry(m) for m in messages]
                             self._capture_event_state(
                                 event_snapshot, [c.get("event_id") for c in changes])
                             for claim in full_claims:
@@ -1900,6 +1977,7 @@ class DreamingEngine:
                             continue
                         continue
                     final_message = dict(message)
+                    conversation.append(_conversation_entry(final_message))
                     break
                 intents = self._parse_intents(final_message.get("content") if final_message else None)
                 cursor_after = max_seq
@@ -1912,7 +1990,9 @@ class DreamingEngine:
                     run_id, now, "ok", cursor_after, model_calls=counter["models"],
                     tool_calls=counter["tools"], intent_count=len(intents),
                     applied_count=applied["applied"],
-                    detail={"changes": [c["seq"] for c in changes], "results": applied["results"]},
+                    detail={"changes": [c["seq"] for c in changes],
+                            "results": applied["results"],
+                            "conversation": conversation},
                 )
                 return {"scope": scope, "run_id": run_id, "status": "ok",
                         "cursor_before": cursor, "cursor_after": cursor_after,
@@ -1922,6 +2002,7 @@ class DreamingEngine:
                 self._finish_run(
                     run_id, now, "conflict", cursor, model_calls=counter["models"],
                     tool_calls=counter["tools"], error=f"front memory conflict: {exc}",
+                    detail={"conversation": conversation},
                 )
                 return {"scope": scope, "run_id": run_id, "status": "conflict",
                         "error": f"front memory conflict: {exc}"}
@@ -1929,12 +2010,14 @@ class DreamingEngine:
                 self._finish_run(
                     run_id, now, "error", cursor, model_calls=counter["models"],
                     tool_calls=counter["tools"], error=str(exc),
+                    detail={"conversation": conversation},
                 )
                 return {"scope": scope, "run_id": run_id, "status": "error", "error": str(exc)}
             except Exception as exc:  # noqa: BLE001 - any failure keeps the cursor intact
                 self._finish_run(
                     run_id, now, "error", cursor, model_calls=counter["models"],
                     tool_calls=counter["tools"], error=f"{type(exc).__name__}: {exc}",
+                    detail={"conversation": conversation},
                 )
                 return {"scope": scope, "run_id": run_id, "status": "error",
                         "error": f"{type(exc).__name__}: {exc}"}
@@ -2212,6 +2295,207 @@ class DreamingEngine:
                     )
                 return self.get_claim(claim_id) or {}
             raise DreamValidationError(f"claim status {status!r} cannot be confirmed")
+
+    # ------------------------------------------------- reject / revise
+
+    def _action_claim(self, claim_id: str, version: Any) -> dict[str, Any]:
+        self._recover_locked()
+        claim = self.store.dream_claim_get(claim_id)
+        if claim is None:
+            raise KeyError(claim_id)
+        if version is not None:
+            if isinstance(version, bool) or not isinstance(version, int):
+                raise DreamValidationError("version must be an integer")
+            if int(version) != int(claim["version"]):
+                raise DreamConflictError("claim version is stale",
+                                         details={"version": int(claim["version"])})
+        return claim
+
+    def _claim_conversation(self, claim: Mapping[str, Any]) -> list[dict[str, Any]]:
+        entries = _conversation_entries(claim.get("conversation"))
+        if entries:
+            return entries
+        run_id = claim.get("last_run_id")
+        if run_id is not None:
+            run = self.store.dream_run_get(int(run_id))
+            if run is not None:
+                detail = run.get("detail") if isinstance(run.get("detail"), dict) else {}
+                entries = _conversation_entries(detail.get("conversation"))
+                if not entries:
+                    entries = _conversation_entries(run.get("conversation"))
+        return entries
+
+    def _claim_evidence_summary(self, claim: Mapping[str, Any]) -> list[dict[str, Any]]:
+        ids = []
+        for item in self.store.dream_evidence_claim(str(claim["id"])):
+            try:
+                ids.append(int(item["event_id"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+        if not ids:
+            return []
+        events = self.store.get_events(sorted(set(ids)))
+        out: list[dict[str, Any]] = []
+        for event in events:
+            if not isinstance(event, Mapping):
+                continue
+            out.append({
+                "event_id": event.get("id"),
+                "ts": event.get("ts"),
+                "project": event.get("project"),
+                "text": str(event.get("text") or "")[:600],
+            })
+        return out
+
+    @staticmethod
+    def _parse_revision_response(content: Any) -> dict[str, Any]:
+        if isinstance(content, Mapping):
+            return dict(content)
+        if not isinstance(content, str):
+            raise DreamingError("model response must be JSON text")
+        text = content.strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", text)
+            text = re.sub(r"\s*```$", "", text).strip()
+        try:
+            raw = json.loads(text)
+        except ValueError:
+            start = text.find("{")
+            end = text.rfind("}")
+            if start < 0 or end <= start:
+                raise DreamingError("model response is not valid JSON")
+            try:
+                raw = json.loads(text[start:end + 1])
+            except ValueError as exc:
+                raise DreamingError("model response is not valid JSON") from exc
+        if not isinstance(raw, Mapping):
+            raise DreamingError("model response must be a JSON object")
+        return dict(raw)
+
+    def _record_claim_revision(self, claim: Mapping[str, Any], new_text: str, *,
+                               conversation: list[dict[str, Any]], now: float,
+                               reason: str, run_id: Optional[int] = None) -> dict[str, Any]:
+        claim_id = str(claim["id"])
+        old_version = int(claim["version"])
+        new_version = old_version + 1
+        relations = self._version_evidence_relations(claim_id, old_version)
+        ops = [
+            {"op": "claim_update", "claim_id": claim_id, "fields": {
+                "text": new_text, "text_sha": _sha(new_text), "version": new_version,
+                "updated_ts": now,
+                "conversation": json.dumps(conversation, ensure_ascii=False)}},
+            {"op": "version_add", "args": {
+                "claim_id": claim_id, "version": new_version, "text": new_text,
+                "status": claim["status"], "created_ts": now,
+                "run_id": run_id if run_id is not None else claim.get("last_run_id"),
+                "reason": reason, "base_version": old_version,
+                "evidence": _relations_evidence(relations),
+                "ever_live": int(claim["status"] in ACTIVE_STATUSES)}},
+            {"op": "evidence_sync", "claim_id": claim_id, "version": new_version,
+             "relations": relations},
+        ]
+        self._execute_intent(kind="revise", scope=str(claim["scope"]), files=[],
+                             plan={"type": "ops", "ops": ops}, now=now,
+                             run_id=run_id, claim_id=claim_id)
+        # Keep the proposed text shown in the pending change in sync with the claim.
+        for change in self.store.dream_changes_claim(claim_id):
+            if change["status"] != "pending_confirmation":
+                continue
+            payload = _change_payload(change)
+            if isinstance(payload, dict) and "proposed_text" in payload:
+                payload["proposed_text"] = new_text
+                self.store.dream_change_payload_update(int(change["id"]), payload)
+        return self.get_claim(claim_id) or {}
+
+    def reject_claim(self, claim_id: str, *, version: Optional[int] = None,
+                     reason: str = "", now: Optional[float] = None) -> dict[str, Any]:
+        now = float(now if now is not None else time.time())
+        with self._lock:
+            claim = self._action_claim(claim_id, version)
+            status = claim["status"]
+            if status not in ("pending", "candidate", "proposed"):
+                raise DreamValidationError(f"claim status {status!r} cannot be rejected")
+            note = str(reason or "").strip()[:500]
+            ops = [
+                {"op": "claim_update", "claim_id": claim_id, "fields": {
+                    "status": "rejected", "updated_ts": now}},
+                {"op": "resolve_claim_changes", "claim_id": claim_id,
+                 "status": "rejected", "ts": now},
+            ]
+            self._execute_intent(
+                kind="reject", scope=str(claim["scope"]), files=[],
+                plan={"type": "ops", "ops": ops, "reason": note},
+                now=now, claim_id=claim_id,
+            )
+            return self.get_claim(claim_id) or {}
+
+    def revise_claim(self, claim_id: str, body: Mapping[str, Any], *,
+                     now: Optional[float] = None) -> dict[str, Any]:
+        if not isinstance(body, Mapping):
+            raise DreamValidationError("request body must be an object")
+        question = str(body.get("question") or "").strip()
+        if not question:
+            raise DreamValidationError("question is required")
+        if len(question) > 4000:
+            raise DreamValidationError("question is too long")
+        now = float(now if now is not None else time.time())
+        with self._lock:
+            claim = self._action_claim(claim_id, body.get("version"))
+            status = claim["status"]
+            if status not in ("pending", "candidate", "proposed"):
+                raise DreamValidationError(f"claim status {status!r} cannot be revised")
+            if not self._client_available():
+                raise DreamingLLMError("dreaming model is not configured")
+            prior = self._claim_conversation(claim)
+            history = _conversation_history_text(prior)
+            payload = {
+                "claim": {
+                    "id": claim["id"], "scope": claim["scope"],
+                    "file": claim["file"], "section": claim["section"],
+                    "text": claim["text"], "status": claim["status"],
+                    "version": int(claim["version"]),
+                },
+                "evidence": self._claim_evidence_summary(claim),
+                "conversation": history,
+                "feedback": question,
+            }
+            system = (
+                "You revise exactly one pending memory claim for eventmem Dreaming. "
+                "Use the conversation history and cited evidence; never invent facts or "
+                "event ids. Follow the user's feedback and keep the claim a single, "
+                "concise, self-contained statement in the same file/section. Return ONLY "
+                'a JSON object {"text": "<revised claim>", "reason": "<short reason>"}.'
+            )
+            messages = [
+                {"role": "system", "content": system},
+                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+            ]
+            message = self.client.complete(messages)
+            if not isinstance(message, Mapping):
+                raise DreamingError("dreaming model returned a non-object message")
+            data = self._parse_revision_response(message.get("content"))
+            new_text = str(data.get("text") or data.get("new_text")
+                           or data.get("revised_text") or "").strip()
+            new_text = re.sub(r"\s+", " ", new_text).strip()
+            if not new_text:
+                raise DreamValidationError("model returned an empty revision")
+            reply = str(data.get("reason") or "").strip() or "已按意见修订"
+            conversation = list(prior)
+            conversation.append({"role": "user", "content": question})
+            sink: dict[str, Any] = {"role": "assistant", "content": new_text}
+            if isinstance(message.get("reasoning"), str) and message["reasoning"]:
+                sink["reasoning"] = str(message["reasoning"])
+            conversation.append(sink)
+            updated = self._record_claim_revision(
+                claim, new_text, conversation=conversation, now=now,
+                reason=f"revised via API: {reply}"[:500], run_id=claim.get("last_run_id"),
+            )
+            return {
+                "claim": updated,
+                "conversation": conversation,
+                "reply": reply,
+                "run_id": claim.get("last_run_id"),
+            }
 
     def restore_claim(self, claim_id: str, *, version: Optional[int] = None,
                       now: Optional[float] = None) -> dict[str, Any]:

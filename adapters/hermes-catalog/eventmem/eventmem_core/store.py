@@ -1963,7 +1963,7 @@ class Store:
     def dream_claim_insert(self, claim: Mapping[str, Any]) -> None:
         cols = ("id", "scope", "project", "file", "section", "text", "text_sha", "status",
                 "version", "created_ts", "updated_ts", "confirmed_ts", "detached_ts",
-                "last_run_id", "source")
+                "last_run_id", "source", "conversation")
         values = [claim.get(c) for c in cols]
         with self._lock:
             self._db.execute(
@@ -1974,7 +1974,8 @@ class Store:
 
     def dream_claim_update(self, claim_id: str, **fields: Any) -> bool:
         allowed = {"scope", "project", "file", "section", "text", "text_sha", "status",
-                   "version", "updated_ts", "confirmed_ts", "detached_ts", "last_run_id", "source"}
+                   "version", "updated_ts", "confirmed_ts", "detached_ts", "last_run_id",
+                   "source", "conversation"}
         sets = [f"{k} = ?" for k in fields if k in allowed]
         if not sets:
             return False

@@ -36,10 +36,10 @@ const POST_ROUTES = [
   /^mem\/graph\/(semantic|event|events|edge|edge\/delete|positions|positions\/clear)$/,
   /^mem\/events$/, /^mem\/events\/\d+\/forget$/,
   /^mem\/front\/(preferences|project)$/,
-  /^dream\/estimate$/, /^dream\/runs$/,
+  /^dream\/estimate$/, /^dream\/runs$/, /^dream\/incremental$/,
   /^dream\/(models|probe)$/,
   /^dream\/runs\/\d+\/(cancel|resume|followup|apply|rollback)$/,
-  /^dream\/claims\/[A-Za-z0-9._-]+\/(confirm|restore)$/,
+  /^dream\/claims\/[A-Za-z0-9._-]+\/(confirm|restore|reject|revise)$/,
 ]
 
 /** Batch edits re-embed every event: the daemon needs minutes, not seconds. */
@@ -51,7 +51,7 @@ const HISTORY_ROUTE = /^(recalibrate|backfill)\//
 
 /** Deep Dreaming can make several model calls and tool loops before answering. */
 const DREAM_TIMEOUT_MS = 180000
-const DREAM_ROUTE = /^dream\/runs(?:\/\d+\/(?:resume|followup))?$/
+const DREAM_ROUTE = /^dream\/(?:incremental|runs(?:\/\d+\/(?:resume|followup))?|claims\/[A-Za-z0-9._-]+\/revise)$/
 const DREAM_SETUP_ROUTE = /^dream\/(models|probe)$/
 
 const ROUTE_PATH = '/api/eventmem'

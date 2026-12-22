@@ -210,7 +210,8 @@ CREATE TABLE IF NOT EXISTS dream_claims (
   confirmed_ts  REAL,
   detached_ts   REAL,
   last_run_id   INTEGER,
-  source        TEXT NOT NULL DEFAULT ''
+  source        TEXT NOT NULL DEFAULT '',
+  conversation  TEXT
 );
 
 CREATE TABLE IF NOT EXISTS dream_versions (
@@ -474,6 +475,9 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     run_cols = {row[1] for row in conn.execute("PRAGMA table_info(dream_runs)")}
     if "kind" not in run_cols:
         conn.execute("ALTER TABLE dream_runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'incremental'")
+    claim_cols = {row[1] for row in conn.execute("PRAGMA table_info(dream_claims)")}
+    if "conversation" not in claim_cols:
+        conn.execute("ALTER TABLE dream_claims ADD COLUMN conversation TEXT")
     # v16: 版本是否曾生效、是否因遗忘失效。旧版本默认都生效过；从未生效的 candidate
     # （Deep 提案）标成 ever_live=0，避免 restore 把它写回正文。
     ver_cols = {row[1] for row in conn.execute("PRAGMA table_info(dream_versions)")}

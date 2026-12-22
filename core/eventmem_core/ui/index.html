@@ -105,16 +105,6 @@
       <div class="pulse-stat"><div class="sub" data-i18n="待判">待判</div><div class="big flip" id="n-pending">—</div><div class="sub" id="n-pending-sub">—</div></div>
     </div>
 
-    <div class="card pulse-notice" id="notice-card" style="display:none;margin-top:12px">
-      <div class="row">
-        <h2 style="margin:0"><span data-i18n="回合记忆抽取失败">回合记忆抽取失败</span> <span class="sub" id="notice-count"></span></h2>
-        <div class="spacer"></div>
-        <button class="btn ghost" id="notice-clear" data-i18n="清除">清除</button>
-      </div>
-      <div class="sub" style="margin-top:6px" data-i18n="这些回合没有写进任何记忆。修好抽取模型后点「清除」。">这些回合没有写进任何记忆。修好抽取模型后点「清除」。</div>
-      <table id="notices"><tbody></tbody></table>
-    </div>
-
     <details class="advanced pulse-details" id="pulse-details" style="margin-top:12px">
       <summary data-i18n="分布、最近记录与连边数据">分布、最近记录与连边数据</summary>
       <div class="grid c2" style="margin-top:10px">
@@ -136,13 +126,6 @@
         <h3 data-i18n="后端链路">后端链路</h3>
         <div class="chainline" id="chain-overview"></div>
         <div class="hint" data-i18n="顺序即回退顺序：一轮开始时逐项探活，第一个活着的负责整轮。">顺序即回退顺序：一轮开始时逐项探活，第一个活着的负责整轮。</div>
-      </div>
-      <div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
-        <div class="sub" data-i18n="清空全部边和已判对，游标归零；下一轮会从头重判。">清空全部边和已判对，游标归零；下一轮会从头重判。</div>
-        <div class="row" style="margin-top:8px">
-          <button class="btn danger" id="edges-clear" data-i18n="清空连边并重跑">清空连边并重跑</button>
-          <span class="sub" id="edges-msg"></span>
-        </div>
       </div>
     </details>
   </div>
@@ -198,14 +181,22 @@
 <!-- ------------------------------------------------------------------ 梦境 -->
 <section id="tab-dreaming">
   <div class="card dream-hero" id="dream-hero-card" data-tour="dreaming">
+    <div class="archive-kicker">DREAMING</div>
+    <h2 style="margin:2px 0 0" data-i18n="梦境整理">梦境整理</h2>
+    <div class="sub" style="margin:4px 0 10px" data-i18n="在这里确认或恢复条目；点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。">在这里确认或恢复条目；点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。</div>
     <div class="row dream-bar" style="flex-wrap:wrap;gap:8px;align-items:center">
       <span class="pill" id="dream-status-pill">—</span>
       <div class="spacer"></div>
       <div class="row" style="flex-wrap:wrap">
-        <button type="button" class="btn" id="dream-settings-btn" data-i18n="整理设置">整理设置</button>
+        <button type="button" class="btn" id="dream-settings-btn" data-dream-settings data-i18n="整理设置">整理设置</button>
+        <button type="button" class="btn" id="dream-incremental-btn" data-dream-incremental data-i18n="整理新增">整理新增</button>
         <button type="button" class="btn" id="dream-cancel-btn" style="display:none" data-i18n="取消本轮">取消本轮</button>
-        <button type="button" class="btn primary" id="dream-open-btn" data-i18n="开始深度整理">开始深度整理</button>
+        <button type="button" class="btn primary" id="dream-open-btn" data-dream-start data-i18n="开始深度整理">开始深度整理</button>
       </div>
+    </div>
+    <div class="pulse-notice" id="dream-incremental-notice" data-dream-incremental-notice role="status" style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px"></div>
+    <div class="archive-error ems-error" id="dream-incremental-error" data-dream-incremental-error role="alert" style="display:none;margin-top:8px">
+      <span id="dream-incremental-error-text"></span>
     </div>
     <div class="archive-error ems-error" id="dream-error" role="alert" style="display:none;margin-top:8px">
       <span id="dream-error-text"></span>
@@ -237,9 +228,11 @@
         <option value="human_confirmed" data-i18n="人工确认">人工确认</option>
         <option value="deep_verified" data-i18n="深度验证">深度验证</option>
         <option value="detached" data-i18n="已脱离">已脱离</option>
+        <option value="rejected" data-i18n="已驳回">已驳回</option>
       </select>
       <button type="button" class="btn ghost" id="dream-claims-refresh" data-i18n="刷新">刷新</button>
     </div>
+    <div class="archive-error ems-error" id="dream-claims-action-error" data-claim-error role="alert" style="display:none;margin-bottom:8px"></div>
     <div id="dream-claims-list"><div class="sub" data-i18n="载入中…">Loading…</div></div>
   </div>
 
@@ -283,6 +276,32 @@
           <button class="btn danger" id="pause-toggle" data-paused="0" title="暂停后不再自动开新一轮，直到点继续" data-i18n="暂停全部判断">暂停全部判断</button>
           <span class="sub" id="settings-schedule-status">—</span>
           <span class="sub" id="run-once-msg"></span>
+        </div>
+      </div>
+
+      <div class="card" id="settings-maintenance-card" style="margin-top:14px">
+        <div class="row" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+          <div>
+            <div class="archive-kicker">02 / MAINTENANCE</div>
+            <h2 style="margin:2px 0 0" data-i18n="记忆维护">记忆维护</h2>
+          </div>
+        </div>
+        <div class="sub" style="margin-bottom:10px" data-i18n="清理抽取失败的回合记录，或清空连边与判定后重跑；不影响已保存的事件与档案。">清理抽取失败的回合记录，或清空连边与判定后重跑；不影响已保存的事件与档案。</div>
+        <div class="pulse-notice" id="notice-card" style="display:none;margin-top:8px;padding:10px 12px;border:1px solid var(--line);border-radius:8px">
+          <div class="row">
+            <h2 style="margin:0"><span data-i18n="回合记忆抽取失败">回合记忆抽取失败</span> <span class="sub" id="notice-count"></span></h2>
+            <div class="spacer"></div>
+            <button class="btn ghost" id="notice-clear" data-i18n="清除">清除</button>
+          </div>
+          <div class="sub" style="margin-top:6px" data-i18n="这些回合没有写进任何记忆。修好抽取模型后点「清除」。">这些回合没有写进任何记忆。修好抽取模型后点「清除」。</div>
+          <table id="notices"><tbody></tbody></table>
+        </div>
+        <div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
+          <div class="sub" data-i18n="清空全部边和已判对，游标归零；下一轮会从头重判。">清空全部边和已判对，游标归零；下一轮会从头重判。</div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn danger" id="edges-clear" data-i18n="清空连边并重跑">清空连边并重跑</button>
+            <span class="sub" id="edges-msg"></span>
+          </div>
         </div>
       </div>
 
@@ -623,12 +642,8 @@
         </div>
         <details id="dreaming-advanced" class="advanced" style="margin-top:10px">
           <summary data-i18n="高级选项">高级选项</summary>
-          <div class="hint" id="dreaming-provider-advanced-hint" hidden data-i18n="当前使用端点配置：接口路径、超时与温度由所选端点管理。">当前使用端点配置：接口路径、超时与温度由所选端点管理。</div>
+          <div class="hint" id="dreaming-provider-advanced-hint" data-i18n="接口路径、超时、温度与上下文/输出预算由模型提供方统一管理；请在「管理模型与端点」的高级配置中调整。">接口路径、超时、温度与上下文/输出预算由模型提供方统一管理；请在「管理模型与端点」的高级配置中调整。</div>
           <div class="ems-form-grid" style="margin-top:10px">
-            <div class="ems-field">
-              <label class="ems-label" for="dreaming-path" data-i18n="接口路径">接口路径</label>
-              <input id="dreaming-path" class="ems-input" placeholder="/v1/chat/completions">
-            </div>
             <div class="ems-field">
               <label class="ems-label" for="dreaming-threshold" data-i18n="触发阈值（新增事件数）">触发阈值（新增事件数）</label>
               <input id="dreaming-threshold" class="ems-input" type="number" min="1">
@@ -642,28 +657,12 @@
               <input id="dreaming-max-wait" class="ems-input" type="number" min="0" step="0.5">
             </div>
             <div class="ems-field">
-              <label class="ems-label" for="dreaming-timeout" data-i18n="超时（秒）">超时（秒）</label>
-              <input id="dreaming-timeout" class="ems-input" type="number" min="1" step="1">
-            </div>
-            <div class="ems-field">
-              <label class="ems-label" for="dreaming-temperature" data-i18n="温度">温度</label>
-              <input id="dreaming-temperature" class="ems-input" type="number" min="0" max="2" step="0.1">
-            </div>
-            <div class="ems-field">
               <label class="ems-label" for="dreaming-max-model-calls" data-i18n="单次模型调用上限">单次模型调用上限</label>
               <input id="dreaming-max-model-calls" class="ems-input" type="number" min="1">
             </div>
             <div class="ems-field">
               <label class="ems-label" for="dreaming-max-tool-calls" data-i18n="单次工具调用上限">单次工具调用上限</label>
               <input id="dreaming-max-tool-calls" class="ems-input" type="number" min="0">
-            </div>
-            <div class="ems-field">
-              <label class="ems-label" for="dreaming-context-tokens" data-i18n="上下文预算（token）">上下文预算（token）</label>
-              <input id="dreaming-context-tokens" class="ems-input" type="number" min="512">
-            </div>
-            <div class="ems-field">
-              <label class="ems-label" for="dreaming-max-output-tokens" data-i18n="单次输出上限（token）">单次输出上限（token）</label>
-              <input id="dreaming-max-output-tokens" class="ems-input" type="number" min="64">
             </div>
           </div>
           <div class="ems-field" style="margin-top:8px">
@@ -840,26 +839,17 @@
             <label class="ems-label" for="provider-base-url">Base URL</label>
             <input id="provider-base-url" class="ems-input" placeholder="http://127.0.0.1:1234/v1">
           </div>
-          <div class="ems-field full">
-            <label class="ems-label" for="provider-path" data-i18n="接口路径">接口路径</label>
-            <input id="provider-path" class="ems-input" placeholder="留空使用协议默认路径">
-          </div>
           <div class="ems-field">
             <label class="ems-label" for="provider-api-key" data-i18n="API key">API key</label>
             <input id="provider-api-key" class="ems-input" type="password" autocomplete="off" placeholder="留空保留已保存密钥">
             <div class="hint" id="provider-key-state"></div>
+            <div class="row" style="margin-top:4px">
+              <button type="button" class="btn ghost" id="provider-clear-key-btn" hidden data-i18n="清除已保存密钥">清除已保存密钥</button>
+            </div>
           </div>
           <div class="ems-field">
             <label class="ems-label" for="provider-api-key-env" data-i18n="API key 环境变量">API key 环境变量</label>
             <input id="provider-api-key-env" class="ems-input" placeholder="例如 DREAMING_API_KEY">
-          </div>
-          <div class="ems-field">
-            <label class="ems-label" for="provider-timeout" data-i18n="超时（秒）">超时（秒）</label>
-            <input id="provider-timeout" class="ems-input" type="number" min="1" step="1">
-          </div>
-          <div class="ems-field">
-            <label class="ems-label" for="provider-temperature" data-i18n="温度">温度</label>
-            <input id="provider-temperature" class="ems-input" type="number" min="0" max="2" step="0.1">
           </div>
           <div class="ems-field">
             <label class="ems-label" for="provider-reasoning-effort" data-i18n="默认思考强度">默认思考强度</label>
@@ -883,6 +873,14 @@
             <div id="provider-models-list" class="provider-models"></div>
           </div>
         </div>
+        <details id="provider-advanced" class="advanced" style="margin-top:10px">
+          <summary data-i18n="高级配置 JSON">高级配置 JSON</summary>
+          <div class="hint" style="margin-top:6px" data-i18n="接口路径、超时、温度与额外请求参数。路径留空使用协议默认路径；留空对象字段表示使用默认值。">接口路径、超时、温度与额外请求参数。路径留空使用协议默认路径；留空对象字段表示使用默认值。</div>
+          <div class="ems-field" style="margin-top:8px">
+            <label class="ems-label" for="provider-advanced-json" data-i18n="请求参数（JSON）">请求参数（JSON）</label>
+            <textarea id="provider-advanced-json" class="ems-input" rows="6" spellcheck="false" placeholder='{"path": "", "timeout": 120, "temperature": 0.2, "extra_body": {}}'></textarea>
+          </div>
+        </details>
         <div class="ems-form-actions provider-actions">
           <button type="button" class="btn" id="provider-delete-btn" data-i18n="删除端点">删除端点</button>
           <button type="button" class="btn" id="provider-test-btn" data-i18n="测试连接">测试连接</button>

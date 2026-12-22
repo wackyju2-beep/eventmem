@@ -22,14 +22,16 @@ const button = (label) => [...document.querySelectorAll('button')].find(el => el
 const click = (el) => act(() => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true })))
 const graph = { byId: new Map([[7, { id: 7, kind: '结果', text: '星星', ts: 1760000000, project: '项目甲' }]]), adjacency: new Map() }
 
-test('delete confirmation takes focus, cancels on blur, and only deletes after confirmation', async () => {
+test('forget confirmation takes focus, cancels on blur, and only forgets after confirmation', async () => {
   const { root, Inspector, dispose } = setup(); let deleted = [], closed = 0, saved = 0
   try {
     act(() => root.render(React.createElement(Inspector, { selection: { type: 'atom', id: 7 }, graph, projects: [], api: { deleteEvent: async id => { deleted.push(id) } }, onClose: () => closed++, onSaved: async () => saved++ })))
-    click(button('删除')); assert.deepEqual(deleted, []); assert.equal(document.activeElement, button('确认删除'))
-    act(() => document.getElementById('outside').focus()); assert.ok(button('删除')); assert.equal(button('确认删除'), undefined)
-    click(button('删除')); click(button('取消')); assert.ok(button('删除'))
-    click(button('删除')); await act(async () => { button('确认删除').click() })
+    click(button('遗忘此记忆')); assert.deepEqual(deleted, [])
+    assert.equal(document.activeElement, button('确认遗忘'))
+    assert.ok(document.body.textContent.includes('确认遗忘这条记忆？相关连边和整理证据会一并移除'))
+    act(() => document.getElementById('outside').focus()); assert.ok(button('遗忘此记忆')); assert.equal(button('确认遗忘'), undefined)
+    click(button('遗忘此记忆')); click(button('取消')); assert.ok(button('遗忘此记忆'))
+    click(button('遗忘此记忆')); await act(async () => { button('确认遗忘').click() })
     assert.deepEqual(deleted, [7]); assert.equal(closed, 1); assert.equal(saved, 1)
   } finally { dispose() }
 })
