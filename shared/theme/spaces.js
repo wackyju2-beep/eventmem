@@ -1720,10 +1720,9 @@ function createSpaces(React) {
               button(t('关闭'), { disabled:Boolean(busy), onClick:close }),
               button(t('新增端点'), { className:'ems-button strong', 'data-provider-add':'', disabled:Boolean(busy), onClick:() => begin(null) })))))
   }
-  function DreamSettings({ api, t, notify, version }) {
+  function DreamSettings({ api, t, notify, version, onOpenProviders }) {
     const view = useResource(api, 'config', version)
     const [form, setForm] = useState(null)
-    const [providersOpen, setProvidersOpen] = useState(false)
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState('')
     useEffect(() => {
@@ -1900,7 +1899,7 @@ function createSpaces(React) {
                 inputField('api_key_env', t('API Key 环境变量'), form.llm.api_key_env, value => llmField('api_key_env', value), { placeholder:'DREAMING_API_KEY' }))),
           h('div', { className:'ems-field ems-field-wide', 'data-provider-entry':'' }, h('span', null, t('管理模型与端点')),
             h('div', { className:'ems-inline-actions' },
-              button(t('管理模型与端点'), { 'data-provider-manage':'', disabled:busy, onClick:() => setProvidersOpen(true) }),
+              button(t('管理模型与端点'), { 'data-provider-manage':'', disabled:busy, onClick:() => onOpenProviders?.(form?.providers || [], applyProviders) }),
               dim(`${form.providers.length} ${t('个端点')}`, { className:'ems-dim ems-provider-count' }))),
           providerMode ? dim(t('密钥与连接参数在「管理模型与端点」中管理。'), { className:'ems-dim ems-form-note' }) : dim(t('只填写环境变量名，不保存密钥。'), { className:'ems-dim ems-form-note' }),
           h('details', { className:'ems-advanced ems-dream-advanced' },
@@ -1916,8 +1915,7 @@ function createSpaces(React) {
                 h('textarea', { className:'ems-input ems-textarea', rows:3, maxLength:8000, value:form.custom_prompt, disabled:busy, spellCheck:false, onChange:event => field('custom_prompt', event.target.value) })))),
           error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
           h('div', { className:'ems-form-actions' },
-            button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save })))),
-      providersOpen ? h(ProviderManager, { api, t, notify, providers:form?.providers || [], onSaved:applyProviders, close:() => setProvidersOpen(false) }) : null)
+            button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save })))))
   }
   function DeepDreamDialog({ api, t, locale, notify, projects, config, close, done }) {
     const providers = Array.isArray(config?.providers) ? config.providers.map(dreamProviderFromConfig) : []
@@ -2128,6 +2126,7 @@ function createSpaces(React) {
     const [busy, setBusy] = useState(false)
     const [pauseLocal, setPauseLocal] = useState(null)
     const [actionError, setActionError] = useState('')
+    const [providerDialog, setProviderDialog] = useState(null)
     const dreamRef = useRef(null)
     const packs = status?.backends || []
     const runs = status?.runs || []
@@ -2219,13 +2218,14 @@ function createSpaces(React) {
           h('button', { type:'button', className:'ems-runtime-entry', onClick:() => setDrawer({ id:'models', title:t('本地运行时与模型管理') }) },
             h('span', { className:'ems-runtime-entry-main' }, h('strong', null, t('本地运行时与模型管理')), dim(t('本机运行时与已下载模型'))),
             h('span', { className:'ems-runtime-entry-meta' }, statusDot(Boolean(hardware.data?.llama?.build || hardware.data?.embedding?.ready)), dim(`GGUF ${modelCount}`, { className:'ems-dim ems-mono' })))),
-        h('div', { ref:dreamRef }, h(DreamSettings, { api, t, notify, version }))),
+        h('div', { ref:dreamRef }, h(DreamSettings, { api, t, notify, version, onOpenProviders:(providers, onSaved) => setProviderDialog({ providers, onSaved }) }))),
       h(BudgetCard, { api, t, locale, version, notify }),
       failures?.count ? h(Card, { label:'04 / EXTRACTION', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:3, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
         dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null)),
       drawer ? h(Dialog, { title:drawer.title, eyebrow:'SETTINGS / CONTROL', wide:true, closeLabel:t('关闭'), close: () => { setDrawer(null); hardware.reload(); stats.reload() } },
         renderControl(drawer), drawer.id === 'schedule' ? h('div', { className:'ems-history' }, h('div', null, button(t('清空连边并重跑'), { 'aria-expanded':drawer.confirm || false, disabled:busy || !health, onClick:() => setDrawer({ ...drawer, confirm:true }) })),
-          drawer.confirm ? h('div', { className:'ems-error' }, t('确认清空全部边和判过的对？删除后不可恢复。'), button(t('返回'), { onClick:() => setDrawer({ ...drawer, confirm:false }) }), button(t('清空连边并重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '连边数据已清空，游标已归零。'); setDrawer({ ...drawer, confirm:false }) } })) : null) : null) : null)
+          drawer.confirm ? h('div', { className:'ems-error' }, t('确认清空全部边和判过的对？删除后不可恢复。'), button(t('返回'), { onClick:() => setDrawer({ ...drawer, confirm:false }) }), button(t('清空连边并重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '连边数据已清空，游标已归零。'); setDrawer({ ...drawer, confirm:false }) } })) : null) : null) : null,
+      providerDialog ? h(ProviderManager, { api, t, notify, providers:providerDialog.providers, onSaved:providerDialog.onSaved, close:() => setProviderDialog(null) }) : null)
   }
 
   const specularTargets = '.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project'

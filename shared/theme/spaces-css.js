@@ -175,8 +175,8 @@ module.exports = `
 .ems-veil[data-leaving] {pointer-events:none; animation:ems-veil-out 180ms ease both}
 .ems-drawer {width:min(100%,470px); max-height:100%; overflow:auto; overscroll-behavior:contain; height:100%; border-left:1px solid var(--em-border-hover); padding:clamp(12px,2vw,22px); background:var(--em-panel); box-shadow:var(--em-shadow); animation:ems-dock 260ms cubic-bezier(.16,1,.3,1) both; scrollbar-color:var(--em-border-hover) transparent}
 .ems-drawer.wide {width:min(100%,760px)}
-.ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px}
-.ems-veil.center > .ems-drawer {flex:none; height:auto; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
+.ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px; overflow:auto; overscroll-behavior:contain}
+.ems-veil.center > .ems-drawer {flex:none; height:auto; max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow:auto; overscroll-behavior:contain; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px}
 .ems-veil.center > .ems-drawer.wide {width:min(100%,760px)}
 /* The highlight paints the scrim outside its ring; the overlay still keeps focus on the guide. */
 .ems-onboarding-backdrop {position:fixed; inset:0; z-index:13; display:grid; place-items:center; box-sizing:border-box; padding:10px; background:var(--em-overlay); overflow:hidden}

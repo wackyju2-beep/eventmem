@@ -28,6 +28,11 @@ test('specular borders sit behind content in each isolated panel', () => {
   assert.match(declarations(css, '.ems-workspace .ems-card > .ems-card-head'), /\bz-index:2\b/)
   assert.match(declarations(css, '.ems-select-list'), /\bposition:absolute\b/)
   assert.match(declarations(css, '.ems-veil'), /\bposition:absolute\b/)
+  assert.match(declarations(css, '.ems-veil.center'), /\bposition:fixed\b/)
+  assert.match(declarations(css, '.ems-veil.center'), /\boverflow:auto\b/)
+  const centered = declarations(css, '.ems-veil.center > .ems-drawer')
+  assert.match(centered, /max-height:calc\(100dvh - 24px\)/)
+  assert.match(centered, /\boverflow:auto\b/)
   assert.match(declarations(css, '.ems-workspace::before'), /\bz-index:-1\b/)
 })
 
