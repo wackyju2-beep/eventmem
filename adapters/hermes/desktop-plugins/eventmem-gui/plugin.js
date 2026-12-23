@@ -567,8 +567,12 @@ const eventmemTheme = (() => {
     .ems-workspace .emc-modal-backdrop,.ems-workspace .emg-modal-backdrop {z-index:11}
     .ems-select {position:relative; display:inline-block; color-scheme:inherit}
     .ems-select > button {min-width:90px; justify-content:space-between}
-    .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:5px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit}
-    .ems-select-list > button {border-radius:8px; justify-content:start; white-space:normal; text-align:left}
+    .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:8px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit; isolation:isolate}
+    .ems-select-pill {position:absolute; left:0; top:0; z-index:0; width:0; height:0; pointer-events:none; border:1px solid color-mix(in srgb,var(--em-border-hover) 70%,transparent); border-radius:8px; background:color-mix(in srgb,var(--em-primary-bg) 8%,transparent); box-shadow:inset 0 1px 0 color-mix(in srgb,var(--em-text-primary) 8%,transparent); opacity:0; transform:translate3d(0,0,0)}
+    .ems-select-pill[data-on] {opacity:1; transition:transform 300ms var(--ems-spring), width 300ms var(--ems-spring), height 300ms var(--ems-spring), opacity 140ms var(--ems-fluid)}
+    .ems-select-list > button {position:relative; z-index:1; border-radius:8px; justify-content:start; white-space:normal; text-align:left; border-color:transparent; background:transparent; transition:color 150ms}
+    .ems-select-list > button:hover:not(:disabled), .ems-select-list > button:focus-visible {border-color:transparent; background:transparent; transform:none}
+    .ems-select-list > button[aria-pressed='true'] {border-color:transparent; background:transparent; font-weight:600}
     .ems-pref-tools {display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:7px 0 2px}
     .ems-settings-bar {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; flex:none; padding-inline:20px}
     .ems-settings-tools {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
@@ -3553,8 +3557,28 @@ const eventmemTheme = (() => {
               h(SettingsSpace, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested, focusDreaming, mode, setTheme:setTheme || cycleTheme, openGuide })) : null))
       }
       function Select({ label, value, options, onChange, disabled }) {
-        const root = useRef(null), toggle = useRef(null), menu = useRef(null)
+        const root = useRef(null), toggle = useRef(null), menu = useRef(null), pill = useRef(null)
         const [open, setOpen] = useState(false)
+        const place = node => {
+          const menuNode = menu.current, pillNode = pill.current
+          if (!menuNode || !pillNode || !node) return
+          const menuRect = menuNode.getBoundingClientRect(), rect = node.getBoundingClientRect()
+          pillNode.style.width = `${rect.width}px`
+          pillNode.style.height = `${rect.height}px`
+          pillNode.style.transform = `translate3d(${rect.left - menuRect.left - menuNode.clientLeft + menuNode.scrollLeft}px,${rect.top - menuRect.top - menuNode.clientTop + menuNode.scrollTop}px,0)`
+          pillNode.dataset.on = ''
+        }
+        useLayoutEffect(() => {
+          if (!open) return undefined
+          const target = menu.current?.querySelector('button[aria-pressed="true"]:not(:disabled)') || menu.current?.querySelector('button:not(:disabled)')
+          const pillNode = pill.current
+          if (!target || !pillNode) return undefined
+          pillNode.style.transition = 'none'
+          place(target)
+          const view = menu.current.ownerDocument.defaultView
+          const frame = view.requestAnimationFrame(() => pillNode.style.removeProperty('transition'))
+          return () => view.cancelAnimationFrame(frame)
+        }, [open])
         useEffect(() => {
           if (!open) return undefined
           const doc = root.current.ownerDocument
@@ -3576,7 +3600,9 @@ const eventmemTheme = (() => {
         const current = options.find(option => option.value === value)
         return h('div', { ref:root, className:'ems-select', onKeyDown:keys, onBlur:event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) } },
           button(h(React.Fragment, null, current?.label || '', h('span', { 'aria-hidden':true }, '▾')), { ref:toggle, disabled, 'aria-expanded':open, 'aria-label':label ? `${label}: ${current?.label || ''}` : undefined, onClick:() => setOpen(!open) }),
-          open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label }, options.map(option => button(option.label, { key:option.value, 'aria-pressed':option.value === value, disabled:option.disabled, onClick:() => { onChange(option.value); close() } }))) : null)
+          open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label },
+            h('i', { ref:pill, className:'ems-select-pill', 'aria-hidden':true }),
+            options.map(option => button(option.label, { key:option.value, 'aria-pressed':option.value === value, disabled:option.disabled, onMouseEnter:event => place(event.currentTarget), onFocus:event => place(event.currentTarget), onClick:() => { onChange(option.value); close() } }))) : null)
       }
       return { ConsoleSpaces, Dialog, Select }
     }

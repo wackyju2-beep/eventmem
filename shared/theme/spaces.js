@@ -2804,8 +2804,28 @@ function createSpaces(React) {
           h(SettingsSpace, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested, focusDreaming, mode, setTheme:setTheme || cycleTheme, openGuide })) : null))
   }
   function Select({ label, value, options, onChange, disabled }) {
-    const root = useRef(null), toggle = useRef(null), menu = useRef(null)
+    const root = useRef(null), toggle = useRef(null), menu = useRef(null), pill = useRef(null)
     const [open, setOpen] = useState(false)
+    const place = node => {
+      const menuNode = menu.current, pillNode = pill.current
+      if (!menuNode || !pillNode || !node) return
+      const menuRect = menuNode.getBoundingClientRect(), rect = node.getBoundingClientRect()
+      pillNode.style.width = `${rect.width}px`
+      pillNode.style.height = `${rect.height}px`
+      pillNode.style.transform = `translate3d(${rect.left - menuRect.left - menuNode.clientLeft + menuNode.scrollLeft}px,${rect.top - menuRect.top - menuNode.clientTop + menuNode.scrollTop}px,0)`
+      pillNode.dataset.on = ''
+    }
+    useLayoutEffect(() => {
+      if (!open) return undefined
+      const target = menu.current?.querySelector('button[aria-pressed="true"]:not(:disabled)') || menu.current?.querySelector('button:not(:disabled)')
+      const pillNode = pill.current
+      if (!target || !pillNode) return undefined
+      pillNode.style.transition = 'none'
+      place(target)
+      const view = menu.current.ownerDocument.defaultView
+      const frame = view.requestAnimationFrame(() => pillNode.style.removeProperty('transition'))
+      return () => view.cancelAnimationFrame(frame)
+    }, [open])
     useEffect(() => {
       if (!open) return undefined
       const doc = root.current.ownerDocument
@@ -2827,7 +2847,9 @@ function createSpaces(React) {
     const current = options.find(option => option.value === value)
     return h('div', { ref:root, className:'ems-select', onKeyDown:keys, onBlur:event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) } },
       button(h(React.Fragment, null, current?.label || '', h('span', { 'aria-hidden':true }, '▾')), { ref:toggle, disabled, 'aria-expanded':open, 'aria-label':label ? `${label}: ${current?.label || ''}` : undefined, onClick:() => setOpen(!open) }),
-      open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label }, options.map(option => button(option.label, { key:option.value, 'aria-pressed':option.value === value, disabled:option.disabled, onClick:() => { onChange(option.value); close() } }))) : null)
+      open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label },
+        h('i', { ref:pill, className:'ems-select-pill', 'aria-hidden':true }),
+        options.map(option => button(option.label, { key:option.value, 'aria-pressed':option.value === value, disabled:option.disabled, onMouseEnter:event => place(event.currentTarget), onFocus:event => place(event.currentTarget), onClick:() => { onChange(option.value); close() } }))) : null)
   }
   return { ConsoleSpaces, Dialog, Select }
 }
