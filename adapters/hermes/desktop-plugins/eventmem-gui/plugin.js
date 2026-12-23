@@ -303,18 +303,20 @@ const eventmemTheme = (() => {
     .ems-command[data-expanded] .ems-identity::after {width:1px; margin-left:10px; margin-right:10px; opacity:1}
     .ems-command-actions {justify-content:flex-end}
     .ems-island-menu {flex:none; width:0; min-width:0; overflow:hidden; opacity:0; pointer-events:none; transform:translate3d(-8px,0,0);
-      transition:width 540ms var(--ems-spring), opacity 180ms var(--ems-fluid), transform 460ms var(--ems-spring)}
-    .ems-command[data-expanded] .ems-island-menu {width:var(--ems-menu-w,max-content); opacity:1; transform:translate3d(0,0,0); pointer-events:auto}
-    .ems-island-menu-inner {display:flex; align-items:center; gap:10px; width:max-content; opacity:0; transform:translate3d(-12px,0,0);
-      transition:opacity 140ms var(--ems-fluid), transform 420ms var(--ems-fluid)}
+      transition:width 460ms var(--ems-spring), opacity 120ms var(--ems-fluid), transform 320ms var(--ems-fluid)}
+    .ems-command[data-expanded] .ems-island-menu {width:var(--ems-menu-w,max-content); opacity:1; transform:translate3d(0,0,0); pointer-events:auto; transition:width 520ms var(--ems-spring), opacity 160ms var(--ems-fluid), transform 360ms var(--ems-fluid)}
+    .ems-island-menu-inner {display:flex; align-items:center; gap:10px; width:max-content; opacity:0; transform:translate3d(-10px,0,0);
+      transition:opacity 120ms var(--ems-fluid), transform 240ms var(--ems-fluid)}
     .ems-command[data-expanded] .ems-island-menu-inner {opacity:1; transform:translate3d(0,0,0);
-      transition:opacity 220ms var(--ems-fluid) 60ms, transform 520ms var(--ems-spring)}
-    .ems-status-capsule {padding:4px 5px; gap:0; transition:padding 480ms var(--ems-spring), gap 480ms var(--ems-spring)}
+      transition:opacity 200ms var(--ems-fluid) 180ms, transform 460ms var(--ems-spring) 100ms}
+    .ems-status-capsule {padding:4px; gap:0; transition:padding 360ms var(--ems-spring), gap 360ms var(--ems-spring)}
     .ems-command[data-expanded] .ems-status-capsule {padding:4px 10px; gap:6px}
-    .ems-status-label {display:inline-block; max-width:120px; overflow:hidden; white-space:nowrap; opacity:1;
-      transition:max-width 460ms var(--ems-spring), opacity 180ms var(--ems-fluid)}
-    .ems-command:not([data-expanded]) .ems-status-label {max-width:0; opacity:0}
-    .ems-brand {font:700 12px var(--em-mono); letter-spacing:.12em}
+    .ems-status-label {display:inline-block; width:auto; max-width:120px; overflow:hidden; white-space:nowrap; opacity:1;
+      transition:max-width 360ms var(--ems-spring), opacity 180ms var(--ems-fluid)}
+    .ems-command:not([data-expanded]) .ems-status-label {width:0; max-width:0; opacity:0; transition:max-width 160ms var(--ems-fluid), opacity 100ms var(--ems-fluid)}
+    .ems-brand {display:inline-block; max-width:120px; overflow:hidden; white-space:nowrap; font:700 12px var(--em-mono); letter-spacing:.12em; opacity:1; transform:translate3d(0,0,0);
+      transition:max-width 420ms var(--ems-spring), margin 420ms var(--ems-spring), opacity 180ms var(--ems-fluid), transform 360ms var(--ems-spring)}
+    .ems-command[data-expanded] .ems-brand {max-width:0; margin-right:-8px; opacity:0; transform:translate3d(-8px,0,0); transition:max-width 360ms var(--ems-spring), margin 360ms var(--ems-spring), opacity 140ms var(--ems-fluid), transform 300ms var(--ems-fluid)}
     .ems-dot {display:inline-block; height:7px; width:7px; flex:none; border-radius:50%; background:var(--em-text-weak)}
     .ems-dot[data-on] {background:var(--em-success); box-shadow:0 0 7px color-mix(in srgb,var(--em-success) 35%,transparent)}
     .ems-status-mark {position:relative; display:inline-flex; align-items:center; justify-content:center; width:13px; height:13px; flex:none}
@@ -363,22 +365,22 @@ const eventmemTheme = (() => {
     .ems-stage {display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); flex:1; min-height:0; min-width:0; margin-top:var(--ems-gap)}
     .ems-space-page {grid-area:1 / 1; display:flex; flex-direction:column; min-width:0; min-height:0}
     .ems-space-page[hidden] {display:none}
-    .ems-space-page[data-motion='exit'] {pointer-events:none}
+    .ems-space-page[data-motion='exit'] {pointer-events:none; z-index:1}
     .ems-space-page[data-motion] {will-change:opacity,transform}
     .ems-space-page[data-motion='enter'] > .ems-scroll,
     .ems-space-page[data-motion='enter'] > .ems-engine > :is(.ems-engine-switch,.ems-scroll,.ems-terminal),
-    .ems-space-page.ems-atlas[data-motion='enter'] {animation:ems-space-in 320ms var(--ems-fluid) both}
+    .ems-space-page.ems-atlas[data-motion='enter'] {animation:ems-space-in 340ms cubic-bezier(.16,1,.3,1) both}
     .ems-space-page[data-motion='exit'] > .ems-scroll,
     .ems-space-page[data-motion='exit'] > .ems-engine > :is(.ems-engine-switch,.ems-scroll,.ems-terminal),
-    .ems-space-page.ems-atlas[data-motion='exit'] {animation:ems-space-out 320ms var(--ems-fluid) both}
+    .ems-space-page.ems-atlas[data-motion='exit'] {animation:ems-space-out 260ms cubic-bezier(.4,0,.2,1) both}
     /* Direction comes from --ems-in-x/--ems-out-x (set per transition), so the same
        pair of keyframes slides right when moving to an earlier space and left when
        moving to a later one. */
     @keyframes ems-space-in {from {opacity:0; transform:translate3d(var(--ems-in-x,72px),0,0)} to {opacity:1; transform:translate3d(0,0,0)}}
-    @keyframes ems-space-out {from {opacity:1; transform:translate3d(0,0,0)} to {opacity:0; transform:translate3d(var(--ems-out-x,-72px),0,0)}}
+    @keyframes ems-space-out {from {opacity:1; transform:translate3d(0,0,0)} to {opacity:0; transform:translate3d(var(--ems-out-x,-56px),0,0)}}
     /* Archive → graph "lens" jump: the outgoing page pushes through and the atlas settles back in. */
     .ems-space-page[data-transition='lens'][data-motion='exit'] > .ems-scroll,
-    .ems-space-page.ems-atlas[data-transition='lens'][data-motion='exit'] {animation:ems-lens-out 220ms var(--ems-fluid) both}
+    .ems-space-page.ems-atlas[data-transition='lens'][data-motion='exit'] {animation:ems-lens-out 220ms cubic-bezier(.4,0,.2,1) both}
     .ems-space-page[data-transition='lens'][data-motion='enter'] > .ems-scroll,
     .ems-space-page.ems-atlas[data-transition='lens'][data-motion='enter'] {animation:ems-lens-in 280ms var(--ems-fluid) both}
     @keyframes ems-lens-out {from {opacity:1; transform:scale(1)} to {opacity:0; transform:scale(1.035)}}
@@ -422,6 +424,7 @@ const eventmemTheme = (() => {
     .ems-workspace :is(.ems-dream-row,.dream-claim-item,.ems-project,.session-row) {content-visibility:auto; contain-intrinsic-size:auto 110px}
     .ems-card-head,.ems-drawer-head {display:flex; gap:10px; align-items:center; justify-content:space-between; margin-bottom:12px; flex-wrap:wrap}
     .ems-card h2,.ems-drawer h2 {margin:4px 0 0; font-size:clamp(16px,1.6vw,21px); line-height:1.25; letter-spacing:-.02em; font-weight:650}
+    .ems-workspace :is(.ems-preferences,.ems-projects) h2 {font-size:clamp(20px,2vw,27px); line-height:1.2}
     .ems-dim {color:var(--em-text-secondary); font-size:12px}
     .ems-mono {font-family:var(--em-mono)}
     .ems-full,.ems-pulse,.ems-activity,.ems-bento > .ems-error {grid-column:1/-1}
@@ -431,8 +434,8 @@ const eventmemTheme = (() => {
     .ems-preferences > :not(.ems-note-stack):not(.ems-pref-sections),.ems-projects > :not(.ems-project-grid) {flex:none}
     .ems-note-stack,.ems-project-grid,.ems-pref-sections {position:relative; flex:1; min-height:0; overflow-y:auto; padding:4px; margin:7px -4px -4px; scrollbar-color:var(--em-border-hover) transparent}
     .ems-pref-sections {display:grid; gap:12px; grid-template-columns:minmax(0,1fr); grid-auto-rows:minmax(104px,1fr); align-content:stretch}
-    .ems-pref-section {display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:104px; padding:20px 18px}
-    .ems-pref-section-title {font-size:15px; font-weight:600; line-height:1.45; overflow-wrap:anywhere}
+    .ems-pref-section {display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:104px; padding:22px 22px}
+    .ems-pref-section-title {font-size:clamp(19px,1.9vw,24px); font-weight:650; line-height:1.3; overflow-wrap:anywhere}
     .ems-pref-count {flex:none; min-width:24px; text-align:center; border:1px solid var(--em-border); border-radius:999px; padding:2px 7px;
       background:var(--em-panel); color:var(--em-text-secondary); font:11px/1.4 var(--em-mono); font-variant-numeric:tabular-nums}
     .ems-pref-back {justify-content:flex-start; max-width:100%; overflow:hidden; text-overflow:ellipsis}
@@ -450,6 +453,7 @@ const eventmemTheme = (() => {
     @media(min-width:1260px) {.ems-project-grid {grid-template-columns:repeat(3,minmax(0,1fr))}}
     .ems-project {display:grid; align-content:space-between; gap:8px; min-height:88px; background:transparent; border-color:color-mix(in srgb,var(--em-border) 55%,transparent); box-shadow:none}
     .ems-project-title {display:flex; align-items:start; justify-content:space-between; gap:5px; overflow-wrap:anywhere}
+    .ems-project-title strong {font-size:15px; line-height:1.35}
     .ems-project-title b {flex:none; border:1px solid var(--em-border); background:var(--em-panel); border-radius:999px; padding:1px 5px; font:11px var(--em-mono)}
     .ems-session {border:1px solid var(--em-border); background:var(--em-surface); border-radius:10px; padding:7px 9px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 8px; font:11px/1.55 var(--em-mono)}
     .ems-session strong {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
@@ -3526,9 +3530,9 @@ const eventmemTheme = (() => {
                   button(t('停止服务'), { className:'ems-button ems-pref-danger', onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmShutdown(true) }, disabled:offline || !health || restartPending || stopping }))) : null),
             h('div', { className:'ems-island-menu' }, h('div', { className:'ems-island-menu-inner', ref:menuInnerRef },
               h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['dreaming',t('梦境')],['settings',t('设置')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation, controls:true }),
-              h('div', { className:'ems-command-actions' },
-                h('span', { className:'ems-run-readout', 'data-running':runActive || undefined, role:'status', 'aria-live':'polite' }, runText),
-                queuePending || queued ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { className:'ems-button strong ems-queue', disabled:queueBusy || queued || offline, onClick:queue }) : null)))),
+              runText || queuePending || queued ? h('div', { className:'ems-command-actions' },
+                runText ? h('span', { className:'ems-run-readout', 'data-running':runActive || undefined, role:'status', 'aria-live':'polite' }, runText) : null,
+                queuePending || queued ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { className:'ems-button strong ems-queue', disabled:queueBusy || queued || offline, onClick:queue }) : null) : null))),
           effectiveServiceState ? h('div', { className:'ems-restart', role:'status' }, effectiveServiceState) : null,
           confirmRestart ? h(Dialog, { title:t('重启服务'), center:true, closeLabel:t('关闭'), close:() => setConfirmRestart(false) }, dismiss => h(React.Fragment, null,
             h('p', null, t('重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。')),

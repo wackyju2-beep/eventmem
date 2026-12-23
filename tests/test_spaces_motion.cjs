@@ -123,7 +123,8 @@ test('the slider pill measures the active segment instead of splitting the track
 
     // The motion specs live in the stylesheet rather than in the markup.
     assert.match(css, /\.ems-segments > i \{[^}]*transition:transform 360ms var\(--ems-spring\), width 360ms var\(--ems-spring\)/)
-    assert.match(css, /animation:ems-space-in 320ms var\(--ems-fluid\)/)
+    assert.match(css, /animation:ems-space-in 340ms cubic-bezier\(\.16,1,\.3,1\) both/)
+    assert.match(css, /animation:ems-space-out 260ms cubic-bezier\(\.4,0,\.2,1\) both/)
     assert.match(css, /animation:ems-dock 260ms cubic-bezier\(\.16,1,\.3,1\)/)
     assert.match(css, /animation:ems-undock 180ms cubic-bezier\(\.4,0,1,1\) both/)
     assert.match(css, /@keyframes ems-undock \{from \{opacity:1;transform:translate3d\(0,0,0\)\} to \{opacity:0;transform:translate3d\(24px,0,0\)\}\}/)
