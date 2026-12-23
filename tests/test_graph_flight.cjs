@@ -72,6 +72,41 @@ test('wheel takes over an active galaxy flight without saving star positions', (
   interrupted.engine.dispose(); control.engine.dispose()
 })
 
+test('astrolabe flight interpolates center, world radius and angle without shrinking or restarting', () => {
+  const b = browser(), engine = createGraphCanvas(b.canvas, { palette })
+  const dial = () => {
+    const arc = b.lastPaint().find(([op, , , , , , fill]) => op === 'arc' && fill === palette.text)
+    return arc ? { x: arc[1], y: arc[2], r: arc[3], angle: arc[4] } : null
+  }
+  engine.setScene(data); b.settle()
+  const from = dial()
+  engine.setScene({ ...data, focusGroupId: 'B' }); b.advance(0)
+  const start = dial()
+  assert.ok(Math.abs(start.r - from.r) < 1e-6, 'flight starts from the previous dial radius')
+  const samples = []
+  for (let i = 0; i < 4; i++) {
+    b.advance(100); samples.push(dial())
+    if (i === 1) {
+      const mid = dial()
+      engine.setScene({ ...data, focusGroupId: 'B', positions: [...data.positions] })
+      b.advance(0)
+      const next = dial()
+      assert.ok(Math.hypot(next.x - mid.x, next.y - mid.y) < 1e-6 && Math.abs(next.r - mid.r) < 1e-6,
+        'a repeated focus request does not reset the active flight')
+    }
+  }
+  b.settle()
+  const to = dial()
+  for (const sample of samples) {
+    assert.ok(sample.r >= Math.min(from.r, to.r) - 1e-6 && sample.r <= Math.max(from.r, to.r) + 1e-6,
+      'world radius moves monotonically between the two galaxies')
+  }
+  const angles = [start, ...samples, to].map(s => s.angle)
+  for (let i = 1; i < angles.length; i++) assert.ok(angles[i] >= angles[i - 1] - 1e-9, 'rotation increments monotonically')
+  assert.ok(Math.abs((to.angle - start.angle) - Math.PI / 6) < 1e-6, 'rotation settles a quarter turn')
+  engine.dispose()
+})
+
 test('repeated focus does not drift or save positions, even with a distant outlier', () => {
   const b = browser(), writes = []
   const nearby = { ...data, groups: [{ id: 'B', label: 'Beta', ids: [4, 5, 6, 7] }], focusGroupId: 'B',

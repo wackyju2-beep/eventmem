@@ -966,7 +966,7 @@ const { createGraphPage } = (() => {
       const dial = effects.dial || EMPTY, scale = (.68 + .32 * progress) * (dial.scale || 1)
       const x = (dial.x ?? group.x) * zoom + ox
       const y = (dial.y ?? group.y) * zoom + oy
-      const r = ((group.extent || group.radius) * zoom + 12) * scale
+      const r = ((dial.r ?? (group.extent || group.radius)) * zoom + 12) * scale
       if (r < 12 || !overlaps({ x0: x-r-25, y0: y-r-25, x1: x+r+25, y1: y+r+25 }, { x0: 0, y0: 0, x1: width, y1: height })) return
       const angle = (dial.angle || 0) - 42 * Math.PI / 180 * (1 - progress)
       // The paper chart wants a slate dial, not ink-black. This literal is the spec's
@@ -1649,11 +1649,30 @@ const { createGraphPage } = (() => {
         resolveHover = false
         aimCamera(to)
       }
+      // The live astrolabe pose, used as the take-off point for a new flight so a
+      // retarget mid-flight continues from the painted ring instead of jumping.
+      const dialState = now => {
+        if (!dialFlight) {
+          const group = layout.byGroup.get(focusId)
+          return { x: group?.x ?? 0, y: group?.y ?? 0, r: group?.extent || group?.radius || 0, angle: dialAngle }
+        }
+        const f = dialFlight
+        const p = clamp((now - f.start) / f.duration, 0, 1), eased = easeUnfold(p)
+        return { x: f.fromX + (f.toX - f.fromX) * eased, y: f.fromY + (f.toY - f.fromY) * eased,
+          r: f.fromR + (f.toR - f.fromR) * eased, angle: f.fromAngle + (f.toAngle - f.fromAngle) * eased }
+      }
       const focusGroup = (id, notify = false) => {
         const group = layout.byGroup.get(id)
         if (!group || id === focusId) return
         const previous = layout.byGroup.get(focusId)
-        if (previous && !reducedMotion) dialFlight = { from: previous, to: group, start: win.performance?.now() ?? 0, angle: dialAngle }
+        if (previous && !reducedMotion) {
+          const now = win.performance?.now() ?? 0
+          const from = dialState(now)
+          dialFlight = { fromX: from.x, fromY: from.y, fromR: from.r,
+            toX: group.x, toY: group.y, toR: group.extent || group.radius || 0,
+            fromAngle: from.angle, toAngle: from.angle + Math.PI / 6,
+            start: now, duration: FLIGHT_MS }
+        }
         focusId = id
         fly(fit(group))
         if (notify) onFocusGroup?.(id)
@@ -1762,12 +1781,12 @@ const { createGraphPage } = (() => {
         }
         let dial = { angle: dialAngle }, pulse = 1
         if (dialFlight) {
-          const p = clamp((now - dialFlight.start) / FLIGHT_MS, 0, 1), eased = easeUnfold(p)
-          dial = { x: dialFlight.from.x + (dialFlight.to.x - dialFlight.from.x) * eased,
-            y: dialFlight.from.y + (dialFlight.to.y - dialFlight.from.y) * eased,
-            angle: dialFlight.angle + Math.PI / 6 * eased, scale: 1 - .12 * Math.sin(Math.PI * p) }
+          const f = dialFlight
+          const p = clamp((now - f.start) / f.duration, 0, 1), eased = easeUnfold(p)
+          dial = { x: f.fromX + (f.toX - f.fromX) * eased, y: f.fromY + (f.toY - f.fromY) * eased,
+            r: f.fromR + (f.toR - f.fromR) * eased, angle: f.fromAngle + (f.toAngle - f.fromAngle) * eased, scale: 1 }
           pulse = 1 + .035 * Math.sin(Math.PI * p)
-          if (p === 1) { dialAngle = dial.angle; dialFlight = null }
+          if (p === 1) { dialAngle = f.toAngle; dialFlight = null }
         }
         const age = now - pointerTime
         if (moving()) {
@@ -1934,7 +1953,7 @@ const { createGraphPage } = (() => {
             // Rebase from the center that was actually grabbed, using the current
             // camera; subsequent world deltas then map exactly to pointer deltas.
             snapCamera(camera); unfold = 1; depthAnimation = null
-            if (dialFlight) { dialAngle = dialFlight.angle + Math.PI / 6; dialFlight = null }
+            if (dialFlight) { dialAngle = dialFlight.toAngle; dialFlight = null }
             const view = viewFor(camera, width, height), star = drag.star
             if (!drag.identityProjection || view.ox !== drag.startView.ox || view.oy !== drag.startView.oy || view.zoom !== drag.startView.zoom) {
               drag.baseX = (drag.center.x - view.ox) / view.zoom - star.group.x

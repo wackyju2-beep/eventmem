@@ -6890,19 +6890,20 @@ window.addEventListener("resize", () => { positionNavPill(false); });
   pill.className = "glide-pill";
   pill.setAttribute("aria-hidden", "true");
   document.body.appendChild(pill);
-  const selector = ".pref-item, .session-row, .dream-claim-item";
+  const selector = ".pref-item, .session-row, .dream-claim-item, .project-card:not(.example-card)";
   let current = null;
   const hidden = () => { current = null; pill.classList.remove("on"); };
   const place = (el) => {
     if (!el || el === current) return;
     const row = el.closest(selector);
-    if (!row || !row.closest(".archive-list, #dream-claims-list")) { hidden(); return; }
+    if (!row || !row.closest(".archive-list, #dream-claims-list, .project-grid")) { hidden(); return; }
     const r = row.getBoundingClientRect ? row.getBoundingClientRect() : null;
     if (!r || !r.width || !r.height) return;
     current = row;
     pill.style.width = `${r.width}px`;
     pill.style.height = `${r.height}px`;
     pill.style.transform = `translate3d(${r.left}px, ${r.top}px, 0)`;
+    pill.classList.toggle("flat", !!row.closest(".project-grid"));
     pill.classList.add("on");
   };
   document.addEventListener("pointerover", (e) => { place(e.target); });
