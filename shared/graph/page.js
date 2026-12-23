@@ -155,8 +155,31 @@ function createGraphPage(React) {
   function Pop({ label, children, side = 'down', className = '', disabled = false, title, active, fit = false }) {
     const [open, setOpen] = useState(false)
     const [fitted, setFitted] = useState(null)
-    const wrap = useRef(null), trigger = useRef(null), menu = useRef(null)
+    const wrap = useRef(null), trigger = useRef(null), menu = useRef(null), pill = useRef(null), menuActive = useRef(null)
     const id = useId()
+    const place = (node) => {
+      const menuEl = menu.current, pillEl = pill.current
+      if (!menuEl || !pillEl || !node) return
+      const menuRect = menuEl.getBoundingClientRect(), rect = node.getBoundingClientRect()
+      pillEl.style.width = `${rect.width}px`
+      pillEl.style.height = `${rect.height}px`
+      pillEl.style.transform = `translate3d(${rect.left - menuRect.left - menuEl.clientLeft + menuEl.scrollLeft}px,${rect.top - menuRect.top - menuEl.clientTop + menuEl.scrollTop}px,0)`
+      pillEl.dataset.on = ''
+      menuActive.current = node
+    }
+    useLayoutEffect(() => {
+      if (!open) { menuActive.current = null; return undefined }
+      const menuEl = menu.current, pillEl = pill.current
+      if (!menuEl || !pillEl) return undefined
+      const items = [...menuEl.querySelectorAll('.em-atlas-menu-item:not(:disabled)')].filter((el) => el.closest('.em-atlas-menu') === menuEl)
+      const target = items.find((el) => ['true'].includes(el.getAttribute('aria-pressed')) || el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-checked') === 'true')
+      if (!target) return undefined
+      pillEl.style.transition = 'none'
+      place(target)
+      const view = menuEl.ownerDocument.defaultView
+      const frame = view.requestAnimationFrame(() => pillEl.style.removeProperty('transition'))
+      return () => view.cancelAnimationFrame(frame)
+    }, [open])
     useLayoutEffect(() => {
       if (!open || !fit) { setFitted(null); return }
       const triggerEl = trigger.current
@@ -195,7 +218,11 @@ function createGraphPage(React) {
     btn(label, { ref: trigger, disabled, title, 'aria-expanded': open, 'aria-controls': open ? id : undefined,
       'data-active': active ? 'true' : undefined, onClick: () => setOpen((v) => !v) }),
     open && h('div', { ref: menu, id, className: 'em-atlas-menu', 'data-side': fitted?.side || side,
-      style: fitted ? { maxBlockSize: `${fitted.maxHeight}px` } : undefined }, children(dismiss)))
+      style: fitted ? { maxBlockSize: `${fitted.maxHeight}px` } : undefined,
+      onMouseOver: (e) => { const item = e.target.closest?.('.em-atlas-menu-item'); if (item && item.closest('.em-atlas-menu') === menu.current) place(item) },
+      onFocus: (e) => { const item = e.target.closest?.('.em-atlas-menu-item'); if (item && item.closest('.em-atlas-menu') === menu.current) place(item) },
+      onScroll: (e) => { if (e.target === menu.current && menuActive.current && menu.current?.contains(menuActive.current)) place(menuActive.current) } },
+      h('i', { ref: pill, className: 'em-atlas-menu-pill', 'aria-hidden': true }), children(dismiss)))
   }
 
   function Choice({ label, compactLabel, value, options, onChange, disabled, side, searchable, fit, className, t = (x) => x }) {
