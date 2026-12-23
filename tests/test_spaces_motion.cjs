@@ -122,7 +122,7 @@ test('the slider pill measures the active segment instead of splitting the track
     assert.equal(pill.style.transform, 'translate3d(275px,0,0)')
 
     // The motion specs live in the stylesheet rather than in the markup.
-    assert.match(css, /\.ems-segments > i \{[^}]*transition:transform 360ms var\(--ems-spring\), width 360ms var\(--ems-spring\)/)
+    assert.match(css, /\.ems-segments > i \{[^}]*transition:transform 320ms var\(--ems-fluid\), width 320ms var\(--ems-fluid\)/, 'the active pill glides without spring overshoot past the clipped menu edge')
     assert.match(css, /animation:ems-space-in 340ms cubic-bezier\(\.16,1,\.3,1\) both/)
     assert.match(css, /animation:ems-space-out 260ms cubic-bezier\(\.4,0,\.2,1\) both/)
     assert.match(css, /animation:ems-dock 260ms cubic-bezier\(\.16,1,\.3,1\)/)
