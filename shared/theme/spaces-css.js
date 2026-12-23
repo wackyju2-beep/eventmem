@@ -44,12 +44,12 @@ module.exports = `
 .ems-island-menu {flex:none; width:0; min-width:0; overflow:hidden; opacity:0; pointer-events:none; transform:translate3d(-8px,0,0);
   transition:width 460ms var(--ems-spring), opacity 120ms var(--ems-fluid), transform 320ms var(--ems-fluid)}
 .ems-command[data-expanded] .ems-island-menu {width:var(--ems-menu-w,max-content); opacity:1; transform:translate3d(0,0,0); pointer-events:auto; transition:width 520ms var(--ems-spring), opacity 160ms var(--ems-fluid), transform 360ms var(--ems-fluid)}
-.ems-island-menu-inner {display:flex; align-items:center; gap:10px; width:max-content; opacity:0; transform:translate3d(-10px,0,0);
-  transition:opacity 120ms var(--ems-fluid), transform 240ms var(--ems-fluid)}
-.ems-command[data-expanded] .ems-island-menu-inner {opacity:1; transform:translate3d(0,0,0);
-  transition:opacity 200ms var(--ems-fluid) 180ms, transform 460ms var(--ems-spring) 100ms}
-.ems-status-capsule {padding:4px; gap:0; transition:padding 360ms var(--ems-spring), gap 360ms var(--ems-spring)}
-.ems-command[data-expanded] .ems-status-capsule {padding:4px 10px; gap:6px}
+.ems-island-menu-inner {display:flex; align-items:center; gap:10px; width:max-content; opacity:0;
+  transition:opacity 120ms var(--ems-fluid)}
+.ems-command[data-expanded] .ems-island-menu-inner {opacity:1;
+  transition:opacity 220ms var(--ems-fluid) 60ms}
+.ems-command .ems-identity > .ems-status-capsule {padding:4px; gap:0; line-height:1; transition:padding 360ms var(--ems-spring), gap 360ms var(--ems-spring)}
+.ems-command[data-expanded] .ems-identity > .ems-status-capsule {padding:4px 10px; gap:6px}
 .ems-status-label {display:inline-block; width:auto; max-width:120px; overflow:hidden; white-space:nowrap; opacity:1;
   transition:max-width 360ms var(--ems-spring), opacity 180ms var(--ems-fluid)}
 .ems-command:not([data-expanded]) .ems-status-label {width:0; max-width:0; opacity:0; transition:max-width 160ms var(--ems-fluid), opacity 100ms var(--ems-fluid)}
