@@ -89,6 +89,7 @@ test('archive lists fill the available card row while pulse and compact layout s
   const lists = declarations(css, '.ems-note-stack,.ems-project-grid,.ems-pref-sections')
   assert.match(lists, /flex:1/)
   assert.match(lists, /min-height:0/)
+  assert.match(lists, /overflow-x:hidden/)
   assert.match(lists, /overflow-y:auto/)
   assert.match(lists, /padding:16px/)
   assert.doesNotMatch(lists, /max-height/)
@@ -105,6 +106,7 @@ test('archive lists fill the available card row while pulse and compact layout s
 })
 
 test('clipped scrollports retain room for floating controls and budget actions', () => {
+  assert.match(declarations(css, '.ems-scroll'), /overflow-x:hidden/)
   assert.match(declarations(css, '.ems-scroll'), /padding:4px 4px 9px/)
   assert.match(declarations(css, '.ems-settings-bar'), /padding-inline:20px/, 'settings sliders keep clear of the scrollport edge for spring overshoot')
   assert.equal(css.includes('.ems-preferences > .ems-chips'), false, 'preference section chips are removed')

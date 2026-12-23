@@ -385,7 +385,7 @@ const eventmemTheme = (() => {
     .ems-space-page.ems-atlas[data-transition='lens'][data-motion='enter'] {animation:ems-lens-in 280ms var(--ems-fluid) both}
     @keyframes ems-lens-out {from {opacity:1; transform:scale(1)} to {opacity:0; transform:scale(1.035)}}
     @keyframes ems-lens-in {from {opacity:0; transform:scale(.955)} to {opacity:1; transform:scale(1)}}
-    .ems-scroll {flex:1; min-height:0; overflow:auto; padding:4px 4px 9px; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-scroll {flex:1; min-height:0; overflow-x:hidden; overflow-y:auto; padding:4px 4px 9px; scrollbar-color:var(--em-border-hover) transparent}
     .ems-atlas {flex:1; min-height:0; display:flex; flex-direction:column; min-width:0}
     .ems-atlas > * {flex:1; min-height:0}
     .ems-bento {width:min(100%,1330px); margin-inline:auto; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:var(--ems-gap)}
@@ -432,7 +432,7 @@ const eventmemTheme = (() => {
     .ems-chips > .ems-dim {border:1px solid var(--em-border); padding:3px 8px; border-radius:999px}
     .ems-preferences,.ems-projects {display:flex; flex-direction:column; min-height:0}
     .ems-preferences > :not(.ems-note-stack):not(.ems-pref-sections),.ems-projects > :not(.ems-project-grid) {flex:none}
-    .ems-note-stack,.ems-project-grid,.ems-pref-sections {position:relative; flex:1; min-height:0; overflow-y:auto; padding:16px; margin:-5px -16px -16px; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-note-stack,.ems-project-grid,.ems-pref-sections {position:relative; flex:1; min-height:0; overflow-x:hidden; overflow-y:auto; padding:16px; margin:-5px -16px -16px; scrollbar-color:var(--em-border-hover) transparent}
     .ems-pref-sections {display:grid; gap:12px; grid-template-columns:minmax(0,1fr); grid-auto-rows:minmax(104px,1fr); align-content:stretch}
     .ems-pref-section {display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:104px; padding:22px 22px}
     .ems-pref-section-title {font-size:clamp(19px,1.9vw,24px); font-weight:650; line-height:1.3; overflow-wrap:anywhere}
