@@ -2018,9 +2018,17 @@ function dreamConflictFailure(error) {
   return dreamActionStatus(error) === 409 || /\b409\b|conflict/i.test(String(error?.message || ""));
 }
 
+function dreamDetachedFailure(error) {
+  return error?.details?.status === "detached"
+    || error?.data?.details?.status === "detached"
+    || error?.data?.status === "detached"
+    || /detached/i.test(String(error?.message || error || ""));
+}
+
 function dreamClaimActionError(error) {
   const status = dreamActionStatus(error);
   const message = String(error?.message || error || "");
+  if (dreamDetachedFailure(error)) return t("档案已被手动修改，已跳过自动改写并脱离托管。", "The archive was manually edited, so automatic rewriting was skipped and this entry was detached.");
   if (dreamConflictFailure(error)) return t("版本已过期，条目已被更新，请刷新后重试。", "This version is stale; the entry was updated. Refresh and try again.");
   if (status === 404 || /\b404\b|not[ _-]?found/i.test(message)) return t("条目不存在或已被移除。", "The entry no longer exists or was removed.");
   if (status === 502 || /\b502\b|bad gateway/i.test(message)) return t("模型调用失败：", "Model call failed: ") + message;

@@ -839,6 +839,7 @@ const eventmemTheme = (() => {
       梦境整理未开启:'Dreaming is off', 档案未启用:'Archive is not enabled', 已有整理任务正在运行:'A run is already in progress',
       当前无法整理:'Cannot organize right now', 整理未完成:'Organize failed', 驳回:'Reject', 已驳回:'Rejected', 驳回并让模型重改:'Reject & ask model to revise',
       '版本已过期，条目已被更新，请刷新后重试。':'This entry was updated (stale version). Refresh and try again.',
+      '档案已被手动修改，已跳过自动改写并脱离托管。':'The archive was manually edited, so automatic rewriting was skipped and this entry was detached.',
       '条目不存在或已被移除。':'This entry does not exist or was removed.', 模型调用失败:'Model request failed',
       修改意见:'Revision notes', '请填写修改意见。':'Enter revision notes.', 提交修改意见:'Submit revision', 返回条目:'Back to claim',
       '正在提交…':'Submitting…', 说明希望模型如何修改这条内容:'Describe how the model should revise this entry', 修改结果:'Revision result', 已提交修改意见:'Revision submitted',
@@ -888,7 +889,7 @@ const eventmemTheme = (() => {
       '梦境整理设置':'Dreaming settings', '打开设置':'Open settings',
       '梦境整理与深度整理共用这套模型':'Dreaming and deep Dreaming share this model',
       已触发立即处理:'Immediate run started', 立即处理失败:'Immediate run failed', 未配置:'Not configured',
-      '已暂停，后台不会自动运行梦境整理':'Paused — background Dreaming is off', 按计划自动运行梦境整理:'Runs on schedule',
+      '已暂停，后台不会自动运行记忆连边':'Paused — background memory-edge judging is off', 按计划自动运行记忆连边:'Runs memory-edge judging on schedule',
       最近运行:'Recent runs', '本机运行时与已下载模型':'Local runtimes and downloaded models',
       '重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。':'Restart the eventmem service? It will be briefly unavailable while in-flight work finishes.',
       '暂时无法读取审核条目':'Could not load review items', '暂时无法读取整理记录':'Could not load runs',
@@ -1653,9 +1654,15 @@ const eventmemTheme = (() => {
       }
       const actionStatus = error => Number(error?.status || error?.statusCode || 0)
       const conflictFailure = error => actionStatus(error) === 409 || /\b409\b|conflict/i.test(String(error?.message || error))
+      const detachedFailure = error =>
+        error?.details?.status === 'detached'
+        || error?.data?.details?.status === 'detached'
+        || error?.data?.status === 'detached'
+        || /detached/i.test(String(error?.message || error || ''))
       function claimActionError(error, t) {
         const status = actionStatus(error)
         const message = String(error?.message || error)
+        if (detachedFailure(error)) return t('档案已被手动修改，已跳过自动改写并脱离托管。')
         if (conflictFailure(error)) return t('版本已过期，条目已被更新，请刷新后重试。')
         if (status === 404 || /\b404\b|not[ _-]?found/i.test(message)) return t('条目不存在或已被移除。')
         if (status === 502 || /\b502\b|bad gateway/i.test(message)) return `${t('模型调用失败')}：${message}`
@@ -3016,7 +3023,7 @@ const eventmemTheme = (() => {
                 h('label', { className:'ems-check ems-switch-row' },
                   h('input', { type:'checkbox', role:'switch', className:'ems-check-input', 'aria-label':t('自动调度'), checked:!paused, disabled:busy || !status, onChange:togglePause }),
                   h('span', null, t('自动调度')),
-                  dim(paused ? t('已暂停，后台不会自动运行梦境整理') : t('按计划自动运行梦境整理'))),
+                  dim(paused ? t('已暂停，后台不会自动运行记忆连边') : t('按计划自动运行记忆连边'))),
                 live ? dim(`${number(live.event_index, locale)}/${number(live.events_total, locale)} ${t('事件')} · ${t('已判')} ${number(live.pairs, locale)} ${t('对')} / ${number(live.edges, locale)} ${t('边')}`, { className:'ems-dim ems-mono' }) : null,
                 !queuePending ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { onClick:queue, disabled:queued || !health }) : null),
               h('div', { className:'ems-service-side' },

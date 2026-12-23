@@ -2399,11 +2399,14 @@ class DreamingEngine:
             },
         )
 
-    def _confirmed_baseline(self, claim: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    def _confirmed_baseline(self, claim: Mapping[str, Any], *,
+                            include_current: bool = False) -> Optional[dict[str, Any]]:
         claim_id = str(claim["id"])
         current_version = int(claim["version"])
         for version in reversed(self.store.dream_versions(claim_id)):
-            if int(version["version"]) >= current_version:
+            version_no = int(version["version"])
+            if version_no > current_version or (not include_current and
+                                                version_no == current_version):
                 continue
             if str(version["status"]) not in ("human_confirmed", "deep_verified"):
                 continue
@@ -2548,6 +2551,21 @@ class DreamingEngine:
                         raise self._front_edit_conflict(
                             claim, kind="reject", now=now,
                             reason="external hand edit during write")
+            elif status == "proposed":
+                baseline = self._confirmed_baseline(claim, include_current=True)
+                restored_status = (str(baseline["status"])
+                                   if baseline is not None else "human_confirmed")
+                ops = [
+                    {"op": "claim_update", "claim_id": claim_id, "fields": {
+                        "status": restored_status, "updated_ts": now}},
+                    {"op": "resolve_claim_changes", "claim_id": claim_id,
+                     "status": "rejected", "ts": now},
+                ]
+                self._execute_intent(
+                    kind="reject", scope=scope, files=[],
+                    plan={"type": "ops", "ops": ops, "reason": note},
+                    now=now, claim_id=claim_id,
+                )
             else:
                 ops = [
                     {"op": "claim_update", "claim_id": claim_id, "fields": {

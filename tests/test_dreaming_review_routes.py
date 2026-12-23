@@ -464,8 +464,12 @@ class ReviewRoutesTests(unittest.TestCase):
         status, payload = self.daemon.dream_route(
             "POST", ["claims", cid, "reject"], {"version": proposed_version})
         self.assertEqual(status, 200, payload)
-        self.assertEqual(self.mem.store.dream_claim_get(cid)["status"], "rejected")
+        self.assertEqual(self.mem.store.dream_claim_get(cid)["status"],
+                         "human_confirmed")
         self.assertEqual(self.context_text(), before)
+        changes = self.mem.store.dream_changes_claim(cid)
+        self.assertTrue(changes)
+        self.assertTrue(all(c["status"] == "rejected" for c in changes))
 
         _, seed2 = self.seed_claim("旧记忆二", ts=1300.0)
         cid2 = seed2["id"]

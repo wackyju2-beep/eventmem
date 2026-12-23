@@ -848,3 +848,35 @@ test('claim review rejects with version, revises with conversation context, and 
     await ui.cleanup()
   }
 })
+
+test('detached 409 shows the manual-edit detached message instead of stale version', async () => {
+  const calls = []
+  const api = async (route, body) => {
+    calls.push({ route, body })
+    if (route === 'mem/archive') return { preferences:{ configured:true, text:'' }, projects:[], sessions:[] }
+    if (route === 'stats') return { kinds:{} }
+    if (route === 'status') return { ok:true, backends:[], runs:[] }
+    if (route === 'dream/status') return { enabled:true, llm_configured:true, scopes:[] }
+    if (route === 'dream/runs?limit=20') return { runs:[] }
+    if (route.startsWith('dream/claims?')) return { claims:[claim] }
+    if (route === 'dream/claims/claim-1/confirm') {
+      throw Object.assign(new Error('managed Markdown no longer matches this claim; marked detached'),
+        { status:409, details:{ status:'detached' } })
+    }
+    return {}
+  }
+  const ui = mount(api)
+  try {
+    await ui.render()
+    await ui.flush(30)
+    await ui.click(document.querySelector('.ems-command [data-segment="dreaming"]'))
+    await ui.waitFor(() => document.querySelector('[data-claim-id="claim-1"]'), 'claim row renders')
+    await ui.click(document.querySelector('[data-claim-id="claim-1"] [data-claim-confirm]'))
+    await ui.waitFor(() => document.querySelector('.ems-dream-review .ems-error')?.textContent.includes('档案已被手动修改，已跳过自动改写并脱离托管。'), 'detached conflict message shown')
+    const text = document.querySelector('.ems-dream-review .ems-error').textContent
+    assert.equal(text.includes('版本已过期'), false, 'detached conflict is not reported as stale version')
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 1, 'single detached conflict alert')
+  } finally {
+    await ui.cleanup()
+  }
+})

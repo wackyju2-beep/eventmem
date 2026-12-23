@@ -197,6 +197,7 @@ function mountApp({
   dreaming = null,
   incrementalResult = null,
   stats = null,
+  detachedReject = false,
 } = {}) {
   const dom = new JSDOM(HTML, { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
@@ -384,6 +385,7 @@ function mountApp({
           claim.status = 'human_confirmed';
           return json(200, { ok: true, claim: structuredClone(claim) });
         }
+        if (kind === 'reject' && detachedReject) return json(409, { error: 'managed Markdown no longer matches this claim; marked detached', status: 'detached' });
         if (kind === 'reject') {
           claim.status = 'rejected';
           claim.reject_reason = body?.reason || '';
@@ -1792,4 +1794,19 @@ test('All static and template-generated form controls use unified ems classes', 
   assert.match(APP_JS, /class="pref-check ems-check-input"/);
   assert.match(APP_JS, /class="dream-proposal-check ems-check-input"/);
   assert.match(STYLE_CSS, /\.ems-check-input\s*\{[^}]*accent-color:\s*var\(--accent\)/);
+});
+
+test('Detached reject conflict shows the manual-edit message, not stale version', async (t) => {
+  const app = mountApp({ lang: 'zh', detachedReject: true });
+  t.after(() => app.close());
+  await app.tick(40);
+  app.el('nav button[data-tab="dreaming"]').click();
+  await app.tick(80);
+  app.el('#dream-claims-list [data-claim-id="c1"] [data-claim-action="reject"]').click();
+  await app.tick(20);
+  app.el('#dream-claims-list [data-claim-reject-confirm-submit]').click();
+  await app.tick(120);
+  const message = app.el('#dream-claims-action-error').textContent;
+  assert.match(message, /档案已被手动修改，已跳过自动改写并脱离托管。/);
+  assert.doesNotMatch(message, /版本已过期/);
 });

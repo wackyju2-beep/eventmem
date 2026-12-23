@@ -325,6 +325,8 @@ EN: dict[str, str] = {
     "支持确认、驳回；点「详情」可查看版本、修改或恢复条目。点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。":
         "Confirm or reject entries; open Details to view versions, revise, or restore them. Choose "
         "“Start deep organize” for a full pass on one project, or “Organize settings” to configure the model.",
+    "档案已被手动修改，已跳过自动改写并脱离托管。":
+        "The archive was manually edited, so automatic rewriting was skipped and this entry was detached.",
 }
 
 
