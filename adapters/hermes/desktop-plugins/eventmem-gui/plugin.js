@@ -302,10 +302,10 @@ const eventmemTheme = (() => {
     .ems-identity::after {width:0; margin-left:0; margin-right:0; opacity:0; transition:width 540ms var(--ems-spring), margin 540ms var(--ems-spring), opacity 220ms var(--ems-fluid)}
     .ems-command[data-expanded] .ems-identity::after {width:1px; margin-left:10px; margin-right:10px; opacity:1}
     .ems-command-actions {justify-content:flex-end}
-    .ems-island-menu {flex:none; width:0; min-width:0; overflow:hidden; opacity:0; pointer-events:none; transform:translate3d(-8px,0,0); margin-left:0;
-      transition:width 460ms var(--ems-spring), margin-left 460ms var(--ems-spring), opacity 120ms var(--ems-fluid), transform 320ms var(--ems-fluid)}
-    .ems-command[data-expanded] .ems-island-menu {width:var(--ems-menu-w,max-content); opacity:1; pointer-events:auto; transform:translate3d(0,0,0); margin-left:-16px; transition:width 520ms var(--ems-spring), margin-left 520ms var(--ems-spring), opacity 160ms var(--ems-fluid), transform 360ms var(--ems-fluid)}
-    .ems-island-menu-inner {display:flex; align-items:center; gap:10px; width:max-content; padding-left:16px; transform:none; opacity:0;
+    .ems-island-menu {flex:none; width:0; min-width:0; overflow:hidden; opacity:0; pointer-events:none; transform:translate3d(-8px,0,0); margin-left:0; margin-right:0;
+      transition:width 460ms var(--ems-spring), margin-left 460ms var(--ems-spring), margin-right 460ms var(--ems-spring), opacity 120ms var(--ems-fluid), transform 320ms var(--ems-fluid)}
+    .ems-command[data-expanded] .ems-island-menu {width:var(--ems-menu-w,max-content); opacity:1; pointer-events:auto; transform:translate3d(0,0,0); margin-left:-20px; margin-right:-20px; transition:width 520ms var(--ems-spring), margin-left 520ms var(--ems-spring), margin-right 520ms var(--ems-spring), opacity 160ms var(--ems-fluid), transform 360ms var(--ems-fluid)}
+    .ems-island-menu-inner {display:flex; align-items:center; gap:10px; width:max-content; padding-inline:20px; transform:none; opacity:0;
       transition:opacity 120ms var(--ems-fluid)}
     .ems-command[data-expanded] .ems-island-menu-inner {opacity:1;
       transition:opacity 220ms var(--ems-fluid) 60ms}
@@ -399,7 +399,7 @@ const eventmemTheme = (() => {
     @keyframes ems-appear {from {opacity:0; transform:translateY(10px)} to {opacity:1; transform:translateY(0)}}
     /* Hover glide pill: follows the hovered list row with translate3d only. */
     .ems-note-stack,.ems-dream-list,.ems-kind-strip {position:relative}
-    .ems-glide-pill {position:absolute; left:0; top:0; width:0; height:0; z-index:0; pointer-events:none; border:1px solid var(--em-border-hover); border-radius:13px; background:color-mix(in srgb,var(--em-primary-bg) 7%,var(--em-surface)); box-shadow:inset 0 1px 0 color-mix(in srgb,var(--em-text-primary) 9%,transparent); opacity:0; transform:translate3d(0,0,0); transition:transform 280ms var(--ems-fluid),width 260ms var(--ems-fluid),height 260ms var(--ems-fluid),opacity 160ms var(--ems-fluid)}
+    .ems-glide-pill {position:absolute; left:0; top:0; width:0; height:0; z-index:0; pointer-events:none; border:1px solid var(--em-border-hover); border-radius:13px; background:color-mix(in srgb,var(--em-primary-bg) 7%,var(--em-surface)); box-shadow:inset 0 1px 0 color-mix(in srgb,var(--em-text-primary) 9%,transparent); opacity:0; transform:translate3d(0,0,0); transition:transform 360ms var(--ems-spring),width 360ms var(--ems-spring),height 360ms var(--ems-spring),opacity 160ms var(--ems-fluid)}
     .ems-glide-pill::before {content:''; position:absolute; left:0; top:17%; bottom:17%; width:2px; border-radius:999px; background:var(--em-primary-bg); box-shadow:0 0 6px color-mix(in srgb,var(--em-primary-bg) 32%,transparent); opacity:.85}
     .ems-project-grid > .ems-glide-pill::before,.ems-kind-strip > .ems-glide-pill::before {display:none}
     .ems-glide-pill[data-on] {opacity:1}
@@ -432,7 +432,7 @@ const eventmemTheme = (() => {
     .ems-chips > .ems-dim {border:1px solid var(--em-border); padding:3px 8px; border-radius:999px}
     .ems-preferences,.ems-projects {display:flex; flex-direction:column; min-height:0}
     .ems-preferences > :not(.ems-note-stack):not(.ems-pref-sections),.ems-projects > :not(.ems-project-grid) {flex:none}
-    .ems-note-stack,.ems-project-grid,.ems-pref-sections {position:relative; flex:1; min-height:0; overflow-y:auto; padding:4px; margin:7px -4px -4px; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-note-stack,.ems-project-grid,.ems-pref-sections {position:relative; flex:1; min-height:0; overflow-y:auto; padding:16px; margin:-5px -16px -16px; scrollbar-color:var(--em-border-hover) transparent}
     .ems-pref-sections {display:grid; gap:12px; grid-template-columns:minmax(0,1fr); grid-auto-rows:minmax(104px,1fr); align-content:stretch}
     .ems-pref-section {display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:104px; padding:22px 22px}
     .ems-pref-section-title {font-size:clamp(19px,1.9vw,24px); font-weight:650; line-height:1.3; overflow-wrap:anywhere}
@@ -570,7 +570,7 @@ const eventmemTheme = (() => {
     .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:5px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit}
     .ems-select-list > button {border-radius:8px; justify-content:start; white-space:normal; text-align:left}
     .ems-pref-tools {display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:7px 0 2px}
-    .ems-settings-bar {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; flex:none}
+    .ems-settings-bar {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; flex:none; padding-inline:20px}
     .ems-settings-tools {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
     .ems-pref-actions {display:flex; gap:6px; margin-inline-start:auto}
     .ems-pref-row {display:grid; grid-template-columns:minmax(0,1fr) 0; transition:grid-template-columns 150ms var(--ems-fluid)}
