@@ -207,6 +207,7 @@ test('draft and busy drawers stay outside animated surfaces and retain the modal
     assert.ok(page('graph').hidden)
     const archive = page('archive'), scroll = archive.querySelector('.ems-scroll')
     assert.equal(archive.dataset.motion, 'enter')
+    await click(archive.querySelector('.ems-pref-section'))
     await click(archive.querySelector('.ems-pref'))
     const veil = archive.querySelector('.ems-veil')
     assert.equal(veil.parentElement, archive, 'archive drawer is a sibling, not a descendant of animated scroll')

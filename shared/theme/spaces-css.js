@@ -32,13 +32,24 @@ module.exports = `
 .ems-workspace button {font:inherit; color:inherit}
 .ems-workspace :focus-visible {outline:2px solid var(--em-accent); outline-offset:2px}
 .ems-command {
-  position:relative; z-index:5; display:grid; grid-template-columns:auto auto auto; align-items:center; gap:10px;
+  position:relative; z-index:5; display:flex; align-items:center; gap:0;
   width:fit-content; max-width:100%; margin:0 auto; padding:6px 12px; min-height:49px; border:1px solid var(--em-border); border-radius:999px;
   background:var(--em-panel); box-shadow:var(--em-panel-shadow), var(--em-rim-top); flex:none;
 }
 .ems-identity,.ems-command-actions {display:flex; align-items:center; gap:8px; min-width:0}
 .ems-identity::after,.ems-command-actions::before {content:''; flex:none; width:1px; height:16px; border-radius:1px; background:color-mix(in srgb,var(--em-text-primary) 12%,transparent)}
+.ems-identity::after {width:0; margin-left:0; margin-right:0; opacity:0; transition:width 420ms var(--ems-spring), margin 420ms var(--ems-spring), opacity 180ms var(--ems-fluid)}
+.ems-command[data-expanded] .ems-identity::after {width:1px; margin-left:10px; margin-right:10px; opacity:1}
 .ems-command-actions {justify-content:flex-end}
+.ems-island-menu {display:grid; grid-template-columns:0fr; min-width:0; opacity:0; pointer-events:none;
+  transition:grid-template-columns 460ms var(--ems-spring), opacity 200ms var(--ems-fluid)}
+.ems-command[data-expanded] .ems-island-menu {grid-template-columns:1fr; opacity:1; pointer-events:auto}
+.ems-island-menu-inner {display:flex; align-items:center; gap:10px; min-width:0; overflow:hidden}
+.ems-status-capsule {padding:4px 5px; gap:0; transition:padding 360ms var(--ems-spring), gap 360ms var(--ems-spring)}
+.ems-command[data-expanded] .ems-status-capsule {padding:4px 10px; gap:6px}
+.ems-status-label {display:inline-block; max-width:120px; overflow:hidden; white-space:nowrap; opacity:1;
+  transition:max-width 380ms var(--ems-spring), opacity 180ms var(--ems-fluid)}
+.ems-command:not([data-expanded]) .ems-status-label {max-width:0; opacity:0}
 .ems-brand {font:700 12px var(--em-mono); letter-spacing:.12em}
 .ems-dot {display:inline-block; height:7px; width:7px; flex:none; border-radius:50%; background:var(--em-text-weak)}
 .ems-dot[data-on] {background:var(--em-success); box-shadow:0 0 7px color-mix(in srgb,var(--em-success) 35%,transparent)}
@@ -150,10 +161,15 @@ module.exports = `
 .ems-full,.ems-pulse,.ems-activity,.ems-bento > .ems-error {grid-column:1/-1}
 .ems-chips {display:flex; gap:5px; align-items:center; flex-wrap:wrap}
 .ems-chips > .ems-dim {border:1px solid var(--em-border); padding:3px 8px; border-radius:999px}
-.ems-preferences > .ems-chips {margin:4px -4px -4px; max-height:85px; overflow:auto; padding:4px}
 .ems-preferences,.ems-projects {display:flex; flex-direction:column; min-height:0}
-.ems-preferences > :not(.ems-note-stack),.ems-projects > :not(.ems-project-grid) {flex:none}
-.ems-note-stack,.ems-project-grid {flex:1; min-height:0; overflow-y:auto; padding:4px; margin:7px -4px -4px; scrollbar-color:var(--em-border-hover) transparent}
+.ems-preferences > :not(.ems-note-stack):not(.ems-pref-sections),.ems-projects > :not(.ems-project-grid) {flex:none}
+.ems-note-stack,.ems-project-grid,.ems-pref-sections {flex:1; min-height:0; overflow-y:auto; padding:4px; margin:7px -4px -4px; scrollbar-color:var(--em-border-hover) transparent}
+.ems-pref-sections {display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); align-content:start}
+.ems-pref-section {display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:76px; padding:16px 14px}
+.ems-pref-section-title {font-size:13px; font-weight:600; line-height:1.45; overflow-wrap:anywhere}
+.ems-pref-count {flex:none; min-width:24px; text-align:center; border:1px solid var(--em-border); border-radius:999px; padding:2px 7px;
+  background:var(--em-panel); color:var(--em-text-secondary); font:11px/1.4 var(--em-mono); font-variant-numeric:tabular-nums}
+.ems-pref-back {justify-content:flex-start; max-width:100%; overflow:hidden; text-overflow:ellipsis}
 .ems-note-stack {display:grid; align-content:start; gap:6px}
 .ems-tile {position:relative; text-align:left; padding:10px; border:1px solid var(--em-border); background:var(--em-surface); border-radius:12px; min-width:0; box-shadow:0 2px 4px var(--em-border); cursor:pointer; transition:transform 220ms var(--ems-spring),border-color 155ms,box-shadow 155ms}
 .ems-tile:hover {border-color:var(--em-border-hover); box-shadow:0 5px 10px var(--em-border)}
@@ -162,11 +178,11 @@ module.exports = `
 .ems-tile.ems-example:hover,.ems-tile.ems-example:active {transform:none; border-color:var(--em-border-hover); box-shadow:none}
 .ems-pref {display:grid; gap:4px}
 .ems-pref small,.ems-project small,.ems-brick small {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary); overflow-wrap:anywhere}
-.ems-pref > span,.ems-project .ems-dim {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere}
+.ems-pref > span {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere}
 .ems-project-grid,.ems-hardware-grid {display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); align-content:start}
 .ems-project-grid {grid-template-columns:repeat(2,minmax(0,1fr)); container-type:inline-size; position:relative}
 @media(min-width:1260px) {.ems-project-grid {grid-template-columns:repeat(3,minmax(0,1fr))}}
-.ems-project {display:grid; align-content:start; gap:7px; background:transparent; border-color:color-mix(in srgb,var(--em-border) 55%,transparent); box-shadow:none}
+.ems-project {display:grid; align-content:space-between; gap:8px; min-height:88px; background:transparent; border-color:color-mix(in srgb,var(--em-border) 55%,transparent); box-shadow:none}
 .ems-project-title {display:flex; align-items:start; justify-content:space-between; gap:5px; overflow-wrap:anywhere}
 .ems-project-title b {flex:none; border:1px solid var(--em-border); background:var(--em-panel); border-radius:999px; padding:1px 5px; font:11px var(--em-mono)}
 .ems-session {border:1px solid var(--em-border); background:var(--em-surface); border-radius:10px; padding:7px 9px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 8px; font:11px/1.55 var(--em-mono)}
@@ -284,6 +300,8 @@ module.exports = `
 .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:5px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit}
 .ems-select-list > button {border-radius:8px; justify-content:start; white-space:normal; text-align:left}
 .ems-pref-tools {display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:7px 0 2px}
+.ems-settings-bar {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; flex:none}
+.ems-settings-tools {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
 .ems-pref-actions {display:flex; gap:6px; margin-inline-start:auto}
 .ems-pref-row {display:grid; grid-template-columns:minmax(0,1fr) 0; transition:grid-template-columns 150ms var(--ems-fluid)}
 .ems-pref-selecting .ems-pref-row {grid-template-columns:minmax(0,1fr) 32px}
@@ -449,7 +467,7 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-runtime-entry-meta {display:flex; align-items:center; gap:6px; flex:none; font:11px var(--em-mono)}
 @container ems-workspace (max-width:780px) {.ems-service-grid {grid-template-columns:minmax(0,1fr)}.ems-dream-bento {grid-template-columns:minmax(0,1fr)}}
 @container ems-workspace (max-width:900px) {.ems-brand {font-size:10px;letter-spacing:.06em}.ems-identity,.ems-command-actions {gap:4px}.ems-command {gap:5px;padding:6px 9px}.ems-command-actions .ems-button {padding:4px 6px}.ems-theme-label {display:none}.ems-run-readout[data-running] {max-width:140px;padding:3px 7px;font-size:9px}}
-@container ems-workspace (max-width:620px) {.ems-bento {grid-template-columns:minmax(0,1fr)}.ems-archive {height:auto; grid-template-rows:none}.ems-archive > :is(.ems-preferences,.ems-projects) {max-height:max(480px,calc(100dvh - 180px))}.ems-card {border-radius:14px}.ems-brand {display:none}.ems-identity > .ems-button {padding:4px 6px;font-size:10px}.ems-segments > button {padding:4px 7px}.ems-command {gap:4px;padding:5px 8px}.ems-command-actions {gap:3px}.ems-queue {max-width:110px;white-space:normal;text-align:center;line-height:1.1}.ems-kind-grid {gap:3px}.ems-kind {padding:5px}.ems-kind-name {font-size:11px;gap:3px}.ems-run-readout[data-running] {max-width:100px;padding:3px 6px;font-size:9px}}
+@container ems-workspace (max-width:620px) {.ems-bento {grid-template-columns:minmax(0,1fr)}.ems-archive {height:auto; grid-template-rows:none}.ems-archive > :is(.ems-preferences,.ems-projects) {max-height:max(480px,calc(100dvh - 180px))}.ems-card {border-radius:14px}.ems-identity > .ems-button {padding:4px 6px;font-size:10px}.ems-segments > button {padding:4px 7px}.ems-command {gap:0;padding:5px 8px}.ems-command-actions {gap:3px}.ems-queue {max-width:110px;white-space:normal;text-align:center;line-height:1.1}.ems-kind-grid {gap:3px}.ems-kind {padding:5px}.ems-kind-name {font-size:11px;gap:3px}.ems-run-readout[data-running] {max-width:100px;padding:3px 6px;font-size:9px}}
 @container ems-workspace (max-width:360px) {.ems-identity > .ems-button {white-space:normal;text-align:center;line-height:1.08}.ems-command {gap:3px}.ems-queue {display:none}.ems-run-readout[data-running] {max-width:72px;padding:2px 5px;font-size:8px}.ems-command-actions {gap:2px}}
 @media(prefers-reduced-motion:reduce) {.ems-ambient {display:none}.ems-gauge-num {animation:none}.ems-flow,.ems-dream-capsule[data-running]::after,.ems-identity > .ems-button[data-running]::after,.ems-command[data-running]::after,.ems-button[data-state='busy'][data-running]::before {animation:none; background:none}.ems-workspace::before,.ems-workspace *, .ems-workspace *::before,.ems-workspace *::after {animation-duration:.01ms !important; animation-delay:0ms !important; transition-duration:.01ms !important}}
 `

@@ -44,6 +44,7 @@ test('archive edits guard drafts, keep conflicts, and submit raw snapshots', asy
   const input = async (el, text) => { await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(el, text); el.dispatchEvent(new window.Event('input', { bubbles:true })) }) }
   try {
     await act(async () => root.render(React.createElement(ConsoleSpaces, { api, t:x => x, host:'test', mode:'paper', health:{instance_id:'x'}, status:{}, renderGraph:() => null, renderControl:() => null, cycleTheme:()=>{}, restart:()=>{}, notify:()=>{}, configVersion:0 })))
+    await click(document.querySelector('.ems-pref-section'))
     await click([...document.querySelectorAll('.ems-pref')][0])
     await click(btn('编辑'))
     await input(document.querySelector('textarea'), 'changed')
@@ -100,7 +101,7 @@ test('adding and deleting one row keeps CRLF, markers, sections and duplicate ro
   const notes = preferenceNotes(raw)
   assert.equal(notes.length, 4)
   assert.equal(notes[1].category, '用户')
-  assert.equal(notes[3].category, '用户 / 工作')
+  assert.equal(notes[3].category, '工作')
   assert.equal(insertPreference(raw, notes[1], 'third'),
     '# 用户\r\n\r\n- first\r\n- second\r\n- third\r\n\r\n## 工作\r\n- alpha\r\n- beta\r\n')
   assert.equal(insertPreference(raw, notes[3], 'gamma'),
@@ -142,8 +143,9 @@ test('add inserts into the selected section instead of the document tail', async
   const type = async (el, text) => { await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(el, text); el.dispatchEvent(new window.Event('input', { bubbles:true })) }) }
   try {
     await act(async () => root.render(React.createElement(ConsoleSpaces, { api, t:x => x, host:'test', mode:'paper', health:{instance_id:'x'}, status:{}, renderGraph:() => null, renderControl:() => null, cycleTheme:()=>{}, restart:()=>{}, notify:()=>{}, configVersion:0 })))
-    await click(btn('用户 / 工作', document.querySelector('.ems-chips')))
-    assert.ok(document.querySelector('.ems-pref-tools').textContent.includes('当前分区 · 用户 / 工作'), 'toolbar names the selected section')
+    await click([...document.querySelectorAll('.ems-pref-section')].find(node => node.dataset.section === '工作'))
+    assert.equal(document.querySelector('.ems-chips'), null, 'section chips are removed')
+    assert.ok(document.querySelector('.ems-pref-tools').textContent.includes('← 工作'), 'toolbar names the selected section')
     await click(btn('新增', document.querySelector('.ems-pref-tools')))
     await type(document.querySelector('[role="dialog"] textarea'), 'beta')
     await click(btn('保存', document.querySelector('[role="dialog"]')))
@@ -184,12 +186,13 @@ test('archive add and delete rows submit exact raw snapshots and keep budget dra
   const type = async (el, text) => { await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(el, text); el.dispatchEvent(new window.Event('input', { bubbles:true })) }) }
   try {
     await act(async () => root.render(React.createElement(ConsoleSpaces, { api, t:x => x, host:'test', mode:'paper', health:{instance_id:'x'}, status:{}, renderGraph:() => null, renderControl:() => null, cycleTheme:()=>{}, restart:()=>{}, notify:()=>{}, configVersion:0 })))
+    assert.equal(document.querySelector('.ems-pref'), null, 'default view only shows section cards')
+    await click(document.querySelector('.ems-pref-section'))
     const tools = document.querySelector('.ems-pref-tools')
     assert.equal(btn('删除', tools).parentElement, btn('新增', tools).parentElement, 'add and delete are grouped')
     assert.equal(document.querySelectorAll('.ems-note-stack input[type="checkbox"], .ems-pref-del').length, 0)
-    const expectedChars = Array.from(raw.replace(/\r\n|\r/g, '\n').trim()).length
-    assert.ok(document.querySelector('.ems-pref-tools').textContent.includes(`字符 ${expectedChars}`),
-      'character count matches the trimmed, code-point budget the backend enforces')
+    assert.equal(document.querySelector('.ems-pref-tools').textContent.includes('字符'), false, 'redundant metadata is removed')
+    assert.equal(document.querySelector('.ems-pref small'), null, 'note cards drop the repeated section label')
     await click(btn('新增', document.querySelector('.ems-pref-tools')))
     const addDialog = document.querySelector('[role="dialog"]')
     assert.ok(addDialog && addDialog.textContent.includes('新增常驻偏好'), 'add opens its own dialog')
@@ -197,7 +200,7 @@ test('archive add and delete rows submit exact raw snapshots and keep budget dra
     await click(btn('保存', addDialog))
     assert.equal(calls.length, 1)
     assert.equal(calls[0].body.expected, '# 用户\r\n- old\r\n- untouched\r\n', 'expected is the exact original snapshot')
-    assert.equal(calls[0].body.text, '# 用户\r\n- old\r\n- untouched\r\n\r\n- third\r\n', 'new row is appended without rewriting the file')
+    assert.equal(calls[0].body.text, '# 用户\r\n- old\r\n- untouched\r\n- third\r\n', 'new row is appended within the selected section')
     const still = document.querySelector('[role="dialog"]')
     assert.ok(still, 'budget error keeps the add dialog open')
     assert.ok(still.textContent.includes('exceed 3000 characters'), 'budget error text is shown')
@@ -220,14 +223,14 @@ test('archive add and delete rows submit exact raw snapshots and keep budget dra
     await click(confirmButton())
     await click(btn('删除', document.querySelector('[role="dialog"]')))
     assert.equal(calls.length, 3)
-    assert.equal(calls[2].body.expected, '# 用户\r\n- old\r\n- untouched\r\n\r\n- third\r\n', 'delete sends the current raw snapshot')
-    assert.equal(calls[2].body.text, '# 用户\r\n- untouched\r\n\r\n', 'one write removes only the two selected rows')
+    assert.equal(calls[2].body.expected, '# 用户\r\n- old\r\n- untouched\r\n- third\r\n', 'delete sends the current raw snapshot')
+    assert.equal(calls[2].body.text, '# 用户\r\n- untouched\r\n', 'one write removes only the two selected rows')
     assert.equal(document.querySelector('[role="dialog"]'), null, 'successful delete closes the dialog')
     assert.equal(document.querySelectorAll('.ems-note-stack input[type="checkbox"]').length, 0)
     await click(document.querySelector('.ems-pref'))
     await click(btn('删除', document.querySelector('[role="dialog"]')))
     await click(btn('删除', document.querySelector('[role="dialog"]')))
-    assert.equal(calls[3].body.expected, '# 用户\r\n- untouched\r\n\r\n')
-    assert.equal(calls[3].body.text, '# 用户\r\n\r\n', 'the details action removes only its own entry')
+    assert.equal(calls[3].body.expected, '# 用户\r\n- untouched\r\n')
+    assert.equal(calls[3].body.text, '# 用户\r\n', 'the details action removes only its own entry')
   } finally { await act(async () => root.unmount()); dom.window.close() }
 })

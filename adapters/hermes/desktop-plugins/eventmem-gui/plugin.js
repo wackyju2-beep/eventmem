@@ -249,7 +249,7 @@ const eventmemTheme = (() => {
       const [mode, setMode] = React.useState('host')
       React.useLayoutEffect(() => observeThemeMode(rootRef.current, { mode, host }), [rootRef, mode, host])
       const cycleTheme = React.useCallback(() => setMode(nextThemeMode), [])
-      return { mode, cycleTheme }
+      return { mode, setMode, cycleTheme }
     }
 
     module.exports = { CONSOLE_THEME_CSS, useConsoleTheme }
@@ -293,13 +293,24 @@ const eventmemTheme = (() => {
     .ems-workspace button {font:inherit; color:inherit}
     .ems-workspace :focus-visible {outline:2px solid var(--em-accent); outline-offset:2px}
     .ems-command {
-      position:relative; z-index:5; display:grid; grid-template-columns:auto auto auto; align-items:center; gap:10px;
+      position:relative; z-index:5; display:flex; align-items:center; gap:0;
       width:fit-content; max-width:100%; margin:0 auto; padding:6px 12px; min-height:49px; border:1px solid var(--em-border); border-radius:999px;
       background:var(--em-panel); box-shadow:var(--em-panel-shadow), var(--em-rim-top); flex:none;
     }
     .ems-identity,.ems-command-actions {display:flex; align-items:center; gap:8px; min-width:0}
     .ems-identity::after,.ems-command-actions::before {content:''; flex:none; width:1px; height:16px; border-radius:1px; background:color-mix(in srgb,var(--em-text-primary) 12%,transparent)}
+    .ems-identity::after {width:0; margin-left:0; margin-right:0; opacity:0; transition:width 420ms var(--ems-spring), margin 420ms var(--ems-spring), opacity 180ms var(--ems-fluid)}
+    .ems-command[data-expanded] .ems-identity::after {width:1px; margin-left:10px; margin-right:10px; opacity:1}
     .ems-command-actions {justify-content:flex-end}
+    .ems-island-menu {display:grid; grid-template-columns:0fr; min-width:0; opacity:0; pointer-events:none;
+      transition:grid-template-columns 460ms var(--ems-spring), opacity 200ms var(--ems-fluid)}
+    .ems-command[data-expanded] .ems-island-menu {grid-template-columns:1fr; opacity:1; pointer-events:auto}
+    .ems-island-menu-inner {display:flex; align-items:center; gap:10px; min-width:0; overflow:hidden}
+    .ems-status-capsule {padding:4px 5px; gap:0; transition:padding 360ms var(--ems-spring), gap 360ms var(--ems-spring)}
+    .ems-command[data-expanded] .ems-status-capsule {padding:4px 10px; gap:6px}
+    .ems-status-label {display:inline-block; max-width:120px; overflow:hidden; white-space:nowrap; opacity:1;
+      transition:max-width 380ms var(--ems-spring), opacity 180ms var(--ems-fluid)}
+    .ems-command:not([data-expanded]) .ems-status-label {max-width:0; opacity:0}
     .ems-brand {font:700 12px var(--em-mono); letter-spacing:.12em}
     .ems-dot {display:inline-block; height:7px; width:7px; flex:none; border-radius:50%; background:var(--em-text-weak)}
     .ems-dot[data-on] {background:var(--em-success); box-shadow:0 0 7px color-mix(in srgb,var(--em-success) 35%,transparent)}
@@ -411,10 +422,15 @@ const eventmemTheme = (() => {
     .ems-full,.ems-pulse,.ems-activity,.ems-bento > .ems-error {grid-column:1/-1}
     .ems-chips {display:flex; gap:5px; align-items:center; flex-wrap:wrap}
     .ems-chips > .ems-dim {border:1px solid var(--em-border); padding:3px 8px; border-radius:999px}
-    .ems-preferences > .ems-chips {margin:4px -4px -4px; max-height:85px; overflow:auto; padding:4px}
     .ems-preferences,.ems-projects {display:flex; flex-direction:column; min-height:0}
-    .ems-preferences > :not(.ems-note-stack),.ems-projects > :not(.ems-project-grid) {flex:none}
-    .ems-note-stack,.ems-project-grid {flex:1; min-height:0; overflow-y:auto; padding:4px; margin:7px -4px -4px; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-preferences > :not(.ems-note-stack):not(.ems-pref-sections),.ems-projects > :not(.ems-project-grid) {flex:none}
+    .ems-note-stack,.ems-project-grid,.ems-pref-sections {flex:1; min-height:0; overflow-y:auto; padding:4px; margin:7px -4px -4px; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-pref-sections {display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); align-content:start}
+    .ems-pref-section {display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:76px; padding:16px 14px}
+    .ems-pref-section-title {font-size:13px; font-weight:600; line-height:1.45; overflow-wrap:anywhere}
+    .ems-pref-count {flex:none; min-width:24px; text-align:center; border:1px solid var(--em-border); border-radius:999px; padding:2px 7px;
+      background:var(--em-panel); color:var(--em-text-secondary); font:11px/1.4 var(--em-mono); font-variant-numeric:tabular-nums}
+    .ems-pref-back {justify-content:flex-start; max-width:100%; overflow:hidden; text-overflow:ellipsis}
     .ems-note-stack {display:grid; align-content:start; gap:6px}
     .ems-tile {position:relative; text-align:left; padding:10px; border:1px solid var(--em-border); background:var(--em-surface); border-radius:12px; min-width:0; box-shadow:0 2px 4px var(--em-border); cursor:pointer; transition:transform 220ms var(--ems-spring),border-color 155ms,box-shadow 155ms}
     .ems-tile:hover {border-color:var(--em-border-hover); box-shadow:0 5px 10px var(--em-border)}
@@ -423,11 +439,11 @@ const eventmemTheme = (() => {
     .ems-tile.ems-example:hover,.ems-tile.ems-example:active {transform:none; border-color:var(--em-border-hover); box-shadow:none}
     .ems-pref {display:grid; gap:4px}
     .ems-pref small,.ems-project small,.ems-brick small {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary); overflow-wrap:anywhere}
-    .ems-pref > span,.ems-project .ems-dim {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere}
+    .ems-pref > span {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere}
     .ems-project-grid,.ems-hardware-grid {display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); align-content:start}
     .ems-project-grid {grid-template-columns:repeat(2,minmax(0,1fr)); container-type:inline-size; position:relative}
     @media(min-width:1260px) {.ems-project-grid {grid-template-columns:repeat(3,minmax(0,1fr))}}
-    .ems-project {display:grid; align-content:start; gap:7px; background:transparent; border-color:color-mix(in srgb,var(--em-border) 55%,transparent); box-shadow:none}
+    .ems-project {display:grid; align-content:space-between; gap:8px; min-height:88px; background:transparent; border-color:color-mix(in srgb,var(--em-border) 55%,transparent); box-shadow:none}
     .ems-project-title {display:flex; align-items:start; justify-content:space-between; gap:5px; overflow-wrap:anywhere}
     .ems-project-title b {flex:none; border:1px solid var(--em-border); background:var(--em-panel); border-radius:999px; padding:1px 5px; font:11px var(--em-mono)}
     .ems-session {border:1px solid var(--em-border); background:var(--em-surface); border-radius:10px; padding:7px 9px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 8px; font:11px/1.55 var(--em-mono)}
@@ -545,6 +561,8 @@ const eventmemTheme = (() => {
     .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:5px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit}
     .ems-select-list > button {border-radius:8px; justify-content:start; white-space:normal; text-align:left}
     .ems-pref-tools {display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:7px 0 2px}
+    .ems-settings-bar {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; flex:none}
+    .ems-settings-tools {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
     .ems-pref-actions {display:flex; gap:6px; margin-inline-start:auto}
     .ems-pref-row {display:grid; grid-template-columns:minmax(0,1fr) 0; transition:grid-template-columns 150ms var(--ems-fluid)}
     .ems-pref-selecting .ems-pref-row {grid-template-columns:minmax(0,1fr) 32px}
@@ -710,7 +728,7 @@ const eventmemTheme = (() => {
     .ems-runtime-entry-meta {display:flex; align-items:center; gap:6px; flex:none; font:11px var(--em-mono)}
     @container ems-workspace (max-width:780px) {.ems-service-grid {grid-template-columns:minmax(0,1fr)}.ems-dream-bento {grid-template-columns:minmax(0,1fr)}}
     @container ems-workspace (max-width:900px) {.ems-brand {font-size:10px;letter-spacing:.06em}.ems-identity,.ems-command-actions {gap:4px}.ems-command {gap:5px;padding:6px 9px}.ems-command-actions .ems-button {padding:4px 6px}.ems-theme-label {display:none}.ems-run-readout[data-running] {max-width:140px;padding:3px 7px;font-size:9px}}
-    @container ems-workspace (max-width:620px) {.ems-bento {grid-template-columns:minmax(0,1fr)}.ems-archive {height:auto; grid-template-rows:none}.ems-archive > :is(.ems-preferences,.ems-projects) {max-height:max(480px,calc(100dvh - 180px))}.ems-card {border-radius:14px}.ems-brand {display:none}.ems-identity > .ems-button {padding:4px 6px;font-size:10px}.ems-segments > button {padding:4px 7px}.ems-command {gap:4px;padding:5px 8px}.ems-command-actions {gap:3px}.ems-queue {max-width:110px;white-space:normal;text-align:center;line-height:1.1}.ems-kind-grid {gap:3px}.ems-kind {padding:5px}.ems-kind-name {font-size:11px;gap:3px}.ems-run-readout[data-running] {max-width:100px;padding:3px 6px;font-size:9px}}
+    @container ems-workspace (max-width:620px) {.ems-bento {grid-template-columns:minmax(0,1fr)}.ems-archive {height:auto; grid-template-rows:none}.ems-archive > :is(.ems-preferences,.ems-projects) {max-height:max(480px,calc(100dvh - 180px))}.ems-card {border-radius:14px}.ems-identity > .ems-button {padding:4px 6px;font-size:10px}.ems-segments > button {padding:4px 7px}.ems-command {gap:0;padding:5px 8px}.ems-command-actions {gap:3px}.ems-queue {max-width:110px;white-space:normal;text-align:center;line-height:1.1}.ems-kind-grid {gap:3px}.ems-kind {padding:5px}.ems-kind-name {font-size:11px;gap:3px}.ems-run-readout[data-running] {max-width:100px;padding:3px 6px;font-size:9px}}
     @container ems-workspace (max-width:360px) {.ems-identity > .ems-button {white-space:normal;text-align:center;line-height:1.08}.ems-command {gap:3px}.ems-queue {display:none}.ems-run-readout[data-running] {max-width:72px;padding:2px 5px;font-size:8px}.ems-command-actions {gap:2px}}
     @media(prefers-reduced-motion:reduce) {.ems-ambient {display:none}.ems-gauge-num {animation:none}.ems-flow,.ems-dream-capsule[data-running]::after,.ems-identity > .ems-button[data-running]::after,.ems-command[data-running]::after,.ems-button[data-state='busy'][data-running]::before {animation:none; background:none}.ems-workspace::before,.ems-workspace *, .ems-workspace *::before,.ems-workspace *::after {animation-duration:.01ms !important; animation-delay:0ms !important; transition-duration:.01ms !important}}
     `
@@ -756,7 +774,7 @@ const eventmemTheme = (() => {
       自动化部署:'deploy-pipeline', '记录服务端口、环境变量与回滚检查清单':'Service ports, env vars, and rollback checklist',
       '暂无记忆，后续对话将在这里连成星图。':'No memories yet — future conversations will appear here as a connected star chart.',
       '应用切换并排队重算':'Apply switch & queue recalculation', '已应用切换：下一轮将按新链路运行。':'Switch applied: the next pass uses the updated chain.',
-      跟随宿主:'Follow host', 浅色:'Light', 暗黑:'Dark', 服务状态:'Service status', 日志:'Logs', '全部关闭':'Close all', 立即处理:'Immediate', 固定间隔:'Interval', 每天:'Daily', 每周:'Weekly',
+      跟随宿主:'Follow host', 浅色:'Light', 暗黑:'Dark', 主题:'Theme', 返回分区:'Back to sections', 条数:'Items', 服务状态:'Service status', 日志:'Logs', '全部关闭':'Close all', 立即处理:'Immediate', 固定间隔:'Interval', 每天:'Daily', 每周:'Weekly',
       编辑:'Edit', 保存:'Save', 取消:'Cancel', 保存中:'Saving…', 已保存:'Saved', '放弃修改':'Discard changes', '有未保存的修改，确定放弃吗？':'You have unsaved changes. Discard them?',
       '偏好与项目基本信息不涉及向量；保存简介后会重算简介向量，不重算事件向量。':'Preferences and project context have no vectors. Saving a changed summary recalculates its vector; event vectors are unchanged.',
       '简介必须是一行非空文本，最多 240 个字符。':'The summary must be a single nonempty line of at most 240 characters.',
@@ -804,7 +822,7 @@ const eventmemTheme = (() => {
       '刚装好时可以按关键词搜索。装好本地模型后，搜索能理解意思，记忆之间也能自动连起来。':'You can already search by keyword. Local models let search understand meaning and automatically link related memories.',
       '在模型面板选择一键安装推荐组合':'Open “Models & runtime” and click “Install Recommended Bundle” to get semantic search and automatic memory linking ready out of the box. Power users can also connect LM Studio, local servers, or remote APIs in “Backend chain”.',
       '准备就绪':'You’re ready to go',
-      '随时可以点右上角的「指南」再看一遍。现在要先配置模型，还是先随便逛逛？':'Open “Guide” at the top any time to see this again. Set up your models now or take a look around first.',
+      '随时可以到「设置」里点「指南」再看一遍。现在要先配置模型，还是先随便逛逛？':'Open “Guide” in Settings any time to see this again. Set up your models now or take a look around first.',
       '立即打开模型配置':'Open model setup now', '先自己逛逛':'Explore on my own', '先连接记忆服务':'Connect the memory service',
       '在本机搜索和整理记忆':'Search and organize memories on this device',
       已启用:'Enabled', 已关闭:'Disabled', 模型已配置:'Model configured', 未配置独立模型:'Independent model is not configured',
@@ -935,8 +953,9 @@ const eventmemTheme = (() => {
         const code = line.match(/^[ \t]*(`{3,}|~{3,})/)
         const heading = !fence && line.match(/^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/)
         if (heading) {
-          hierarchy.length = heading[1].length - 1
-          hierarchy.push(heading[2])
+          const level = heading[1].length
+          while (hierarchy.length && hierarchy[hierarchy.length - 1].level >= level) hierarchy.pop()
+          hierarchy.push({ level, text: heading[2] })
           note = null
         } else if (!fence && !line.trim()) {
           note = null
@@ -944,7 +963,8 @@ const eventmemTheme = (() => {
           const item = !fence && line.match(/^[ \t]{0,3}(?:[-+*]|\d+[.)])[ \t]+/)
           if (!note || item) {
             const prefix = item ? item[0].length : (line.match(/^[ \t]*/) || [''])[0].length
-            note = { id:notes.length, category:hierarchy.filter(Boolean).join(' / '), start:offset + prefix, end:lineEnd, marker:item ? item[0] : '' }
+            const path = hierarchy.length > 1 && hierarchy[0].level === 1 ? hierarchy.slice(1) : hierarchy
+            note = { id:notes.length, category:path.map(entry => entry.text).filter(Boolean).join(' / '), start:offset + prefix, end:lineEnd, marker:item ? item[0] : '' }
             notes.push(note)
           } else note.end = lineEnd
           if (code && (!fence || fence[0] === code[1][0] && code[1].length >= fence.length)) fence = fence ? '' : code[1]
@@ -1552,7 +1572,8 @@ const eventmemTheme = (() => {
         const showPrefsExample = tourStep === 1 && layer === 'preferences' && archiveReady && notes.length === 0 && !rawPrefsText.trim()
         const showProjectsExample = tourStep === 1 && archiveReady && projects.length === 0
         const cats = [...new Set(notes.map(note => note.category))]
-        const visibleNotes = notes.filter(note => category === null || !cats.includes(category) || note.category === category)
+        const activeCategory = category !== null && cats.includes(category) ? category : null
+        const visibleNotes = activeCategory === null ? [] : notes.filter(note => note.category === activeCategory)
         const original = preferences?.text ?? ''
         const selecting = selection !== null && selection.original === original
         const selected = selecting ? visibleNotes.filter(note => selection.ids.includes(note.id)) : []
@@ -1560,8 +1581,6 @@ const eventmemTheme = (() => {
           ? { original, ids:current.ids.includes(id) ? current.ids.filter(key => key !== id) : [...current.ids, id] }
           : current)
         const fileTime = preferences?.updated_ts == null ? '' : `${t('档案文件更新时间')} · ${guardDate(preferences.updated_ts, locale)}`
-        const characters = typeof preferences?.text === 'string'
-          ? Array.from(preferences.text.replace(/\r\n|\r/g, '\n').trim()).length : null
         const p = detail?.project
         return h(React.Fragment, null, h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-archive' },
           h(ErrorLine, { view:archive, t }), h(ErrorLine, { view:stats, t }),
@@ -1570,43 +1589,49 @@ const eventmemTheme = (() => {
             action:h(Segments, { label:t('会话记录'), entries:[['preferences',t('常驻偏好')],['sessions',t('会话活动')]], value:layer,
               change:value => { setSelection(null); setLayer(value) } }) },
             layer === 'preferences' ? h(React.Fragment, null,
-              fileTime ? dim(fileTime, { className:'ems-dim ems-mono' }) : null,
-              h('div', { className:'ems-pref-tools' },
-                characters == null ? null : dim(`${t('字符')} ${number(characters, locale)}`, { className:'ems-dim ems-mono' }),
-                category === null ? null : dim(`${t('当前分区')} · ${category || t('未分类')}`),
-                selecting ? dim(t('勾选要删除的偏好')) : null,
-                h('div', { className:'ems-pref-actions' }, selecting ? [
+              activeCategory !== null || notes.length === 0 ? h('div', { className:'ems-pref-tools' },
+                activeCategory !== null ? button(`← ${activeCategory || t('未分类')}`, {
+                  className:'ems-pref-back', 'aria-label':t('返回分区'),
+                  onClick:() => { setSelection(null); setSavedMessage(''); setCategory(null) },
+                }) : null,
+                activeCategory !== null || notes.length === 0 ? h('div', { className:'ems-pref-actions' }, activeCategory !== null && selecting ? [
                   button(t('取消'), { key:'cancel', onClick:() => setSelection(null) }),
                   button(`${t('确认删除')}${selected.length ? ` · ${number(selected.length, locale)}` : ''}`, {
                     key:'confirm', 'aria-label':t('确认删除'), className:'ems-button strong', disabled:!selected.length,
                     onClick:() => setRemoving({ notes:selected, original }),
                   }),
                 ] : [
-                  button(t('删除'), { key:'delete', className:'ems-button ems-pref-danger', disabled:!preferences?.configured || !visibleNotes.length,
-                    onClick:() => { setSavedMessage(''); setSelection({ original, ids:[] }) } }),
+                  activeCategory !== null ? button(t('删除'), { key:'delete', className:'ems-button ems-pref-danger', disabled:!preferences?.configured || !visibleNotes.length,
+                    onClick:() => { setSavedMessage(''); setSelection({ original, ids:[] }) } }) : null,
                   button(t('新增'), { key:'add', className:'ems-button strong', disabled:!preferences?.configured,
                     onClick:() => { setSelection(null); setSavedMessage(''); setAdding(true) } }),
-                ])),
-              cats.length > 1 ? h('div', { className:'ems-chips' }, [null,...cats].map(key => button(key === null ? t('全部') : key || t('未分类'), { key:key ?? '__all', 'aria-pressed':key === category,
-                onClick:() => { if (key !== category && selecting) setSelection({ original, ids:[] }); setCategory(key) } }))) : null,
-              h('div', { className:`ems-note-stack${selecting ? ' ems-pref-selecting' : ''}`, tabIndex:notes.length ? 0 : undefined, 'aria-label':t('常驻偏好'), ...prefGlide.container },
-                prefGlide.pill,
-                visibleNotes.length ? visibleNotes.map((note, idx) => h('div', { className:'ems-pref-row', key:note.id, style:{ '--ems-n':idx } },
-                  h('button', {
-                    type:'button', className:'ems-tile ems-pref', onClick:() => {
-                      if (selecting) { toggleNote(note.id); return }
-                      setSavedMessage(''); setDetail({note, original, fileTime})
-                    },
-                  }, h('small', null, note.category || t('未分类')), h('span', null, note.text)),
-                  selecting ? h('input', { type:'checkbox', className:'ems-pref-check ems-check-input', checked:selection.ids.includes(note.id),
-                    'aria-label':`${t('勾选要删除的偏好')} · ${note.text.slice(0, 60)}`, onChange:() => toggleNote(note.id) }) : null))
-                  : h(React.Fragment, null,
-                    showPrefsExample ? SAMPLE_PREFS.map(([cat, text], idx) => h('div', {
-                      key:`example-pref-${idx}`, className:'ems-tile ems-pref ems-example', 'data-tour-example':'preferences', 'aria-hidden':true,
-                    }, h('div', { className:'ems-example-head' }, h('small', null, t(cat)), h('span', { className:'ems-example-badge' }, t('示例'))), h('span', null, t(text)))) : null,
-                    // The empty notice stays visible beside the example so the real state is never hidden.
-                    data ? dim(t(preferences?.configured ? '暂无可读取的常驻偏好。' : '未配置前置记忆目录。'), { className:'ems-dim ems-example-note' })
-                      : dim(archive.error ? '—' : t('载入中')))))
+                ]) : null) : null,
+              activeCategory === null ? h('div', { className:'ems-pref-sections' },
+                cats.length ? cats.map(cat => {
+                  const count = notes.filter(note => note.category === cat).length
+                  return h('button', {
+                    key:cat || '__uncategorized', type:'button', className:'ems-tile ems-pref-section',
+                    'data-section':cat || '', onClick:() => { setSelection(null); setSavedMessage(''); setCategory(cat) },
+                  }, h('span', { className:'ems-pref-section-title' }, cat || t('未分类')),
+                    h('b', { className:'ems-pref-count', title:`${t('条数')} · ${number(count, locale)}` }, number(count, locale)))
+                }) : h(React.Fragment, null,
+                  showPrefsExample ? SAMPLE_PREFS.map(([cat], idx) => h('div', {
+                    key:`example-pref-${idx}`, className:'ems-tile ems-pref-section ems-example', 'data-tour-example':'preferences', 'aria-hidden':true,
+                  }, h('span', { className:'ems-pref-section-title' }, t(cat)),
+                    h('b', { className:'ems-pref-count' }, number(1, locale)))) : null,
+                  data ? dim(t(preferences?.configured ? '暂无可读取的常驻偏好。' : '未配置前置记忆目录。'), { className:'ems-dim ems-example-note' })
+                    : dim(archive.error ? '—' : t('载入中'))))
+                : h('div', { className:`ems-note-stack${selecting ? ' ems-pref-selecting' : ''}`, tabIndex:notes.length ? 0 : undefined, 'aria-label':t('常驻偏好'), ...prefGlide.container },
+                  prefGlide.pill,
+                  visibleNotes.map((note, idx) => h('div', { className:'ems-pref-row', key:note.id, style:{ '--ems-n':idx } },
+                    h('button', {
+                      type:'button', className:'ems-tile ems-pref', onClick:() => {
+                        if (selecting) { toggleNote(note.id); return }
+                        setSavedMessage(''); setDetail({note, original, fileTime})
+                      },
+                    }, h('span', null, note.text)),
+                    selecting ? h('input', { type:'checkbox', className:'ems-pref-check ems-check-input', checked:selection.ids.includes(note.id),
+                      'aria-label':`${t('勾选要删除的偏好')} · ${note.text.slice(0, 60)}`, onChange:() => toggleNote(note.id) }) : null))))
               : h(React.Fragment, null,
                 h('div', { className:'ems-note-stack', tabIndex:data?.sessions?.length ? 0 : undefined, 'aria-label':t('会话记录') }, data?.sessions?.length ? data.sessions.map(session => h('div', { className:'ems-session', key:session.id },
                   h('strong', { title:session.id }, session.id), h('span', null, `${number(session.count, locale)} ${t('事件')}`), dim(`${guardDate(session.first, locale)} → ${guardDate(session.last, locale)}`))) : dim(t('暂无会话活动'))))),
@@ -1614,11 +1639,11 @@ const eventmemTheme = (() => {
             projects.length ? h('div', { className:'ems-project-grid', ...projectGlide.container }, projectGlide.pill, projects.map((project, idx) => h('button', {
               key:project.id, className:'ems-tile ems-project', type:'button', style:{ '--ems-heat':Math.sqrt(project.events / max || 0), '--ems-n':idx }, onClick:() => { setSavedMessage(''); setDetail({project}) },
             }, h('span', { className:'ems-project-title' }, h('strong', null, project.name), h('b', { title:t('事件') }, number(project.events, locale))),
-              dim(project.description || t('暂无项目简介')), h('small', { title:`${t('最近活跃')} · ${guardDate(project.last, locale)}` }, guardDate(project.created_ts, locale, false), ' · ', relative(project.last, locale, t)))))
+              h('small', { title:`${t('最近活跃')} · ${guardDate(project.last, locale)}` }, guardDate(project.created_ts, locale, false), ' · ', relative(project.last, locale, t)))))
               : showProjectsExample ? h('div', { className:'ems-project-grid' }, SAMPLE_PROJECTS.map(([name, desc, count], idx) => h('div', {
                 key:`example-proj-${idx}`, className:'ems-tile ems-project ems-example', 'data-tour-example':'projects', 'aria-hidden':true,
               }, h('span', { className:'ems-project-title' }, h('strong', null, t(name)), h('span', { className:'ems-example-head' }, h('span', { className:'ems-example-badge' }, t('示例')), h('b', { title:t('事件') }, number(count, locale)))),
-                dim(t(desc)), h('small', null, `${number(count, locale)} ${t('事件')}`))))
+                h('small', null, t('示例')))))
               : dim(data ? t('暂无项目') : archive.error ? '—' : t('载入中'))),
           h(Pulse, { stats:stats.data, t, locale, jump }))),
           detail && !removing ? h(Dialog, { title:p ? p.name : detail.note.category || t('常驻偏好'), closeLabel:t('关闭'), close, busy:editor.busy }, dismiss =>
@@ -1627,8 +1652,8 @@ const eventmemTheme = (() => {
                 remove:() => setRemoving({ notes:[detail.note], original:detail.original }) })) : null,
           adding && preferences ? h(Dialog, { title:t('新增常驻偏好'), center:true, closeLabel:t('关闭'), close:() => setAdding(false) }, dismiss =>
             h(AddPreference, {
-              api, t, original:preferences.text ?? '', category,
-              anchor:category === null ? null : [...notes].reverse().find(note => note.category === category) || null,
+              api, t, original:preferences.text ?? '', category:activeCategory,
+              anchor:activeCategory === null ? null : [...notes].reverse().find(note => note.category === activeCategory) || null,
               close:() => dismiss(), done:() => dismiss(() => completed()),
             })) : null,
           removing ? h(RemovePreference, { api, t, ...removing, close:() => setRemoving(null), done:() => completed() }) : null,
@@ -2946,13 +2971,17 @@ const eventmemTheme = (() => {
           h('div', { className:'ems-edit-actions' },
             button(t('保存预算'), { className:'ems-button strong', disabled:busy || !dirty || !config.data || config.data.writable === false, onClick:save })))
       }
-      function SettingsSpace({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, openFirst, requestView, focusDreaming }) {
+      function SettingsSpace({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, openFirst, requestView, focusDreaming, mode, setTheme, openGuide }) {
         const [sub, setSub] = useState('control')
         const [drawer, setDrawer] = useState(openFirst || null)
         useEffect(() => { if (requestView) { setSub('control'); setDrawer(requestView.id ? requestView : null) } }, [requestView])
         useEffect(() => { if (focusDreaming) setSub('control') }, [focusDreaming])
         return h('div', { className:`ems-engine ems-settings${sub === 'logs' ? ' logs' : ''}` },
-          h('div', { className:'ems-engine-switch' }, h(Segments, { entries:[['control',t('运行与配置')],['logs',t('实时日志')]], value:sub, change:setSub, label:t('设置') })),
+          h('div', { className:'ems-settings-bar' },
+            h('div', { className:'ems-settings-tools' },
+              h(Segments, { entries:[['host',t('跟随宿主')],['paper',t('浅色')],['obsidian',t('暗黑')]], value:mode, change:setTheme, label:t('主题') }),
+              button(t('指南'), { className:'ems-button ems-guide-button', 'data-ems-onboarding-open':true, onClick:openGuide })),
+            h('div', { className:'ems-engine-switch' }, h(Segments, { entries:[['control',t('运行与配置')],['logs',t('实时日志')]], value:sub, change:setSub, label:t('设置') }))),
           sub === 'logs' ? h(Logs, { api, locale, t }) : h(SettingsControls, { api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer, focusDreaming }))
       }
       function SettingsControls({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer, focusDreaming }) {
@@ -3267,7 +3296,7 @@ const eventmemTheme = (() => {
                 last ? action('settings', connected ? '立即打开模型配置' : '先连接记忆服务', openModels, { className:'ems-button strong' })
                   : action('next', '下一步', () => move(1), { className:'ems-button strong' })))))
       }
-      function ConsoleSpaces({ api, t:translate, language, host, mode, cycleTheme, health, offline, status, restart, restartPending, restartState, shutdown, shutdownPending, shutdownState, shutdownRequested = false, notify, renderControl, renderGraph, setupNeeded, configVersion, onboardingReady = false }) {
+      function ConsoleSpaces({ api, t:translate, language, host, mode, setTheme, cycleTheme, health, offline, status, restart, restartPending, restartState, shutdown, shutdownPending, shutdownState, shutdownRequested = false, notify, renderControl, renderGraph, setupNeeded, configVersion, onboardingReady = false }) {
         const locale = (language ? /^en/i.test(language) : translate('档案') === EN.档案) ? 'en' : 'zh-CN'
         const t = key => locale === 'en' ? EN[key] || translate(key) : translate(key)
         const [space, setSpace] = useState('archive')
@@ -3278,6 +3307,7 @@ const eventmemTheme = (() => {
         const [requested, setRequested] = useState(null)
         const [focusDreaming, setFocusDreaming] = useState(null)
         const [popped, setPopped] = useState(false)
+        const [islandOpen, setIslandOpen] = useState(false)
         const [confirmRestart, setConfirmRestart] = useState(false)
         const [confirmShutdown, setConfirmShutdown] = useState(false)
         const [localShutdownPending, setLocalShutdownPending] = useState(false)
@@ -3289,6 +3319,10 @@ const eventmemTheme = (() => {
         const tourHandled = useRef(false)
         const autoSetup = useRef(false)
         const popref = useRef(null)
+        const islandRef = useRef(null)
+        const islandHover = useRef(false)
+        const poppedRef = useRef(false)
+        const islandCloseTimer = useRef(null)
         const statusButton = useRef(null)
         const navigation = useRef(null)
         const serial = useRef(0)
@@ -3323,13 +3357,43 @@ const eventmemTheme = (() => {
         const edgeRunning = !offline && Boolean(status?.live)
         const dreamActive = Boolean(dreamRun)
         const runActive = edgeRunning || dreamActive
+        poppedRef.current = popped
+        const islandExpanded = islandOpen || runActive || popped
+        const clearIslandTimer = () => {
+          if (islandCloseTimer.current != null) { clearTimeout(islandCloseTimer.current); islandCloseTimer.current = null }
+        }
+        const openIsland = () => {
+          clearIslandTimer()
+          setIslandOpen(true)
+        }
+        const activeIsInNavigation = () => {
+          const active = islandRef.current?.ownerDocument?.activeElement
+          return Boolean(active && navigation.current?.contains(active))
+        }
+        const scheduleIslandClose = () => {
+          clearIslandTimer()
+          islandCloseTimer.current = setTimeout(() => {
+            islandCloseTimer.current = null
+            if (islandHover.current || poppedRef.current || activeIsInNavigation()) return
+            setIslandOpen(false)
+          }, 400)
+        }
+        const onIslandEnter = () => { islandHover.current = true; openIsland() }
+        const onIslandLeave = () => { islandHover.current = false; scheduleIslandClose() }
+        const onIslandBlur = event => {
+          const next = event.relatedTarget
+          if (next && islandRef.current?.contains(next)) return
+          if (islandHover.current || poppedRef.current || (next && navigation.current?.contains(next))) return
+          scheduleIslandClose()
+        }
+        useEffect(() => () => clearIslandTimer(), [])
         const live = offline ? null : status?.live
         const liveProgress = live
           ? live.pairs_planned != null && live.pairs != null ? `${number(live.pairs, locale)}/${number(live.pairs_planned, locale)}`
             : live.events_total != null && live.event_index != null ? `${number(live.event_index, locale)}/${number(live.events_total, locale)}` : ''
           : ''
         const runText = edgeRunning ? [t('判边运行中'), liveProgress].filter(Boolean).join(' ') : dreamActive ? dreamRun : ''
-        const healthLabel = shutdownRequested ? t('服务已停止') : offline ? t('daemon 不可达') : health ? `ok${health.schema == null ? '' : ` · schema ${health.schema}`}` : t('连接中…')
+        const healthLabel = shutdownRequested ? t('服务已停止') : offline ? t('daemon 不可达') : health ? 'ok' : t('连接中…')
         const queuePending = configVersion > applied
         useEffect(() => {
           if (!onboardingReady || confirmRestart || tourHandled.current) return
@@ -3353,8 +3417,8 @@ const eventmemTheme = (() => {
         }, [setupNeeded, stopping])
         useEffect(() => {
           if (!popped) return undefined
-          const outside = event => { if (!popref.current?.contains(event.target)) setPopped(false) }
-          const keys = event => { if (event.key === 'Escape') { setPopped(false); statusButton.current?.focus() } }
+          const outside = event => { if (!popref.current?.contains(event.target)) { setPopped(false); scheduleIslandClose() } }
+          const keys = event => { if (event.key === 'Escape') { setPopped(false); statusButton.current?.focus(); scheduleIslandClose() } }
           document.addEventListener('pointerdown', outside)
           document.addEventListener('keydown', keys)
           return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', keys) }
@@ -3420,23 +3484,26 @@ const eventmemTheme = (() => {
           catch (error) { notify(String(error.message || error), 'err') }
           finally { setQueueBusy(false) }
         }
-        const appearance = t(({ paper:'浅色', obsidian:'暗黑', host:'跟随宿主' })[mode] || '跟随宿主')
         return h('div', { className:'ems-workspace', 'data-host':host, ref:projection.root },
           h('div', { className:'ems-ambient', ref:projection.glow, 'aria-hidden':true }),
-          h('header', { className:'ems-command', 'data-running':runActive || undefined },
+          h('header', {
+            className:'ems-command', ref:islandRef, 'data-running':runActive || undefined, 'data-expanded':islandExpanded || undefined,
+            onMouseEnter:onIslandEnter, onMouseLeave:onIslandLeave, onClick:() => { if (!islandOpen) openIsland() },
+            onFocusCapture:openIsland, onBlurCapture:onIslandBlur,
+          },
             h('div', { className:'ems-identity', ref:popref }, h('b', { className:'ems-brand' }, 'EVENTMEM'),
-              button(h(React.Fragment, null, statusMark(!offline && Boolean(health), !offline && Boolean(health)), h('span', { role:'status' }, healthLabel)), { ref:statusButton, 'data-running':runActive || undefined, onClick:() => setPopped(!popped), 'aria-expanded':popped, 'aria-label':`${t('服务状态')} · ${healthLabel}` }),
+              button(h(React.Fragment, null, statusMark(!offline && Boolean(health), !offline && Boolean(health)), h('span', { className:'ems-status-label', role:'status' }, healthLabel)), { ref:statusButton, className:'ems-button ems-status-capsule', 'data-running':runActive || undefined, onClick:() => { openIsland(); setPopped(!popped) }, 'aria-expanded':popped, 'aria-label':`${t('服务状态')} · ${healthLabel}` }),
               popped ? h('section', { className:'ems-health-pop', 'aria-label':t('服务状态') }, h('code', null, health?.db || '—'), dim(`PID · ${health?.pid ?? '—'}`),
+                health?.schema == null ? null : dim(`schema · ${health.schema}`, { className:'ems-dim ems-mono ems-health-schema' }),
                 lifecycleLabel ? dim(lifecycleLabel, { 'data-lifecycle':lifecycle.mode }) : null,
                 h('div', { className:'ems-health-actions' },
                   button(t('重启服务'), { onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmRestart(true) }, disabled:offline || !health?.instance_id || restartPending || stopping }),
                   button(t('停止服务'), { className:'ems-button ems-pref-danger', onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmShutdown(true) }, disabled:offline || !health || restartPending || stopping }))) : null),
-            h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['dreaming',t('梦境')],['settings',t('设置')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation, controls:true }),
-            h('div', { className:'ems-command-actions' },
-              h('span', { className:'ems-run-readout', 'data-running':runActive || undefined, role:'status', 'aria-live':'polite' }, runText),
-              queuePending || queued ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { className:'ems-button strong ems-queue', disabled:queueBusy || queued || offline, onClick:queue }) : null,
-              button(t('指南'), { 'data-ems-onboarding-open':'', onClick:openGuide }),
-              button(h(React.Fragment, null, h('span', { 'aria-hidden':true }, mode === 'paper' ? '☀' : mode === 'obsidian' ? '☾' : '◐'), h('span', { className:'ems-theme-label' }, appearance)), { onClick:cycleTheme, title:appearance, 'aria-label':appearance }))),
+            h('div', { className:'ems-island-menu' }, h('div', { className:'ems-island-menu-inner' },
+              h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['dreaming',t('梦境')],['settings',t('设置')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation, controls:true }),
+              h('div', { className:'ems-command-actions' },
+                h('span', { className:'ems-run-readout', 'data-running':runActive || undefined, role:'status', 'aria-live':'polite' }, runText),
+                queuePending || queued ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { className:'ems-button strong ems-queue', disabled:queueBusy || queued || offline, onClick:queue }) : null)))),
           effectiveServiceState ? h('div', { className:'ems-restart', role:'status' }, effectiveServiceState) : null,
           confirmRestart ? h(Dialog, { title:t('重启服务'), center:true, closeLabel:t('关闭'), close:() => setConfirmRestart(false) }, dismiss => h(React.Fragment, null,
             h('p', null, t('重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。')),
@@ -3454,7 +3521,7 @@ const eventmemTheme = (() => {
             space === 'dreaming' || transition?.from === 'dreaming' ? h('div', { ...pageProps('dreaming'), className:'ems-space-page' },
               h(DreamingPage, { api, t, locale, version:`${health?.instance_id}:${configVersion}`, notify, openSettings:openDreamSettings, onRunning:setDreamRun })) : null,
             space === 'settings' || transition?.from === 'settings' ? h('div', { ...pageProps('settings'), className:'ems-space-page' },
-              h(SettingsSpace, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested, focusDreaming })) : null))
+              h(SettingsSpace, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested, focusDreaming, mode, setTheme:setTheme || cycleTheme, openGuide })) : null))
       }
       function Select({ label, value, options, onChange, disabled }) {
         const root = useRef(null), toggle = useRef(null), menu = useRef(null)
@@ -5445,7 +5512,7 @@ function Console({ ctx }) {
   const api = useCallback((path, body) => ctx.rest(`/api/${path}`, body === undefined ? undefined : { method:'POST', body }), [ctx])
   const i18n = useFetch(ctx, '/api/i18n')
   const rootRef = useRef(null)
-  const { mode, cycleTheme } = useConsoleTheme(React, rootRef, 'hermes')
+  const { mode, setMode, cycleTheme } = useConsoleTheme(React, rootRef, 'hermes')
   const noteTimer = useRef(0)
   const [restartState, setRestartState] = useState('')
   const [restartPending, setRestartPending] = useState(false)
@@ -5577,7 +5644,7 @@ function Console({ ctx }) {
   return jsxs('div', {
     className: 'emg em-console', ref: rootRef,
     children: [
-      jsx(ConsoleSpaces, { api, t, language:LANG, host:'hermes', mode, cycleTheme, health:health.data, status:status.data,
+      jsx(ConsoleSpaces, { api, t, language:LANG, host:'hermes', mode, setTheme:setMode, cycleTheme, health:health.data, status:status.data,
         offline:Boolean(health.error), restart:requestRestart, restartPending, restartState, shutdown:requestShutdown, shutdownPending, shutdownState, shutdownRequested, notify, configVersion, renderControl,
         onboardingReady:Boolean(health.data && !health.error && (i18n.data || i18n.error)),
         renderGraph:intent => jsx(GraphTab, { notify, themeMode:mode, intent }) }),

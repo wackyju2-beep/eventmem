@@ -86,7 +86,7 @@ test('archive lists fill the available card row while pulse and compact layout s
   assert.match(cards, /display:flex/)
   assert.match(cards, /flex-direction:column/)
   assert.match(cards, /min-height:0/)
-  const lists = declarations(css, '.ems-note-stack,.ems-project-grid')
+  const lists = declarations(css, '.ems-note-stack,.ems-project-grid,.ems-pref-sections')
   assert.match(lists, /flex:1/)
   assert.match(lists, /min-height:0/)
   assert.match(lists, /overflow-y:auto/)
@@ -106,7 +106,10 @@ test('archive lists fill the available card row while pulse and compact layout s
 
 test('clipped scrollports retain room for floating controls and budget actions', () => {
   assert.match(declarations(css, '.ems-scroll'), /padding:4px 4px 9px/)
-  assert.match(declarations(css, '.ems-preferences > .ems-chips'), /padding:4px/)
+  assert.equal(css.includes('.ems-preferences > .ems-chips'), false, 'preference section chips are removed')
+  assert.match(declarations(css, '.ems-pref-sections'), /padding:4px/)
+  assert.match(declarations(css, '.ems-pref-section'), /min-height:76px/)
+  assert.match(css, /\.ems-project \{display:grid; align-content:space-between; gap:8px; min-height:88px/)
   assert.match(declarations(css, '.ems-engine.logs'), /padding-block:4px/)
   assert.match(declarations(LAYOUT_CSS, '.em-atlas-calendar'), /padding:\s*4px/)
   assert.match(declarations(LAYOUT_CSS, '.em-atlas-projects'), /padding:\s*4px/)

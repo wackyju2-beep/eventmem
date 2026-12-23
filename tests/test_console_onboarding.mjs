@@ -287,6 +287,7 @@ for (const host of ['dsh', 'hermes']) {
     assert.ok(activeTab(ui, 'settings'))
     await ui.remount()
     assert.equal(ui.dialog(), null)
+    await ui.click('.ems-command [data-segment="settings"]')
     ui.find(GUIDE).focus()
     await ui.click(GUIDE)
     assertStep(ui, 1)
@@ -309,6 +310,7 @@ for (const host of ['dsh', 'hermes']) {
     const ui = runConsole(t, { host, lang:'en', seen:true })
     await ui.mount()
     assert.equal(ui.dialog(), null)
+    await ui.click('.ems-command [data-segment="settings"]')
     assert.match(ui.find(GUIDE).textContent, /Guide/)
     await ui.click(GUIDE)
     assertStep(ui, 1)
@@ -384,6 +386,7 @@ test('DSH Guide remains usable when localStorage access throws', async t => {
   await ui.waitFor(() => !ui.dialog(), 'storage denial does not prevent dismissal')
   await ui.mount()
   assert.equal(ui.dialog(), null, 'no re-open during the same mount')
+  await ui.click('.ems-command [data-segment="settings"]')
   await ui.click(GUIDE)
   assertStep(ui, 1)
 })
@@ -479,11 +482,11 @@ for (const host of ['dsh', 'hermes']) {
       for (const el of prefs) {
         assert.equal(el.tagName, 'DIV', 'decorative noninteractive div')
         assert.ok(el.classList.contains('ems-example'))
-        assert.match(el.textContent, lang === 'en' ? /Example/ : /示例/)
+        assert.match(el.textContent, lang === 'en' ? /Work style|Code style/ : /工作习惯|代码风格/)
+        assert.match(el.textContent, /1/)
       }
       const prefText = prefs.map(el => el.textContent).join('\n')
-      assert.match(prefText, lang === 'en' ? /concise/i : /精简/)
-      assert.match(prefText, /Python/)
+      assert.doesNotMatch(prefText, lang === 'en' ? /concise|Python/i : /精简|Python/)
       await ui.waitFor(() => ui.document.querySelectorAll('[data-tour-example="projects"]').length === 2, 'Step 1 shows 2 sample project cards')
       const projs = [...ui.document.querySelectorAll('[data-tour-example="projects"]')]
       for (const el of projs) {
@@ -585,6 +588,7 @@ for (const host of ['dsh', 'hermes']) {
         filteredUi.find('.em-atlas-kinds button')?.click()
       })
       await filteredUi.waitFor(() => filteredUi.find('.em-atlas-empty'), 'filtered empty state appears')
+      await filteredUi.click('.ems-command [data-segment="settings"]')
       await filteredUi.click(GUIDE)
       await filteredUi.step(2)
       assert.equal(filteredUi.find('[data-tour-example="graph"]'), null, 'filtered empty graph must NOT show example overlay')

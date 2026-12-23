@@ -72,7 +72,8 @@ test('segment sliders expose a roving tab stop and move with the arrow keys', as
 
     // The Settings slider is a second instance with its own roving stop.
     await click(tab('settings'))
-    const settingsGroup = document.querySelector('[data-space="settings"] .ems-segments')
+    assert.ok(document.querySelector('[data-space="settings"] .ems-settings-tools .ems-segments'), 'theme toggle lives in Settings')
+    const settingsGroup = document.querySelector('[data-space="settings"] .ems-engine-switch .ems-segments')
     assert.ok(settingsGroup, 'the settings space carries its own segment slider')
     const settingsTabs = [...settingsGroup.querySelectorAll('[data-segment]')]
     assert.equal(settingsTabs.filter(button => button.tabIndex === 0).length, 1)
@@ -154,6 +155,7 @@ test('a drawer plays an exit animation before the host drops it', async () => {
     ? { animationDuration:'0.18s' }
     : computed.call(window, node, ...rest)
   try {
+    await click(page('archive').querySelector('.ems-pref-section'))
     await click(page('archive').querySelector('.ems-pref'))
     const veil = page('archive').querySelector('.ems-veil')
     const panel = veil.querySelector('[role="dialog"]')
@@ -194,6 +196,7 @@ test('reduced motion skips the drawer exit handshake', async () => {
     ? { animationDuration:'0.18s' }
     : computed.call(window, node, ...rest)
   try {
+    await click(page('archive').querySelector('.ems-pref-section'))
     await click(page('archive').querySelector('.ems-pref'))
     const panel = page('archive').querySelector('[role="dialog"]')
     await click(panel.querySelector('[aria-label="关闭"]'))
@@ -210,6 +213,7 @@ test('a dialog action inside the panel runs the same exit handshake', async () =
     ? { animationDuration:'0.18s' }
     : computed.call(window, node, ...rest)
   try {
+    await click(page('archive').querySelector('.ems-pref-section'))
     await click(page('archive').querySelector('.ems-pref'))
     const veil = page('archive').querySelector('.ems-veil')
     const panel = veil.querySelector('[role="dialog"]')
@@ -259,11 +263,12 @@ test('render-prop dialogs mount without React key warnings', async () => {
   const keyWarnings = () => errors.filter(message => message.includes('unique "key"'))
   try {
     // RemovePreference: its body is several siblings, so an array child would warn.
-    await click([...page('archive').querySelectorAll('.ems-pref-actions button')].find(button => button.textContent.trim() === '删除'))
+    await click(page('archive').querySelector('.ems-pref-section'))
+    await click([...page('archive').querySelectorAll('.ems-pref-tools button')].find(button => button.textContent.trim() === '删除'))
     const check = page('archive').querySelector('.ems-pref-check')
     assert.ok(check, 'the selection mode exposes a checkbox')
     await click(check)
-    await click([...page('archive').querySelectorAll('.ems-pref-actions button')].find(button => button.getAttribute('aria-label') === '确认删除'))
+    await click([...page('archive').querySelectorAll('.ems-pref-tools button')].find(button => button.getAttribute('aria-label') === '确认删除'))
     assert.ok(document.querySelector('[role="dialog"]'), 'the removal confirmation is mounted')
     assert.deepEqual(keyWarnings(), [], 'the removal body is not a keyed list')
 
