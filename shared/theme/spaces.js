@@ -429,14 +429,15 @@ function createSpaces(React) {
       if (!node || !mark || !row || row.parentElement !== node || row.classList.contains('ems-example')) { leave(); return }
       if (mark._row === row) return
       mark._row = row
+      mark.style.width = `${row.offsetWidth}px`
       mark.style.height = `${row.offsetHeight}px`
-      mark.style.transform = `translate3d(0,${row.offsetTop}px,0)`
+      mark.style.transform = `translate3d(${row.offsetLeft}px,${row.offsetTop}px,0)`
       mark.setAttribute('data-on', '')
     }, [leave])
-    const over = useCallback(event => place(event.target?.closest?.('.ems-pref-row,.ems-project,.ems-dream-row')), [place])
+    const over = useCallback(event => place(event.target?.closest?.('.ems-pref-row,.ems-dream-row')), [place])
     const focus = useCallback(event => {
       if (!event.target?.matches?.(':focus-visible')) return
-      place(event.target.closest('.ems-pref-row,.ems-project,.ems-dream-row'))
+      place(event.target.closest('.ems-pref-row,.ems-dream-row'))
     }, [place])
     const blur = useCallback(event => { if (!event.currentTarget.contains(event.relatedTarget)) leave() }, [leave])
     return { container: { ref: root, onPointerOver: over, onPointerLeave: leave, onFocus: focus, onBlur: blur }, pill: h('i', { className:'ems-glide-pill', ref: pill, 'aria-hidden':true }) }
@@ -618,6 +619,7 @@ function createSpaces(React) {
     const signature = values.join('|')
     const previous = useRef(null)
     const [sweep, setSweep] = useState(0)
+    const [hot, setHot] = useState(null)
     useEffect(() => {
       if (previous.current !== null && previous.current !== signature) setSweep(n => n + 1)
       previous.current = signature
@@ -626,10 +628,15 @@ function createSpaces(React) {
       h('div', { className:'ems-gauge' },
         h('i', { className:'ems-gauge-ruler', 'aria-hidden':true }, sweep ? h('b', { key:sweep, className:'ems-gauge-sweep' }) : null),
         h('div', { className:'ems-gauge-metrics' }, metrics.map(([label,key], idx) => h('div', { key },
-          h('strong', { key:`${key}:${values[idx]}`, className:'ems-gauge-num' }, number(stats?.[key], locale)), dim(t(label)))))),
+          dim(t(label)), h('strong', { key:`${key}:${values[idx]}`, className:'ems-gauge-num' }, number(stats?.[key], locale)))))),
+      h('div', { className:'ems-spectrum', 'aria-hidden':true, 'data-hot':hot || undefined }, entries.filter(item => item.count).map(({kind, ratio}) => h('span', {
+        key:kind, 'data-active':hot === kind || undefined, style:{ flexGrow:ratio, '--ems-mineral':`var(--em-kind-${kind})` },
+      }))),
       h('div', { className:'ems-kind-strip', 'aria-label':t('kind 分布') }, entries.map(({kind, ratio, count}) => h('button', {
         key:kind, type:'button', className:'ems-kind-pill', style:{ '--ems-mineral':`var(--em-kind-${kind})` },
-        onClick: () => jump({kind:KIND_NAMES[kind]}),
+        onMouseEnter:() => setHot(kind), onMouseLeave:() => setHot(null),
+        onFocus:() => setHot(kind), onBlur:() => setHot(null),
+        onClick:() => { setHot(null); jump({kind:KIND_NAMES[kind]}) },
       }, h('i', { 'aria-hidden':true }), h('span', null, t(KIND_NAMES[kind])), h('strong', null, stats ? number(count, locale) : '—'), h('small', null, stats ? new Intl.NumberFormat(locale, { style:'percent', maximumFractionDigits:1 }).format(ratio) : '—')))))
   }
 
@@ -786,7 +793,7 @@ function createSpaces(React) {
   function Archive({ api, t, locale, version, jump, tourStep, notify }) {
     const archive = useResource(api, 'mem/archive', version)
     const stats = useResource(api, 'stats', version, 5000)
-    const prefGlide = useGlide(), projectGlide = useGlide()
+    const prefGlide = useGlide()
     const [layer, setLayer] = useState('preferences')
     useLayoutEffect(() => { if (tourStep === 1) setLayer('preferences') }, [tourStep])
     const [category, setCategory] = useState(null)
@@ -887,7 +894,7 @@ function createSpaces(React) {
             h('div', { className:'ems-note-stack', tabIndex:data?.sessions?.length ? 0 : undefined, 'aria-label':t('会话记录') }, data?.sessions?.length ? data.sessions.map(session => h('div', { className:'ems-session', key:session.id },
               h('strong', { title:session.id }, session.id), h('span', null, `${number(session.count, locale)} ${t('事件')}`), dim(`${guardDate(session.first, locale)} → ${guardDate(session.last, locale)}`))) : dim(t('暂无会话活动'))))),
       h(Card, { title:t('项目档案'), nth:1, className:'ems-projects', tour:'projects', action:button(t('刷新'), { onClick:archive.reload }) },
-        projects.length ? h('div', { className:'ems-project-grid', ...projectGlide.container }, projectGlide.pill, projects.map((project, idx) => h('button', {
+        projects.length ? h('div', { className:'ems-project-grid' }, projects.map((project, idx) => h('button', {
           key:project.id, className:'ems-tile ems-project', type:'button', style:{ '--ems-heat':Math.sqrt(project.events / max || 0), '--ems-n':idx }, onClick:() => { setSavedMessage(''); setDetail({project}) }, ...rimHandlers,
         }, Rim(), h('span', { className:'ems-project-title' }, h('strong', null, project.name), h('b', { title:t('事件') }, number(project.events, locale))),
           dim(project.description || t('暂无项目简介')), h('small', { title:`${t('最近活跃')} · ${guardDate(project.last, locale)}` }, guardDate(project.created_ts, locale, false), ' · ', relative(project.last, locale, t)))))
@@ -2673,7 +2680,7 @@ function createSpaces(React) {
       return {
         key, id:`ems-page-${key}`, 'data-space':key, 'data-motion':motion, 'data-transition':transition?.lens && (transition.from === key || transition.to === key) ? 'lens' : undefined, hidden:!active && !leaving,
         'aria-hidden':!active, ref:node => node?.toggleAttribute('inert', !active),
-        style:{ '--ems-in-x':`${12 * direction}px`, '--ems-out-x':`${-12 * direction}px` },
+        style:{ '--ems-in-x':`${22 * direction}px`, '--ems-out-x':`${-22 * direction}px` },
         onAnimationEnd:event => finishMotion(key, event),
       }
     }

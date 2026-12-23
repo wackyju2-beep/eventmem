@@ -298,6 +298,7 @@ const eventmemTheme = (() => {
       background:var(--em-panel); box-shadow:var(--em-panel-shadow), var(--em-rim-top); flex:none;
     }
     .ems-identity,.ems-command-actions {display:flex; align-items:center; gap:8px; min-width:0}
+    .ems-identity::after,.ems-command-actions::before {content:''; flex:none; width:1px; height:16px; border-radius:1px; background:color-mix(in srgb,var(--em-text-primary) 12%,transparent)}
     .ems-command-actions {justify-content:flex-end}
     .ems-brand {font:700 12px var(--em-mono); letter-spacing:.12em}
     .ems-dot {display:inline-block; height:7px; width:7px; flex:none; border-radius:50%; background:var(--em-text-weak)}
@@ -334,8 +335,8 @@ const eventmemTheme = (() => {
     .ems-segments > button {border:0; padding:4px 13px; border-radius:999px; background:none; white-space:nowrap; color:var(--em-text-secondary); cursor:pointer; transition:color 170ms,transform 140ms var(--ems-ease)}
     .ems-segments > button[aria-pressed='true'] {color:var(--em-primary-fg)}
     .ems-segments > button:active {transform:scale(.985)}
-    .ems-health-pop {position:absolute; top:calc(100% + 8px); left:50%; width:min(330px,calc(100vw - 32px)); padding:14px; display:grid; gap:8px; justify-items:start; border:1px solid var(--em-border-hover); border-radius:16px; background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top); transform-origin:top center; animation:ems-pop 280ms var(--ems-spring) both}
-    @keyframes ems-pop {from {opacity:0; transform:translate3d(-50%,-5px,0) scale(.94)} to {opacity:1; transform:translate3d(-50%,0,0) scale(1)}}
+    .ems-health-pop {position:absolute; top:calc(100% + 8px); left:0; width:min(330px,calc(100vw - 32px)); padding:14px; display:grid; gap:8px; justify-items:start; border:1px solid var(--em-border-hover); border-radius:16px; background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top); transform-origin:top left; animation:ems-pop 280ms var(--ems-spring) both}
+    @keyframes ems-pop {from {opacity:0; transform:translate3d(0,-5px,0) scale(.94)} to {opacity:1; transform:translate3d(0,0,0) scale(1)}}
     .ems-health-pop code {overflow-wrap:anywhere; font:12px var(--em-mono)}
     .ems-health-actions {display:flex; gap:6px; flex-wrap:wrap}
     .ems-lifecycle {font:11px/1.4 var(--em-mono); color:var(--em-text-secondary)}
@@ -352,15 +353,15 @@ const eventmemTheme = (() => {
     .ems-space-page[data-motion] {will-change:opacity,transform}
     .ems-space-page[data-motion='enter'] > .ems-scroll,
     .ems-space-page[data-motion='enter'] > .ems-engine > :is(.ems-engine-switch,.ems-scroll,.ems-terminal),
-    .ems-space-page.ems-atlas[data-motion='enter'] {animation:ems-space-in 240ms cubic-bezier(.16,1,.3,1) both}
+    .ems-space-page.ems-atlas[data-motion='enter'] {animation:ems-space-in 260ms var(--ems-fluid) both}
     .ems-space-page[data-motion='exit'] > .ems-scroll,
     .ems-space-page[data-motion='exit'] > .ems-engine > :is(.ems-engine-switch,.ems-scroll,.ems-terminal),
-    .ems-space-page.ems-atlas[data-motion='exit'] {animation:ems-space-out 220ms cubic-bezier(.4,0,1,1) both}
+    .ems-space-page.ems-atlas[data-motion='exit'] {animation:ems-space-out 260ms var(--ems-fluid) both}
     /* Direction comes from --ems-in-x/--ems-out-x (set per transition), so the same
        pair of keyframes slides right when moving to an earlier space and left when
        moving to a later one. */
-    @keyframes ems-space-in {from {opacity:0; transform:translate3d(var(--ems-in-x,12px),0,0) scale(.985)} to {opacity:1; transform:translate3d(0,0,0) scale(1)}}
-    @keyframes ems-space-out {from {opacity:1; transform:translate3d(0,0,0) scale(1)} to {opacity:0; transform:translate3d(var(--ems-out-x,-12px),0,0) scale(.985)}}
+    @keyframes ems-space-in {from {opacity:0; transform:translate3d(var(--ems-in-x,22px),0,0) scale(.985)} to {opacity:1; transform:translate3d(0,0,0) scale(1)}}
+    @keyframes ems-space-out {from {opacity:1; transform:translate3d(0,0,0) scale(1)} to {opacity:0; transform:translate3d(var(--ems-out-x,-22px),0,0) scale(.985)}}
     /* Archive → graph "lens" jump: the outgoing page pushes through and the atlas settles back in. */
     .ems-space-page[data-transition='lens'][data-motion='exit'] > .ems-scroll,
     .ems-space-page.ems-atlas[data-transition='lens'][data-motion='exit'] {animation:ems-lens-out 220ms var(--ems-fluid) both}
@@ -381,17 +382,17 @@ const eventmemTheme = (() => {
     .ems-card {position:relative; min-width:0; padding:clamp(13px,2vw,23px); border:1px solid var(--em-border); border-radius:17px; background:var(--em-panel); box-shadow:var(--em-panel-shadow), var(--em-rim-top); animation:ems-rise 360ms var(--ems-spring) calc(min(var(--ems-n,0), 6) * 25ms) backwards}
     @keyframes ems-appear {from {opacity:0; transform:translateY(10px)} to {opacity:1; transform:translateY(0)}}
     @keyframes ems-rise {from {opacity:0; transform:translate3d(0,8px,0) scale(.99)} to {opacity:1; transform:translate3d(0,0,0) scale(1)}}
-    /* Precision reticle: four hairline corners that pull 2px inward on hover/focus. */
-    .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card):not(.ems-example)::before {content:''; position:absolute; inset:8px; z-index:0; pointer-events:none; opacity:.14; color:var(--em-text-primary); background:linear-gradient(currentColor,currentColor) left top/5px 1px no-repeat,linear-gradient(currentColor,currentColor) left top/1px 5px no-repeat,linear-gradient(currentColor,currentColor) right top/5px 1px no-repeat,linear-gradient(currentColor,currentColor) right top/1px 5px no-repeat,linear-gradient(currentColor,currentColor) left bottom/5px 1px no-repeat,linear-gradient(currentColor,currentColor) left bottom/1px 5px no-repeat,linear-gradient(currentColor,currentColor) right bottom/5px 1px no-repeat,linear-gradient(currentColor,currentColor) right bottom/1px 5px no-repeat; transition:opacity 220ms var(--ems-fluid),transform 240ms var(--ems-spring)}
-    .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card):not(.ems-example):is(:hover,:focus-within,:focus-visible)::before {opacity:.44; transform:scale(.98)}
     /* Hover glide pill: follows the hovered list row with translate3d only. */
-    .ems-note-stack,.ems-project-grid,.ems-dream-list {position:relative}
-    .ems-glide-pill {position:absolute; left:4px; right:4px; top:0; height:0; z-index:0; pointer-events:none; border:1px solid var(--em-border-hover); border-radius:13px; background:color-mix(in srgb,var(--em-primary-bg) 7%,var(--em-surface)); box-shadow:inset 0 1px 0 color-mix(in srgb,var(--em-text-primary) 9%,transparent); opacity:0; transform:translate3d(0,0,0); transition:transform 300ms var(--ems-spring),opacity 160ms var(--ems-fluid)}
+    .ems-note-stack,.ems-dream-list {position:relative}
+    .ems-glide-pill {position:absolute; left:0; top:0; width:0; height:0; z-index:0; pointer-events:none; border:1px solid var(--em-border-hover); border-radius:13px; background:color-mix(in srgb,var(--em-primary-bg) 7%,var(--em-surface)); box-shadow:inset 0 1px 0 color-mix(in srgb,var(--em-text-primary) 9%,transparent); opacity:0; transform:translate3d(0,0,0); transition:transform 300ms var(--ems-spring),opacity 160ms var(--ems-fluid)}
     .ems-glide-pill::before {content:''; position:absolute; left:0; top:17%; bottom:17%; width:2px; border-radius:999px; background:var(--em-primary-bg); box-shadow:0 0 6px color-mix(in srgb,var(--em-primary-bg) 32%,transparent); opacity:.85}
-    .ems-dream-list > .ems-glide-pill {left:0; right:0}
     .ems-glide-pill[data-on] {opacity:1}
-    .ems-workspace :is(.ems-note-stack,.ems-project-grid,.ems-dream-list) > :not(.ems-glide-pill) {position:relative; z-index:1}
-    .ems-project-grid > .ems-project,.ems-note-stack > .ems-pref-row,.ems-dream-list > .ems-dream-row {animation:ems-rise 320ms var(--ems-spring) calc(min(var(--ems-n,0), 6) * 25ms) both}
+    .ems-workspace :is(.ems-note-stack,.ems-dream-list) > :not(.ems-glide-pill) {position:relative; z-index:1}
+    /* Single-column rows stay transparent so the glide pill reads from underneath. */
+    .ems-workspace .ems-note-stack > .ems-pref-row > .ems-pref,
+    .ems-workspace .ems-dream-list > .ems-dream-row {background:transparent; border-color:color-mix(in srgb,var(--em-border) 55%,transparent); box-shadow:none}
+    .ems-workspace .ems-note-stack > .ems-pref-row > .ems-pref:hover,
+    .ems-workspace .ems-dream-list > .ems-dream-row:hover {border-color:var(--em-border-hover); box-shadow:none; transform:none}
     /* Hover-only rim light: one clipped background layer per card, moved by translate3d. */
     .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project) {isolation:isolate}
     .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-day,.em-atlas-project) > * {position:relative; z-index:1}
@@ -443,7 +444,7 @@ const eventmemTheme = (() => {
     .ems-gauge-ruler {position:absolute; left:0; right:0; bottom:0; height:7px; pointer-events:none; background:repeating-linear-gradient(90deg,color-mix(in srgb,var(--em-text-primary) 16%,transparent) 0 1px,transparent 1px 10px); opacity:.5}
     .ems-gauge-ruler b {position:absolute; inset:0; display:block; background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--em-primary-bg) 16%,transparent),transparent); transform:translate3d(-100%,0,0); animation:ems-gauge-sweep 460ms var(--ems-fluid) both}
     .ems-gauge-metrics {position:relative; z-index:1; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px}
-    .ems-gauge-metrics > div {display:flex; align-items:baseline; justify-content:space-between; gap:6px; min-width:0}
+    .ems-gauge-metrics > div {display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-width:0}
     .ems-gauge-metrics .ems-dim {margin:0; font-size:10px; white-space:nowrap}
     .ems-gauge-num {display:inline-block; font:500 15px/1.2 var(--em-mono); font-variant-numeric:tabular-nums; transform-origin:50% 100%; animation:ems-gauge-roll 320ms var(--ems-spring) both}
     @keyframes ems-gauge-roll {from {opacity:0; transform:translate3d(0,3px,0) rotateX(-78deg)} to {opacity:1; transform:translate3d(0,0,0) rotateX(0)}}
@@ -454,7 +455,7 @@ const eventmemTheme = (() => {
     .ems-kind-pill strong {font-weight:600; font-variant-numeric:tabular-nums}
     .ems-kind-pill small {color:var(--em-text-secondary); font-size:10px}
     .ems-kind-pill:hover {transform:translate3d(0,-1px,0); border-color:var(--em-border-hover)}
-    .ems-spectrum {display:flex; height:11px; width:100%; border-radius:999px; overflow:hidden; background:var(--em-selected)}
+    .ems-spectrum {display:flex; height:11px; width:100%; margin:0 0 8px; border-radius:999px; overflow:hidden; background:var(--em-selected)}
     .ems-spectrum span {display:block; flex-basis:0; background:var(--ems-mineral); transition:filter 170ms,opacity 170ms,transform 170ms var(--ems-ease)}
     .ems-spectrum[data-hot] span:not([data-active]) {opacity:.36}
     .ems-spectrum span[data-active] {filter:brightness(1.18); transform:scaleX(1.025); z-index:1}
@@ -1151,14 +1152,15 @@ const eventmemTheme = (() => {
           if (!node || !mark || !row || row.parentElement !== node || row.classList.contains('ems-example')) { leave(); return }
           if (mark._row === row) return
           mark._row = row
+          mark.style.width = `${row.offsetWidth}px`
           mark.style.height = `${row.offsetHeight}px`
-          mark.style.transform = `translate3d(0,${row.offsetTop}px,0)`
+          mark.style.transform = `translate3d(${row.offsetLeft}px,${row.offsetTop}px,0)`
           mark.setAttribute('data-on', '')
         }, [leave])
-        const over = useCallback(event => place(event.target?.closest?.('.ems-pref-row,.ems-project,.ems-dream-row')), [place])
+        const over = useCallback(event => place(event.target?.closest?.('.ems-pref-row,.ems-dream-row')), [place])
         const focus = useCallback(event => {
           if (!event.target?.matches?.(':focus-visible')) return
-          place(event.target.closest('.ems-pref-row,.ems-project,.ems-dream-row'))
+          place(event.target.closest('.ems-pref-row,.ems-dream-row'))
         }, [place])
         const blur = useCallback(event => { if (!event.currentTarget.contains(event.relatedTarget)) leave() }, [leave])
         return { container: { ref: root, onPointerOver: over, onPointerLeave: leave, onFocus: focus, onBlur: blur }, pill: h('i', { className:'ems-glide-pill', ref: pill, 'aria-hidden':true }) }
@@ -1340,6 +1342,7 @@ const eventmemTheme = (() => {
         const signature = values.join('|')
         const previous = useRef(null)
         const [sweep, setSweep] = useState(0)
+        const [hot, setHot] = useState(null)
         useEffect(() => {
           if (previous.current !== null && previous.current !== signature) setSweep(n => n + 1)
           previous.current = signature
@@ -1348,10 +1351,15 @@ const eventmemTheme = (() => {
           h('div', { className:'ems-gauge' },
             h('i', { className:'ems-gauge-ruler', 'aria-hidden':true }, sweep ? h('b', { key:sweep, className:'ems-gauge-sweep' }) : null),
             h('div', { className:'ems-gauge-metrics' }, metrics.map(([label,key], idx) => h('div', { key },
-              h('strong', { key:`${key}:${values[idx]}`, className:'ems-gauge-num' }, number(stats?.[key], locale)), dim(t(label)))))),
+              dim(t(label)), h('strong', { key:`${key}:${values[idx]}`, className:'ems-gauge-num' }, number(stats?.[key], locale)))))),
+          h('div', { className:'ems-spectrum', 'aria-hidden':true, 'data-hot':hot || undefined }, entries.filter(item => item.count).map(({kind, ratio}) => h('span', {
+            key:kind, 'data-active':hot === kind || undefined, style:{ flexGrow:ratio, '--ems-mineral':`var(--em-kind-${kind})` },
+          }))),
           h('div', { className:'ems-kind-strip', 'aria-label':t('kind 分布') }, entries.map(({kind, ratio, count}) => h('button', {
             key:kind, type:'button', className:'ems-kind-pill', style:{ '--ems-mineral':`var(--em-kind-${kind})` },
-            onClick: () => jump({kind:KIND_NAMES[kind]}),
+            onMouseEnter:() => setHot(kind), onMouseLeave:() => setHot(null),
+            onFocus:() => setHot(kind), onBlur:() => setHot(null),
+            onClick:() => { setHot(null); jump({kind:KIND_NAMES[kind]}) },
           }, h('i', { 'aria-hidden':true }), h('span', null, t(KIND_NAMES[kind])), h('strong', null, stats ? number(count, locale) : '—'), h('small', null, stats ? new Intl.NumberFormat(locale, { style:'percent', maximumFractionDigits:1 }).format(ratio) : '—')))))
       }
 
@@ -1508,7 +1516,7 @@ const eventmemTheme = (() => {
       function Archive({ api, t, locale, version, jump, tourStep, notify }) {
         const archive = useResource(api, 'mem/archive', version)
         const stats = useResource(api, 'stats', version, 5000)
-        const prefGlide = useGlide(), projectGlide = useGlide()
+        const prefGlide = useGlide()
         const [layer, setLayer] = useState('preferences')
         useLayoutEffect(() => { if (tourStep === 1) setLayer('preferences') }, [tourStep])
         const [category, setCategory] = useState(null)
@@ -1609,7 +1617,7 @@ const eventmemTheme = (() => {
                 h('div', { className:'ems-note-stack', tabIndex:data?.sessions?.length ? 0 : undefined, 'aria-label':t('会话记录') }, data?.sessions?.length ? data.sessions.map(session => h('div', { className:'ems-session', key:session.id },
                   h('strong', { title:session.id }, session.id), h('span', null, `${number(session.count, locale)} ${t('事件')}`), dim(`${guardDate(session.first, locale)} → ${guardDate(session.last, locale)}`))) : dim(t('暂无会话活动'))))),
           h(Card, { title:t('项目档案'), nth:1, className:'ems-projects', tour:'projects', action:button(t('刷新'), { onClick:archive.reload }) },
-            projects.length ? h('div', { className:'ems-project-grid', ...projectGlide.container }, projectGlide.pill, projects.map((project, idx) => h('button', {
+            projects.length ? h('div', { className:'ems-project-grid' }, projects.map((project, idx) => h('button', {
               key:project.id, className:'ems-tile ems-project', type:'button', style:{ '--ems-heat':Math.sqrt(project.events / max || 0), '--ems-n':idx }, onClick:() => { setSavedMessage(''); setDetail({project}) }, ...rimHandlers,
             }, Rim(), h('span', { className:'ems-project-title' }, h('strong', null, project.name), h('b', { title:t('事件') }, number(project.events, locale))),
               dim(project.description || t('暂无项目简介')), h('small', { title:`${t('最近活跃')} · ${guardDate(project.last, locale)}` }, guardDate(project.created_ts, locale, false), ' · ', relative(project.last, locale, t)))))
@@ -3395,7 +3403,7 @@ const eventmemTheme = (() => {
           return {
             key, id:`ems-page-${key}`, 'data-space':key, 'data-motion':motion, 'data-transition':transition?.lens && (transition.from === key || transition.to === key) ? 'lens' : undefined, hidden:!active && !leaving,
             'aria-hidden':!active, ref:node => node?.toggleAttribute('inert', !active),
-            style:{ '--ems-in-x':`${12 * direction}px`, '--ems-out-x':`${-12 * direction}px` },
+            style:{ '--ems-in-x':`${22 * direction}px`, '--ems-out-x':`${-22 * direction}px` },
             onAnimationEnd:event => finishMotion(key, event),
           }
         }

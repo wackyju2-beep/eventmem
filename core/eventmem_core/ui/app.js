@@ -520,7 +520,7 @@ function showTab(name, opts = {}) {
     }, 300);
   }
   if (nextSec) {
-    Array.from(nextSec.querySelectorAll(".card, .pref-item, .project-card, .session-row, .dream-claim-item"))
+    Array.from(nextSec.querySelectorAll(".card"))
       .slice(0, 6)
       .forEach((el, i) => el.style.setProperty("--ems-n", String(i)));
   }
@@ -6890,13 +6890,13 @@ window.addEventListener("resize", () => { positionNavPill(false); });
   pill.className = "glide-pill";
   pill.setAttribute("aria-hidden", "true");
   document.body.appendChild(pill);
-  const selector = ".pref-item, .session-row, .project-card, .dream-claim-item";
+  const selector = ".pref-item, .session-row, .dream-claim-item";
   let current = null;
   const hidden = () => { current = null; pill.classList.remove("on"); };
   const place = (el) => {
     if (!el || el === current) return;
     const row = el.closest(selector);
-    if (!row || !row.closest(".archive-list, .project-grid, #dream-claims-list")) { hidden(); return; }
+    if (!row || !row.closest(".archive-list, #dream-claims-list")) { hidden(); return; }
     const r = row.getBoundingClientRect ? row.getBoundingClientRect() : null;
     if (!r || !r.width || !r.height) return;
     current = row;

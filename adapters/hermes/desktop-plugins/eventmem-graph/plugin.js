@@ -2294,7 +2294,7 @@ const { createGraphPage } = (() => {
       --em-atlas-reveal-top: 72px;
       --em-atlas-reveal-side: 36px;
       --em-atlas-depth-transform: 420ms cubic-bezier(.22, 1, .36, 1);
-      --em-atlas-depth-opacity: 220ms cubic-bezier(.16, 1, .3, 1);
+      --em-atlas-depth-opacity: 260ms var(--ems-fluid);
       position: relative;
       isolation: isolate;
       container: em-atlas / size;
@@ -2335,7 +2335,7 @@ const { createGraphPage } = (() => {
       pointer-events: none;
       transition: opacity var(--em-atlas-depth-opacity);
     }
-    .em-atlas[data-view='chart'] > .em-atlas-stage { opacity: 1; pointer-events: auto; transition-duration: 220ms; }
+    .em-atlas[data-view='chart'] > .em-atlas-stage { opacity: 1; pointer-events: auto; transition-duration: 260ms; }
     .em-atlas-stage > canvas {
       position: absolute;
       inset: 0;
@@ -2516,16 +2516,11 @@ const { createGraphPage } = (() => {
       min-block-size: 0;
       transform: perspective(1000px) rotateX(0deg) scale(1);
       opacity: 1;
-      transition: transform 220ms cubic-bezier(.16,1,.3,1), opacity 220ms ease;
+      transition: transform 260ms var(--ems-fluid), opacity 260ms var(--ems-fluid);
     }
     .em-atlas[data-view='chart'] .em-atlas-stack {
       transform: perspective(1000px) rotateX(5deg) scale(.93);
       opacity: 0;
-    }
-    .em-atlas[data-view='entry'] .em-atlas-stack { animation: em-atlas-stack-return 320ms cubic-bezier(.16,1,.3,1) both; }
-    @keyframes em-atlas-stack-return {
-      from { opacity:0; transform:perspective(1000px) rotateX(-4deg) scale(.95); }
-      to { opacity:1; transform:perspective(1000px) rotateX(0deg) scale(1); }
     }
     .em-atlas[data-view='chart'] > :is(.em-atlas-context,.em-atlas-command,.em-atlas-dock) { animation:em-atlas-hud-in 280ms cubic-bezier(.16,1,.3,1) both; }
     @keyframes em-atlas-hud-in { from {opacity:0; transform:translateY(8px)} to {opacity:1; transform:none} }
@@ -3067,12 +3062,12 @@ const { createGraphPage } = (() => {
       line-height: 1.4;
       pointer-events: none;
       opacity: 0;
-      transform: translate3d(0, 6px, 0) scale(.97);
-      transition: opacity 180ms cubic-bezier(.16, 1, .3, 1), transform 180ms cubic-bezier(.16, 1, .3, 1);
+      transform: translate3d(0, 4px, 0);
+      transition: opacity 160ms var(--ems-fluid), transform 160ms var(--ems-fluid);
     }
     .em-atlas[data-view='chart'] > .em-atlas-preview.is-visible {
       opacity: 1;
-      transform: translate3d(0, 0, 0) scale(1);
+      transform: none;
     }
     @media (prefers-reduced-motion: reduce) {
       .em-atlas[data-view='chart'] > .em-atlas-preview { transition: none; }
