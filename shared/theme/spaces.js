@@ -438,10 +438,10 @@ function createSpaces(React) {
       mark.style.transform = `translate3d(${row.offsetLeft}px,${row.offsetTop}px,0)`
       mark.setAttribute('data-on', '')
     }, [leave])
-    const over = useCallback(event => place(event.target?.closest?.('.ems-pref-row,.ems-dream-row,.ems-project,.ems-kind-pill')), [place])
+    const over = useCallback(event => place(event.target?.closest?.('.ems-pref-row,.ems-pref-section,.ems-dream-row,.ems-project,.ems-kind-pill')), [place])
     const focus = useCallback(event => {
       if (!event.target?.matches?.(':focus-visible')) return
-      place(event.target.closest('.ems-pref-row,.ems-dream-row,.ems-project,.ems-kind-pill'))
+      place(event.target.closest('.ems-pref-row,.ems-pref-section,.ems-dream-row,.ems-project,.ems-kind-pill'))
     }, [place])
     const blur = useCallback(event => { if (!event.currentTarget.contains(event.relatedTarget)) leave() }, [leave])
     return { container: { ref: root, onPointerOver: over, onPointerLeave: leave, onFocus: focus, onBlur: blur }, pill: h('i', { className:'ems-glide-pill', ref: pill, 'aria-hidden':true }) }
@@ -790,6 +790,7 @@ function createSpaces(React) {
     const archive = useResource(api, 'mem/archive', version)
     const stats = useResource(api, 'stats', version, 5000)
     const prefGlide = useGlide()
+    const sectionGlide = useGlide()
     const projectGlide = useGlide()
     const [layer, setLayer] = useState('preferences')
     useLayoutEffect(() => { if (tourStep === 1) setLayer('preferences') }, [tourStep])
@@ -866,7 +867,8 @@ function createSpaces(React) {
               button(t('新增'), { key:'add', className:'ems-button strong', disabled:!preferences?.configured,
                 onClick:() => { setSelection(null); setSavedMessage(''); setAdding(true) } }),
             ]) : null) : null,
-          activeCategory === null ? h('div', { className:'ems-pref-sections' },
+          activeCategory === null ? h('div', { className:'ems-pref-sections', ...sectionGlide.container },
+            sectionGlide.pill,
             cats.length ? cats.map(cat => {
               const count = notes.filter(note => note.category === cat).length
               return h('button', {
@@ -2580,6 +2582,7 @@ function createSpaces(React) {
     const autoSetup = useRef(false)
     const popref = useRef(null)
     const islandRef = useRef(null)
+    const menuInnerRef = useRef(null)
     const islandHover = useRef(false)
     const poppedRef = useRef(false)
     const islandCloseTimer = useRef(null)
@@ -2647,6 +2650,23 @@ function createSpaces(React) {
       scheduleIslandClose()
     }
     useEffect(() => () => clearIslandTimer(), [])
+    // The open width is measured from the untransformed inner row so the pill expands
+    // from 0 to a real pixel value; `max-content` alone is not animatable.
+    useLayoutEffect(() => {
+      const root = islandRef.current, inner = menuInnerRef.current
+      if (!root || !inner) return undefined
+      const measure = () => {
+        const width = Math.ceil(inner.scrollWidth || inner.offsetWidth || 0)
+        if (width > 0) root.style.setProperty('--ems-menu-w', `${width}px`)
+        else root.style.removeProperty('--ems-menu-w')
+      }
+      measure()
+      const Observer = inner.ownerDocument?.defaultView?.ResizeObserver
+      if (!Observer) return undefined
+      const observer = new Observer(measure)
+      observer.observe(inner)
+      return () => observer.disconnect()
+    }, [])
     const live = offline ? null : status?.live
     const liveProgress = live
       ? live.pairs_planned != null && live.pairs != null ? `${number(live.pairs, locale)}/${number(live.pairs_planned, locale)}`
@@ -2759,7 +2779,7 @@ function createSpaces(React) {
             h('div', { className:'ems-health-actions' },
               button(t('重启服务'), { onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmRestart(true) }, disabled:offline || !health?.instance_id || restartPending || stopping }),
               button(t('停止服务'), { className:'ems-button ems-pref-danger', onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmShutdown(true) }, disabled:offline || !health || restartPending || stopping }))) : null),
-        h('div', { className:'ems-island-menu' }, h('div', { className:'ems-island-menu-inner' },
+        h('div', { className:'ems-island-menu' }, h('div', { className:'ems-island-menu-inner', ref:menuInnerRef },
           h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['dreaming',t('梦境')],['settings',t('设置')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation, controls:true }),
           h('div', { className:'ems-command-actions' },
             h('span', { className:'ems-run-readout', 'data-running':runActive || undefined, role:'status', 'aria-live':'polite' }, runText),

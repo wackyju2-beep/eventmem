@@ -269,6 +269,13 @@ test('archive project grid and pulse kind strip share 2D glide pills without the
   try {
     assert.ok(document.querySelector('.ems-project-grid > .ems-glide-pill'), 'project grid has a glide pill')
     assert.ok(document.querySelector('.ems-kind-strip > .ems-glide-pill'), 'kind strip has a glide pill')
+    const sectionList = document.querySelector('.ems-pref-sections')
+    const sectionPill = sectionList?.querySelector(':scope > .ems-glide-pill')
+    assert.ok(sectionPill, 'preference section cards share the glide pill')
+    const section = sectionList?.querySelector(':scope > .ems-pref-section')
+    assert.ok(section, 'preference section cards are direct children of the glide container')
+    await act(async () => section.dispatchEvent(new window.Event('pointerover', { bubbles:true })))
+    assert.ok(sectionPill.hasAttribute('data-on'), 'hovering a preference section lights the glide pill')
     assert.ok(document.querySelector('.ems-spectrum'), 'colored spectrum stays')
     assert.equal(document.querySelector('.ems-gauge-ruler'), null)
     assert.equal(document.querySelector('.ems-gauge-sweep'), null)

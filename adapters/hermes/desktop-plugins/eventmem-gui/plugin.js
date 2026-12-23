@@ -299,17 +299,20 @@ const eventmemTheme = (() => {
     }
     .ems-identity,.ems-command-actions {display:flex; align-items:center; gap:8px; min-width:0}
     .ems-identity::after,.ems-command-actions::before {content:''; flex:none; width:1px; height:16px; border-radius:1px; background:color-mix(in srgb,var(--em-text-primary) 12%,transparent)}
-    .ems-identity::after {width:0; margin-left:0; margin-right:0; opacity:0; transition:width 420ms var(--ems-spring), margin 420ms var(--ems-spring), opacity 180ms var(--ems-fluid)}
+    .ems-identity::after {width:0; margin-left:0; margin-right:0; opacity:0; transition:width 540ms var(--ems-spring), margin 540ms var(--ems-spring), opacity 220ms var(--ems-fluid)}
     .ems-command[data-expanded] .ems-identity::after {width:1px; margin-left:10px; margin-right:10px; opacity:1}
     .ems-command-actions {justify-content:flex-end}
-    .ems-island-menu {display:grid; grid-template-columns:0fr; min-width:0; opacity:0; pointer-events:none;
-      transition:grid-template-columns 460ms var(--ems-spring), opacity 200ms var(--ems-fluid)}
-    .ems-command[data-expanded] .ems-island-menu {grid-template-columns:1fr; opacity:1; pointer-events:auto}
-    .ems-island-menu-inner {display:flex; align-items:center; gap:10px; min-width:0; overflow:hidden}
-    .ems-status-capsule {padding:4px 5px; gap:0; transition:padding 360ms var(--ems-spring), gap 360ms var(--ems-spring)}
+    .ems-island-menu {flex:none; width:0; min-width:0; overflow:hidden; opacity:0; pointer-events:none; transform:translate3d(-8px,0,0);
+      transition:width 540ms var(--ems-spring), opacity 180ms var(--ems-fluid), transform 460ms var(--ems-spring)}
+    .ems-command[data-expanded] .ems-island-menu {width:var(--ems-menu-w,max-content); opacity:1; transform:translate3d(0,0,0); pointer-events:auto}
+    .ems-island-menu-inner {display:flex; align-items:center; gap:10px; width:max-content; opacity:0; transform:translate3d(-12px,0,0);
+      transition:opacity 140ms var(--ems-fluid), transform 420ms var(--ems-fluid)}
+    .ems-command[data-expanded] .ems-island-menu-inner {opacity:1; transform:translate3d(0,0,0);
+      transition:opacity 220ms var(--ems-fluid) 60ms, transform 520ms var(--ems-spring)}
+    .ems-status-capsule {padding:4px 5px; gap:0; transition:padding 480ms var(--ems-spring), gap 480ms var(--ems-spring)}
     .ems-command[data-expanded] .ems-status-capsule {padding:4px 10px; gap:6px}
     .ems-status-label {display:inline-block; max-width:120px; overflow:hidden; white-space:nowrap; opacity:1;
-      transition:max-width 380ms var(--ems-spring), opacity 180ms var(--ems-fluid)}
+      transition:max-width 460ms var(--ems-spring), opacity 180ms var(--ems-fluid)}
     .ems-command:not([data-expanded]) .ems-status-label {max-width:0; opacity:0}
     .ems-brand {font:700 12px var(--em-mono); letter-spacing:.12em}
     .ems-dot {display:inline-block; height:7px; width:7px; flex:none; border-radius:50%; background:var(--em-text-weak)}
@@ -398,14 +401,16 @@ const eventmemTheme = (() => {
     .ems-glide-pill::before {content:''; position:absolute; left:0; top:17%; bottom:17%; width:2px; border-radius:999px; background:var(--em-primary-bg); box-shadow:0 0 6px color-mix(in srgb,var(--em-primary-bg) 32%,transparent); opacity:.85}
     .ems-project-grid > .ems-glide-pill::before,.ems-kind-strip > .ems-glide-pill::before {display:none}
     .ems-glide-pill[data-on] {opacity:1}
-    .ems-workspace :is(.ems-note-stack,.ems-dream-list,.ems-project-grid,.ems-kind-strip) > :not(.ems-glide-pill) {position:relative; z-index:1}
+    .ems-workspace :is(.ems-note-stack,.ems-dream-list,.ems-project-grid,.ems-kind-strip,.ems-pref-sections) > :not(.ems-glide-pill) {position:relative; z-index:1}
     /* Single-column rows stay transparent so the glide pill reads from underneath. */
     .ems-workspace .ems-note-stack > .ems-pref-row > .ems-pref,
     .ems-workspace .ems-dream-list > .ems-dream-row,
-    .ems-workspace .ems-project-grid > .ems-project {background:transparent; border-color:color-mix(in srgb,var(--em-border) 55%,transparent); box-shadow:none}
+    .ems-workspace .ems-project-grid > .ems-project,
+    .ems-workspace .ems-pref-sections > .ems-pref-section {background:transparent; border-color:color-mix(in srgb,var(--em-border) 55%,transparent); box-shadow:none}
     .ems-workspace .ems-note-stack > .ems-pref-row > .ems-pref:hover,
     .ems-workspace .ems-dream-list > .ems-dream-row:hover,
-    .ems-workspace .ems-project-grid > .ems-project:hover {border-color:var(--em-border-hover); box-shadow:none; transform:none}
+    .ems-workspace .ems-project-grid > .ems-project:hover,
+    .ems-workspace .ems-pref-sections > .ems-pref-section:hover {border-color:var(--em-border-hover); box-shadow:none; transform:none}
     /* Hover-only rim light: one clipped background layer per card, moved by translate3d. */
     .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project) {isolation:isolate}
     .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-day,.em-atlas-project) > * {position:relative; z-index:1}
@@ -424,10 +429,10 @@ const eventmemTheme = (() => {
     .ems-chips > .ems-dim {border:1px solid var(--em-border); padding:3px 8px; border-radius:999px}
     .ems-preferences,.ems-projects {display:flex; flex-direction:column; min-height:0}
     .ems-preferences > :not(.ems-note-stack):not(.ems-pref-sections),.ems-projects > :not(.ems-project-grid) {flex:none}
-    .ems-note-stack,.ems-project-grid,.ems-pref-sections {flex:1; min-height:0; overflow-y:auto; padding:4px; margin:7px -4px -4px; scrollbar-color:var(--em-border-hover) transparent}
-    .ems-pref-sections {display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); align-content:start}
-    .ems-pref-section {display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:76px; padding:16px 14px}
-    .ems-pref-section-title {font-size:13px; font-weight:600; line-height:1.45; overflow-wrap:anywhere}
+    .ems-note-stack,.ems-project-grid,.ems-pref-sections {position:relative; flex:1; min-height:0; overflow-y:auto; padding:4px; margin:7px -4px -4px; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-pref-sections {display:grid; gap:12px; grid-template-columns:minmax(0,1fr); grid-auto-rows:minmax(104px,1fr); align-content:stretch}
+    .ems-pref-section {display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:104px; padding:20px 18px}
+    .ems-pref-section-title {font-size:15px; font-weight:600; line-height:1.45; overflow-wrap:anywhere}
     .ems-pref-count {flex:none; min-width:24px; text-align:center; border:1px solid var(--em-border); border-radius:999px; padding:2px 7px;
       background:var(--em-panel); color:var(--em-text-secondary); font:11px/1.4 var(--em-mono); font-variant-numeric:tabular-nums}
     .ems-pref-back {justify-content:flex-start; max-width:100%; overflow:hidden; text-overflow:ellipsis}
@@ -1178,10 +1183,10 @@ const eventmemTheme = (() => {
           mark.style.transform = `translate3d(${row.offsetLeft}px,${row.offsetTop}px,0)`
           mark.setAttribute('data-on', '')
         }, [leave])
-        const over = useCallback(event => place(event.target?.closest?.('.ems-pref-row,.ems-dream-row,.ems-project,.ems-kind-pill')), [place])
+        const over = useCallback(event => place(event.target?.closest?.('.ems-pref-row,.ems-pref-section,.ems-dream-row,.ems-project,.ems-kind-pill')), [place])
         const focus = useCallback(event => {
           if (!event.target?.matches?.(':focus-visible')) return
-          place(event.target.closest('.ems-pref-row,.ems-dream-row,.ems-project,.ems-kind-pill'))
+          place(event.target.closest('.ems-pref-row,.ems-pref-section,.ems-dream-row,.ems-project,.ems-kind-pill'))
         }, [place])
         const blur = useCallback(event => { if (!event.currentTarget.contains(event.relatedTarget)) leave() }, [leave])
         return { container: { ref: root, onPointerOver: over, onPointerLeave: leave, onFocus: focus, onBlur: blur }, pill: h('i', { className:'ems-glide-pill', ref: pill, 'aria-hidden':true }) }
@@ -1530,6 +1535,7 @@ const eventmemTheme = (() => {
         const archive = useResource(api, 'mem/archive', version)
         const stats = useResource(api, 'stats', version, 5000)
         const prefGlide = useGlide()
+        const sectionGlide = useGlide()
         const projectGlide = useGlide()
         const [layer, setLayer] = useState('preferences')
         useLayoutEffect(() => { if (tourStep === 1) setLayer('preferences') }, [tourStep])
@@ -1606,7 +1612,8 @@ const eventmemTheme = (() => {
                   button(t('新增'), { key:'add', className:'ems-button strong', disabled:!preferences?.configured,
                     onClick:() => { setSelection(null); setSavedMessage(''); setAdding(true) } }),
                 ]) : null) : null,
-              activeCategory === null ? h('div', { className:'ems-pref-sections' },
+              activeCategory === null ? h('div', { className:'ems-pref-sections', ...sectionGlide.container },
+                sectionGlide.pill,
                 cats.length ? cats.map(cat => {
                   const count = notes.filter(note => note.category === cat).length
                   return h('button', {
@@ -3320,6 +3327,7 @@ const eventmemTheme = (() => {
         const autoSetup = useRef(false)
         const popref = useRef(null)
         const islandRef = useRef(null)
+        const menuInnerRef = useRef(null)
         const islandHover = useRef(false)
         const poppedRef = useRef(false)
         const islandCloseTimer = useRef(null)
@@ -3387,6 +3395,23 @@ const eventmemTheme = (() => {
           scheduleIslandClose()
         }
         useEffect(() => () => clearIslandTimer(), [])
+        // The open width is measured from the untransformed inner row so the pill expands
+        // from 0 to a real pixel value; `max-content` alone is not animatable.
+        useLayoutEffect(() => {
+          const root = islandRef.current, inner = menuInnerRef.current
+          if (!root || !inner) return undefined
+          const measure = () => {
+            const width = Math.ceil(inner.scrollWidth || inner.offsetWidth || 0)
+            if (width > 0) root.style.setProperty('--ems-menu-w', `${width}px`)
+            else root.style.removeProperty('--ems-menu-w')
+          }
+          measure()
+          const Observer = inner.ownerDocument?.defaultView?.ResizeObserver
+          if (!Observer) return undefined
+          const observer = new Observer(measure)
+          observer.observe(inner)
+          return () => observer.disconnect()
+        }, [])
         const live = offline ? null : status?.live
         const liveProgress = live
           ? live.pairs_planned != null && live.pairs != null ? `${number(live.pairs, locale)}/${number(live.pairs_planned, locale)}`
@@ -3499,7 +3524,7 @@ const eventmemTheme = (() => {
                 h('div', { className:'ems-health-actions' },
                   button(t('重启服务'), { onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmRestart(true) }, disabled:offline || !health?.instance_id || restartPending || stopping }),
                   button(t('停止服务'), { className:'ems-button ems-pref-danger', onClick:() => { statusButton.current?.focus(); setPopped(false); setConfirmShutdown(true) }, disabled:offline || !health || restartPending || stopping }))) : null),
-            h('div', { className:'ems-island-menu' }, h('div', { className:'ems-island-menu-inner' },
+            h('div', { className:'ems-island-menu' }, h('div', { className:'ems-island-menu-inner', ref:menuInnerRef },
               h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['dreaming',t('梦境')],['settings',t('设置')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation, controls:true }),
               h('div', { className:'ems-command-actions' },
                 h('span', { className:'ems-run-readout', 'data-running':runActive || undefined, role:'status', 'aria-live':'polite' }, runText),
