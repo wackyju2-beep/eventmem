@@ -279,7 +279,7 @@ test('archive project grid and pulse kind strip share 2D glide pills without the
     assert.ok(document.querySelector('.ems-spectrum'), 'colored spectrum stays')
     assert.equal(document.querySelector('.ems-gauge-ruler'), null)
     assert.equal(document.querySelector('.ems-gauge-sweep'), null)
-    assert.match(css, /\.ems-glide-pill\s*\{[^}]*transition:[^}]*transform 360ms var\(--ems-spring\)[^}]*width 360ms var\(--ems-spring\)[^}]*height 360ms var\(--ems-spring\)/s)
+    assert.match(css, /\.ems-glide-pill\s*\{[^}]*transition:[^}]*transform 360ms cubic-bezier\(0\.34,1\.24,0\.64,1\)[^}]*width 360ms cubic-bezier\(0\.34,1\.24,0\.64,1\)[^}]*height 360ms cubic-bezier\(0\.34,1\.24,0\.64,1\)[^}]*opacity 320ms var\(--ems-fluid\)/s)
     assert.match(css, /\.ems-project-grid > \.ems-glide-pill::before\s*,\s*\.ems-kind-strip > \.ems-glide-pill::before\s*\{display:none\}/)
   } finally { await act(async () => root.unmount()); dom.window.close() }
 })

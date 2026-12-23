@@ -120,7 +120,7 @@ test('clipped scrollports retain room for floating controls and budget actions',
   assert.match(css, /\.ems-command\[data-expanded\] \.ems-island-menu \{[^}]*margin-left:-20px; margin-right:-20px/, 'the expanded menu borrows symmetric clipping room from both sides')
   assert.match(css, /\.ems-island-menu-inner \{[^}]*padding-inline:20px/, 'the inner row keeps its resting content position inside symmetric clip room')
   assert.match(css, /\.ems-segments > i \{[^}]*transition:transform 360ms var\(--ems-spring\), width 360ms var\(--ems-spring\)/, 'the active pill keeps its spring glide now that the menu reserves overshoot room')
-  assert.match(css, /\.ems-glide-pill \{[^}]*transition:transform 360ms var\(--ems-spring\),width 360ms var\(--ems-spring\),height 360ms var\(--ems-spring\)/, 'hover slider shares the spring glide style')
+  assert.match(css, /\.ems-glide-pill \{[^}]*transition:transform 360ms cubic-bezier\(0\.34,1\.24,0\.64,1\),width 360ms cubic-bezier\(0\.34,1\.24,0\.64,1\),height 360ms cubic-bezier\(0\.34,1\.24,0\.64,1\),opacity 320ms var\(--ems-fluid\)/, 'hover slider uses a softer spring and doubled fade')
   assert.match(declarations(css, '.ems-select-list'), /padding:8px/, 'dropdown menu keeps room for the spring pill overshoot')
   assert.match(declarations(css, '.ems-select-list'), /isolation:isolate/, 'dropdown pill stacks behind option labels')
   assert.match(declarations(css, '.ems-select-pill'), /position:absolute/)

@@ -399,7 +399,7 @@ const eventmemTheme = (() => {
     @keyframes ems-appear {from {opacity:0; transform:translateY(10px)} to {opacity:1; transform:translateY(0)}}
     /* Hover glide pill: follows the hovered list row with translate3d only. */
     .ems-note-stack,.ems-dream-list,.ems-kind-strip {position:relative}
-    .ems-glide-pill {position:absolute; left:0; top:0; width:0; height:0; z-index:0; pointer-events:none; border:1px solid var(--em-border-hover); border-radius:13px; background:color-mix(in srgb,var(--em-primary-bg) 7%,var(--em-surface)); box-shadow:inset 0 1px 0 color-mix(in srgb,var(--em-text-primary) 9%,transparent); opacity:0; transform:translate3d(0,0,0); transition:transform 360ms var(--ems-spring),width 360ms var(--ems-spring),height 360ms var(--ems-spring),opacity 160ms var(--ems-fluid)}
+    .ems-glide-pill {position:absolute; left:0; top:0; width:0; height:0; z-index:0; pointer-events:none; border:1px solid var(--em-border-hover); border-radius:13px; background:color-mix(in srgb,var(--em-primary-bg) 7%,var(--em-surface)); box-shadow:inset 0 1px 0 color-mix(in srgb,var(--em-text-primary) 9%,transparent); opacity:0; transform:translate3d(0,0,0); transition:transform 360ms cubic-bezier(0.34,1.24,0.64,1),width 360ms cubic-bezier(0.34,1.24,0.64,1),height 360ms cubic-bezier(0.34,1.24,0.64,1),opacity 320ms var(--ems-fluid)}
     .ems-glide-pill::before {content:''; position:absolute; left:0; top:17%; bottom:17%; width:2px; border-radius:999px; background:var(--em-primary-bg); box-shadow:0 0 6px color-mix(in srgb,var(--em-primary-bg) 32%,transparent); opacity:.85}
     .ems-project-grid > .ems-glide-pill::before,.ems-kind-strip > .ems-glide-pill::before {display:none}
     .ems-glide-pill[data-on] {opacity:1}
