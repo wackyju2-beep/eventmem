@@ -190,7 +190,7 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
     await ui.click(segments.find(node => node.dataset.segment === 'dreaming'))
     await ui.waitFor(() => document.querySelector('.ems-dream-claim'), 'pending claims load')
     const dreaming = document.querySelector('[data-space="dreaming"]')
-    assert.match(dreaming.querySelector('.ems-dream-capsule').textContent, /自动整理已开启|条待整理|条待审核/)
+    assert.match(dreaming.querySelector('.ems-dream-capsule').textContent, /梦境整理已开启|条待整理|条待审核/)
     assert.ok(ui.button('开始深度整理', dreaming))
     assert.ok(ui.button('整理新增', dreaming))
     assert.ok(ui.button('整理设置', dreaming))
@@ -199,7 +199,7 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
     assert.ok(!dreaming.textContent.includes('01 / REVIEW'))
     assert.ok(!dreaming.textContent.includes('02 / TIMELINE'))
     assert.ok(dreaming.textContent.includes('深度整理'))
-    assert.ok(dreaming.textContent.includes('自动整理'))
+    assert.ok(dreaming.textContent.includes('梦境整理'))
     // Default filter asks for pending items only; project filter is available.
     const claimsRequest = requests.find(call => call.route.startsWith('dream/claims?'))
     assert.ok(claimsRequest.route.includes('status=pending,candidate,proposed'))
@@ -223,14 +223,13 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
     await ui.waitFor(() => calls.some(call => call.route === 'dream/claims/claim-1/confirm'), 'direct confirm fires')
     assert.deepEqual(calls.find(call => call.route === 'dream/claims/claim-1/confirm').body, { version:2 })
 
-    // Direct restore stays one click, and details opens the solid dialog.
-    await ui.flush(30)
-    await ui.click(document.querySelector('[data-claim-action="restore"]'))
-    await ui.waitFor(() => calls.some(call => call.route === 'dream/claims/claim-1/restore'), 'direct restore fires')
-    assert.deepEqual(calls.find(call => call.route === 'dream/claims/claim-1/restore').body, {})
+    // Restore lives inside details; details opens the solid dialog.
     await ui.flush(30)
     await ui.click(document.querySelector('[data-claim-action="details"]'))
     await ui.waitFor(() => document.querySelector('[role="dialog"]'), 'claim detail opens')
+    await ui.click(ui.button('恢复到最近确认版本', document.querySelector('[role="dialog"]')))
+    await ui.waitFor(() => calls.some(call => call.route === 'dream/claims/claim-1/restore'), 'restore fires')
+    assert.deepEqual(calls.find(call => call.route === 'dream/claims/claim-1/restore').body, {})
     assert.ok(document.querySelector('[role="dialog"]').textContent.includes('旧偏好'))
     assert.ok(document.querySelector('[role="dialog"]').textContent.includes('#42'))
     await ui.waitFor(() => document.querySelector('[data-conversation="claim"] .ems-conversation-msg'), 'claim conversation loads from run')
@@ -373,7 +372,7 @@ test('all dream endpoints 404 collapse into one clear notice with one retry', as
   }
 })
 
-test('provider manager folds advanced JSON, clears keys explicitly, and settings only save task fields', async () => {
+test('provider manager splits advanced fields from extra_body JSON, clears keys explicitly, and settings only save task fields', async () => {
   const calls = []
   const api = async (route, body) => {
     calls.push({ route, body })
@@ -428,8 +427,11 @@ test('provider manager folds advanced JSON, clears keys explicitly, and settings
     assert.equal(advanced.open, false, 'advanced configuration is collapsed by default')
     assert.equal(advanced.querySelector('summary').textContent.trim(), '高级配置')
     let advancedJson = form.querySelector('[data-provider-advanced-json]')
-    assert.ok(advancedJson, 'advanced JSON editor present')
-    assert.deepEqual(JSON.parse(advancedJson.value), { path:'', timeout:120, temperature:0.2, extra_body:{} })
+    assert.ok(advancedJson, 'extra_body JSON editor present')
+    assert.equal(field('path').value, '', 'API path is a regular input')
+    assert.equal(field('timeout').value, '120', 'timeout is a regular input')
+    assert.equal(field('temperature').value, '0.2', 'temperature is a regular input')
+    assert.deepEqual(JSON.parse(advancedJson.value), {}, 'JSON editor only holds extra_body')
     await ui.setValue(field('name'), 'Anthropic')
     await ui.setValue(field('protocol'), 'anthropic')
     await ui.setValue(field('base_url'), 'https://api.anthropic.com')
@@ -443,11 +445,15 @@ test('provider manager folds advanced JSON, clears keys explicitly, and settings
     await ui.waitFor(() => manager.querySelector('.ems-error')?.textContent.includes('高级配置不是合法的 JSON。'), 'invalid JSON blocked')
     assert.equal(manager.querySelectorAll('[role="alert"]').length, 1, 'single advanced JSON error')
     assert.equal(calls.filter(call => call.route === 'config' && call.body?.dreaming?.providers).length, 0, 'invalid JSON is not submitted')
-    await ui.setValue(advancedJson, JSON.stringify({ path:'/v1/messages', timeout:0, temperature:0.2, extra_body:{} }))
+    await ui.setValue(advancedJson, '{}')
+    await ui.setValue(field('timeout'), '0')
     await ui.click(ui.button('保存端点', manager))
     await ui.waitFor(() => manager.querySelector('.ems-error')?.textContent.includes('高级配置的 timeout 必须是不小于 1 的数字。'), 'advanced timeout validated')
     assert.equal(calls.filter(call => call.route === 'config' && call.body?.dreaming?.providers).length, 0, 'invalid timeout is not submitted')
-    await ui.setValue(advancedJson, JSON.stringify({ path:'/v1/messages', timeout:100, temperature:0.3, extra_body:{ top_p:0.9 } }))
+    await ui.setValue(field('path'), '/v1/messages')
+    await ui.setValue(field('timeout'), '100')
+    await ui.setValue(field('temperature'), '0.3')
+    await ui.setValue(advancedJson, JSON.stringify({ top_p:0.9 }))
     await ui.click(ui.button('获取模型列表', manager))
     await ui.waitFor(() => calls.some(call => call.route === 'dream/models'), 'models fetched')
     const modelsReq = calls.find(call => call.route === 'dream/models')
@@ -682,7 +688,7 @@ test('incremental organize maps skipped states quietly and shows a single error'
     }
 
     await clickOrganize()
-    assert.equal(notice()?.textContent.trim(), '自动整理未开启')
+    assert.equal(notice()?.textContent.trim(), '梦境整理未开启')
     assert.equal(error(), null)
     assert.equal(document.querySelectorAll('[role="alert"]').length, 0, 'skipped disabled is a quiet notice')
 
@@ -779,13 +785,15 @@ test('claim review rejects with version, revises with conversation context, and 
     await ui.click(dialog().querySelector('[aria-label="关闭"]'))
     await ui.flush(40)
 
-    // Revise: starts in conversation context, sends the rendered version, appends the reply.
-    await ui.click(row().querySelector('[data-claim-action="revise"]'))
+    // Revise lives inside the details dialog: starts in conversation context, sends the rendered version, appends the reply.
+    await ui.click(row().querySelector('[data-claim-action="details"]'))
+    await ui.waitFor(() => dialog()?.querySelector('[data-claim-revise]'), 'details dialog opens for revise')
+    await ui.click(dialog().querySelector('[data-claim-revise]'))
     await ui.waitFor(() => dialog()?.querySelector('[data-claim-revise-form]'), 'revise form opens')
     assert.equal(document.querySelectorAll('[role="dialog"]').length, 1, 'revise reuses a single dialog')
     const reviseConvo = dialog().querySelector('[data-conversation="claim-revise"]')
     assert.ok(reviseConvo, 'revise view renders conversation')
-    assert.equal(reviseConvo.open, true, 'revise view expands conversation')
+    assert.equal(reviseConvo.open, false, 'revise view keeps conversation collapsed by default')
     assert.equal(reviseConvo.querySelector('summary').textContent.trim(), '对话过程 · 5')
     await ui.waitFor(() => reviseConvo.textContent.includes('先检索相关事件'), 'revise conversation loads')
     assert.equal(reviseConvo.textContent.includes('sk-secret'), false, 'revise conversation never leaks keys')

@@ -266,7 +266,7 @@ for (const host of ['dsh', 'hermes']) {
     assertStep(ui, 3)
     await assertSpotlight(ui, 'dreaming', 'dream-review')
     assert.match(ui.dialog().textContent, /梦境：让记忆自己整理/)
-    assert.match(ui.dialog().textContent, /后台会定时整理.*待审核/s)
+    assert.match(ui.dialog().textContent, /自动整理的结果会先直接生效.*待审核.*深度整理会先生成提案/s)
     assert.equal(ui.find('[data-tour="preferences"][data-tour-active]'), null)
     await ui.action('next')
     assertStep(ui, 4)

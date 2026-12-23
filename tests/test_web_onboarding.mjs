@@ -427,8 +427,8 @@ test('4-step Spotlight tour auto-opens without blocking on optional APIs, switch
   assert.ok(app.el('#dream-claims-card'));
   assert.ok(app.el('#dream-ops-card'));
   assert.equal(app.el('#onboarding-title').textContent, '梦境：让记忆自己整理');
-  assert.equal(app.el('#onboarding-lead').textContent, '后台会定时整理偏好和项目内容，改动先放进「待审核」，你确认后才算数。');
-  assert.match(app.el('#onboarding-body').textContent, /在这里确认或恢复条目；点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。/);
+  assert.equal(app.el('#onboarding-lead').textContent, '自动整理的结果会先直接生效，不满意可随时在「待审核」里驳回撤回或让模型重改；深度整理会先生成提案，由你确认后再写入。');
+  assert.match(app.el('#onboarding-body').textContent, /支持确认、驳回；点「详情」可查看版本、修改或恢复条目。/);
 
   // Step 4: switches to Settings tab, targets [data-tour="settings-models"]
   app.key('ArrowRight');
@@ -657,7 +657,8 @@ test('English localization: 4 bilingual steps, settings sub-tabs, mirror choices
   assert.match(stepTexts[1], /Each point is a memory/);
   assert.match(stepTexts[1], /Left-drag an empty area to pan/);
   assert.match(stepTexts[2], /Dreaming: let memory organize itself/);
-  assert.match(stepTexts[2], /Background runs tidy preferences and project notes/);
+  assert.match(stepTexts[2], /Auto-organized changes take effect immediately/);
+  assert.match(stepTexts[2], /Deep Dreaming creates proposals/);
   assert.match(stepTexts[2], /Start deep organize/);
   assert.match(stepTexts[3], /Settings: connect models and services/);
   assert.match(stepTexts[3], /Models & backends/);

@@ -551,8 +551,11 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   assert.match(HTML, /id="provider-clear-key-btn"/);
   // Endpoint parameters are managed in the provider's advanced config, not the standalone settings card.
   for (const id of ['dreaming-path', 'dreaming-timeout', 'dreaming-temperature', 'dreaming-context-tokens', 'dreaming-max-output-tokens',
-    'provider-path', 'provider-timeout', 'provider-temperature']) {
+    ]) {
     assert.doesNotMatch(HTML, new RegExp(`id="${id}"`), `#${id} must no longer be a standalone field`);
+  }
+  for (const id of ['provider-path', 'provider-timeout', 'provider-temperature']) {
+    assert.match(HTML, new RegExp(`id="${id}"`), `#${id} is a regular advanced form field`);
   }
   assert.match(HTML, /id="dreaming-provider-advanced-hint"/);
   // Provider manager and the launch modal are opaque overlays, closed by default.
@@ -583,13 +586,15 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   assert.match(heroHtml, /id="dream-run-panel"/);
   assert.match(HTML, /id="tab-settings"[\s\S]*?id="engine-dreaming-card"[\s\S]*?id="dreaming-advanced"[\s\S]*?id="dreaming-max-model-calls"[\s\S]*?id="memory-budget-card"/);
   // Memory-maintenance card owns failed-turn notices and edge/decision reset, not the Archive tab.
-  const maintenanceHtml = HTML.match(/<div class="card" id="settings-maintenance-card"[\s\S]*?<\/div>\s*<\/div>\s*<div class="card" id="memory-budget-card"/)?.[0]
-    || HTML.slice(HTML.indexOf('id="settings-maintenance-card"'), HTML.indexOf('id="memory-budget-card"'));
+  const maintenanceHtml = HTML.slice(HTML.indexOf('id="settings-maintenance-card"'), HTML.indexOf('id="settings-logs-pane"'));
   for (const id of ['notice-card', 'notice-count', 'notices', 'notice-clear', 'edges-clear', 'edges-msg']) {
     assert.ok(maintenanceHtml.includes(`id="${id}"`), `memory-maintenance card must contain #${id}`);
   }
-  assert.ok(HTML.indexOf('id="settings-service-card"') < HTML.indexOf('id="settings-maintenance-card"'));
-  assert.ok(HTML.indexOf('id="settings-maintenance-card"') < HTML.indexOf('id="memory-budget-card"'));
+  assert.ok(HTML.indexOf('id="settings-service-card"') < HTML.indexOf('id="settings-advanced"'));
+  assert.ok(HTML.indexOf('id="memory-budget-card"') < HTML.indexOf('id="settings-advanced"'));
+  assert.ok(HTML.indexOf('id="settings-advanced"') < HTML.indexOf('id="settings-maintenance-card"'));
+  assert.match(HTML, /<details class="advanced" id="settings-advanced"[^>]*>[\s\S]*?id="settings-maintenance-card"[\s\S]*?id="sched-save"[\s\S]*?<\/details>/);
+  assert.doesNotMatch(HTML, /<details[^>]*id="settings-advanced"[^>]*open/);
   const archiveTabHtml = HTML.match(/<section id="tab-archive"[^>]*>[\s\S]*?<\/section>/)?.[0] || '';
   assert.ok(archiveTabHtml.includes('id="archive-pulse-card"'), 'Archive keeps its pulse card');
   assert.doesNotMatch(archiveTabHtml, /id="notice-card"|id="edges-clear"/);
@@ -1447,7 +1452,7 @@ test('Claim reject/revise send rendered versions, reject reason, and show conver
   await app.tick(20);
   convo = app.el('#archive-detail-body details[data-conversation="claim-revise"]');
   assert.ok(convo);
-  assert.equal(convo.open, true, 'revise mode expands the conversation context');
+  assert.equal(convo.open, false, 'revise mode keeps the conversation context collapsed by default');
   const input = app.el('#claim-revise-input');
   const submit = app.el('[data-claim-revise-submit]');
   assert.equal(submit.disabled, true, 'empty revision notes cannot be submitted');
@@ -1565,25 +1570,28 @@ test('Provider manager advanced JSON edits endpoint params, validates, and clear
   app.el('#provider-list .provider-item[data-edit-provider="openai"]').click();
   await app.tick(20);
 
-  assert.equal(app.el('#provider-path'), null, 'endpoint path is no longer a top-level input');
-  assert.equal(app.el('#provider-timeout'), null);
-  assert.equal(app.el('#provider-temperature'), null);
+  assert.equal(app.el('#provider-path').value, '/chat/completions', 'endpoint path is a regular input');
+  assert.equal(app.el('#provider-timeout').value, '120');
+  assert.equal(app.el('#provider-temperature').value, '0.2');
   assert.equal(app.el('#provider-advanced').open, false, 'advanced config is collapsed by default');
   const rawInput = app.el('#provider-advanced-json');
   const initialAdvanced = JSON.parse(rawInput.value);
-  assert.deepEqual(initialAdvanced, { path: '/chat/completions', timeout: 120, temperature: 0.2, extra_body: {} });
+  assert.deepEqual(initialAdvanced, {}, 'JSON box only holds extra_body');
 
   // Core visual fields: context/output budgets + default effort.
   app.el('#provider-context-tokens').value = '131072';
   app.el('#provider-max-output-tokens').value = '4096';
   app.el('#provider-reasoning-effort').value = 'high';
-  // Advanced JSON: edit path/timeout/temperature/extra_body.
+  // Advanced config: regular path/timeout/temperature inputs plus extra_body JSON.
   app.el('#provider-advanced').open = true;
   const nextAdvanced = {
     path: '/custom/chat/completions', timeout: 90, temperature: 0.7,
     extra_body: { top_p: 0.9, reasoning: { effort: 'high' } },
   };
-  rawInput.value = JSON.stringify(nextAdvanced);
+  app.el('#provider-path').value = nextAdvanced.path;
+  app.el('#provider-timeout').value = String(nextAdvanced.timeout);
+  app.el('#provider-temperature').value = String(nextAdvanced.temperature);
+  rawInput.value = JSON.stringify(nextAdvanced.extra_body);
   app.el('#provider-save-btn').click();
   await app.tick(100);
   let saveCall = lastCall(app, 'POST', '/api/config');
@@ -1622,22 +1630,22 @@ test('Provider manager advanced JSON edits endpoint params, validates, and clear
   assert.equal(saved.temperature, 0.7);
   assert.deepEqual(saved.extra_body, nextAdvanced.extra_body);
 
-  // Invalid JSON and unknown keys block saving without a config POST.
+  // Invalid extra_body JSON blocks saving without a config POST.
   const postsBefore = app.fetchCalls.filter((c) => c.path === '/api/config' && c.method === 'POST').length;
   app.el('#provider-advanced').open = true;
   rawInput.value = '{bad';
   app.el('#provider-save-btn').click();
   await app.tick(30);
-  assert.match(app.el('#dream-providers-error').textContent, /高级配置不是合法 JSON/);
+  assert.match(app.el('#dream-providers-error').textContent, /额外请求参数不是合法 JSON/);
   assert.equal(app.fetchCalls.filter((c) => c.path === '/api/config' && c.method === 'POST').length, postsBefore);
-  rawInput.value = JSON.stringify({ ...nextAdvanced, nope: 1 });
+  rawInput.value = '[]';
   app.el('#provider-save-btn').click();
   await app.tick(30);
-  assert.match(app.el('#dream-providers-error').textContent, /高级配置包含未知字段：nope/);
+  assert.match(app.el('#dream-providers-error').textContent, /额外请求参数必须是 JSON 对象/);
   assert.equal(app.fetchCalls.filter((c) => c.path === '/api/config' && c.method === 'POST').length, postsBefore);
 
   // Clear saved secret: button toggles, payload uses clear_api_key and never echoes a key.
-  rawInput.value = JSON.stringify(nextAdvanced);
+  rawInput.value = JSON.stringify(nextAdvanced.extra_body);
   app.el('#provider-advanced').open = false;
   const clearBtn = app.el('#provider-clear-key-btn');
   assert.ok(clearBtn);

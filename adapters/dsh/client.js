@@ -833,10 +833,10 @@ const eventmemTheme = (() => {
       已更新:'Updated', 已应用:'Applied', 已开始深度整理:'Deep Dreaming started',
       // Top-level spaces and Dreaming review/history
       待审核:'Review', 整理记录:'Run history', 待确认:'Pending review', 待决定:'To decide', 全部待审:'All pending',
-      '自动整理已开启':'Auto organize on', '已是最新':'Up to date', '条待整理':'to organize', '自动整理已关闭':'Auto organize off', '未配置模型':'Model not configured',
+      '梦境整理已开启':'Dreaming on', '已是最新':'Up to date', '条待整理':'to organize', '梦境整理已关闭':'Dreaming off', '未配置模型':'Model not configured',
       条待审核:'to review', 目标项目:'Project', 改动内容:'Change', 来源事件:'Source events', 暂无来源事件:'No source events', 详情:'Details',
       整理新增:'Organize new', 整理中:'Organizing…', 已整理新增:'New changes organized', 没有待整理的新内容:'No new changes to organize',
-      自动整理未开启:'Auto organize is off', 档案未启用:'Archive is not enabled', 已有整理任务正在运行:'A run is already in progress',
+      梦境整理未开启:'Dreaming is off', 档案未启用:'Archive is not enabled', 已有整理任务正在运行:'A run is already in progress',
       当前无法整理:'Cannot organize right now', 整理未完成:'Organize failed', 驳回:'Reject', 已驳回:'Rejected', 驳回并让模型重改:'Reject & ask model to revise',
       '版本已过期，条目已被更新，请刷新后重试。':'This entry was updated (stale version). Refresh and try again.',
       '条目不存在或已被移除。':'This entry does not exist or was removed.', 模型调用失败:'Model request failed',
@@ -848,7 +848,8 @@ const eventmemTheme = (() => {
       '可补充原因，便于后续追溯':'Optional: add a reason for future reference', '正在驳回…':'Rejecting…', '确认驳回':'Reject entry',
       高级配置:'Advanced configuration', '高级配置（JSON）':'Advanced configuration (JSON)', 清除密钥:'Clear key', 取消清除:'Cancel clear',
       '已标记清除密钥，保存后生效。':'Key will be cleared when you save.', '填写新密钥后保存即替换；留空沿用已保存密钥。':'Enter a new key to replace the saved one; leave blank to keep it.',
-      '以 JSON 编辑 path、timeout、temperature 与 extra_body。不展开时保持原有值不变。':'Edit path, timeout, temperature and extra_body as JSON. Values stay unchanged unless you edit them.',
+      '接口路径、超时与温度请直接填写；extra_body 仅用于透传额外 JSON 参数，留空即 {}。不展开时保持原有值不变。':'Enter the API path, timeout and temperature directly; use extra_body only to pass through extra JSON parameters (blank means {}). Values stay unchanged unless you edit them.',
+      '额外请求参数 extra_body（可选 JSON）':'Extra request parameters extra_body (optional JSON)',
       '高级配置不是合法的 JSON。':'Advanced configuration is not valid JSON.', '高级配置必须是 JSON 对象。':'Advanced configuration must be a JSON object.',
       '高级配置的 path 必须是字符串。':'Advanced configuration "path" must be a string.',
       '高级配置的 timeout 必须是不小于 1 的数字。':'Advanced configuration "timeout" must be a number of at least 1.',
@@ -857,7 +858,7 @@ const eventmemTheme = (() => {
       '请填写有效的模型调用与工具调用上限。':'Enter valid model and tool call limits.',
       遗忘此记忆:'Forget this memory', '确认遗忘这条记忆？相关连边和整理证据会一并移除':'Forget this memory? Related edges and organization evidence will also be removed.',
       已遗忘:'Memory forgotten', 遗忘失败:'Could not forget memory',
-      暂无待审核条目:'Nothing to review.', 暂无整理记录:'No runs yet.', 自动整理:'Auto organize', 深度整理:'Deep organize',
+      暂无待审核条目:'Nothing to review.', 暂无整理记录:'No runs yet.', 深度整理:'Deep organize',
       整理详情:'Run details', 待确认或待决定:'Pending / to decide', 全部待审项:'All pending', '待确认 / 待决定':'Pending / to decide',
       '当前后台服务尚未启用梦境接口，请重启或更新后台服务。':'The background service does not expose Dreaming yet. Restart or update it and try again.',
       '梦境数据加载失败':'Could not load Dreaming data', '后台梦境接口未启用':'Dreaming service unavailable',
@@ -879,15 +880,15 @@ const eventmemTheme = (() => {
       '每个光点是一条记忆，连线表示它们互相关联，点开就能看原文和前因后果。':'Each point is a memory. Lines connect related memories; open one to read it and see what led to it.',
       '左键拖动画布平移，滚轮缩放；点光点在右侧看详情，点错连的线可删除。':'Left-drag an empty area to pan and scroll to zoom. Select a point to read its details; select an incorrect line to remove it.',
       '梦境：让记忆自己整理':'Dreaming: let memory organize itself',
-      '后台会定时整理偏好和项目内容，改动先放进「待审核」，你确认后才算数。':'Background runs tidy preferences and project notes. Changes wait in Review until you confirm them.',
-      '在这里确认或恢复条目；点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。':'Confirm or restore entries here. Choose “Start deep organize” for a full pass on one project, or “Organize settings” to configure the model.',
+      '自动整理的结果会先直接生效，不满意可随时在「待审核」里驳回撤回或让模型重改；深度整理会先生成提案，由你确认后再写入。':'Auto-organized changes take effect immediately. If you are not happy with them, reject them in Review to withdraw them or ask the model to revise; Deep Dreaming creates proposals that are written only after you confirm.',
+      '支持确认、驳回；点「详情」可查看版本、修改或恢复条目。点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。':'Confirm or reject entries; open Details to view versions, revise, or restore them. Choose “Start deep organize” for a full pass on one project, or “Organize settings” to configure the model.',
       '设置：连接模型与服务':'Settings: connect models and services',
       '在这里管理整理设置、模型后端与记忆预算，也能查看实时日志。':'Manage Dreaming settings, model backends, and memory budgets here, and read live logs.',
       '先到「模型与后端」配置梦境整理或接入本地模型；下载慢可切换国内镜像。':'Configure Dreaming or connect a local model under “Models & backends”. Switch to a local mirror if downloads are slow.',
       '梦境整理设置':'Dreaming settings', '打开设置':'Open settings',
-      '自动整理与深度整理共用这套模型':'Automatic and deep organization share this model',
+      '梦境整理与深度整理共用这套模型':'Dreaming and deep Dreaming share this model',
       已触发立即处理:'Immediate run started', 立即处理失败:'Immediate run failed', 未配置:'Not configured',
-      '已暂停，后台不会自动整理':'Paused — no background organization', 按计划自动整理:'Runs on schedule',
+      '已暂停，后台不会自动运行梦境整理':'Paused — background Dreaming is off', 按计划自动运行梦境整理:'Runs on schedule',
       最近运行:'Recent runs', '本机运行时与已下载模型':'Local runtimes and downloaded models',
       '重启 eventmem 服务？服务将短暂不可用，正在进行的任务会先结束。':'Restart the eventmem service? It will be briefly unavailable while in-flight work finishes.',
       '暂时无法读取审核条目':'Could not load review items', '暂时无法读取整理记录':'Could not load runs',
@@ -1036,8 +1037,8 @@ const eventmemTheme = (() => {
         lead:'每个光点是一条记忆，连线表示它们互相关联，点开就能看原文和前因后果。',
         tip:'左键拖动画布平移，滚轮缩放；点光点在右侧看详情，点错连的线可删除。' },
       { space:'dreaming', target:'dream-review', title:'梦境：让记忆自己整理',
-        lead:'后台会定时整理偏好和项目内容，改动先放进「待审核」，你确认后才算数。',
-        tip:'在这里确认或恢复条目；点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。' },
+        lead:'自动整理的结果会先直接生效，不满意可随时在「待审核」里驳回撤回或让模型重改；深度整理会先生成提案，由你确认后再写入。',
+        tip:'支持确认、驳回；点「详情」可查看版本、修改或恢复条目。点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。' },
       { space:'settings', target:'models-runtime', title:'设置：连接模型与服务',
         lead:'在这里管理整理设置、模型后端与记忆预算，也能查看实时日志。',
         tip:'先到「模型与后端」配置梦境整理或接入本地模型；下载慢可切换国内镜像。' },
@@ -1662,7 +1663,7 @@ const eventmemTheme = (() => {
       }
       function incrementalNotice(skipped, t) {
         if (skipped === 'no-changes') return t('没有待整理的新内容')
-        if (skipped === 'disabled') return t('自动整理未开启')
+        if (skipped === 'disabled') return t('梦境整理未开启')
         if (skipped === 'llm-unavailable') return t('未配置模型')
         if (skipped === 'front-memory-unavailable') return t('档案未启用')
         if (skipped === 'conflict') return t('已有整理任务正在运行')
@@ -1840,7 +1841,7 @@ const eventmemTheme = (() => {
                 h('strong', null, t('修改结果')),
                 h('div', { className:'ems-conversation-text' }, reply)) : null,
               revising ? h(React.Fragment, null,
-                h(ConversationView, { messages, t, open:true, loading:conversationLoading, testId:'claim-revise' }),
+                h(ConversationView, { messages, t, open:false, loading:conversationLoading, testId:'claim-revise' }),
                 h('div', { className:'ems-dream-revise', 'data-claim-revise-form':'' },
                   h('label', { className:'ems-field ems-field-wide' }, t('修改意见'),
                     h('textarea', { className:'ems-input ems-textarea', rows:4, maxLength:4000, value:reviseText, disabled:busy,
@@ -2019,7 +2020,6 @@ const eventmemTheme = (() => {
         const [deepOpen, setDeepOpen] = useState(false)
         const [runId, setRunId] = useState(null)
         const [claimId, setClaimId] = useState(null)
-        const [claimRevise, setClaimRevise] = useState(false)
         const [claimStatus, setClaimStatus] = useState('open')
         const [projectFilter, setProjectFilter] = useState('all')
         const [busyClaim, setBusyClaim] = useState('')
@@ -2045,10 +2045,10 @@ const eventmemTheme = (() => {
         const capsule = unavailable ? t('后台梦境接口未启用')
           : !data ? t('连接中…')
           : !data.llm_configured ? t('未配置模型')
-          : dream?.enabled === false ? t('自动整理已关闭')
+          : dream?.enabled === false ? t('梦境整理已关闭')
           : pendingChanges > 0 ? `${pendingChanges} ${t('条待整理')}`
           : pendingClaims > 0 ? `${pendingClaims} ${t('条待审核')}`
-          : `${t('自动整理已开启')} · ${t('已是最新')}`
+          : `${t('梦境整理已开启')} · ${t('已是最新')}`
         const capsuleState = unavailable ? 'error' : !data ? 'loading' : !data.llm_configured ? 'warn'
           : dream?.enabled === false ? 'off' : (pendingChanges > 0 || pendingClaims > 0) ? 'warn' : 'ok'
         const dreamRunning = organizing || runs.some(run => run.status === 'running')
@@ -2143,9 +2143,7 @@ const eventmemTheme = (() => {
                     h('div', { className:'ems-dream-row-actions' },
                       button(t('确认'), { className:'ems-button strong', disabled:Boolean(busyClaim) || !reviewable, 'data-claim-confirm':'', onClick:event => actClaim(claim, 'confirm', null, event.currentTarget) }),
                       button(t('驳回'), { disabled:Boolean(busyClaim) || !reviewable || rejectingId === claim.id, 'data-claim-action':'reject', 'data-claim-reject':'', onClick:() => { setActionError(''); setRejectingId(claim.id); setRejectReason('') } }),
-                      button(t('驳回并让模型重改'), { disabled:Boolean(busyClaim) || !reviewable, 'data-claim-action':'revise', 'data-claim-revise':'', onClick:() => { setActionError(''); setClaimRevise(true); setClaimId(claim.id) } }),
-                      button(t('详情'), { 'data-claim-action':'details', onClick:() => { setActionError(''); setClaimRevise(false); setClaimId(claim.id) } }),
-                      button(t('恢复'), { disabled:Boolean(busyClaim), 'data-claim-action':'restore', onClick:() => actClaim(claim, 'restore') })),
+                      button(t('详情'), { 'data-claim-action':'details', onClick:() => { setActionError(''); setClaimId(claim.id) } })),
                     rejectingId === claim.id ? h('div', { className:'ems-dream-reject', 'data-claim-reject-confirm':'' },
                       h('div', { className:'ems-conversation-text' }, t('确认驳回这条待审核内容？')),
                       h('label', { className:'ems-field ems-field-wide' }, t('驳回原因（可选）'),
@@ -2166,7 +2164,7 @@ const eventmemTheme = (() => {
                   return h('button', { key:run.id, type:'button', className:'ems-dream-row ems-dream-run', 'data-run-id':run.id, 'data-run-kind':deep ? 'deep' : 'incremental', style:{ '--ems-n':idx }, onClick:() => setRunId(run.id) },
                     h('div', { className:'ems-dream-row-main' },
                       h('span', { className:'ems-dream-status', 'data-status':run.status }, t(RUN_STATUS_LABELS[run.status] || run.status)),
-                      h('strong', null, deep ? t('深度整理') : t('自动整理')),
+                      h('strong', null, deep ? t('深度整理') : t('梦境整理')),
                       dim(`${scope} · ${guardDate(run.started_ts, locale)}`, { className:'ems-dim ems-mono' }),
                       h('span', { className:'ems-dream-open' }, t('详情'), ' →')),
                     h('div', { className:'ems-dream-row-foot' },
@@ -2175,7 +2173,7 @@ const eventmemTheme = (() => {
                 })) : h('div', { className:'ems-dream-empty' }, t(runsView.loading ? '载入中' : '暂无整理记录')))))),
           deepOpen ? h(DeepDreamDialog, { api, t, locale, notify, projects:projectNames, config:dream, close:() => setDeepOpen(false), done:id => { setDeepOpen(false); setRunId(id); reloadAll() } }) : null,
           runId ? h(DeepRunDialog, { runId, api, t, locale, notify, close:() => { setRunId(null); refresh() }, onChanged:() => { reloadAll() } }) : null,
-          claimId ? h(ClaimDialog, { key:claimId, claimId, startRevise:claimRevise, api, t, locale, notify, close:() => { setClaimId(null); setClaimRevise(false) }, onChanged:() => { reloadAll() } }) : null)
+          claimId ? h(ClaimDialog, { key:claimId, claimId, api, t, locale, notify, close:() => { setClaimId(null) }, onChanged:() => { reloadAll() } }) : null)
       }
       const DREAM_PROTOCOLS = [
         ['openai-chat', 'OpenAI Chat'],
@@ -2216,8 +2214,8 @@ const eventmemTheme = (() => {
           extra_body:extraBody,
         }
       }
-      function dreamProviderAdvancedJson(provider) {
-        return JSON.stringify(dreamProviderAdvanced(provider), null, 2)
+      function dreamProviderExtraBodyJson(provider) {
+        return JSON.stringify(dreamProviderAdvanced(provider).extra_body, null, 2)
       }
       function dreamProviderPayload(provider) {
         const extraBody = provider?.extra_body && typeof provider.extra_body === 'object' && !Array.isArray(provider.extra_body) ? provider.extra_body : {}
@@ -2351,7 +2349,7 @@ const eventmemTheme = (() => {
             models:[], timeout:120, temperature:0.2, reasoning_effort:'', context_tokens:262144, max_output_tokens:32768,
             extra_body:{},
           }
-          setDraft({ ...draftBase, extra_body_json:dreamProviderAdvancedJson(draftBase) })
+          setDraft({ ...draftBase, extra_body_json:dreamProviderExtraBodyJson(draftBase) })
         }
         const field = (key, value) => setDraft(previous => ({ ...previous, [key]:value }))
         const slugId = name => {
@@ -2361,19 +2359,19 @@ const eventmemTheme = (() => {
           return id
         }
         const parseAdvanced = () => {
-          let parsed
-          try { parsed = JSON.parse(String(draft.extra_body_json ?? '')) }
-          catch { setError(t('高级配置不是合法的 JSON。')); return null }
-          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { setError(t('高级配置必须是 JSON 对象。')); return null }
-          const path = parsed.path === undefined ? '' : parsed.path
-          if (typeof path !== 'string') { setError(t('高级配置的 path 必须是字符串。')); return null }
-          const timeout = Number(parsed.timeout ?? 120)
-          const temperature = Number(parsed.temperature ?? 0.2)
-          const extraBody = parsed.extra_body === undefined ? {} : parsed.extra_body
+          const raw = String(draft.extra_body_json ?? '').trim()
+          let extraBody = {}
+          if (raw) {
+            try { extraBody = JSON.parse(raw) }
+            catch { setError(t('高级配置不是合法的 JSON。')); return null }
+          }
+          if (!extraBody || typeof extraBody !== 'object' || Array.isArray(extraBody)) { setError(t('高级配置的 extra_body 必须是 JSON 对象。')); return null }
+          const path = String(draft.path ?? '').trim()
+          const timeout = Number(draft.timeout ?? 120)
+          const temperature = Number(draft.temperature ?? 0.2)
           if (!Number.isFinite(timeout) || timeout < 1) { setError(t('高级配置的 timeout 必须是不小于 1 的数字。')); return null }
           if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) { setError(t('高级配置的 temperature 必须在 0 到 2 之间。')); return null }
-          if (!extraBody || typeof extraBody !== 'object' || Array.isArray(extraBody)) { setError(t('高级配置的 extra_body 必须是 JSON 对象。')); return null }
-          return { path:path.trim(), timeout, temperature, extra_body:extraBody }
+          return { path, timeout, temperature, extra_body:extraBody }
         }
         const connection = advanced => {
           const body = { protocol:draft.protocol, base_url:draft.base_url.trim(), path:advanced.path,
@@ -2510,8 +2508,14 @@ const eventmemTheme = (() => {
                 button(t('添加'), { disabled:Boolean(busy), onClick:addModel })),
               h('details', { key:'advanced', className:'ems-advanced ems-provider-advanced', 'data-provider-advanced':'' },
                 h('summary', null, t('高级配置')),
-                dim(t('以 JSON 编辑 path、timeout、temperature 与 extra_body。不展开时保持原有值不变。'), { className:'ems-dim ems-form-note' }),
-                h('label', { key:'advanced_json', className:'ems-field ems-field-wide' }, h('span', null, t('高级配置（JSON）')),
+                dim(t('接口路径、超时与温度请直接填写；extra_body 仅用于透传额外 JSON 参数，留空即 {}。不展开时保持原有值不变。'), { className:'ems-dim ems-form-note' }),
+                h('label', { key:'path', className:'ems-field' }, h('span', null, t('接口路径')),
+                  h('input', { className:'ems-input', 'data-provider-field':'path', type:'text', value:draft.path, disabled:Boolean(busy), placeholder:'/v1/chat/completions', onChange:event => field('path', event.target.value) })),
+                h('label', { key:'timeout', className:'ems-field' }, h('span', null, t('超时（秒）')),
+                  h('input', { className:'ems-input', 'data-provider-field':'timeout', type:'number', value:draft.timeout, disabled:Boolean(busy), min:1, step:1, onChange:event => field('timeout', event.target.value) })),
+                h('label', { key:'temperature', className:'ems-field' }, h('span', null, t('温度')),
+                  h('input', { className:'ems-input', 'data-provider-field':'temperature', type:'number', value:draft.temperature, disabled:Boolean(busy), min:0, max:2, step:0.1, onChange:event => field('temperature', event.target.value) })),
+                h('label', { key:'advanced_json', className:'ems-field ems-field-wide' }, h('span', null, t('额外请求参数 extra_body（可选 JSON）')),
                   h('textarea', { className:'ems-input ems-textarea ems-mono', 'data-provider-advanced-json':'', rows:8, spellCheck:false, value:draft.extra_body_json, disabled:Boolean(busy),
                     onChange:event => field('extra_body_json', event.target.value) }))),
               h('div', { className:'ems-form-actions' },
@@ -2701,7 +2705,7 @@ const eventmemTheme = (() => {
               h('div', { className:'ems-form-grid ems-dream-core' },
                 h('label', { className:'ems-check ems-check-wide' },
                   h('input', { type:'checkbox', className:'ems-check-input', checked:form.enabled, disabled:busy, onChange:event => field('enabled', event.target.checked) }),
-                  h('span', null, t('自动整理'))),
+                  h('span', null, t('梦境整理'))),
                 providerMode ? h(React.Fragment, null,
                   selectField('provider_model', t('当前生效模型'), activeValue, chooseActive, activeOptions.length ? [{ value:'', label:t('请选择模型') }, ...activeOptions] : [{ value:'', label:t('请选择模型') }], { attrs:{ 'data-dream-model-select':'' } }),
                   h(DreamEffortField, { label:t('思考强度'), value:form.llm.reasoning_effort, onChange:value => llmField('reasoning_effort', value), t, disabled:busy }),
@@ -3012,7 +3016,7 @@ const eventmemTheme = (() => {
                 h('label', { className:'ems-check ems-switch-row' },
                   h('input', { type:'checkbox', role:'switch', className:'ems-check-input', 'aria-label':t('自动调度'), checked:!paused, disabled:busy || !status, onChange:togglePause }),
                   h('span', null, t('自动调度')),
-                  dim(paused ? t('已暂停，后台不会自动整理') : t('按计划自动整理'))),
+                  dim(paused ? t('已暂停，后台不会自动运行梦境整理') : t('按计划自动运行梦境整理'))),
                 live ? dim(`${number(live.event_index, locale)}/${number(live.events_total, locale)} ${t('事件')} · ${t('已判')} ${number(live.pairs, locale)} ${t('对')} / ${number(live.edges, locale)} ${t('边')}`, { className:'ems-dim ems-mono' }) : null,
                 !queuePending ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { onClick:queue, disabled:queued || !health }) : null),
               h('div', { className:'ems-service-side' },

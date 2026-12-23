@@ -139,6 +139,40 @@ class ReviewRoutesTests(unittest.TestCase):
         claim = next(c for c in claims if c["text"] == text)
         return eid, claim
 
+    def context_text(self) -> str:
+        return (self.root / "front" / "projects" / "alpha" / "context.md").read_text(
+            encoding="utf-8")
+
+    def refine_claim(self, claim, new_text, *, ts=2000.0):
+        eid = self.mem.add_event("决定", f"记录事实：{new_text}", ts=ts, project="alpha")
+        client = ReviewClient([self._intents_response([{
+            "operation": "REFINE", "claim_id": claim["id"],
+            "base_version": int(claim["version"]), "text": new_text,
+            "evidence": [eid], "reason": "refine",
+        }])])
+        result = self.mem.dreaming_engine(client=client).run_scope(
+            "alpha", "manual", now=ts + 1)
+        self.assertEqual(result["status"], "ok", result)
+        return self.mem.store.dream_claim_get(claim["id"])
+
+    def insert_claim(self, *, text, status="candidate", base_version=None):
+        eid = self.mem.add_event("决定", f"记录候选：{text}", ts=4000.0, project="alpha")
+        engine = self.mem.dreaming_engine()
+        cid = engine._insert_claim(
+            scope="alpha", file="context.md", section="facts", text=text,
+            status=status, now=4000.0, run_id=None, source="test",
+            reason="test", base_version=base_version, evidence=[eid],
+        )
+        self.mem.store.dream_change_add(
+            idempotency_key=f"test:{cid}", claim_id=cid, run_id=None,
+            operation="ADD", status="pending_confirmation", target_version=base_version,
+            evidence_ids=[eid], reason="test",
+            payload={"scope": "alpha", "proposed_text": text,
+                     "file": "context.md", "section": "facts"},
+            created_ts=4000.0,
+        )
+        return self.mem.store.dream_claim_get(cid)
+
     # ------------------------------------------------------- incremental
     def test_incremental_route_runs_new_events_and_skips_when_clean(self):
         self.seed_claim("事实甲")
@@ -287,6 +321,178 @@ class ReviewRoutesTests(unittest.TestCase):
         self.assertIn("not configured", payload["error"])
         self.assertEqual(len(client.calls), 1)
 
+    # ------------------------------------------- markdown sync on reject/revise
+    def test_reject_pending_add_removes_managed_markdown_line(self):
+        _, claim = self.seed_claim("新增事实")
+        self.assertIn("- 新增事实", self.context_text())
+        status, payload = self.daemon.dream_route(
+            "POST", ["claims", claim["id"], "reject"],
+            {"version": int(claim["version"]), "reason": "不要这条"})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(self.mem.store.dream_claim_get(claim["id"])["status"], "rejected")
+        raw = self.context_text()
+        self.assertNotIn("新增事实", raw)
+        self.assertIn("## facts", raw)
+
+    def test_reject_pending_refine_restores_confirmed_baseline_text(self):
+        _, claim = self.seed_claim("发布目标为 A")
+        cid = claim["id"]
+        self.mem.dreaming_engine().confirm_claim(cid, version=1, now=1100.0)
+        confirmed = self.mem.store.dream_claim_get(cid)
+        self.assertEqual(confirmed["status"], "human_confirmed")
+        updated = self.refine_claim(confirmed, "发布目标为 B")
+        self.assertEqual(updated["status"], "pending")
+        self.assertEqual(int(updated["version"]), 3)
+        raw = self.context_text()
+        self.assertIn("- 发布目标为 B", raw)
+        self.assertNotIn("- 发布目标为 A", raw)
+
+        status, payload = self.daemon.dream_route(
+            "POST", ["claims", cid, "reject"],
+            {"version": 3, "reason": "改错了"})
+        self.assertEqual(status, 200, payload)
+        restored = self.mem.store.dream_claim_get(cid)
+        self.assertEqual(restored["status"], "human_confirmed")
+        self.assertEqual(restored["text"], "发布目标为 A")
+        self.assertEqual(int(restored["version"]), 4)
+        raw = self.context_text()
+        self.assertIn("- 发布目标为 A", raw)
+        self.assertNotIn("发布目标为 B", raw)
+        self.assertEqual(raw.count("发布目标为"), 1)
+        version = self.mem.store.dream_version_get(cid, 4)
+        self.assertEqual(version["status"], "human_confirmed")
+        self.assertIn("version 2", version["reason"])
+        self.assertEqual(int(version["ever_live"]), 1)
+
+    def test_pending_reject_and_revise_guard_external_hand_edit(self):
+        _, claim = self.seed_claim("待审事实")
+        cid = claim["id"]
+        ctx = self.root / "front" / "projects" / "alpha" / "context.md"
+        ctx.write_text(self.context_text().replace("- 待审事实", "- 用户手写内容"),
+                       encoding="utf-8")
+        status, payload = self.daemon.dream_route(
+            "POST", ["claims", cid, "reject"], {"version": 1})
+        self.assertEqual(status, 409, payload)
+        self.assertEqual(payload["details"]["status"], "detached")
+        detached = self.mem.store.dream_claim_get(cid)
+        self.assertEqual(detached["status"], "detached")
+        self.assertEqual(self.context_text(), "## facts\n- 用户手写内容\n")
+        self.assertEqual(detached["text"], "待审事实")
+
+        _, claim2 = self.seed_claim("另一事实", ts=2100.0)
+        cid2 = claim2["id"]
+        ctx.write_text(self.context_text().replace("- 另一事实", "- 另一手写内容"),
+                       encoding="utf-8")
+        self.daemon.dream_client = ReviewClient([{
+            "role": "assistant",
+            "content": json.dumps({"text": "修订文本", "reason": "修订"},
+                                  ensure_ascii=False)}])
+        status, payload = self.daemon.dream_route(
+            "POST", ["claims", cid2, "revise"],
+            {"version": 1, "question": "改一下"})
+        self.assertEqual(status, 409, payload)
+        self.assertEqual(payload["details"]["status"], "detached")
+        detached2 = self.mem.store.dream_claim_get(cid2)
+        self.assertEqual(detached2["status"], "detached")
+        self.assertEqual(detached2["version"], 1)
+        self.assertEqual(detached2["text"], "另一事实")
+        raw = self.context_text()
+        self.assertIn("- 用户手写内容", raw)
+        self.assertIn("- 另一手写内容", raw)
+        self.assertNotIn("修订文本", raw)
+
+    def test_revise_pending_updates_managed_markdown_in_place(self):
+        _, claim = self.seed_claim("待审事实")
+        cid = claim["id"]
+        self.daemon.dream_client = ReviewClient([{
+            "role": "assistant",
+            "content": json.dumps({"text": "修订后的准确文本", "reason": "更简洁"},
+                                  ensure_ascii=False)}])
+        status, payload = self.daemon.dream_route(
+            "POST", ["claims", cid, "revise"],
+            {"version": 1, "question": "更简洁"})
+        self.assertEqual(status, 200, payload)
+        raw = self.context_text()
+        self.assertIn("- 修订后的准确文本", raw)
+        self.assertNotIn("- 待审事实", raw)
+        self.assertEqual(raw.count("- "), 1)
+
+    def test_candidate_and_proposed_reject_revise_leave_markdown_untouched(self):
+        candidate = self.insert_claim(text="候选事实", status="candidate")
+        self.assertNotIn("候选事实", self.context_text())
+        before = self.context_text()
+        status, payload = self.daemon.dream_route(
+            "POST", ["claims", candidate["id"], "reject"], {"version": 1})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(self.mem.store.dream_claim_get(candidate["id"])["status"],
+                         "rejected")
+        self.assertEqual(self.context_text(), before)
+        changes = self.mem.store.dream_changes_claim(candidate["id"])
+        self.assertTrue(all(c["status"] == "rejected" for c in changes))
+
+        candidate2 = self.insert_claim(text="候选修订", status="candidate")
+        before = self.context_text()
+        self.daemon.dream_client = ReviewClient([{
+            "role": "assistant",
+            "content": json.dumps({"text": "候选新文本", "reason": "改"},
+                                  ensure_ascii=False)}])
+        status, payload = self.daemon.dream_route(
+            "POST", ["claims", candidate2["id"], "revise"],
+            {"version": 1, "question": "改一下"})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["claim"]["text"], "候选新文本")
+        self.assertEqual(payload["claim"]["status"], "candidate")
+        self.assertEqual(int(payload["claim"]["version"]), 2)
+        self.assertEqual(self.context_text(), before)
+        change = self.mem.store.dream_changes_claim(candidate2["id"])[0]
+        self.assertIn("候选新文本", str(change["payload"]))
+
+        _, seed = self.seed_claim("旧记忆")
+        cid = seed["id"]
+        self.mem.dreaming_engine().confirm_claim(cid, version=1, now=1100.0)
+        proposed_version = int(
+            self.mem.store.dream_claim_get(cid)["version"])
+        self.mem.store.dream_claim_update(cid, status="proposed", updated_ts=1200.0)
+        self.mem.store.dream_change_add(
+            idempotency_key=f"retire:{cid}", claim_id=cid, run_id=None,
+            operation="RETIRE", status="pending_confirmation",
+            target_version=proposed_version, evidence_ids=[], reason="retire",
+            payload={"scope": "alpha", "proposed_text": "旧记忆"},
+            created_ts=1200.0)
+        before = self.context_text()
+        self.assertIn("- 旧记忆", before)
+        status, payload = self.daemon.dream_route(
+            "POST", ["claims", cid, "reject"], {"version": proposed_version})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(self.mem.store.dream_claim_get(cid)["status"], "rejected")
+        self.assertEqual(self.context_text(), before)
+
+        _, seed2 = self.seed_claim("旧记忆二", ts=1300.0)
+        cid2 = seed2["id"]
+        self.mem.dreaming_engine().confirm_claim(cid2, version=1, now=1400.0)
+        proposed_version2 = int(
+            self.mem.store.dream_claim_get(cid2)["version"])
+        self.mem.store.dream_claim_update(cid2, status="proposed", updated_ts=1500.0)
+        self.mem.store.dream_change_add(
+            idempotency_key=f"retire:{cid2}", claim_id=cid2, run_id=None,
+            operation="RETIRE", status="pending_confirmation",
+            target_version=proposed_version2, evidence_ids=[], reason="retire",
+            payload={"scope": "alpha", "proposed_text": "旧记忆二"},
+            created_ts=1500.0)
+        before = self.context_text()
+        self.daemon.dream_client = ReviewClient([{
+            "role": "assistant",
+            "content": json.dumps({"text": "旧记忆二修订", "reason": "改"},
+                                  ensure_ascii=False)}])
+        status, payload = self.daemon.dream_route(
+            "POST", ["claims", cid2, "revise"],
+            {"version": proposed_version2, "question": "改一下"})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["claim"]["text"], "旧记忆二修订")
+        self.assertEqual(payload["claim"]["status"], "proposed")
+        self.assertEqual(int(payload["claim"]["version"]), proposed_version2 + 1)
+        self.assertEqual(self.context_text(), before)
+
     # -------------------------------------------------------- deep revise
     def test_revise_deep_claim_reuses_followup_and_returns_conversation(self):
         eid, claim = self.seed_claim("待审事实")
@@ -344,10 +550,11 @@ class ReviewRoutesTests(unittest.TestCase):
         status, claim_detail = self.daemon.dream_route("GET", ["claims", cid], {})
         self.assertEqual(status, 200)
         self.assertEqual(claim_detail["conversation"], payload["conversation"])
-        # Nothing was written to front memory until the user confirms/applies.
+        # A live pending claim is revised in place in managed Markdown too.
         raw = (self.root / "front" / "projects" / "alpha" / "context.md").read_text(
             encoding="utf-8")
-        self.assertNotIn("待审事实 v2", raw)
+        self.assertIn("- 待审事实 v2", raw)
+        self.assertNotIn("- 待审事实\n", raw)
 
 
 if __name__ == "__main__":

@@ -296,6 +296,35 @@ EN: dict[str, str] = {
     "跳过：{0}": "skipped: {0}",
     "跑完：{0} 对，写 {1} 条边{2}": "pass done: {0} pairs, {1} edges{2}",
     "（{0}）": " ({0})",
+    # ---- v0.7.0 review wording / provider advanced form -----------------
+    "记忆连边（关系判断）": "Memory edges (relation judging)",
+    "关系判边与后端链路": "Relation judging & backend chain",
+    "梦境整理": "Dreaming",
+    "梦境整理未开启": "Dreaming is off",
+    "梦境整理已开启": "Dreaming on",
+    "梦境整理已关闭": "Dreaming off",
+    "尚未启用记忆连边后端": "No memory-edge judge backend is enabled",
+    "尚未配置记忆连边模型。": "No model has been set up for memory edge judging yet.",
+    "高级配置": "Advanced configuration",
+    "高级调优与维护": "Advanced tuning & maintenance",
+    "接口路径": "API path",
+    "超时（秒）": "Timeout (s)",
+    "温度": "Temperature",
+    "额外请求参数 extra_body（可选 JSON）": "Extra request parameters extra_body (optional JSON)",
+    "接口路径、超时与温度请直接填写；extra_body 仅用于透传额外 JSON 参数，留空即 {}。":
+        "Enter the API path, timeout and temperature directly; use extra_body only to pass through "
+        "extra JSON parameters (blank means {}).",
+    "额外请求参数不是合法 JSON：": "Extra request parameters are not valid JSON: ",
+    "额外请求参数必须是 JSON 对象": "Extra request parameters must be a JSON object",
+    "超时需为大于 0 的数字": "Timeout must be a number greater than 0",
+    "温度需在 0 到 2 之间": "Temperature must be between 0 and 2",
+    "自动整理的结果会先直接生效，不满意可随时在「待审核」里驳回撤回或让模型重改；深度整理会先生成提案，由你确认后再写入。":
+        "Auto-organized changes take effect immediately. If you are not happy with them, reject them "
+        "in Review to withdraw them or ask the model to revise; Deep Dreaming creates proposals that "
+        "are written only after you confirm.",
+    "支持确认、驳回；点「详情」可查看版本、修改或恢复条目。点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。":
+        "Confirm or reject entries; open Details to view versions, revise, or restore them. Choose "
+        "“Start deep organize” for a full pass on one project, or “Organize settings” to configure the model.",
 }
 
 

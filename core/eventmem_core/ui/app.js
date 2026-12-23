@@ -187,12 +187,12 @@ const UI_EN = {
   "收起模型配置": "Hide model setup",
   "配置后端链路": "Configure backend chain",
   "语义搜索模型": "Semantic search model",
-  "自动整理与后端链路": "Auto-organization & backend chain",
+  "关系判边与后端链路": "Relation judging & backend chain",
   "本地运行时": "Local runtime",
   "模型安装与高级配置": "Model setup & advanced options",
   "模型快速配置": "Model quick setup",
   "Qwen3-0.6B ONNX 语义搜索模型": "Qwen3-0.6B ONNX semantic search model",
-  "自动整理与关系判断": "Auto-organization & relation judge",
+  "记忆连边（关系判断）": "Memory edges (relation judging)",
   "下载来源": "Download source",
   "自定义镜像地址": "Custom mirror URL",
   "安装方案说明：": "Installation options:",
@@ -248,8 +248,8 @@ const UI_EN = {
   "用户偏好": "User preferences",
   "项目记忆": "Project memory",
   "记忆脉搏": "Memory pulse",
-  "事件、判边与最近几轮自动整理的实时概况":
-    "Live overview of events, edge judging and recent automatic passes",
+  "事件、判边与最近几轮梦境整理的实时概况":
+    "Live overview of events, edge judging and recent Dreaming runs",
   "分布、最近记录与连边数据": "Distributions, recent records and edge data",
   "模型在后台整理零散记忆，产出的认知条目由你审核后生效。":
     "The model organizes scattered memories in the background; produced insight items take effect after your review.",
@@ -273,8 +273,7 @@ const UI_EN = {
   "关系判边": "Relation judging",
   "已安装后端与本地模型": "Installed backends and local models",
   "本地运行时与模型管理（高级）": "Local runtime & models (advanced)",
-  "梦境整理": "Dreaming organizer",
-  "自动整理": "Auto organize",
+  "梦境整理": "Dreaming",
   "模型名": "Model name",
   "高级选项": "Advanced options",
   "接口路径": "API path",
@@ -356,10 +355,15 @@ const UI_EN = {
   "默认思考强度": "Default reasoning effort",
   "上下文 token": "Context tokens",
   "最大输出 token": "Max output tokens",
-  "高级配置 JSON": "Advanced config JSON",
-  "接口路径、超时、温度与额外请求参数。路径留空使用协议默认路径；留空对象字段表示使用默认值。":
-    "Endpoint path, timeout, temperature and extra request params. Leave path blank to use the protocol default; omitted fields use defaults.",
-  "请求参数（JSON）": "Request params (JSON)",
+  "高级配置": "Advanced configuration",
+  "接口路径、超时与温度请直接填写；extra_body 仅用于透传额外 JSON 参数，留空即 {}。":
+    "Enter the API path, timeout and temperature directly; use extra_body only to pass through extra JSON parameters (blank means {}).",
+  "额外请求参数 extra_body（可选 JSON）": "Extra request parameters extra_body (optional JSON)",
+  "高级调优与维护": "Advanced tuning & maintenance",
+  "自动整理的结果会先直接生效，不满意可随时在「待审核」里驳回撤回或让模型重改；深度整理会先生成提案，由你确认后再写入。":
+    "Auto-organized changes take effect immediately. If you are not happy with them, reject them in Review to withdraw them or ask the model to revise; Deep Dreaming creates proposals that are written only after you confirm.",
+  "支持确认、驳回；点「详情」可查看版本、修改或恢复条目。点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。":
+    "Confirm or reject entries; open Details to view versions, revise, or restore them. Choose “Start deep organize” for a full pass on one project, or “Organize settings” to configure the model.",
 };
 
 const KIND_EN = {
@@ -930,7 +934,7 @@ async function refreshOverview() {
     banner.style.display = (embMissing || chainEmpty) ? "" : "none";
     const parts = [];
     if (embMissing) parts.push(t("语义搜索模型尚未就绪", "Semantic search model is not ready"));
-    if (chainEmpty) parts.push(t("尚未自动整理 / 判断后端", "No auto-organization / judge backend is enabled"));
+    if (chainEmpty) parts.push(t("尚未启用记忆连边后端", "No memory-edge judge backend is enabled"));
     if ($("overview-setup-msg")) {
       $("overview-setup-msg").textContent = parts.length
         ? parts.join(isEn() ? "; " : "；") + t("。建议前往「设置」打开模型快速配置。", ". Open Settings → Model setup to configure.")
@@ -2026,7 +2030,7 @@ function dreamClaimActionError(error) {
 function dreamIncrementalNotice(skipped) {
   return {
     "no-changes": t("没有待整理的新内容", "No new content to organize"),
-    disabled: t("自动整理未开启", "Automatic organization is off"),
+    disabled: t("梦境整理未开启", "Dreaming is off"),
     "llm-unavailable": t("未配置模型", "No model configured"),
     "front-memory-unavailable": t("档案未启用", "Archive is not enabled"),
     conflict: t("已有整理任务正在运行", "An organization run is already in progress"),
@@ -2170,11 +2174,9 @@ function renderDreamClaims() {
           <div><span data-dream-claim-text="${esc(claimId)}">${esc(claim.text || "")}</span></div>
           <div class="sub" style="margin-top:4px">${esc(t("证据", "Evidence"))} ${(claim.evidence || []).length} · ${esc(t("版本", "Versions"))} ${(claim.versions || []).length}</div>
           <div class="ems-edit-actions dream-claim-actions" style="margin-top:8px">
-            <button type="button" class="btn ghost" data-claim-action="details">${esc(t("详情", "Details"))}</button>
             <button type="button" class="btn" data-claim-action="confirm" data-claim-confirm ${reviewable && !disabled ? "" : "disabled"}>${esc(t("确认", "Confirm"))}</button>
             <button type="button" class="btn" data-claim-action="reject" data-claim-reject ${reviewable && !disabled && !rejectOpen ? "" : "disabled"}>${esc(t("驳回", "Reject"))}</button>
-            <button type="button" class="btn" data-claim-action="revise" data-claim-revise ${reviewable && !disabled ? "" : "disabled"}>${esc(t("驳回并让模型重改", "Reject & ask model to revise"))}</button>
-            <button type="button" class="btn ghost" data-claim-action="restore" ${disabled}>${esc(t("恢复", "Restore"))}</button>
+            <button type="button" class="btn ghost" data-claim-action="details">${esc(t("详情", "Details"))}</button>
           </div>
           ${rejectOpen ? `<div class="ems-dream-reject" data-claim-reject-confirm>
             <div class="ems-conversation-text">${esc(t("确认驳回这条待审核内容？", "Reject this pending entry?"))}</div>
@@ -2300,7 +2302,7 @@ function openDreamClaimModal(claimId, opts = {}) {
       const messages = messagesForView();
       const convoTestId = state.revising ? "claim-revise" : "claim";
       const convoHtml = dreamConversationHtml(messages, {
-        open: state.revising, loading: state.conversationLoading, testId: convoTestId,
+        open: false, loading: state.conversationLoading, testId: convoTestId,
       });
       const rejectPanel = state.rejectOpen ? `<div class="ems-dream-reject" data-claim-reject-confirm>
         <div class="ems-conversation-text">${esc(t("确认驳回这条待审核内容？", "Reject this pending entry?"))}</div>
@@ -3715,15 +3717,13 @@ function renderDreamProviderModalFields() {
   set("provider-api-key-env", draft.api_key_env || "");
   set("provider-context-tokens", draft.context_tokens ?? 262144);
   set("provider-max-output-tokens", draft.max_output_tokens ?? 32768);
+  set("provider-path", draft.path || "");
+  set("provider-timeout", Number.isFinite(Number(draft.timeout)) ? Number(draft.timeout) : 120);
+  set("provider-temperature", Number.isFinite(Number(draft.temperature)) ? Number(draft.temperature) : 0.2);
   const advancedJson = $("provider-advanced-json");
   if (advancedJson) {
-    const text = JSON.stringify({
-      path: String(draft.path || ""),
-      timeout: Number.isFinite(Number(draft.timeout)) ? Number(draft.timeout) : 120,
-      temperature: Number.isFinite(Number(draft.temperature)) ? Number(draft.temperature) : 0.2,
-      extra_body: draft.extra_body && typeof draft.extra_body === "object" && !Array.isArray(draft.extra_body)
-        ? draft.extra_body : {},
-    }, null, 2);
+    const text = JSON.stringify(draft.extra_body && typeof draft.extra_body === "object" && !Array.isArray(draft.extra_body)
+      ? draft.extra_body : {}, null, 2);
     advancedJson.value = text;
     advancedJson.dataset.draftJson = text;
   }
@@ -3815,47 +3815,17 @@ function dreamParseProviderAdvanced(draft) {
   };
   const advancedJson = $("provider-advanced-json");
   const raw = advancedJson ? String(advancedJson.value || "").trim() : "";
-  if (!raw) return defaults;
+  if (!raw) return { ...defaults, extra_body: {} };
   let parsed;
   try {
     parsed = JSON.parse(raw);
   } catch (e) {
-    throw new Error(t("高级配置不是合法 JSON：", "Advanced config is not valid JSON: ") + String(e?.message || e));
+    throw new Error(t("额外请求参数不是合法 JSON：", "Extra request parameters are not valid JSON: ") + String(e?.message || e));
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error(t("高级配置必须是 JSON 对象", "Advanced config must be a JSON object"));
+    throw new Error(t("额外请求参数必须是 JSON 对象", "Extra request parameters must be a JSON object"));
   }
-  const allowed = new Set(["path", "timeout", "temperature", "extra_body"]);
-  const unknown = Object.keys(parsed).filter((k) => !allowed.has(k));
-  if (unknown.length) {
-    throw new Error(t("高级配置包含未知字段：", "Advanced config has unknown fields: ") + unknown.join(", "));
-  }
-  const out = { ...defaults };
-  if (Object.prototype.hasOwnProperty.call(parsed, "path")) {
-    if (typeof parsed.path !== "string") throw new Error(t("高级配置 path 必须是字符串", "Advanced config path must be a string"));
-    out.path = parsed.path.trim();
-  }
-  if (Object.prototype.hasOwnProperty.call(parsed, "timeout")) {
-    const value = Number(parsed.timeout);
-    if (!Number.isFinite(value) || value <= 0) {
-      throw new Error(t("高级配置 timeout 需为大于 0 的数字", "Advanced config timeout must be a number > 0"));
-    }
-    out.timeout = value;
-  }
-  if (Object.prototype.hasOwnProperty.call(parsed, "temperature")) {
-    const value = Number(parsed.temperature);
-    if (!Number.isFinite(value) || value < 0 || value > 2) {
-      throw new Error(t("高级配置 temperature 需在 0 到 2 之间", "Advanced config temperature must be between 0 and 2"));
-    }
-    out.temperature = value;
-  }
-  if (Object.prototype.hasOwnProperty.call(parsed, "extra_body")) {
-    if (!parsed.extra_body || typeof parsed.extra_body !== "object" || Array.isArray(parsed.extra_body)) {
-      throw new Error(t("高级配置 extra_body 必须是 JSON 对象", "Advanced config extra_body must be a JSON object"));
-    }
-    out.extra_body = parsed.extra_body;
-  }
-  return out;
+  return { ...defaults, extra_body: parsed };
 }
 
 function dreamSyncProviderDraftFromForm() {
@@ -3875,15 +3845,19 @@ function dreamSyncProviderDraftFromForm() {
   draft.reasoning_effort = $("provider-reasoning-effort")?.value || "";
   draft.context_tokens = numberField("provider-context-tokens", draft.context_tokens ?? 262144);
   draft.max_output_tokens = numberField("provider-max-output-tokens", draft.max_output_tokens ?? 32768);
-  const advanced = $("provider-advanced");
+  const pathEl = $("provider-path");
+  if (pathEl) draft.path = String(pathEl.value || "").trim();
+  draft.timeout = numberField("provider-timeout", draft.timeout ?? 120);
+  draft.temperature = numberField("provider-temperature", draft.temperature ?? 0.2);
+  if (!Number.isFinite(draft.timeout) || draft.timeout <= 0) {
+    throw new Error(t("超时需为大于 0 的数字", "Timeout must be a number greater than 0"));
+  }
+  if (!Number.isFinite(draft.temperature) || draft.temperature < 0 || draft.temperature > 2) {
+    throw new Error(t("温度需在 0 到 2 之间", "Temperature must be between 0 and 2"));
+  }
   const advancedJson = $("provider-advanced-json");
-  const rawAdvanced = advancedJson ? String(advancedJson.value || "").trim() : "";
-  const renderedAdvanced = advancedJson ? String(advancedJson.dataset.draftJson || "").trim() : "";
-  if ((advanced && advanced.open) || (rawAdvanced && rawAdvanced !== renderedAdvanced)) {
+  if (advancedJson) {
     const parsed = dreamParseProviderAdvanced(draft);
-    draft.path = parsed.path;
-    draft.timeout = parsed.timeout;
-    draft.temperature = parsed.temperature;
     draft.extra_body = parsed.extra_body;
   }
   return draft;
@@ -4247,22 +4221,8 @@ if ($("provider-protocol")) {
     if (!dreamProviderDraft) return;
     dreamProviderDraft.protocol = $("provider-protocol").value || "openai-chat";
     dreamProviderDraft.path = "";
-    const advancedJson = $("provider-advanced-json");
-    if (advancedJson) {
-      const raw = String(advancedJson.value || "").trim();
-      const rendered = String(advancedJson.dataset.draftJson || "").trim();
-      if (!raw || raw === rendered) {
-        const text = JSON.stringify({
-          path: "",
-          timeout: Number.isFinite(Number(dreamProviderDraft.timeout)) ? Number(dreamProviderDraft.timeout) : 120,
-          temperature: Number.isFinite(Number(dreamProviderDraft.temperature)) ? Number(dreamProviderDraft.temperature) : 0.2,
-          extra_body: dreamProviderDraft.extra_body && typeof dreamProviderDraft.extra_body === "object" && !Array.isArray(dreamProviderDraft.extra_body)
-            ? dreamProviderDraft.extra_body : {},
-        }, null, 2);
-        advancedJson.value = text;
-        advancedJson.dataset.draftJson = text;
-      }
-    }
+    const pathEl = $("provider-path");
+    if (pathEl) pathEl.value = "";
   };
 }
 if ($("provider-clear-key-btn")) {
@@ -5510,8 +5470,8 @@ function renderEngineCard(m, cfg, stData) {
   }
   if ($("engine-summary-note")) {
     $("engine-summary-note").textContent = isEn()
-      ? "Keyword search works by default. Install the Recommended Bundle to enable semantic search and automatic organization without restarting, or connect LM Studio, a local service, or a remote API in Backends."
-      : "默认已支持关键词检索；点击「一键安装推荐组合」即可开启语义搜索与自动整理（无需重启），也可在「后端」页接入 LM Studio、本地服务或远程 API。";
+      ? "Keyword search works by default. Install the Recommended Bundle to enable semantic search and memory edges without restarting, or connect LM Studio, a local service, or a remote API in Backends."
+      : "默认已支持关键词检索；点击「一键安装推荐组合」即可开启语义搜索与记忆连边（无需重启），也可在「后端」页接入 LM Studio、本地服务或远程 API。";
   }
 }
 
@@ -5573,7 +5533,7 @@ function renderQuickSetup(m, cfg, stData) {
       decPill.className = configured ? "pill ok" : "pill warn";
       decDetail.textContent = decisionUrl
         ? `${t("当前使用默认单端点", "Using single default endpoint")}: ${decisionUrl}`
-        : t("尚未配置自动整理模型。", "No model has been set up to organize memories yet.");
+        : t("尚未配置记忆连边模型。", "No model has been set up for memory edge judging yet.");
     }
   }
 
@@ -5583,8 +5543,8 @@ function renderQuickSetup(m, cfg, stData) {
 
   if ($("qs-note-bundle")) {
     $("qs-note-bundle").innerHTML = isEn()
-      ? `<b>Install Recommended Bundle</b> (~3.6 GB): Semantic search + automatic organization, active immediately with no restart.`
-      : `<b>一键安装推荐组合</b>（约 3.6 GB）：语义搜索 + 自动整理，装完直接生效，无需重启。`;
+      ? `<b>Install Recommended Bundle</b> (~3.6 GB): Semantic search + memory edges, active immediately with no restart.`
+      : `<b>一键安装推荐组合</b>（约 3.6 GB）：语义搜索 + 记忆连边，装完直接生效，无需重启。`;
   }
   if ($("qs-note-search")) {
     $("qs-note-search").innerHTML = isEn()
@@ -6342,28 +6302,28 @@ const ONBOARDING_STEPS = [
     target: '[data-tour="dreaming"]',
     zh: {
       title: "梦境：让记忆自己整理",
-      lead: "后台会定时整理偏好和项目内容，改动先放进「待审核」，你确认后才算数。",
+      lead: "自动整理的结果会先直接生效，不满意可随时在「待审核」里驳回撤回或让模型重改；深度整理会先生成提案，由你确认后再写入。",
       render: () => `
         <div class="onboarding-flow">
           <div class="onboarding-step-card">
             <span class="onboarding-num">TIP</span>
             <div>
               <h3>小提示</h3>
-              <p>在这里确认或恢复条目；点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。</p>
+              <p>支持确认、驳回；点「详情」可查看版本、修改或恢复条目。点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。</p>
             </div>
           </div>
         </div>`,
     },
     en: {
       title: "Dreaming: let memory organize itself",
-      lead: "Background runs tidy preferences and project notes. Changes wait in Review until you confirm them.",
+      lead: "Auto-organized changes take effect immediately. If you are not happy with them, reject them in Review to withdraw them or ask the model to revise; Deep Dreaming creates proposals that are written only after you confirm.",
       render: () => `
         <div class="onboarding-flow">
           <div class="onboarding-step-card">
             <span class="onboarding-num">TIP</span>
             <div>
               <h3>Tip</h3>
-              <p>Confirm or restore entries here. Choose “Start deep organize” for a full pass on one project, or “Organize settings” to configure the model.</p>
+              <p>Confirm or reject entries; open Details to view versions, revise, or restore them. Choose “Start deep organize” for a full pass on one project, or “Organize settings” to configure the model.</p>
             </div>
           </div>
         </div>`,

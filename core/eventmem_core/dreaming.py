@@ -2372,12 +2372,57 @@ class DreamingEngine:
             raise DreamingError("model response must be a JSON object")
         return dict(raw)
 
+    def _detach_claim_on_conflict(self, claim: Mapping[str, Any], *, kind: str,
+                                  now: float, reason: str) -> None:
+        claim_id = str(claim["id"])
+        ops = [
+            {"op": "claim_update", "claim_id": claim_id, "fields": {
+                "status": "detached", "detached_ts": now, "updated_ts": now}},
+            {"op": "resolve_claim_changes", "claim_id": claim_id,
+             "status": "rejected", "ts": now},
+        ]
+        self._execute_intent(
+            kind=kind, scope=str(claim["scope"]), files=[],
+            plan={"type": "ops", "ops": ops, "reason": reason},
+            now=now, claim_id=claim_id,
+        )
+
+    def _front_edit_conflict(self, claim: Mapping[str, Any], *, kind: str,
+                             now: float, reason: str) -> DreamConflictError:
+        self._detach_claim_on_conflict(claim, kind=kind, now=now, reason=reason)
+        return DreamConflictError(
+            "managed Markdown no longer matches this claim; marked detached",
+            details={
+                "claim_id": str(claim["id"]), "status": "detached",
+                "file": str(claim["file"]), "scope": str(claim["scope"]),
+                "reason": reason,
+            },
+        )
+
+    def _confirmed_baseline(self, claim: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+        claim_id = str(claim["id"])
+        current_version = int(claim["version"])
+        for version in reversed(self.store.dream_versions(claim_id)):
+            if int(version["version"]) >= current_version:
+                continue
+            if str(version["status"]) not in ("human_confirmed", "deep_verified"):
+                continue
+            if not int(version.get("ever_live") or 0):
+                continue
+            if int(version.get("invalidated") or 0):
+                continue
+            return version
+        return None
+
     def _record_claim_revision(self, claim: Mapping[str, Any], new_text: str, *,
                                conversation: list[dict[str, Any]], now: float,
                                reason: str, run_id: Optional[int] = None) -> dict[str, Any]:
         claim_id = str(claim["id"])
+        scope = str(claim["scope"])
+        file = str(claim["file"])
         old_version = int(claim["version"])
         new_version = old_version + 1
+        status = str(claim["status"])
         relations = self._version_evidence_relations(claim_id, old_version)
         ops = [
             {"op": "claim_update", "claim_id": claim_id, "fields": {
@@ -2386,17 +2431,37 @@ class DreamingEngine:
                 "conversation": json.dumps(conversation, ensure_ascii=False)}},
             {"op": "version_add", "args": {
                 "claim_id": claim_id, "version": new_version, "text": new_text,
-                "status": claim["status"], "created_ts": now,
+                "status": status, "created_ts": now,
                 "run_id": run_id if run_id is not None else claim.get("last_run_id"),
                 "reason": reason, "base_version": old_version,
                 "evidence": _relations_evidence(relations),
-                "ever_live": int(claim["status"] in ACTIVE_STATUSES)}},
+                "ever_live": int(status in ACTIVE_STATUSES)}},
             {"op": "evidence_sync", "claim_id": claim_id, "version": new_version,
              "relations": relations},
         ]
-        self._execute_intent(kind="revise", scope=str(claim["scope"]), files=[],
-                             plan={"type": "ops", "ops": ops}, now=now,
-                             run_id=run_id, claim_id=claim_id)
+        with self._locked_front():
+            files: list[dict[str, Any]] = []
+            if status in ACTIVE_STATUSES:
+                raw = self._read_raw(scope, file)
+                self._validate_raw(scope, file, raw)
+                try:
+                    new_raw = _replace_item_line(raw, file, str(claim["section"]),
+                                                 str(claim["text"]), new_text)
+                except FrontConflict:
+                    raise self._front_edit_conflict(
+                        claim, kind="revise", now=now,
+                        reason="external hand edit: exact claim line not found")
+                if new_raw != raw:
+                    files.append({"scope": scope, "file": file,
+                                  "before": raw, "after": new_raw})
+            try:
+                self._execute_intent(kind="revise", scope=scope, files=files,
+                                     plan={"type": "ops", "ops": ops}, now=now,
+                                     run_id=run_id, claim_id=claim_id)
+            except FrontConflict:
+                raise self._front_edit_conflict(
+                    claim, kind="revise", now=now,
+                    reason="external hand edit during write")
         # Keep the proposed text shown in the pending change in sync with the claim.
         for change in self.store.dream_changes_claim(claim_id):
             if change["status"] != "pending_confirmation":
@@ -2412,21 +2477,89 @@ class DreamingEngine:
         now = float(now if now is not None else time.time())
         with self._lock:
             claim = self._action_claim(claim_id, version)
-            status = claim["status"]
+            scope = str(claim["scope"])
+            file = str(claim["file"])
+            status = str(claim["status"])
             if status not in ("pending", "candidate", "proposed"):
                 raise DreamValidationError(f"claim status {status!r} cannot be rejected")
             note = str(reason or "").strip()[:500]
-            ops = [
-                {"op": "claim_update", "claim_id": claim_id, "fields": {
-                    "status": "rejected", "updated_ts": now}},
-                {"op": "resolve_claim_changes", "claim_id": claim_id,
-                 "status": "rejected", "ts": now},
-            ]
-            self._execute_intent(
-                kind="reject", scope=str(claim["scope"]), files=[],
-                plan={"type": "ops", "ops": ops, "reason": note},
-                now=now, claim_id=claim_id,
-            )
+            ops: list[dict[str, Any]] = []
+            files: list[dict[str, Any]] = []
+            if status == "pending":
+                baseline = self._confirmed_baseline(claim)
+                with self._locked_front():
+                    raw = self._read_raw(scope, file)
+                    self._validate_raw(scope, file, raw)
+                    if baseline is None:
+                        try:
+                            new_raw = _remove_item_line(raw, file, str(claim["section"]),
+                                                        str(claim["text"]))
+                        except FrontConflict:
+                            raise self._front_edit_conflict(
+                                claim, kind="reject", now=now,
+                                reason="external hand edit: exact claim line not found")
+                        ops.append({"op": "claim_update", "claim_id": claim_id, "fields": {
+                            "status": "rejected", "updated_ts": now}})
+                    else:
+                        restored_text = str(baseline["text"])
+                        restored_status = str(baseline["status"])
+                        try:
+                            new_raw = _replace_item_line(
+                                raw, file, str(claim["section"]),
+                                str(claim["text"]), restored_text)
+                        except FrontConflict:
+                            raise self._front_edit_conflict(
+                                claim, kind="reject", now=now,
+                                reason="external hand edit: exact claim line not found")
+                        restored_relations = self._version_evidence_relations(
+                            claim_id, int(baseline["version"]))
+                        rollback_version = int(claim["version"]) + 1
+                        ops.extend([
+                            {"op": "claim_update", "claim_id": claim_id, "fields": {
+                                "text": restored_text, "text_sha": _sha(restored_text),
+                                "status": restored_status, "version": rollback_version,
+                                "updated_ts": now,
+                                "confirmed_ts": claim.get("confirmed_ts") or now}},
+                            {"op": "version_add", "args": {
+                                "claim_id": claim_id, "version": rollback_version,
+                                "text": restored_text, "status": restored_status,
+                                "created_ts": now, "run_id": None,
+                                "reason": (f"rejected via API: restored confirmed "
+                                           f"version {int(baseline['version'])}")[:500],
+                                "base_version": int(claim["version"]),
+                                "evidence": _relations_evidence(restored_relations),
+                                "ever_live": 1}},
+                            {"op": "evidence_sync", "claim_id": claim_id,
+                             "version": rollback_version,
+                             "relations": restored_relations},
+                        ])
+                    if new_raw != raw:
+                        files.append({"scope": scope, "file": file,
+                                      "before": raw, "after": new_raw})
+                    ops.append({"op": "resolve_claim_changes", "claim_id": claim_id,
+                                "status": "rejected", "ts": now})
+                    try:
+                        self._execute_intent(
+                            kind="reject", scope=scope, files=files,
+                            plan={"type": "ops", "ops": ops, "reason": note},
+                            now=now, claim_id=claim_id,
+                        )
+                    except FrontConflict:
+                        raise self._front_edit_conflict(
+                            claim, kind="reject", now=now,
+                            reason="external hand edit during write")
+            else:
+                ops = [
+                    {"op": "claim_update", "claim_id": claim_id, "fields": {
+                        "status": "rejected", "updated_ts": now}},
+                    {"op": "resolve_claim_changes", "claim_id": claim_id,
+                     "status": "rejected", "ts": now},
+                ]
+                self._execute_intent(
+                    kind="reject", scope=scope, files=[],
+                    plan={"type": "ops", "ops": ops, "reason": note},
+                    now=now, claim_id=claim_id,
+                )
             return self.get_claim(claim_id) or {}
 
     def revise_claim(self, claim_id: str, body: Mapping[str, Any], *,
