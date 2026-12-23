@@ -296,10 +296,10 @@ const eventmemTheme = (() => {
     .ems-identity::after {width:0; margin-left:0; margin-right:0; opacity:0; transition:width 540ms var(--ems-spring), margin 540ms var(--ems-spring), opacity 220ms var(--ems-fluid)}
     .ems-command[data-expanded] .ems-identity::after {width:1px; margin-left:10px; margin-right:10px; opacity:1}
     .ems-command-actions {justify-content:flex-end}
-    .ems-island-menu {flex:none; width:0; min-width:0; overflow:hidden; opacity:0; pointer-events:none; transform:none;
-      transition:width 460ms var(--ems-spring), opacity 120ms var(--ems-fluid)}
-    .ems-command[data-expanded] .ems-island-menu {width:var(--ems-menu-w,max-content); opacity:1; pointer-events:auto; transition:width 520ms var(--ems-spring), opacity 160ms var(--ems-fluid)}
-    .ems-island-menu-inner {display:flex; align-items:center; gap:10px; width:max-content; transform:none; opacity:0;
+    .ems-island-menu {flex:none; width:0; min-width:0; overflow:hidden; opacity:0; pointer-events:none; transform:translate3d(-8px,0,0); margin-left:0;
+      transition:width 460ms var(--ems-spring), margin-left 460ms var(--ems-spring), opacity 120ms var(--ems-fluid), transform 320ms var(--ems-fluid)}
+    .ems-command[data-expanded] .ems-island-menu {width:var(--ems-menu-w,max-content); opacity:1; pointer-events:auto; transform:translate3d(0,0,0); margin-left:-16px; transition:width 520ms var(--ems-spring), margin-left 520ms var(--ems-spring), opacity 160ms var(--ems-fluid), transform 360ms var(--ems-fluid)}
+    .ems-island-menu-inner {display:flex; align-items:center; gap:10px; width:max-content; padding-left:16px; transform:none; opacity:0;
       transition:opacity 120ms var(--ems-fluid)}
     .ems-command[data-expanded] .ems-island-menu-inner {opacity:1;
       transition:opacity 220ms var(--ems-fluid) 60ms}
@@ -341,7 +341,7 @@ const eventmemTheme = (() => {
     .ems-run-readout[data-running] {max-width:190px; padding:4px 9px; opacity:1; border-color:color-mix(in srgb,var(--em-success) 34%,var(--em-border)); color:var(--em-text-primary)}
     .ems-queue {overflow:hidden; text-overflow:ellipsis; animation:ems-appear 250ms var(--ems-ease) both; font-size:11px !important}
     .ems-segments {position:relative; isolation:isolate; flex:none; display:grid; grid-template-columns:repeat(var(--ems-count),minmax(max-content,1fr)); padding:3px; border:1px solid var(--em-border); background:var(--em-canvas-bg); border-radius:999px; align-items:stretch}
-    .ems-segments > i {position:absolute; z-index:-1; pointer-events:none; top:3px; bottom:3px; left:0; width:0; transform:translate3d(0,0,0); background:var(--em-primary-bg); border-radius:999px; box-shadow:inset 0 1px 0 rgba(255,255,255,.26), inset 0 -1px 0 rgba(0,0,0,.20), 0 1px 2px rgba(0,0,0,.22); transition:transform 320ms var(--ems-fluid), width 320ms var(--ems-fluid); will-change:transform,width}
+    .ems-segments > i {position:absolute; z-index:-1; pointer-events:none; top:3px; bottom:3px; left:0; width:0; transform:translate3d(0,0,0); background:var(--em-primary-bg); border-radius:999px; box-shadow:inset 0 1px 0 rgba(255,255,255,.26), inset 0 -1px 0 rgba(0,0,0,.20), 0 1px 2px rgba(0,0,0,.22); transition:transform 360ms var(--ems-spring), width 360ms var(--ems-spring); will-change:transform,width}
     .ems-segments > button {border:0; padding:4px 13px; border-radius:999px; background:none; white-space:nowrap; color:var(--em-text-secondary); cursor:pointer; transition:color 170ms,transform 140ms var(--ems-ease)}
     .ems-segments > button[aria-pressed='true'] {color:var(--em-primary-fg)}
     .ems-segments > button:active {transform:scale(.985)}
@@ -362,10 +362,10 @@ const eventmemTheme = (() => {
     .ems-space-page[data-motion='exit'] {pointer-events:none; z-index:1}
     .ems-space-page[data-motion] {will-change:opacity,transform}
     .ems-space-page[data-motion='enter'] > .ems-scroll,
-    .ems-space-page[data-motion='enter'] > .ems-engine > :is(.ems-engine-switch,.ems-scroll,.ems-terminal),
+    .ems-space-page[data-motion='enter'] > .ems-engine > :is(.ems-engine-switch,.ems-settings-bar,.ems-scroll,.ems-terminal),
     .ems-space-page.ems-atlas[data-motion='enter'] {animation:ems-space-in 340ms cubic-bezier(.16,1,.3,1) both}
     .ems-space-page[data-motion='exit'] > .ems-scroll,
-    .ems-space-page[data-motion='exit'] > .ems-engine > :is(.ems-engine-switch,.ems-scroll,.ems-terminal),
+    .ems-space-page[data-motion='exit'] > .ems-engine > :is(.ems-engine-switch,.ems-settings-bar,.ems-scroll,.ems-terminal),
     .ems-space-page.ems-atlas[data-motion='exit'] {animation:ems-space-out 260ms cubic-bezier(.4,0,.2,1) both}
     /* Direction comes from --ems-in-x/--ems-out-x (set per transition), so the same
        pair of keyframes slides right when moving to an earlier space and left when
