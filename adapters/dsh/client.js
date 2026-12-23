@@ -5976,6 +5976,11 @@ const { createGraphPage } = (() => {
     }
     .em-atlas-tab > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
     .em-atlas-card[data-active='true'] .em-atlas-tab { color: var(--em-accent); }
+    .em-atlas-card[data-active='true'] > .em-atlas-tab {
+      font-size: clamp(1.15rem, 3cqi, 1.75rem);
+      font-weight: 700;
+      line-height: 1.14;
+    }
     /* The rear tab protrudes above its own card: only 28px of the card clears the front. */
     .em-atlas-card[data-active='false'] .em-atlas-tab {
       position: absolute;
@@ -6200,14 +6205,17 @@ const { createGraphPage } = (() => {
       text-align: start;
       overflow-wrap: anywhere;
     }
-    .em-atlas-menu > .em-atlas-menu-item {
+    .em-atlas-menu > .em-atlas-menu-item,
+    .em-atlas-menu > .em-atlas-pop > .em-atlas-btn {
       position: relative;
       z-index: 1;
     }
     .em-atlas-menu .em-atlas-menu-item:hover:not(:disabled),
     .em-atlas-menu .em-atlas-menu-item[aria-pressed='true'],
     .em-atlas-menu .em-atlas-menu-item[aria-selected='true'],
-    .em-atlas-menu .em-atlas-menu-item[aria-checked='true'] {
+    .em-atlas-menu .em-atlas-menu-item[aria-checked='true'],
+    .em-atlas-menu > .em-atlas-pop > .em-atlas-btn:hover:not(:disabled),
+    .em-atlas-menu > .em-atlas-pop > .em-atlas-btn[data-active='true'] {
       border-color: transparent;
       background: transparent;
     }
@@ -7219,8 +7227,8 @@ const { createGraphPage } = (() => {
           if (!open) { menuActive.current = null; return undefined }
           const menuEl = menu.current, pillEl = pill.current
           if (!menuEl || !pillEl) return undefined
-          const items = [...menuEl.querySelectorAll('.em-atlas-menu-item:not(:disabled)')].filter((el) => el.closest('.em-atlas-menu') === menuEl)
-          const target = items.find((el) => ['true'].includes(el.getAttribute('aria-pressed')) || el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-checked') === 'true')
+          const items = [...menuEl.querySelectorAll('.em-atlas-menu-item:not(:disabled), .em-atlas-menu > .em-atlas-pop > .em-atlas-btn:not(:disabled)')].filter((el) => el.closest('.em-atlas-menu') === menuEl)
+          const target = items.find((el) => el.getAttribute('aria-pressed') === 'true' || el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-checked') === 'true' || el.getAttribute('data-active') === 'true')
           if (!target) return undefined
           pillEl.style.transition = 'none'
           place(target)
@@ -7267,8 +7275,8 @@ const { createGraphPage } = (() => {
           'data-active': active ? 'true' : undefined, onClick: () => setOpen((v) => !v) }),
         open && h('div', { ref: menu, id, className: 'em-atlas-menu', 'data-side': fitted?.side || side,
           style: fitted ? { maxBlockSize: `${fitted.maxHeight}px` } : undefined,
-          onMouseOver: (e) => { const item = e.target.closest?.('.em-atlas-menu-item'); if (item && item.closest('.em-atlas-menu') === menu.current) place(item) },
-          onFocus: (e) => { const item = e.target.closest?.('.em-atlas-menu-item'); if (item && item.closest('.em-atlas-menu') === menu.current) place(item) },
+          onMouseOver: (e) => { const item = e.target.closest?.('.em-atlas-menu-item, .em-atlas-menu > .em-atlas-pop > .em-atlas-btn'); if (item && item.closest('.em-atlas-menu') === menu.current) place(item) },
+          onFocus: (e) => { const item = e.target.closest?.('.em-atlas-menu-item, .em-atlas-menu > .em-atlas-pop > .em-atlas-btn'); if (item && item.closest('.em-atlas-menu') === menu.current) place(item) },
           onScroll: (e) => { if (e.target === menu.current && menuActive.current && menu.current?.contains(menuActive.current)) place(menuActive.current) } },
           h('i', { ref: pill, className: 'em-atlas-menu-pill', 'aria-hidden': true }), children(dismiss)))
       }
@@ -7371,7 +7379,6 @@ const { createGraphPage } = (() => {
             h('button', { className: 'em-atlas-tab', type: 'button', 'aria-pressed': active, onClick: () => setDimension(key) },
               h('span', null, t(title))),
             h('div', { className: 'em-atlas-card-body', ref: (el) => el?.toggleAttribute('inert', !active), 'aria-hidden': !active },
-              h('h2', { className: 'em-atlas-title' }, t(title)),
               h('p', { className: 'em-atlas-subtitle' }, t(hint)), body))
         }
         return h('section', { className: 'em-atlas-entry', hidden: !ready, 'aria-label': t('选择探索维度'), 'aria-hidden': !entryActive,
@@ -7762,7 +7769,7 @@ const { createGraphPage } = (() => {
 
       // The inspector renders the same Choice, so expose both for the layout probe
       // that mounts the real components instead of a handwritten copy.
-      Object.defineProperty(GraphPage, '__parts', { value: { Choice, Inspector } })
+      Object.defineProperty(GraphPage, '__parts', { value: { Choice, Inspector, Pop } })
       return GraphPage
     }
 

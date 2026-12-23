@@ -145,6 +145,9 @@ test('both cards stay in the entry tree with a shared viewport-sized stack', asy
   tree = render()
   const cards = () => byClass(entry(tree).type(entry(tree).props), 'em-atlas-stack').children
   assert.deepEqual(cards().map(({ props }) => [props.key, props['data-active']]), [['date', false], ['project', true]])
+  const entryTree = entry(tree).type(entry(tree).props)
+  assert.equal(find(entryTree, (node) => node.props?.className === 'em-atlas-title'), undefined, 'the card tab is the only title')
+  assert.ok(find(entryTree, (node) => node.props?.className === 'em-atlas-tab' && node.children?.[0]?.children?.includes('按日期探索')), 'the tab carries the date heading')
   entry(tree).props.enter('project', 'Orchard')
   tree = render()
   assert.equal(entry(tree).props.active, false)

@@ -281,6 +281,11 @@ const LAYOUT_CSS = `
 }
 .em-atlas-tab > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
 .em-atlas-card[data-active='true'] .em-atlas-tab { color: var(--em-accent); }
+.em-atlas-card[data-active='true'] > .em-atlas-tab {
+  font-size: clamp(1.15rem, 3cqi, 1.75rem);
+  font-weight: 700;
+  line-height: 1.14;
+}
 /* The rear tab protrudes above its own card: only 28px of the card clears the front. */
 .em-atlas-card[data-active='false'] .em-atlas-tab {
   position: absolute;
@@ -505,14 +510,17 @@ const LAYOUT_CSS = `
   text-align: start;
   overflow-wrap: anywhere;
 }
-.em-atlas-menu > .em-atlas-menu-item {
+.em-atlas-menu > .em-atlas-menu-item,
+.em-atlas-menu > .em-atlas-pop > .em-atlas-btn {
   position: relative;
   z-index: 1;
 }
 .em-atlas-menu .em-atlas-menu-item:hover:not(:disabled),
 .em-atlas-menu .em-atlas-menu-item[aria-pressed='true'],
 .em-atlas-menu .em-atlas-menu-item[aria-selected='true'],
-.em-atlas-menu .em-atlas-menu-item[aria-checked='true'] {
+.em-atlas-menu .em-atlas-menu-item[aria-checked='true'],
+.em-atlas-menu > .em-atlas-pop > .em-atlas-btn:hover:not(:disabled),
+.em-atlas-menu > .em-atlas-pop > .em-atlas-btn[data-active='true'] {
   border-color: transparent;
   background: transparent;
 }
