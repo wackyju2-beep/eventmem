@@ -143,9 +143,14 @@ class RecallPolicy:
     max_items: int = 12
     min_score: float = 0.35
     rrf_k: int = 60
-    #: RRF 两路的相对权重（0–1）。默认向量 1.0、字面 FTS 0.30：FTS 只作补充。
+    #: RRF 两路的相对权重（0–1）。默认纯向量（1.0 / 0.0）：fts_weight=0 时直接跳过
+    #: FTS 计算以省 CPU，仅在编码器不可用时自动退回纯 FTS。
     rrf_vec_weight: float = 1.0
-    rrf_fts_weight: float = 0.30
+    rrf_fts_weight: float = 0.0
+    #: 项目内事件序号衰减（仅作用于 决定/教训 以外的事件；时间查询与 include_stale 时关闭）。
+    #: half_life=0 或 floor=1.0 时关闭衰减；floor 必须在 (0, 1]。
+    recency_rank_half_life: float = 80.0
+    recency_rank_floor: float = 0.70
     chain_max_depth: int = 1
     repeat_max: int = 8
     neighbour_rels: tuple[str, ...] = ("改变", "否定", "因为")
@@ -579,6 +584,17 @@ def _validate(policy: Any, name: str, warn) -> None:
             return False
         if policy.rrf_vec_weight == 0 and policy.rrf_fts_weight == 0:
             warn(f"{name}: rrf_vec_weight 与 rrf_fts_weight 不能同时为 0；用默认值")
+            return False
+        rank_hl = policy.recency_rank_half_life
+        if (isinstance(rank_hl, bool) or not isinstance(rank_hl, (int, float))
+                or not math.isfinite(float(rank_hl)) or float(rank_hl) < 0.0):
+            warn(f"{name}.recency_rank_half_life 必须是 ≥0 的有限数；用默认值")
+            return False
+        rank_floor = policy.recency_rank_floor
+        if (isinstance(rank_floor, bool) or not isinstance(rank_floor, (int, float))
+                or not math.isfinite(float(rank_floor))
+                or not (0.0 < float(rank_floor) <= 1.0)):
+            warn(f"{name}.recency_rank_floor 必须在 (0, 1]；用默认值")
             return False
         bad = [r for r in policy.neighbour_rels if r not in RELS]
         if bad:

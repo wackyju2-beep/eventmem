@@ -46,6 +46,10 @@ _POLICY = RecallPolicy()
 RRF_K = _POLICY.rrf_k
 RRF_VEC_WEIGHT = _POLICY.rrf_vec_weight
 RRF_FTS_WEIGHT = _POLICY.rrf_fts_weight
+#: 不做序号衰减的事件类型（决定与教训长期有效）。
+DECAY_EXEMPT_KINDS = frozenset({"决定", "教训"})
+RECENCY_RANK_HALF_LIFE = _POLICY.recency_rank_half_life
+RECENCY_RANK_FLOOR = _POLICY.recency_rank_floor
 #: 失效直命中在装填优先级里的秩惩罚：排到约第 6 条之后，而不是无条件踢到队尾。
 #: 高相关的旧值（如「之前是 256G」）仍有机会进块，弱相关旧值则自然被活跃命中挤掉。
 STALE_RANK_PENALTY = 6
@@ -366,10 +370,12 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
     # 时间查询先捞一个更宽的候选池：过滤/近邻排序都要有东西可挑；普通召回仍只取 top_k。
     # after/before 下发到两路检索的 SQL：否则近期事件一多，历史时间窗会被全局 top-N 挤空。
     pool = max(int(top_k), 40) if time_query else int(top_k)
+    vec_scores: dict[int, float] = {}
     hits = _fuse(store, encoder, q, pool, float(min_score), qvec=qvec,
                  rrf_k=pol.rrf_k, vec_weight=pol.rrf_vec_weight,
                  fts_weight=pol.rrf_fts_weight,
-                 after_ts=after_ts, before_ts=before_ts)
+                 after_ts=after_ts, before_ts=before_ts,
+                 vec_scores=vec_scores)
     if not hits:
         return ""
 
@@ -381,6 +387,14 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
                 events[int(ev["id"])] = ev
             except (TypeError, ValueError):
                 continue
+
+    # 项目内事件序号衰减：停更再久不掉分，爆写一天时旧过程态自然让位。
+    # 时间查询（after/before/around）与 include_stale=True 时关闭。
+    if not time_query and not include_stale:
+        hits = _apply_recency_decay(
+            store, hits, events, vec_scores=vec_scores,
+            half_life=pol.recency_rank_half_life, floor=pol.recency_rank_floor,
+        )
 
     # 闭区间过滤在候选阶段生效：先按时间筛，再谈排序/预算。
     if after_ts is not None or before_ts is not None:
@@ -660,16 +674,94 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
 # --------------------------------------------------------------------------- 融合
 
 
+def _event_recency_ranks(store, eligible_events: list[dict]) -> dict[int, int]:
+    """Return 0-based newest-first ranks within each event's primary project."""
+    if not eligible_events:
+        return {}
+    fn = getattr(store, "project_event_ranks", None)
+    if callable(fn):
+        try:
+            raw = fn([int(ev["id"]) for ev in eligible_events if ev.get("id") is not None])
+            if isinstance(raw, dict):
+                return {int(k): int(v) for k, v in raw.items()}
+        except Exception:  # noqa: BLE001 - decay is best-effort
+            return {}
+    by_pid: dict[Any, set[int]] = {}
+    for ev in eligible_events:
+        pid = ev.get("project_id")
+        if pid is None or ev.get("id") is None:
+            continue
+        try:
+            by_pid.setdefault(pid, set()).add(int(ev["id"]))
+        except (TypeError, ValueError):
+            continue
+    proj_fn = getattr(store, "project_events", None)
+    if not callable(proj_fn):
+        return {}
+    ranks: dict[int, int] = {}
+    for pid, targets in by_pid.items():
+        try:
+            rows = proj_fn(pid) or []
+        except Exception:  # noqa: BLE001
+            continue
+        ordered = sorted(
+            (r for r in rows if isinstance(r, dict) and r.get("id") is not None),
+            key=lambda r: (-float(r.get("ts") or 0.0), -int(r.get("id") or 0)),
+        )
+        for idx, row in enumerate(ordered):
+            rid = int(row["id"])
+            if rid in targets:
+                ranks[rid] = idx
+    return ranks
+
+
+def _apply_recency_decay(
+    store,
+    hits: list[tuple[int, float]],
+    events: dict[int, dict],
+    *,
+    vec_scores: "dict[int, float] | None" = None,
+    half_life: float = RECENCY_RANK_HALF_LIFE,
+    floor: float = RECENCY_RANK_FLOOR,
+) -> list[tuple[int, float]]:
+    """Softly rerank non-decision/non-lesson hits by project-local event rank."""
+    if not hits or half_life <= 0 or floor >= 1.0:
+        return hits
+    eligible = [
+        events[eid] for eid, _score in hits
+        if eid in events and str(events[eid].get("kind") or "") not in DECAY_EXEMPT_KINDS
+    ]
+    if not eligible:
+        return hits
+    ranks = _event_recency_ranks(store, eligible)
+    if not ranks:
+        return hits
+    use_cos = bool(vec_scores) and all(eid in vec_scores for eid, _score in hits)
+    scored: list[tuple[float, int, int]] = []
+    for idx, (eid, _score) in enumerate(hits):
+        base = float(vec_scores[eid]) if use_cos else 1.0 / math.sqrt(idx + 1.0)
+        ev = events.get(eid) or {}
+        if str(ev.get("kind") or "") in DECAY_EXEMPT_KINDS or eid not in ranks:
+            weight = 1.0
+        else:
+            k = max(0, int(ranks[eid]))
+            weight = floor + (1.0 - floor) * (0.5 ** (k / half_life))
+        scored.append((base * weight, idx, eid))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [(eid, adj) for adj, _idx, eid in scored]
+
+
 def _fuse(store, encoder, query: str, top_k: int,
           min_score: float = 0.35, qvec: "list[float] | None" = None,
           rrf_k: int = RRF_K, vec_weight: float = RRF_VEC_WEIGHT,
           fts_weight: float = RRF_FTS_WEIGHT,
           after_ts: "float | None" = None,
-          before_ts: "float | None" = None) -> list[tuple[int, float]]:
+          before_ts: "float | None" = None,
+          vec_scores: "dict[int, float] | None" = None) -> list[tuple[int, float]]:
     """向量 top-k + FTS top-k → 加权 RRF（k=60）。任一路为空也能工作。
 
-    默认向量权重 1.0、FTS 权重 0.30：字面命中只作补充，避免 short query 被
-    FTS 的精确词面压过语义召回。权重 ``<= 0`` 的通道被完全跳过（不 encode、不查库）；
+    默认纯向量（向量 1.0、FTS 0.0）：权重 ``<= 0`` 的通道被完全跳过（不 encode、不查库）
+    以省 CPU；仅当请求向量路但编码器不可用时才自动退回纯 FTS（权重 1.0）。
     两个通道都为 0 时返回空列表，由 settings 在加载期拒绝这种配置。
 
     ``qvec`` 是调用方已经算好的 query 向量（prefetch 一次编码、recall 与 project_hint 共用）：
@@ -678,18 +770,30 @@ def _fuse(store, encoder, query: str, top_k: int,
     ``after_ts`` / ``before_ts`` 下推到两路检索的 SQL 里（闭区间）：先全局取 top-k 再按时间
     过滤时，近期事件一多就会把几个月前的历史窗口整段挤出候选。
     """
+    vec_w = float(vec_weight)
+    fts_w = float(fts_weight)
+    vec_ran = False
     rankings: list[tuple[list[tuple[int, float]], float]] = []
-    if float(vec_weight) > 0:
+    if vec_w > 0:
         if qvec is None:
             qvec = _encode_query(encoder, query)
         if qvec is not None:
-            rankings.append((_vector_search(store, qvec, top_k, min_score,
-                                            after_ts=after_ts, before_ts=before_ts),
-                             float(vec_weight)))
-    if float(fts_weight) > 0:
+            vhits = _vector_search(store, qvec, top_k, min_score,
+                                   after_ts=after_ts, before_ts=before_ts)
+            vec_ran = True
+            if vec_scores is not None:
+                for eid, sim in vhits:
+                    vec_scores[int(eid)] = float(sim)
+            rankings.append((vhits, vec_w))
+    if fts_w > 0:
         rankings.append((_fts_search(store, query, top_k,
                                      after_ts=after_ts, before_ts=before_ts),
-                         float(fts_weight)))
+                         fts_w))
+    elif vec_w > 0 and not vec_ran:
+        # 编码器不可用且未启用 FTS 权重时，自动退化为纯 FTS。
+        rankings.append((_fts_search(store, query, top_k,
+                                     after_ts=after_ts, before_ts=before_ts),
+                         1.0))
 
     fused: dict[int, float] = {}
     for ranking, weight in rankings:

@@ -606,6 +606,51 @@ class Store:
                 (int(project_id), int(project_id)),
             )
 
+    def project_event_ranks(self, event_ids: Iterable[int]) -> dict[int, int]:
+        """Map each event id to its 0-based newest-first rank within its primary project."""
+        wanted: list[int] = []
+        seen: set[int] = set()
+        for raw in event_ids:
+            try:
+                eid = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if eid not in seen:
+                seen.add(eid)
+                wanted.append(eid)
+        if not wanted:
+            return {}
+        placeholders = ",".join("?" * len(wanted))
+        by_project: dict[Optional[int], set[int]] = {}
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT id, project_id FROM events WHERE id IN ({placeholders})",
+                wanted,
+            ).fetchall()
+            for r in rows:
+                pid = None if r["project_id"] is None else int(r["project_id"])
+                by_project.setdefault(pid, set()).add(int(r["id"]))
+            ranks: dict[int, int] = {}
+            for pid, targets in by_project.items():
+                if pid is None:
+                    cur = self._db.execute(
+                        "SELECT id FROM events WHERE project_id IS NULL ORDER BY ts DESC, id DESC"
+                    )
+                else:
+                    cur = self._db.execute(
+                        "SELECT id FROM events WHERE project_id = ? ORDER BY ts DESC, id DESC",
+                        (pid,),
+                    )
+                remaining = set(targets)
+                for idx, row in enumerate(cur):
+                    rid = int(row["id"])
+                    if rid in remaining:
+                        ranks[rid] = idx
+                        remaining.remove(rid)
+                        if not remaining:
+                            break
+        return ranks
+
     def recent_events(self, since_ts: float) -> list[dict]:
         with self._lock:
             return self._select_events("e.ts >= ?", (float(since_ts),))

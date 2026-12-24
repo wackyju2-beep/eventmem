@@ -59,7 +59,8 @@ def test_defaults_are_the_pre_split_values() -> None:
     check_eq((r.budget_tokens, r.skeleton_budget, r.skeleton_max), (600, 850, 5), "recall budgets")
     check_eq((r.top_k, r.max_items, r.min_score), (20, 12, 0.35), "recall fusion")
     check_eq((r.rrf_k, r.chain_max_depth, r.repeat_max), (60, 1, 8), "recall knobs")
-    check_eq((r.rrf_vec_weight, r.rrf_fts_weight), (1.0, 0.30), "weighted rrf")
+    check_eq((r.rrf_vec_weight, r.rrf_fts_weight), (1.0, 0.0), "weighted rrf")
+    check_eq((r.recency_rank_half_life, r.recency_rank_floor), (80.0, 0.70), "recency rank decay")
     check_eq((r.neighbour_cap, r.neighbour_depth_max, r.project_hint_limit), (30, 3, 5), "nav")
     check_eq((r.project_suggest_min_score, r.project_suggest_margin, r.project_centroid_recent),
              (0.45, 0.06, 60), "project suggest")
@@ -200,6 +201,33 @@ def test_rrf_weights_apply_and_validate() -> None:
                 {"rrf_fts_weight": float("nan")},
                 {"rrf_vec_weight": 0, "rrf_fts_weight": 0}):
         warnings: list[str] = []
+        fallback = apply(CoreSettings(), {"recall": bad}, warn=warnings.append)
+        check_eq(fallback.recall, RecallPolicy(), f"invalid {bad!r} falls back")
+        check(len(warnings) == 1, f"expected warning for {bad!r}: {warnings!r}")
+        try:
+            apply(CoreSettings(), {"recall": bad}, strict=True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"strict=True must reject {bad!r}")
+
+    ok_decay = apply(CoreSettings(), {
+        "recall": {"recency_rank_half_life": 0, "recency_rank_floor": 1.0}
+    })
+    check_eq((ok_decay.recall.recency_rank_half_life, ok_decay.recall.recency_rank_floor),
+             (0, 1.0), "decay disable knobs accepted")
+    ok_decay2 = apply(CoreSettings(), {
+        "recall": {"recency_rank_half_life": 40, "recency_rank_floor": 0.5}
+    })
+    check_eq((ok_decay2.recall.recency_rank_half_life, ok_decay2.recall.recency_rank_floor),
+             (40, 0.5), "decay custom knobs accepted")
+    for bad in ({"recency_rank_half_life": -1},
+                {"recency_rank_half_life": float("nan")},
+                {"recency_rank_half_life": float("inf")},
+                {"recency_rank_floor": 0.0},
+                {"recency_rank_floor": 1.2},
+                {"recency_rank_floor": float("nan")}):
+        warnings = []
         fallback = apply(CoreSettings(), {"recall": bad}, warn=warnings.append)
         check_eq(fallback.recall, RecallPolicy(), f"invalid {bad!r} falls back")
         check(len(warnings) == 1, f"expected warning for {bad!r}: {warnings!r}")

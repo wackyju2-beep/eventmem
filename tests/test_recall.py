@@ -487,7 +487,8 @@ def test_rrf_merges_vector_and_fts_arms():
               project="Qwen训练", vec=vec_bytes(encoder, "两条路线都撞在 0.7301"))
     # 2 只有 FTS 臂能命中（没有 vec）
     store.add(2, ts(2026, 10, 3), "结果", "两条路线都撞在 0.7301", project="Qwen训练")
-    out = recall(store, encoder, "两条路线都撞在 0.7301", budget_tokens=400)
+    out = recall(store, encoder, "两条路线都撞在 0.7301", budget_tokens=400,
+                 policy=RecallPolicy(rrf_vec_weight=1.0, rrf_fts_weight=0.30))
     assert "#1" in out, "向量臂命中丢失:\n" + out
     assert "#2" in out, "FTS 臂命中丢失:\n" + out
 
@@ -501,7 +502,8 @@ def test_rrf_weights_prefer_vector_over_fts_at_equal_rank():
     store.add(2, ts(2026, 10, 3), "结果", "字面 rank 1", project="Qwen训练",
               vec=struct.pack("<2f", 0.8, 0.6))
 
-    ids = [eid for eid, _score in recall_mod._fuse(store, None, "q", 10, qvec=[1.0, 0.0])]
+    ids = [eid for eid, _score in recall_mod._fuse(
+        store, None, "q", 10, qvec=[1.0, 0.0], fts_weight=0.30)]
     assert ids == [1, 2], ids
 
     fts_first = [eid for eid, _score in recall_mod._fuse(
@@ -569,11 +571,11 @@ def test_vector_path_pure_python_matches_numpy():
     store.add(3, ts(2026, 10, 3), "教训", "USB 盘不能当训练盘",
               project="小主机", vec=vec_bytes(encoder, "USB 盘不能当训练盘"))
 
-    with_np = recall(store, encoder, "训练数据 放哪儿", budget_tokens=400)
+    with_np = recall(store, encoder, "训练数据 放哪儿", budget_tokens=400, min_score=0.0)
     saved = recall_mod._np
     recall_mod._np = None
     try:
-        without_np = recall(store, encoder, "训练数据 放哪儿", budget_tokens=400)
+        without_np = recall(store, encoder, "训练数据 放哪儿", budget_tokens=400, min_score=0.0)
     finally:
         recall_mod._np = saved
     ids_np = {int(m) for m in re.findall(r"#(\d+)", with_np)}
@@ -1820,6 +1822,96 @@ def test_recall_omits_unmatched_project_skeleton():
     assert len(segs) == 1, "应只返回单段命中:\n" + out
     assert "#1 " not in out, "未命中的最早决定不应再作为骨架强行注入:\n" + out
     assert "#5 " in out and "#9 " in out, out
+
+
+@test
+def test_default_pure_vector_skips_fts_and_degrades_without_encoder():
+    """默认 rrf_fts_weight=0.0 时有向量则完全跳过 fts_search；无 encoder 时退回纯 FTS。"""
+    encoder = FakeEncoder(64)
+    store = FakeStore()
+    store.add(1, ts(2026, 10, 2), "结果", "语义相近但字面不同",
+              project="P", vec=vec_bytes(encoder, "pure vector query"))
+    store.add(2, ts(2026, 10, 3), "结果", "pure vector query", project="P")
+
+    calls = 0
+    real_fts = store.fts_search
+
+    def spy_fts(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_fts(*args, **kwargs)
+
+    store.fts_search = spy_fts
+    out = recall(store, encoder, "pure vector query", budget_tokens=400)
+    assert calls == 0, f"fts_search must be skipped when fts_weight=0.0, got {calls}"
+    assert "#1 " in out and "#2 " not in out, out
+
+    degraded = recall(store, None, "pure vector query", budget_tokens=400)
+    assert calls >= 1, "without encoder, pure FTS fallback must run"
+    assert "#2 " in degraded, degraded
+
+
+@test
+def test_recency_rank_decay_and_exempt_kinds():
+    """项目内序号衰减仅对非 决定/教训 事件生效，且时间查询/include_stale 关闭。"""
+    import math
+    from eventmem_core.store import Store
+
+    def pack_cos(cos_val: float) -> bytes:
+        s = math.sqrt(max(0.0, 1.0 - cos_val * cos_val))
+        return struct.pack("<2f", cos_val, s)
+
+    class TwoDimEnc:
+        dim = 2
+
+        def encode(self, text, is_query=False):
+            return [1.0, 0.0]
+
+    enc = TwoDimEnc()
+    with tempfile.TemporaryDirectory() as tmp:
+        with Store(Path(tmp) / "events.db") as store:
+            store.add_project("P")
+            base = ts(2026, 1, 1)
+            old_res = store.add_event("结果", "old result", project="P", ts=base, vec=pack_cos(0.52))
+            old_dec = store.add_event("决定", "old decision", project="P", ts=base + 1, vec=pack_cos(0.52))
+            old_les = store.add_event("教训", "old lesson", project="P", ts=base + 2, vec=pack_cos(0.52))
+            strong_old = store.add_event("结果", "strong old result", project="P", ts=base + 3, vec=pack_cos(0.90))
+            for i in range(160):
+                store.add_event("尝试", f"filler {i}", project="P", ts=base + 10 + i, vec=pack_cos(0.0))
+            new_res = store.add_event("结果", "new result", project="P", ts=base + 500, vec=pack_cos(0.48))
+            u_old = store.add_event("结果", "unfiled old", ts=base, vec=pack_cos(0.0))
+            u_new = store.add_event("结果", "unfiled new", ts=base + 100, vec=pack_cos(0.0))
+
+            ranks = store.project_event_ranks([old_res, new_res, u_old, u_new])
+            assert ranks[new_res] == 0 and ranks[old_res] >= 160, ranks
+            assert ranks[u_new] == 0 and ranks[u_old] == 1, ranks
+
+            # 验证 _apply_recency_decay 精确排序（避免渲染层按 ts 倒序掩盖优先级）
+            raw_hits = [(strong_old, 0.90), (old_res, 0.52), (old_dec, 0.52), (old_les, 0.52), (new_res, 0.48)]
+            ev_map = {e["id"]: e for e in store.get_events([eid for eid, _ in raw_hits])}
+            vs = {eid: sc for eid, sc in raw_hits}
+            decayed = [eid for eid, _ in recall_mod._apply_recency_decay(store, raw_hits, ev_map, vec_scores=vs)]
+            assert decayed[0] == strong_old, decayed
+            assert decayed.index(old_dec) < decayed.index(new_res), decayed
+            assert decayed.index(old_les) < decayed.index(new_res), decayed
+            assert decayed.index(new_res) < decayed.index(old_res), decayed
+
+            # 在紧预算 recall 里：new_res（0.48）应挤掉 old_res（0.52*0.775=0.403）
+            # 而 include_stale=True 与时间查询（关闭衰减）下 old_res 应优先于 new_res。
+            tight = recall(store, enc, "q", budget_tokens=45, max_items=1, min_score=0.35,
+                           policy=RecallPolicy(rrf_vec_weight=1.0, rrf_fts_weight=0.0))
+            # strong_old 占 1 位；再给 3 位验证 dec/les/new_res 挤掉 old_res
+            top4 = recall(store, enc, "q", budget_tokens=500, max_items=4, min_score=0.35)
+            assert f"#{strong_old} " in top4 and f"#{old_dec} " in top4 and f"#{old_les} " in top4, top4
+            assert f"#{new_res} " in top4 and f"#{old_res} " not in top4, top4
+
+            hist = recall(store, enc, "q", budget_tokens=500, max_items=4, min_score=0.35,
+                          include_stale=True)
+            assert f"#{old_res} " in hist and f"#{new_res} " not in hist, hist
+
+            win = recall(store, enc, "q", budget_tokens=500, max_items=4, min_score=0.35,
+                         after="2025-12-31", before="2026-01-02")
+            assert f"#{old_res} " in win and f"#{new_res} " not in win, win
 
 
 def main() -> int:
