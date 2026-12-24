@@ -68,7 +68,7 @@ const CONSOLE_STORAGE_FILENAME = 'console-storage.json'
 const MAX_STORAGE_KEYS = 64
 const MAX_STORAGE_KEY_LEN = 128
 const MAX_STORAGE_VAL_LEN = 4096
-const HEAVY_ROUTE = /^(mem\/graph|mem\/events$|recalibrate\/|backfill\/|embed\/reembed$|dream\/)/
+const HEAVY_ROUTE = /^(run-once$|mem\/graph|mem\/events$|recalibrate\/|backfill\/|embed\/reembed$|dream\/)/
 
 /** Reject traversal, double slashes, escapes, fragments, and unexpected characters. */
 export function cleanRoute(raw) {

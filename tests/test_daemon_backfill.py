@@ -49,7 +49,12 @@ class BackfillAPI(unittest.TestCase):
                 return e.code, json.load(e)
 
     def test_preview_http_estimate_and_token(self):
-        status, body = self.request('backfill/preview', {'edges': {'session_recent': 2, 'margin': .8, 'poll_seconds': 12}})
+        status, body = self.request('backfill/preview', {
+            'edges': {
+                'session_recent': 2, 'margin': .8, 'poll_seconds': 12,
+                'schedule': 'interval', 'schedule_at': '03:30', 'schedule_weekday': 0,
+            },
+        })
         self.assertEqual(status, 200, body)
         self.assertEqual(body['event_count'], 3)
         self.assertEqual(body['observed_pairs'], 3)

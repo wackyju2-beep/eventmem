@@ -228,10 +228,12 @@ class FrontMemory:
             raise ValueError("user preferences file is too long")
 
     @classmethod
-    def _validate_summary(cls, summary: object) -> None:
+    def _validate_summary(cls, summary: object, *, allow_empty: bool = False) -> None:
         if not isinstance(summary, str):
             raise ValueError("project summary must be a string")
         lines = [line.strip() for line in summary.splitlines() if line.strip()]
+        if allow_empty and not lines:
+            return
         if len(lines) != 1:
             raise ValueError("project summary must contain exactly one non-empty line")
         if len(lines[0]) > cls.MAX_SUMMARY_CHARS:
@@ -562,7 +564,8 @@ class FrontMemory:
     def replace_project(self, name: str, *, summary: Optional[str] = None,
                         context: Optional[str] = None,
                         expected_summary: Optional[str] = None,
-                        expected_context: Optional[str] = None) -> dict[str, Any]:
+                        expected_context: Optional[str] = None,
+                        allow_empty_summary: bool = False) -> dict[str, Any]:
         """Replace one or both project files iff each expected value still matches.
 
         The comparison and the write are byte-exact.  When both files change, the
@@ -575,7 +578,7 @@ class FrontMemory:
         if summary is not None:
             if not isinstance(expected_summary, str):
                 raise ValueError("summary and expected_summary must be strings")
-            self._validate_summary(summary)
+            self._validate_summary(summary, allow_empty=allow_empty_summary)
         if context is not None:
             if not isinstance(context, str) or not isinstance(expected_context, str):
                 raise ValueError("context and expected_context must be strings")

@@ -26,7 +26,7 @@ const GET_ROUTES = [
 
 /** POST routes the console page actually calls. */
 const POST_ROUTES = [
-  /^pause$/, /^stop$/, /^switch$/, /^restart$/, /^shutdown$/, /^notices\/clear$/, /^edges\/clear$/, /^config$/, /^packs$/,
+  /^pause$/, /^stop$/, /^switch$/, /^restart$/, /^shutdown$/, /^run-once$/, /^notices\/clear$/, /^edges\/clear$/, /^config$/, /^packs$/,
   /^packs\/[A-Za-z0-9._-]+\/(config|delete)$/,
   /^backends\/[A-Za-z0-9._-]+\/(probe|start|stop)$/,
   /^install$/,
@@ -158,6 +158,7 @@ function allowed(method, route) {
 /** Per-route deadline: the graph page re-embeds a whole selection in one call. */
 function timeoutFor(cfg, route) {
   const base = Math.max(cfg.timeoutMs || 0, 20000)
+  if (route === 'run-once') return Math.max(base, HISTORY_TIMEOUT_MS)
   if (route.startsWith('mem/graph') || route === 'mem/events') return Math.max(base, GRAPH_TIMEOUT_MS)
   if (HISTORY_ROUTE.test(route)) return Math.max(base, HISTORY_TIMEOUT_MS)
   if (DREAM_ROUTE.test(route)) return Math.max(base, DREAM_TIMEOUT_MS)

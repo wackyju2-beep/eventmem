@@ -163,4 +163,14 @@ test('dreaming routes keep query strings, bodies, and deep-run timeouts', async 
   assert.equal(fragment.status, 404)
   const unknown = await handler(new Request('http://localhost/api/eventmem?path=' + encodeURIComponent('dream/claims/x/delete')))
   assert.equal(unknown.status, 404)
+
+  const runOnce = await handler(new Request('http://localhost/api/eventmem?path=run-once', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  }))
+  assert.equal(runOnce.status, 200)
+  const runOnceCall = calls.find((c) => c.path === '/api/run-once')
+  assert.ok(runOnceCall, 'run-once must be forwarded')
+  assert.equal(runOnceCall.options.timeoutMs, 180000)
 })

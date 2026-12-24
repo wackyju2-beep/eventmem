@@ -713,15 +713,28 @@ class Daemon:
             raise ValueError("base_url is required")
         if not _url_ok(base_url):
             raise ValueError("base_url must be a valid http(s):// URL")
-        api_key = str(base.api_key or "")
+
+        def _url_origin(value: str) -> tuple[str, str]:
+            if not value:
+                return ("", "")
+            parsed = urlsplit(value)
+            return (parsed.scheme.lower(), parsed.netloc.lower())
+
+        origin_changed = bool(base.base_url) and _url_origin(base_url) != _url_origin(base.base_url)
+        api_key = "" if origin_changed else str(base.api_key or "")
         new_key = str(raw.get("api_key") or "").strip()
         if new_key:
             api_key = new_key
         if raw.get("clear_api_key") and not new_key:
             api_key = ""
         env_given = "api_key_env" in raw
-        base_env = str(base.api_key_env or "").strip()
+        base_env = "" if origin_changed else str(base.api_key_env or "").strip()
         api_key_env = str(raw.get("api_key_env") or "").strip() if env_given else base_env
+        if api_key_env:
+            if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", api_key_env):
+                raise ValueError("api_key_env must be a valid environment variable name")
+            if api_key_env.upper().startswith("EVENTMEM_"):
+                raise ValueError("api_key_env cannot reference EVENTMEM_* variables")
         # The provider form never echoes stored secrets. Switching the env var (or
         # clearing it) intentionally drops the stored literal unless a new key was
         # typed, so a probe/list call can never keep using the old credential.
@@ -783,6 +796,10 @@ class Daemon:
                 for key, item in value.items():
                     if str(key) == "api_key" and isinstance(item, str) and len(item.strip()) >= 4:
                         secrets.add(item.strip())
+                    elif str(key) == "api_key_env" and isinstance(item, str) and item.strip():
+                        env_val = os.environ.get(item.strip(), "").strip()
+                        if len(env_val) >= 4:
+                            secrets.add(env_val)
                     else:
                         collect(item)
             elif isinstance(value, (list, tuple)):
@@ -795,6 +812,29 @@ class Daemon:
 
     def _dream_route_raw(self, method: str, tail: list[str],
                          body: Any = None) -> tuple[int, dict[str, Any]]:
+        def _error(exc: Exception) -> tuple[int, dict[str, Any]]:
+            message = str(exc)
+            if isinstance(exc, DreamConflictError):
+                err_body: dict[str, Any] = {"error": message}
+                if getattr(exc, "latest_diff", ""):
+                    err_body["latest_diff"] = exc.latest_diff
+                details = getattr(exc, "details", None)
+                if isinstance(details, dict):
+                    for key, value in details.items():
+                        err_body.setdefault(key, value)
+                return 409, err_body
+            if isinstance(exc, FrontConflict):
+                return 409, {"error": message}
+            if isinstance(exc, DreamingLLMError):
+                return 502, {"error": message}
+            if isinstance(exc, (DreamValidationError, ValueError)):
+                if "not found" in message:
+                    return 404, {"error": message}
+                return 400, {"error": message}
+            if isinstance(exc, KeyError):
+                return 404, {"error": "not found"}
+            return 400, {"error": message}
+
         engine = self.dream_engine()
         if method == "GET" and tail == ["claims"]:
             statuses = None
@@ -924,28 +964,6 @@ class Daemon:
                 except (TypeError, ValueError):
                     pass
             return 200, {"runs": engine.store.dream_runs(limit)}
-        def _error(exc: Exception) -> tuple[int, dict[str, Any]]:
-            message = str(exc)
-            if isinstance(exc, DreamConflictError):
-                body: dict[str, Any] = {"error": message}
-                if getattr(exc, "latest_diff", ""):
-                    body["latest_diff"] = exc.latest_diff
-                details = getattr(exc, "details", None)
-                if isinstance(details, dict):
-                    for key, value in details.items():
-                        body.setdefault(key, value)
-                return 409, body
-            if isinstance(exc, FrontConflict):
-                return 409, {"error": message}
-            if isinstance(exc, DreamingLLMError):
-                return 502, {"error": message}
-            if isinstance(exc, (DreamValidationError, ValueError)):
-                if "not found" in message:
-                    return 404, {"error": message}
-                return 400, {"error": message}
-            if isinstance(exc, KeyError):
-                return 404, {"error": "not found"}
-            return 400, {"error": message}
 
         if method == "POST" and tail == ["models"]:
             try:
@@ -1385,6 +1403,8 @@ class Daemon:
             if key == 'cross_kinds':
                 if not isinstance(value, list) or any(not isinstance(v, str) or v not in KINDS for v in value):
                     raise ValueError('cross_kinds must be an array of known event kinds')
+                continue
+            if key in {'schedule', 'schedule_at', 'schedule_weekday'}:
                 continue
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise ValueError(f'{key} must be a finite number')
@@ -2723,6 +2743,24 @@ class _Handler(BaseHTTPRequestHandler):
         return hmac.compare_digest(header.encode("utf-8", "surrogatepass"),
                                    ("Bearer " + token).encode("utf-8", "surrogatepass"))
 
+    def _is_loopback_bind(self) -> bool:
+        addr = self.server.server_address[0] if self.server and self.server.server_address else ""
+        return str(addr).strip().lower() in ("127.0.0.1", "::1", "localhost")
+
+    @staticmethod
+    def _is_loopback_host(host_header: str) -> bool:
+        raw = str(host_header or "").strip()
+        if not raw:
+            return False
+        try:
+            parsed = urlsplit(f"http://{raw}")
+        except ValueError:
+            return False
+        if (parsed.username is not None or parsed.password is not None
+                or parsed.path != "" or parsed.query != "" or parsed.fragment != ""):
+            return False
+        return (parsed.hostname or "").lower() in ("127.0.0.1", "localhost", "::1")
+
     def _same_origin(self) -> bool:
         """Reject a browser POST from another site (CSRF), while allowing non-browser clients.
 
@@ -2736,10 +2774,25 @@ class _Handler(BaseHTTPRequestHandler):
             parsed = urlsplit(origin)
         except ValueError:
             return False
-        host = str(self.headers.get("Host") or "").lower()
+        host = str(self.headers.get("Host") or "").strip().lower()
+        if self._is_loopback_bind() and not self._is_loopback_host(host) and not self._authorized():
+            return False
         return parsed.scheme in ("http", "https") and parsed.netloc.lower() == host
 
     def _dispatch(self, method: str) -> None:
+        if self._is_loopback_bind() and not self.daemon.api_token:
+            host = str(self.headers.get("Host") or "").strip()
+            if host and not self._is_loopback_host(host):
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = 0
+                if 0 < length <= 65536:
+                    try:
+                        self.rfile.read(length)
+                    except OSError:
+                        pass
+                return self._send_json(403, {"error": "forbidden Host header"})
         split_url = urlsplit(self.path)
         path = split_url.path
         if method == "GET" and not path.startswith("/api/"):

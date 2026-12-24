@@ -598,7 +598,8 @@ class DreamingEngine:
             if snap["summary"] != expected:
                 raise FrontConflict(snap)
             self.front.replace_project(scope, summary=new, expected_summary=expected,
-                                       expected_context=snap["context"])
+                                       expected_context=snap["context"],
+                                       allow_empty_summary=(new == ""))
         else:
             if snap["context"] != expected:
                 raise FrontConflict(snap)
@@ -609,7 +610,7 @@ class DreamingEngine:
         if file == USER_FILE:
             self.front._validate_user(raw)  # noqa: SLF001 - shared validation contract
         elif file == SUMMARY_FILE:
-            self.front._validate_summary(raw)  # noqa: SLF001
+            self.front._validate_summary(raw, allow_empty=(raw == ""))  # noqa: SLF001
         else:
             if len(raw) > FrontMemory.MAX_CONTEXT_FILE_CHARS:
                 raise DreamValidationError("project context is too long")
@@ -869,11 +870,25 @@ class DreamingEngine:
                         if vtext and vtext not in forbidden:
                             forbidden.append(vtext)
 
-                # Only documents containing a deleted claim's line are touched.  Manual
-                # entries elsewhere (even in the same file) stay byte-for-byte intact.
+                # Only documents containing a deleted or scrubbed claim's line are touched.
+                # Manual entries elsewhere (even in the same file) stay byte-for-byte intact.
+                scrub_set = linked - delete_set
+                scrub_texts: dict[str, str] = {}
+                for cid in scrub_set:
+                    claim = claim_by_id.get(cid)
+                    if not claim or claim.get("status") not in (*ACTIVE_STATUSES, "proposed"):
+                        continue
+                    old_text = str(claim.get("text") or "")
+                    new_text = old_text
+                    for needle in forbidden:
+                        if needle and needle in new_text:
+                            new_text = new_text.replace(needle, "[forgotten]")
+                    if new_text != old_text:
+                        scrub_texts[cid] = new_text
                 files_to_read: set[tuple[str, str]] = set()
                 for claim in all_claims:
-                    if str(claim["id"]) in delete_set:
+                    cid = str(claim["id"])
+                    if cid in delete_set or cid in scrub_texts:
                         files_to_read.add((str(claim["scope"]), str(claim["file"])))
                 ev_project = event.get("project")
                 if not files_to_read:
@@ -895,20 +910,27 @@ class DreamingEngine:
                     working[key] = raw
                 for claim in all_claims:
                     cid = str(claim["id"])
-                    if cid not in delete_set:
-                        continue
                     if claim.get("status") not in (*ACTIVE_STATUSES, "proposed"):
                         continue
                     key = (str(claim["scope"]), str(claim["file"]))
                     if key not in working:
                         continue
-                    try:
-                        working[key] = _remove_item_line(
-                            working[key], str(claim["file"]), str(claim.get("section") or ""),
-                            str(claim.get("text") or ""),
-                        )
-                    except FrontConflict:
-                        pass
+                    if cid in delete_set:
+                        try:
+                            working[key] = _remove_item_line(
+                                working[key], str(claim["file"]), str(claim.get("section") or ""),
+                                str(claim.get("text") or ""),
+                            )
+                        except FrontConflict:
+                            pass
+                    elif cid in scrub_texts:
+                        try:
+                            working[key] = _replace_item_line(
+                                working[key], str(claim["file"]), str(claim.get("section") or ""),
+                                str(claim.get("text") or ""), scrub_texts[cid],
+                            )
+                        except FrontConflict:
+                            pass
                 changed_files: list[dict[str, Any]] = []
                 for key, after in working.items():
                     before = originals[key]

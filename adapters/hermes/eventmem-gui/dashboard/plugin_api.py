@@ -45,12 +45,16 @@ TIMEOUT = 15.0
 LONG_TIMEOUT = 180.0
 _DREAM_LONG_ROUTE = re.compile(
     r"^(?:dream/runs(?:/\d+/(?:resume|followup))?|dream/(?:models|probe|incremental)"
-    r"|dream/claims/[A-Za-z0-9._-]+/revise)$")
+    r"|dream/claims/[A-Za-z0-9._-]+/revise"
+    r"|run-once|(?:recalibrate|backfill)/(?:preview|apply|start)"
+    r"|embed/reembed|mem/graph/(?:events|semantic))$")
 
 
 def _timeout_for(path: str) -> float:
-    """Per-route timeout: Dreaming run starts/resumes/follow-ups can take minutes."""
+    """Per-route timeout: Dreaming and heavy maintenance routes can take minutes."""
     route = path.lstrip("/")
+    if route.startswith("api/"):
+        route = route[4:]
     return LONG_TIMEOUT if _DREAM_LONG_ROUTE.match(route) else TIMEOUT
 
 

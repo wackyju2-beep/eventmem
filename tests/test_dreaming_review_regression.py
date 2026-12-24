@@ -1381,6 +1381,143 @@ class FourthReview(unittest.TestCase):
         self.assertEqual(self.mem.front.user_snapshot()["text"], "- 默认用日语\n", code)
         self.assertEqual(code, 409)
 
+    def test_v070_critical_stage_b_summary_add_and_apply_idempotency(self):
+        from eventmem_core.dreaming import _sha
+        eid = self.mem.add_event("决定", "项目 alpha 是测试总结", viewpoint="user", project="alpha")
+        scope = {"current_project": "alpha", "modifiable_targets": ["project:alpha"]}
+        payload = {
+            "verifications": [],
+            "proposals": [{
+                "operation": "ADD", "project": "alpha", "file": "summary.md", "section": "summary",
+                "new_text": "alpha 项目总结一句", "support_event_ids": [eid],
+                "reason": "init summary", "confidence": 0.9,
+            }],
+        }
+        engine = deep_engine(self.mem, client=fixture.DeepFakeClient())
+        ev_fps = {str(eid): engine._event_fp(eid)}
+        # 1) Stage B ADD on empty summary.md succeeds (no NameError on _summary_text).
+        res_empty = engine._validate_stage_b(
+            payload, scope, {eid},
+            {"claims": {}, "docs": {"alpha|summary.md": ""},
+             "files": {"alpha|summary.md": _sha("")}, "event_fps": ev_fps},
+            revision=1, now=1000.0,
+        )
+        self.assertEqual(res_empty["conflicts"], [])
+        self.assertEqual(len(res_empty["proposals"]), 1)
+        # 2) Stage B ADD on non-empty different summary records a clean conflict.
+        self.mem.front.write_summary("alpha", "已有总结")
+        non_empty = self.mem.front.project_snapshot("alpha")["summary"]
+        res_ne = engine._validate_stage_b(
+            payload, scope, {eid},
+            {"claims": {}, "docs": {"alpha|summary.md": non_empty},
+             "files": {"alpha|summary.md": _sha(non_empty)}, "event_fps": ev_fps},
+            revision=1, now=1000.0,
+        )
+        self.assertEqual(res_ne["proposals"], [])
+        self.assertTrue(any("summary ADD would overwrite" in str(c.get("reason"))
+                            for c in res_ne["conflicts"]))
+        self.mem.front.replace_project("alpha", summary="", expected_summary=non_empty,
+                                       allow_empty_summary=True)
+
+        # 3) End-to-end Deep run ADD on empty summary.md + apply idempotency + conflict check + rollback.
+        client = fixture.DeepFakeClient(stage_b=[payload])
+        engine, run = self.run_deep(client, mode="all")
+        self.assertEqual(run["status"], "ok", run.get("error"))
+        p = run["detail"]["proposals"][0]
+        decisions = [{"claim_id": p["claim_id"], "action": "accept"}]
+        first = engine.apply(run["id"], {
+            "revision": run["detail"]["revision"],
+            "idempotency_key": "crit-idem-1",
+            "decisions": decisions,
+        })
+        self.assertTrue(first["ok"])
+        retry = engine.apply(run["id"], {
+            "revision": run["detail"]["revision"],
+            "idempotency_key": "crit-idem-1",
+            "decisions": decisions,
+        })
+        self.assertTrue(retry["idempotent"])
+        self.assertEqual(retry["applied"], first["applied"])
+        self.assertEqual(retry["run_id"], first["run_id"])
+        self.assertEqual(retry["revision"], first["revision"])
+        with self.assertRaises(DreamConflictError):
+            engine.apply(run["id"], {
+                "revision": run["detail"]["revision"],
+                "idempotency_key": "crit-idem-1",
+                "decisions": [{"claim_id": p["claim_id"], "action": "reject"}],
+            })
+
+        rb = engine.rollback(run["id"], {"idempotency_key": "crit-rb-1"})
+        self.assertTrue(rb["ok"])
+        self.assertEqual(self.mem.front.project_snapshot("alpha")["summary"], "")
+
+    def test_v070_critical_forget_scrub_and_summary_removal(self):
+        e1 = self.mem.add_event("决定", "秘密代号PHOENIX", viewpoint="user", project="alpha")
+        e2 = self.mem.add_event("决定", "补充公开事实", viewpoint="user", project="alpha")
+        self.assertEqual(self.inc([
+            {"operation": "ADD", "file": "context.md", "section": "facts",
+             "text": "代号秘密代号PHOENIX已启用", "evidence": [e1, e2]},
+            {"operation": "ADD", "file": "summary.md", "section": "summary",
+             "text": "秘密代号PHOENIX总结", "evidence": [e1]},
+        ], "alpha")["status"], "ok")
+        self.assertTrue(self.mem.forget(e1))
+        intents = self.store.dream_intent_list()
+        self.assertFalse(any(i.get("status") == "conflict" for i in intents), intents)
+        self.assertEqual(self.mem.front.project_snapshot("alpha")["summary"], "")
+        with self.assertRaises(ValueError):
+            self.mem.front.write_summary("alpha", "")
+        e3 = self.mem.add_event("决定", "新总结依据", viewpoint="user", project="alpha")
+        self.assertEqual(self.inc([
+            {"operation": "ADD", "file": "summary.md", "section": "summary",
+             "text": "待驳回总结", "evidence": [e3]},
+        ], "alpha")["status"], "ok")
+        sclaim = next(c for c in self.store.dream_claim_list(scope="alpha")
+                      if c["file"] == "summary.md" and c["status"] == "pending")
+        self.mem.dreaming_engine().reject_claim(sclaim["id"], version=int(sclaim["version"]))
+        self.assertEqual(self.mem.front.project_snapshot("alpha")["summary"], "")
+        e4 = self.mem.add_event("决定", "再建总结", viewpoint="user", project="alpha")
+        self.assertEqual(self.inc([
+            {"operation": "ADD", "file": "summary.md", "section": "summary",
+             "text": "待退役总结", "evidence": [e4]},
+        ], "alpha")["status"], "ok")
+        sclaim2 = next(c for c in self.store.dream_claim_list(scope="alpha")
+                       if c["file"] == "summary.md" and c["text"] == "待退役总结")
+        eng = self.mem.dreaming_engine()
+        eng.confirm_claim(sclaim2["id"], version=int(sclaim2["version"]))
+        sclaim2 = self.store.dream_claim_get(sclaim2["id"])
+        self.store.dream_claim_update(sclaim2["id"], status="proposed", updated_ts=2000.0)
+        self.store.dream_change_add(
+            idempotency_key=f"retire-sum:{sclaim2['id']}", claim_id=sclaim2["id"],
+            run_id=None, operation="RETIRE", status="pending_confirmation",
+            target_version=int(sclaim2["version"]), evidence_ids=[e4], reason="retire",
+            payload={"scope": "alpha", "proposed_text": "待退役总结", "previous_status": "human_confirmed"},
+            created_ts=2000.0,
+        )
+        eng.confirm_claim(sclaim2["id"], version=int(sclaim2["version"]))
+        self.assertEqual(self.mem.front.project_snapshot("alpha")["summary"], "")
+
+    def test_v070_critical_store_forget_scrub_text_claim_id(self):
+        eng = self.mem.dreaming_engine()
+        e3 = self.mem.add_event("决定", "事件三", viewpoint="user", project="alpha")
+        e4 = self.mem.add_event("决定", "事件四", viewpoint="user", project="alpha")
+        c_del = eng._insert_claim(
+            scope="alpha", file="context.md", section="facts",
+            text="被删断言XYZ", status="human_confirmed", now=1002.0,
+            run_id=None, source="test", reason="test", base_version=None, evidence=[e3],
+        )
+        c_keep = eng._insert_claim(
+            scope="alpha", file="context.md", section="facts",
+            text="存活引用被删断言XYZ内容", status="human_confirmed", now=1002.0,
+            run_id=None, source="test", reason="test", base_version=None, evidence=[e4],
+        )
+        self.store.dream_forget_scrub(
+            e3, ["被删断言XYZ"], [c_del], now=1003.0, scrub_claim_ids=[c_keep],
+            scope="alpha", project_id=None,
+        )
+        kept = self.store.dream_claim_get(c_keep)
+        self.assertIsNotNone(kept)
+        self.assertEqual(kept["text"], "存活引用[forgotten]内容")
+
 
 if __name__ == '__main__':
     unittest.main()

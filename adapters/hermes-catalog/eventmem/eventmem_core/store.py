@@ -2807,7 +2807,7 @@ class Store:
                     self._db.execute(
                         "UPDATE dream_claims SET text = ?, text_sha = ? WHERE id = ?",
                         (new_text, hashlib.sha256(new_text.encode("utf-8")).hexdigest(),
-                         int(row["id"])),
+                         str(row["id"])),
                     )
             ver_rows = self._db.execute(
                 "SELECT id, claim_id, text, evidence, invalidated FROM dream_versions").fetchall()

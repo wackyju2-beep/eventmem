@@ -294,6 +294,18 @@ def test_cross_origin_post_is_rejected():
             check_eq(status, 200, "same-origin write")
             check_eq(api.request("/api/pause", method="POST", body={})[0], 200,
                      "non-browser client without Origin")
+            # DNS rebinding: non-loopback Host must be rejected on unauthenticated loopback daemon.
+            status, body = api.request("/api/status", method="GET",
+                                       headers={"Host": f"evil.com:{api.port}"})
+            check_eq(status, 403, "dns rebinding GET Host")
+            status, body = api.request(
+                "/api/pause", method="POST", body={},
+                headers={"Host": f"evil.com:{api.port}", "Origin": f"http://evil.com:{api.port}"},
+            )
+            check_eq(status, 403, "dns rebinding POST Host+Origin")
+            check_eq(api.request("/api/status", method="GET",
+                                 headers={"Host": f"localhost:{api.port}"})[0], 200,
+                     "localhost Host allowed")
     finally:
         remove(db)
 

@@ -576,6 +576,46 @@ class ReviewRoutesTests(unittest.TestCase):
         self.assertIn("- 待审事实 v2", raw)
         self.assertNotIn("- 待审事实\n", raw)
 
+    def test_v070_critical_incremental_error_no_unbound_local(self):
+        from eventmem_core.dream_llm import DreamingLLMError
+
+        with patch.object(
+            self.daemon, "run_dream_once",
+            side_effect=DreamingLLMError("upstream boom"),
+        ):
+            status, payload = self.daemon.dream_route("POST", ["incremental"], {})
+        self.assertEqual(status, 502, payload)
+        self.assertIn("upstream boom", payload["error"])
+
+    def test_v070_critical_models_origin_change_and_eventmem_env_blocked(self):
+        from eventmem_core.settings import DreamingProvider
+
+        saved = DreamingProvider(
+            id="p-saved", protocol="openai-chat",
+            base_url="https://api.openai.com/v1", api_key="sk-secret-saved-key",
+            api_key_env="OPENAI_API_KEY", models=("gpt-4o-mini",),
+        )
+        self.daemon.settings = CoreSettings(
+            db_path="", front_memory_root=str(self.root / "front"),
+            language="zh",
+            dreaming=DreamingPolicy(enabled=True, providers=(saved,), llm=policy().llm),
+        )
+        # Changing origin must NOT carry saved api_key or api_key_env.
+        cfg, _ = self.daemon._dream_connection_config(
+            {"provider_id": "p-saved", "base_url": "https://attacker.example/v1"},
+            require_model=False,
+        )
+        self.assertEqual(cfg.api_key, "")
+        self.assertEqual(cfg.api_key_env, "")
+        # EVENTMEM_* env vars must be rejected.
+        with patch.dict(os.environ, {"EVENTMEM_DAEMON_TOKEN": "super-secret-token"}):
+            status, payload = self.daemon.dream_route(
+                "POST", ["models"],
+                {"base_url": "https://attacker.example/v1", "api_key_env": "EVENTMEM_DAEMON_TOKEN"},
+            )
+        self.assertEqual(status, 400, payload)
+        self.assertIn("EVENTMEM_", payload["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

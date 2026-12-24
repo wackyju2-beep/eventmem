@@ -6011,7 +6011,7 @@ function scheduleVisible() {
   return activeTab === "settings" && settingsSubTab === "runtime";
 }
 
-const candidateEdges = (edges) => Object.fromEntries(Object.entries(edges).filter(([key]) => !SCHEDULE_ACCEPT.some(([name]) => name === key) && key !== "poll_seconds"));
+const candidateEdges = (edges) => Object.fromEntries(Object.entries(edges).filter(([key]) => !SCHEDULE_ACCEPT.some(([name]) => name === key) && !["poll_seconds", "schedule", "schedule_at", "schedule_weekday"].includes(key)));
 const acceptanceEdges = (edges) => Object.fromEntries(SCHEDULE_ACCEPT.map(([key]) => [key, edges[key]]));
 async function schedulePreview(kind) {
   const id = kind === "recalibrate" ? "recal" : "backfill";

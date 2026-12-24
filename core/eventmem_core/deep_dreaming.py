@@ -37,6 +37,7 @@ from .dreaming import (
     _replace_item_line,
     _relations_evidence,
     _sha,
+    _summary_text,
 )
 from .front_memory import FrontConflict as _FrontConflict  # noqa: F401
 
@@ -3416,10 +3417,14 @@ class DeepDreamingEngine:
             if existing is not None:
                 if existing.get("operation") != "deep_apply" or int(existing.get("run_id") or 0) != int(run_id):
                     raise DreamConflictError("idempotency_key was already used by another operation")
-                try:
-                    payload = json.loads(existing.get("payload") or "{}")
-                except (TypeError, ValueError):
-                    payload = {}
+                raw_payload = existing.get("payload")
+                if isinstance(raw_payload, dict):
+                    payload = raw_payload
+                else:
+                    try:
+                        payload = json.loads(raw_payload or "{}")
+                    except (TypeError, ValueError):
+                        payload = {}
                 if isinstance(payload, dict):
                     payload = dict(payload)
                     stored_fp = payload.pop("request_fp", None)
