@@ -143,7 +143,9 @@ class RecallPolicy:
     skeleton_max: int = 5
     top_k: int = 20
     max_items: int = 12
-    min_score: float = 0.35
+    min_score: float = 0.62
+    #: 相对 Top-1 截断窗口（sim >= max(min_score, top1 - top1_margin)）；0 关闭；时间查询自动关闭。
+    top1_margin: float = 0.05
     rrf_k: int = 60
     #: RRF 两路的相对权重（0–1）。默认纯向量（1.0 / 0.0）：fts_weight=0 时直接跳过
     #: FTS 计算以省 CPU，仅在编码器不可用时自动退回纯 FTS。
@@ -637,6 +639,16 @@ def _validate(policy: Any, name: str, warn) -> None:
             return False
         if policy.rrf_k < 1 or policy.max_items < 1 or policy.top_k < 1:
             warn(f"{name}.* 计数必须 ≥1；用默认值")
+            return False
+        ms = policy.min_score
+        if (isinstance(ms, bool) or not isinstance(ms, (int, float))
+                or not math.isfinite(float(ms)) or not (0.0 <= float(ms) <= 1.0)):
+            warn(f"{name}.min_score={ms} 必须在 0–1；用默认值")
+            return False
+        tm = policy.top1_margin
+        if (isinstance(tm, bool) or not isinstance(tm, (int, float))
+                or not math.isfinite(float(tm)) or not (0.0 <= float(tm) <= 1.0)):
+            warn(f"{name}.top1_margin={tm} 必须在 0–1；用默认值")
             return False
         if not 0.0 <= policy.rrf_vec_weight <= 1.0:
             warn(f"{name}.rrf_vec_weight 必须在 0–1；用默认值")

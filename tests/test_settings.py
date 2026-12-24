@@ -57,7 +57,7 @@ def test_defaults_are_the_pre_split_values() -> None:
     check_eq((e.max_fail_streak, e.poll_seconds, e.first_run_hours), (3, 60.0, 24.0), "worker")
     check_eq(e.cross_kinds, ("变更", "决定"), "cross kinds")
     check_eq((r.budget_tokens, r.skeleton_budget, r.skeleton_max), (600, 850, 5), "recall budgets")
-    check_eq((r.top_k, r.max_items, r.min_score), (20, 12, 0.35), "recall fusion")
+    check_eq((r.top_k, r.max_items, r.min_score, r.top1_margin), (20, 12, 0.62, 0.05), "recall fusion")
     check_eq((r.rrf_k, r.chain_max_depth, r.repeat_max), (60, 1, 8), "recall knobs")
     check_eq((r.rrf_vec_weight, r.rrf_fts_weight), (1.0, 0.0), "weighted rrf")
     check_eq((r.recency_rank_half_life, r.recency_rank_floor), (80.0, 0.70), "recency rank decay")
@@ -154,11 +154,15 @@ def test_unknown_keys_are_ignored_with_a_warning() -> None:
 def test_project_suggest_policy_apply_and_validation() -> None:
     good = apply(CoreSettings(), {
         "recall": {
+            "min_score": "0.65",
+            "top1_margin": "0.08",
             "project_suggest_min_score": "0.55",
             "project_suggest_margin": 0.1,
             "project_centroid_recent": "12",
         }
     })
+    check_eq(good.recall.min_score, 0.65, "coerced recall min_score")
+    check_eq(good.recall.top1_margin, 0.08, "coerced top1_margin")
     check_eq(good.recall.project_suggest_min_score, 0.55, "coerced min score")
     check_eq(good.recall.project_suggest_margin, 0.1, "margin")
     check_eq(good.recall.project_centroid_recent, 12, "centroid recent")
@@ -166,6 +170,14 @@ def test_project_suggest_policy_apply_and_validation() -> None:
     for bad_recall in (
         {"project_suggest_min_score": -0.01},
         {"project_suggest_min_score": 1.01},
+        {"min_score": -0.01},
+        {"min_score": 1.01},
+        {"min_score": float("nan")},
+        {"min_score": float("inf")},
+        {"top1_margin": -0.01},
+        {"top1_margin": 1.01},
+        {"top1_margin": float("nan")},
+        {"top1_margin": float("inf")},
         {"project_suggest_min_score": float("nan")},
         {"project_suggest_margin": -0.1},
         {"project_suggest_margin": 1.2},

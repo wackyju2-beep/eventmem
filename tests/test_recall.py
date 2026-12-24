@@ -1901,11 +1901,11 @@ def test_recency_rank_decay_and_exempt_kinds():
             tight = recall(store, enc, "q", budget_tokens=45, max_items=1, min_score=0.35,
                            policy=RecallPolicy(rrf_vec_weight=1.0, rrf_fts_weight=0.0))
             # strong_old 占 1 位；再给 3 位验证 dec/les/new_res 挤掉 old_res
-            top4 = recall(store, enc, "q", budget_tokens=500, max_items=4, min_score=0.35)
+            top4 = recall(store, enc, "q", budget_tokens=500, max_items=4, min_score=0.35, top1_margin=0.0)
             assert f"#{strong_old} " in top4 and f"#{old_dec} " in top4 and f"#{old_les} " in top4, top4
             assert f"#{new_res} " in top4 and f"#{old_res} " not in top4, top4
 
-            hist = recall(store, enc, "q", budget_tokens=500, max_items=4, min_score=0.35,
+            hist = recall(store, enc, "q", budget_tokens=500, max_items=4, min_score=0.35, top1_margin=0.0,
                           include_stale=True)
             assert f"#{old_res} " in hist and f"#{new_res} " not in hist, hist
 
@@ -1926,6 +1926,45 @@ def test_user_cue_render_and_embed_text() -> None:
     assert line_cue == "#7 结果 问：为什么 崩溃｜已修复", f"user_cue rendered concisely: {line_cue!r}"
     assert EventMem._event_embed_text("结果", "已修复", "eventmem") == "[eventmem] 结果 已修复", "plain embed"
     assert EventMem._event_embed_text("结果", "已修复", "eventmem", user_cue="为什么崩溃") == "[eventmem] 结果 问：为什么崩溃｜已修复", "embed text includes user_cue"
+
+
+@test
+def test_min_score_and_top1_margin_cutoff() -> None:
+    """Default min_score=0.62 and top1_margin=0.05 enforce absolute + relative cutoff (disabled on time queries)."""
+    import math
+    from eventmem_core.settings import RecallPolicy
+
+    pol = RecallPolicy()
+    assert pol.min_score == 0.62, pol.min_score
+    assert pol.top1_margin == 0.05, pol.top1_margin
+
+    def make_vec(cos_val: float) -> list[float]:
+        return [cos_val, math.sqrt(max(0.0, 1.0 - cos_val * cos_val))]
+
+    class FixedQ:
+        def encode(self, text: str, is_query: bool = False) -> list[float]:
+            return [1.0, 0.0]
+
+    store = FakeStore()
+    store.add(1, 1700000100.0, "结果", "c80", project="p", vec=make_vec(0.80))
+    store.add(2, 1700000200.0, "结果", "c76", project="p", vec=make_vec(0.76))
+    store.add(3, 1700000300.0, "结果", "c75", project="p", vec=make_vec(0.75))
+    store.add(4, 1700000400.0, "结果", "c74", project="p", vec=make_vec(0.74))
+    store.add(5, 1700000500.0, "结果", "c65", project="p", vec=make_vec(0.65))
+
+    out_default = recall(store, FixedQ(), "q", budget_tokens=500, policy=pol)
+    assert "#1" in out_default and "#2" in out_default and "#3" in out_default, out_default
+    assert "#4" not in out_default and "#5" not in out_default, out_default
+
+    out_no_margin = recall(store, FixedQ(), "q", budget_tokens=500, policy=pol, top1_margin=0.0)
+    assert "#4" in out_no_margin and "#5" in out_no_margin, out_no_margin
+
+    out_time = recall(store, FixedQ(), "q", budget_tokens=500, policy=pol, after=1700000000.0)
+    assert "#4" in out_time and "#5" in out_time, out_time
+
+    store_low = FakeStore()
+    store_low.add(9, 1700000100.0, "结果", "c60", project="p", vec=make_vec(0.60))
+    assert recall(store_low, FixedQ(), "q", budget_tokens=500, policy=pol) == ""
 
 
 def main() -> int:

@@ -48,6 +48,7 @@ RRF_VEC_WEIGHT = _POLICY.rrf_vec_weight
 RRF_FTS_WEIGHT = _POLICY.rrf_fts_weight
 #: 不做序号衰减的事件类型（决定与教训长期有效）。
 DECAY_EXEMPT_KINDS = frozenset({"决定", "教训"})
+TOP1_MARGIN = _POLICY.top1_margin
 RECENCY_RANK_HALF_LIFE = _POLICY.recency_rank_half_life
 RECENCY_RANK_FLOOR = _POLICY.recency_rank_floor
 #: 失效直命中在装填优先级里的秩惩罚：排到约第 6 条之后，而不是无条件踢到队尾。
@@ -323,6 +324,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
            qvec: "list[float] | None" = None,
            now: float | None = None,
            min_score: "float | None" = None, max_items: "int | None" = None,
+           top1_margin: "float | None" = None,
            stale_rank_penalty: "int | None" = None,
            after: "str | float | None" = None,
            before: "str | float | None" = None,
@@ -371,11 +373,14 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
     # after/before 下发到两路检索的 SQL：否则近期事件一多，历史时间窗会被全局 top-N 挤空。
     pool = max(int(top_k), 40) if time_query else int(top_k)
     vec_scores: dict[int, float] = {}
+    eff_top1_margin = 0.0 if time_query else (
+        pol.top1_margin if top1_margin is None else float(top1_margin)
+    )
     hits = _fuse(store, encoder, q, pool, float(min_score), qvec=qvec,
                  rrf_k=pol.rrf_k, vec_weight=pol.rrf_vec_weight,
                  fts_weight=pol.rrf_fts_weight,
                  after_ts=after_ts, before_ts=before_ts,
-                 vec_scores=vec_scores)
+                 vec_scores=vec_scores, top1_margin=eff_top1_margin)
     if not hits:
         return ""
 
@@ -752,12 +757,13 @@ def _apply_recency_decay(
 
 
 def _fuse(store, encoder, query: str, top_k: int,
-          min_score: float = 0.35, qvec: "list[float] | None" = None,
+          min_score: float = _POLICY.min_score, qvec: "list[float] | None" = None,
           rrf_k: int = RRF_K, vec_weight: float = RRF_VEC_WEIGHT,
           fts_weight: float = RRF_FTS_WEIGHT,
           after_ts: "float | None" = None,
           before_ts: "float | None" = None,
-          vec_scores: "dict[int, float] | None" = None) -> list[tuple[int, float]]:
+          vec_scores: "dict[int, float] | None" = None,
+          top1_margin: float = 0.0) -> list[tuple[int, float]]:
     """向量 top-k + FTS top-k → 加权 RRF（k=60）。任一路为空也能工作。
 
     默认纯向量（向量 1.0、FTS 0.0）：权重 ``<= 0`` 的通道被完全跳过（不 encode、不查库）
@@ -780,6 +786,9 @@ def _fuse(store, encoder, query: str, top_k: int,
         if qvec is not None:
             vhits = _vector_search(store, qvec, top_k, min_score,
                                    after_ts=after_ts, before_ts=before_ts)
+            if vhits and float(top1_margin) > 0.0:
+                cutoff = max(float(min_score), float(vhits[0][1]) - float(top1_margin))
+                vhits = [(eid, sim) for eid, sim in vhits if float(sim) >= cutoff - 1e-6]
             vec_ran = True
             if vec_scores is not None:
                 for eid, sim in vhits:
