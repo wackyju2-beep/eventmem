@@ -19,8 +19,12 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 for pkg in react react-dom; do
-  [ -d "$MODULES/$pkg" ] || { echo "missing $MODULES/$pkg — set HERMES_NODE_MODULES" >&2; exit 1; }
-  ln -s "$MODULES/$pkg" "$WORK/node_modules_$pkg"
+  pkg_dir="$MODULES/$pkg"
+  if [ ! -d "$pkg_dir" ] && [ -d "$MODULES/.pnpm" ]; then
+    pkg_dir="$(ls -d "$MODULES"/.pnpm/${pkg}@*/node_modules/$pkg 2>/dev/null | head -1 || true)"
+  fi
+  [ -n "$pkg_dir" ] && [ -d "$pkg_dir" ] || { echo "missing $MODULES/$pkg — set HERMES_NODE_MODULES" >&2; exit 1; }
+  ln -s "$pkg_dir" "$WORK/node_modules_$pkg"
 done
 mkdir -p "$WORK/node_modules/@hermes/plugin-sdk"
 mv "$WORK/node_modules_react" "$WORK/node_modules/react"
@@ -48,7 +52,26 @@ seed = (
 text = text.replace("const NI = (v) =>", seed + "const NI = (v) =>", 1)
 text = text.replace("useState({ data: null, error: '' })", "useState({ data: __can(path), error: '' })", 1)
 text = text.replace("useState({ data: null, error: '' })", "useState({ data: __can(key), error: '' })", 1)
-text += "\nexport { Overview, Backends, Models, Schedule, Logs, GraphTab, Console }\n"
+old_resource = "const [view, setView] = useState({ data:null, error:'', status:0, loading:true })"
+if text.count(old_resource) != 1:
+    raise SystemExit("plugin-smoke: useResource state shape changed; update the harness")
+new_resource = """const [view, setView] = useState(() => {
+      const c = globalThis.__canned || {}
+      const k = String(path).startsWith('/') ? path : '/api/' + path
+      if (!Object.prototype.hasOwnProperty.call(c, k)) return { data:null, error:'', status:0, loading:true }
+      return { data: c[k], error:'', status:0, loading:false }
+    })"""
+text = text.replace(old_resource, new_resource, 1)
+for old, new, label in (
+    ("const [space, setSpace] = useState('archive')",
+     "const [space, setSpace] = useState(globalThis.__space || 'archive')", "ConsoleSpaces initial page"),
+    ("const [sub, setSub] = useState('control')",
+     "const [sub, setSub] = useState(globalThis.__settingsSub || 'control')", "SettingsSpace initial sub-page"),
+):
+    if text.count(old) != 1:
+        raise SystemExit(f"plugin-smoke: {label} changed; update the harness")
+    text = text.replace(old, new, 1)
+text += "\nexport { Backends, Models, Schedule, GraphTab, Console }\n"
 pathlib.Path(target).write_text(text, encoding="utf-8")
 PY
 

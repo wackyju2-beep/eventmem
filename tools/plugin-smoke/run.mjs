@@ -1,17 +1,21 @@
 // Smoke-render the eventmem-gui plugin outside the app: stub the SDK, feed canned
-// payloads, and render every tab through react-dom/server. Catches render-time crashes
-// (bad hooks, undefined children, wrong props) that a static syntax check cannot.
+// payloads, and render the console pages and top-level tabs through react-dom/server.
+// Catches render-time crashes (bad hooks, undefined children, wrong props) that a static
+// syntax check cannot.
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
 
 globalThis.__canned = null
+globalThis.__space = 'archive'
+globalThis.__settingsSub = 'control'
 // register() injects a <style>; a three-line stub is enough to let it run outside a DOM.
 globalThis.document = {
   head: { append: () => {} },
   createElement: () => ({ dataset: {}, textContent: '', remove: () => {} })
 }
 globalThis.window = globalThis
+globalThis.matchMedia = () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} })
 const plugin = (await import('./plugin.js')).default
 const parts = await import('./plugin.js')
 
@@ -27,7 +31,7 @@ const ctx = {
 plugin.register(ctx)
 
 const CANNED = {
-  '/api/health': { status: 'ok', pid: 4242, schema: 8, db: '/home/x/.hermes/eventmem/events.db' },
+  '/api/health': { status: 'ok', pid: 4242, schema: 16, instance_id: 'smoke', db: '/home/x/.hermes/eventmem/events.db' },
   '/api/stats': {
     events: 306,
     edges: 1712,
@@ -50,7 +54,11 @@ const CANNED = {
     // A pass in flight: this is what the live strip reads (backend, counters, stop flag).
     live: { backend: 'win-autothink', pairs: 12, edges: 9, since: 1794420000, updated: 1794420030 },
     busy: true,
-    stopping: false
+    stopping: false,
+    paused: false,
+    backends: [],
+    schedule: { mode: 'interval', poll_seconds: 60 },
+    lifecycle: { mode: 'daemon' }
   },
   '/api/config': {
     file: '/home/x/.hermes/eventmem/settings.yaml',
@@ -59,7 +67,9 @@ const CANNED = {
       edges: {
         heads_vec_top_k: 10, heads_cos_min: 0.35, margin: 0.15, session_heads_top_k: 10,
         unclosed_lessons: 2, decision_skeleton: 5, cross_top_k: 3, cross_cos_min: 0.7, poll_seconds: 60
-      }
+      },
+      recall: { user_preferences_chars: 3000, budget_tokens: 600, skeleton_budget: 850, project_context_chars: 4000 },
+      dreaming: { enabled: true, providers: [], llm: {} }
     }
   },
   '/api/packs': {
@@ -85,7 +95,9 @@ const CANNED = {
   },
   '/api/models': {
     llama: { build: 'b12284', asset: 'llama-b12284-bin-ubuntu-x64.tar.gz', binary: '/runtimes/llama.cpp/b12284/llama-server' },
-    models: [{ repo: 'ggml-org/lev-GGUF', file: 'lev-Q4_K_M.gguf', size: 2.4e9 }]
+    models: [{ repo: 'ggml-org/lev-GGUF', file: 'lev-Q4_K_M.gguf', size: 2.4e9 }],
+    embedding: { ready: true },
+    presets: {}
   },
   '/api/job': { job: { state: 'running', phase: 'lev-Q4_K_M.gguf', done: 1.1e9, total: 2.4e9 } },
   '/api/logs': {
@@ -96,7 +108,15 @@ const CANNED = {
     ]
   },
   '/api/i18n': { lang: 'zh', map: {} },
-  '/api/graph': { events: [], edges: [] }
+  '/api/graph': { events: [], edges: [] },
+  '/api/mem/archive': {
+    preferences: { text: '', configured: true, updated_ts: 1794419860 },
+    projects: [{ id: 1, name: 'eventmem', events: 120, last: 1794419860, created_ts: 1794300000 }],
+    sessions: []
+  },
+  '/api/dream/status': { llm_configured: true, scopes: [] },
+  '/api/dream/runs?limit=20': { runs: [] },
+  '/api/dream/claims?limit=200&status=pending,candidate,proposed': { claims: [] }
 }
 
 // The dictionary is Python's (core/eventmem_core/ui_strings.py, written here as map.json by
@@ -108,17 +128,18 @@ try {
   EN_MAP = null
 }
 
-const tabs = { Overview: parts.Overview, Backends: parts.Backends, Models: parts.Models, Schedule: parts.Schedule, Logs: parts.Logs, GraphTab: parts.GraphTab }
+const tabs = { Backends: parts.Backends, Models: parts.Models, Schedule: parts.Schedule, GraphTab: parts.GraphTab }
+const SPACES = [['archive', 'control'], ['graph', 'control'], ['dreaming', 'control'], ['settings', 'control'], ['settings', 'logs']]
 
 function render(name, element) {
   try {
     const html = renderToStaticMarkup(element)
     const label = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
-    console.log(`OK   ${name.padEnd(10)} ${String(html.length).padStart(6)}B  ${label.slice(0, 70)}`)
-    return true
+    console.log(`OK   ${name.padEnd(16)} ${String(html.length).padStart(6)}B  ${label.slice(0, 70)}`)
+    return { ok: true, html }
   } catch (error) {
     console.log(`FAIL ${name}: ${error && error.stack ? error.stack.split('\n').slice(0, 4).join(' | ') : error}`)
-    return false
+    return { ok: false, html: '' }
   }
 }
 
@@ -133,22 +154,26 @@ console.log('entry points:', entries.map((entry) => `${entry.id}@${entry.area}${
 for (const phase of ['empty', 'canned']) {
   globalThis.__canned = phase === 'canned' ? CANNED : null
   console.log(`--- ${phase} payloads`)
-  if (!render(`page/${phase}`, React.createElement(page.render))) bad += 1
+  for (const [space, sub] of SPACES) {
+    globalThis.__space = space
+    globalThis.__settingsSub = sub
+    const label = space === 'settings' && sub === 'logs' ? 'settings/logs' : space
+    if (!render(`${label}/${phase}`, React.createElement(page.render)).ok) bad += 1
+  }
   for (const [name, component] of Object.entries(tabs)) {
     if (name === 'GraphTab') continue
-    const props = name === 'Overview' || name === 'Logs' ? { ctx } : { ctx, notify: () => {} }
-    if (!render(`${name}/${phase}`, React.createElement(component, props))) bad += 1
+    if (!render(`${name}/${phase}`, React.createElement(component, { ctx, notify: () => {} })).ok) bad += 1
   }
-  if (!render(`chip/${phase}`, React.createElement(chip.render))) bad += 1
+  if (!render(`chip/${phase}`, React.createElement(chip.render)).ok) bad += 1
 }
 
 // The graph tab without the handshake must show the hint, not crash.
 globalThis.__eventmemGraph = undefined
-if (!render('GraphTab/none', React.createElement(tabs.GraphTab, { notify: () => {} }))) bad += 1
+if (!render('GraphTab/none', React.createElement(tabs.GraphTab, { notify: () => {} })).ok) bad += 1
 
 // With the handshake in place the tab must render the graph plugin's own component.
 globalThis.__eventmemGraph = { GraphPage: () => React.createElement('div', { className: 'fake-graph' }, 'GRAPH'), ctx }
-if (!render('GraphTab/on', React.createElement(tabs.GraphTab, { notify: () => {} }))) bad += 1
+if (!render('GraphTab/on', React.createElement(tabs.GraphTab, { notify: () => {} })).ok) bad += 1
 
 // ---- English pass: the dictionary comes from ui_strings.py, so this checks the real
 // translations (and that no Chinese literal was left behind).
@@ -157,37 +182,11 @@ if (!EN_MAP) {
   bad += 1
 } else {
   globalThis.__canned = { ...CANNED, '/api/i18n': { lang: 'en', map: EN_MAP } }
-  // Console assigns LANG/MAP; the tab components rendered after it come out in English.
-  // The page is checked too — the live strip lives there, not in a tab.
-  try {
-    const html = renderToStaticMarkup(React.createElement(page.render))
-    const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replace(/决定|尝试|结果|变更|教训/g, ' ')
-    const hit = text.match(/[\u4e00-\u9fff]/)
-    if (hit) {
-      const at = text.indexOf(hit[0])
-      console.log(`FAIL page/en still Chinese: …${text.slice(Math.max(0, at - 20), at + 24)}…`)
-      bad += 1
-    } else {
-      console.log(`OK   page/en     ${String(html.length).padStart(6)}B  no Chinese left`)
-    }
-  } catch (error) {
-    console.log(`FAIL page/en threw: ${error && error.message}`)
-    bad += 1
-  }
-  for (const [name, component] of Object.entries(tabs)) {
-    if (name === 'GraphTab') continue
-    const props = name === 'Overview' || name === 'Logs' ? { ctx } : { ctx, notify: () => {} }
-    let html = ''
-    try {
-      html = renderToStaticMarkup(React.createElement(component, props))
-    } catch (error) {
-      console.log(`FAIL ${name}/en threw: ${error && error.message}`)
-      bad += 1
-      continue
-    }
-    // Kind and relation names are stored data (deliberately never translated), so they are
-    // removed before the check instead of being whitelisted one by one.
-    const text = html
+  // Console assigns LANG/MAP; the components rendered after it come out in English.
+  const checkEnglish = (name, element) => {
+    const result = render(`${name}/en`, element)
+    if (!result.ok) { bad += 1; return }
+    const text = result.html
       .replace(/<[^>]+>/g, ' ')
       .replace(/\s+/g, ' ')
       .replace(/决定|尝试|结果|变更|教训/g, ' ')
@@ -196,9 +195,19 @@ if (!EN_MAP) {
       const at = text.indexOf(hit[0])
       console.log(`FAIL ${name}/en still Chinese: …${text.slice(Math.max(0, at - 20), at + 24)}…`)
       bad += 1
-    } else {
-      console.log(`OK   ${name}/en     ${String(html.length).padStart(6)}B  no Chinese left`)
     }
+  }
+  // Seed the translation state through the console first, then render every page in English.
+  render('page/en-warm', React.createElement(page.render))
+  for (const [space, sub] of SPACES) {
+    globalThis.__space = space
+    globalThis.__settingsSub = sub
+    const label = space === 'settings' && sub === 'logs' ? 'settings/logs' : space
+    checkEnglish(label, React.createElement(page.render))
+  }
+  for (const [name, component] of Object.entries(tabs)) {
+    if (name === 'GraphTab') continue
+    checkEnglish(name, React.createElement(component, { ctx, notify: () => {} }))
   }
 }
 
