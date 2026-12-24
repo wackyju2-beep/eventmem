@@ -347,6 +347,8 @@ export function createProvider(overrides = {}, deps = {}) {
           }
         }
         const body = { kind: item.kind, text: redact(item.text), session: sessionTag, agent: cfg.agent }
+        const userCue = typeof item.user_cue === 'string' ? item.user_cue.replace(/\s+/g, ' ').trim() : ''
+        if (userCue) body.user_cue = redact(userCue)
         if (project) body.project = project
         try {
           const written = await net.post('/api/mem/events', body, { timeoutMs: cfg.timeoutMs })

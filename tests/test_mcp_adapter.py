@@ -533,6 +533,7 @@ class ToolSurfaceTests(unittest.IsolatedAsyncioTestCase):
                 {
                     "kind": "决定",
                     "text": "采用 MCP",
+                    "user_cue": "要不要上 MCP 适配器",
                     "project": "eventmem",
                     "extra_projects": ["infra"],
                     "artifact": "pip install -e adapters/mcp",
@@ -549,6 +550,7 @@ class ToolSurfaceTests(unittest.IsolatedAsyncioTestCase):
         body = daemon.body("/api/mem/events")
         self.assertEqual(body["agent"], "mcp")
         self.assertEqual(body["kind"], "决定")
+        self.assertEqual(body["user_cue"], "要不要上 MCP 适配器")
         self.assertEqual(body["session"], "mcp:s1")
         self.assertEqual(body["extra_projects"], ["infra"])
         self.assertNotIn("source", body)

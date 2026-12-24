@@ -1312,15 +1312,20 @@ def _mark_superseded(store, chain: list[dict], marks: dict[int, str],
 
 
 def _render_body(ev: dict, mark: str | None = None) -> str:
-    """一行正文：``#id [失效标记] 类型 正文``；带 artifact 的事件尾随 📎。"""
+    """一行正文：``#id [失效标记] 类型 [问：cue｜]正文``；带 artifact 的事件尾随 📎。"""
     kind = str(ev.get("kind") or "")
+    cue = " ".join(str(ev.get("user_cue") or "").split())
     text = " ".join(str(ev.get("text") or "").split())
     parts = ["#%d" % int(ev["id"])]
     if mark:
         parts.append("[%s]" % mark)
     if kind:
         parts.append(kind_label(kind))
-    if text:
+    if cue and text:
+        parts.append("问：%s｜%s" % (cue, text))
+    elif cue:
+        parts.append("问：%s" % cue)
+    elif text:
         parts.append(text)
     line = " ".join(parts)
     if ev.get("art_id"):

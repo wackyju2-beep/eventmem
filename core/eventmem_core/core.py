@@ -367,8 +367,12 @@ class EventMem:
             return None
 
     @staticmethod
-    def _event_embed_text(kind: str, text: str, project: Optional[str]) -> str:
+    def _event_embed_text(kind: str, text: str, project: Optional[str],
+                          user_cue: Optional[str] = None) -> str:
         label = project or UNFILED
+        cue = " ".join(str(user_cue or "").split())
+        if cue:
+            return "[%s] %s 问：%s｜%s" % (label, kind, cue, text)
         return "[%s] %s %s" % (label, kind, text)
 
     def add_event(self, kind: str, text: str, *, ts: Optional[float] = None,
@@ -376,14 +380,15 @@ class EventMem:
                   art_id: Optional[int] = None, art_path: Optional[str] = None,
                   extra_projects: Optional[list[str]] = None,
                   agent: Optional[str] = None, vec: Any = None, reseat: bool = False,
-                  viewpoint: Optional[str] = None) -> int:
+                  viewpoint: Optional[str] = None,
+                  user_cue: Optional[str] = None) -> int:
         """Append one event; encodes the vector unless the caller already did.
 
         ``agent`` overrides the instance's host label for this one write (imports, backfills);
         ``None`` means "use the label this EventMem was constructed with".
         """
         if vec is None:
-            vec = self.encode(self._event_embed_text(kind, text, project))
+            vec = self.encode(self._event_embed_text(kind, text, project, user_cue=user_cue))
         enc_sig = ""
         enc = None
         try:
@@ -425,6 +430,8 @@ class EventMem:
         write_kwargs: dict[str, Any] = {}
         if viewpoint is not None:
             write_kwargs["viewpoint"] = viewpoint
+        if user_cue is not None:
+            write_kwargs["user_cue"] = user_cue
         event_id = self.store.add_event(
             kind, text, ts=ts, project=project, session=session,
             art_id=art_id, art_path=art_path, extra_projects=extra_projects,
@@ -514,7 +521,7 @@ class EventMem:
                     "stopped": False, "dim": dim, "signature": sig}
 
         first_ev = events[0]
-        first_payload = self._event_embed_text(first_ev["kind"], first_ev["text"], first_ev.get("project"))
+        first_payload = self._event_embed_text(first_ev["kind"], first_ev["text"], first_ev.get("project"), user_cue=first_ev.get("user_cue"))
         first_vec = self.encode(first_payload, is_query=False)
         if not first_vec:
             err = str(getattr(enc, "error", "") or "first encode failed")
@@ -530,7 +537,7 @@ class EventMem:
             if should_stop is not None and should_stop():
                 stopped = True
                 break
-            payload = self._event_embed_text(ev["kind"], ev["text"], ev.get("project"))
+            payload = self._event_embed_text(ev["kind"], ev["text"], ev.get("project"), user_cue=ev.get("user_cue"))
             vec = self.encode(payload, is_query=False)
             if vec:
                 updates.append((int(ev["id"]), vec))
@@ -694,6 +701,8 @@ class EventMem:
         if event.get("art_path"):
             out["path"] = event["art_path"]
         # 共用一个库时才知道有这一列：单宿主的事件不回这个字段，省得每次 expand 都多一行噪声。
+        if event.get("user_cue"):
+            out["user_cue"] = event["user_cue"]
         if event.get("agent"):
             out["agent"] = event["agent"]
         return out

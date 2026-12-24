@@ -787,6 +787,11 @@ class EventMemProvider(MemoryProvider):
                 if not isinstance(cleaned, str):
                     raise TypeError("redactor returned non-text")
                 item["text"] = cleaned
+                if item.get("user_cue"):
+                    cleaned_cue = redact_sensitive_text(str(item["user_cue"]), force=True, redact_url_credentials=True)
+                    if not isinstance(cleaned_cue, str):
+                        raise TypeError("redactor returned non-text")
+                    item["user_cue"] = " ".join(cleaned_cue.split()) or None
         except Exception:
             logger.warning("eventmem: automatic extraction skipped: redactor unavailable")
             core.note_extract_failure("call_failed", "redactor unavailable", session=session_id or self._session_id or None)
@@ -805,7 +810,9 @@ class EventMemProvider(MemoryProvider):
                 cand = raw_proj.strip() if isinstance(raw_proj, str) else ""
                 project = cand if (cand and cand in known and cand.lower() != UNFILED and cand != "未归类") else None
             try:
-                core.add_event(kind, text, project=project, session=sid)
+                user_cue = str(item.get("user_cue") or "").strip() or None
+                core.add_event(kind, text, project=project, session=sid,
+                               **({"user_cue": user_cue} if user_cue else {}))
                 written_projects.append(project)
             except Exception as exc:  # noqa: BLE001 - never fail a turn over housekeeping
                 logger.warning("eventmem: auto-record failed (%s)", exc)

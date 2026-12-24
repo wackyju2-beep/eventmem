@@ -471,6 +471,10 @@ def register_write_tool(mcp: FastMCP, settings: Settings, client: DaemonClient) 
     async def evt_add(
         kind: Annotated[Kind, Field(description="事件类型")],
         text: Annotated[str, Field(min_length=1, description="一句话事件，≤120 字最佳")],
+        user_cue: Annotated[
+            str | None,
+            Field(description="一句话概括用户本轮核心诉求/问题（可选，≤50 字，不含寒暄）"),
+        ] = None,
         project: Annotated[str | None, Field(description="项目名（可选）")] = None,
         extra_projects: Annotated[
             list[str] | None, Field(description="同一事件还属于哪些项目（可选）")
@@ -506,6 +510,10 @@ def register_write_tool(mcp: FastMCP, settings: Settings, client: DaemonClient) 
             "text": text,
             "agent": settings.agent,
         }
+        if user_cue and user_cue.strip():
+            cue = " ".join(user_cue.split())
+            if cue:
+                payload["user_cue"] = cue
         if project and project.strip():
             payload["project"] = project.strip()
         if extra_projects:

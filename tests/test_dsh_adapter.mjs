@@ -920,5 +920,24 @@ await test('front_update rejects an unknown target or non-string content before 
   })
 })
 
+await test('evt_add and parseEvents forward optional user_cue', async () => {
+  const { parseEvents } = await import('../adapters/dsh/lib/extract.js')
+  const parsed = parseEvents(JSON.stringify({
+    events: [{ kind: '结果', user_cue: '  为什么  噪音大 ', text: '提高阈值' }],
+  }))
+  assert.deepEqual(parsed, [{ kind: '结果', text: '提高阈值', user_cue: '为什么 噪音大' }])
+  await withHost(async ({ calls, invoke, tools }) => {
+    const evtTool = tools.get('evt_add')
+    assert.ok(evtTool.parameters.properties.events.items.properties.user_cue)
+    const result = await invoke('evt_add', {
+      events: [{ kind: '结果', text: '完成改造', user_cue: '  加上  user_cue ' }],
+    }, { session: { id: 's-cue' } })
+    assert.equal(result.ok, true)
+    const posted = calls.filter((call) => call.path === '/api/mem/events')
+    assert.equal(posted.length, 1)
+    assert.equal(posted[0].body.user_cue, '加上 user_cue')
+  })
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exitCode = failed ? 1 : 0

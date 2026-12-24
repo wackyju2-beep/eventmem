@@ -510,10 +510,11 @@ await test('all 8 tools: validation, redaction, sticky, links, expand, recall, n
     )
     assert.ok(archProj.error)
 
-    // evt_add valid batch with secret redaction + batch link
+    // evt_add valid batch with secret redaction + batch link + user_cue
+    assert.ok(provider.tools.byName.get('evt_add').inputSchema.properties.events.items.properties.user_cue)
     const addRes = await provider.tools.byName.get('evt_add').execute({
       events: [
-        { kind: '决定', text: '采用 SQLite，token=supersecret123', project: 'eventmem' },
+        { kind: '决定', text: '采用 SQLite，token=supersecret123', user_cue: '  用什么  存储 ', project: 'eventmem' },
         {
           kind: '结果',
           text: '完成适配器联调',
@@ -538,6 +539,7 @@ await test('all 8 tools: validation, redaction, sticky, links, expand, recall, n
     assert.doesNotMatch(daemon.state.eventRequests[0].text, /supersecret123/)
     assert.doesNotMatch(daemon.state.eventRequests[1].artifact, /abcdefghijklmno/)
     assert.equal(daemon.state.eventRequests[0].agent, 'antigravity')
+    assert.equal(daemon.state.eventRequests[0].user_cue, '用什么 存储')
     assert.equal(daemon.state.eventRequests[0].session, 'antigravity:s1')
 
     // Inherited sticky project for event 2

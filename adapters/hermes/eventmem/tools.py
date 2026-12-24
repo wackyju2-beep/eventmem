@@ -113,6 +113,11 @@ def schemas(settings: CoreSettings) -> list[dict[str, Any]]:
                                              "一句话，≤120 字，第一人称；有\"为什么\"就带上。",
                                              "One sentence, ≤120 characters, first person; "
                                              "include the why when there is one.")},
+                                "user_cue": {"type": "string",
+                                             "description": tr(
+                                                 "一句话概括用户本轮核心诉求/问题（可选，≤50 字，不含寒暄；留空则省略）。",
+                                                 "One short phrase summarizing the user's core request/question "
+                                                 "this turn (optional, ≤50 chars, no pleasantries; omit if none).")},
                                 "project": {
                                     "type": "string",
                                     "description": tr(
@@ -425,9 +430,12 @@ def _tool_add(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         extras, extra_error = _resolve_extras(item, core, known, pos)
         if extra_error:
             return extra_error
+        raw_cue = str(item.get("user_cue") or "").strip()
+        cue = redact(" ".join(raw_cue.split())) if raw_cue else None
         prepared.append({
             "kind": kind,
             "text": redact(text),
+            "user_cue": cue,
             "project": project,
             "explicit_unfiled": explicit_unfiled,
             "extras": extras,
@@ -449,6 +457,7 @@ def _tool_add(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 item["kind"], text, ts=ts, project=item["project"],
                 session=ctx.session_id or None, art_id=art_id,
                 art_path=item.get("art_path"), extra_projects=item["extras"] or None,
+                **({"user_cue": item["user_cue"]} if item.get("user_cue") else {}),
             )
         except Exception as exc:  # noqa: BLE001
             return {"error": tr(f"写入失败：{type(exc).__name__}: {exc}",

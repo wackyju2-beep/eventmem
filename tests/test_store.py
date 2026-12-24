@@ -31,7 +31,7 @@ PASSED: list[str] = []
 FAILED: list[str] = []
 
 EVENT_KEYS = {"id", "ts", "kind", "text", "project", "project_id", "session", "agent",
-              "art_id", "art_path", "src_msg", "vec"}
+              "art_id", "art_path", "src_msg", "vec", "user_cue"}
 
 
 def case(fn):
@@ -852,7 +852,7 @@ def test_clear_edges_only_touches_edges(store: Store) -> None:
 
 @case
 def test_schema_pragmas_and_idempotence(store: Store) -> None:
-    assert SCHEMA_VERSION == 16
+    assert SCHEMA_VERSION == 17
 
     conn = raw(store)
     try:
@@ -1061,6 +1061,45 @@ else:
             yield db
         finally:
             db.close()
+
+
+@case
+def test_user_cue_crud_fts_and_v16_migration(store: Store) -> None:
+    """v17 schema adds nullable user_cue, FTS5 indexing (trigram + LIKE), and preserves v16 rows."""
+    eid = store.add_event("结果", "调整余弦阈值到 0.55", user_cue="  为什么   召回噪音这么多 ")
+    ev = store.get_event(eid)
+    assert ev is not None and ev["user_cue"] == "为什么 召回噪音这么多", f"expected cleaned user_cue, got {ev}"
+    hits_tri = [row[0] for row in store.fts_search("召回噪音")]
+    assert eid in hits_tri, f"trigram FTS should match user_cue: {hits_tri}"
+    hits_like = [row[0] for row in store.fts_search("噪")]
+    assert eid in hits_like, f"short LIKE fallback should match user_cue: {hits_like}"
+    store.update_event(eid, user_cue="怎么过滤短口语确认")
+    assert store.get_event(eid)["user_cue"] == "怎么过滤短口语确认", "update user_cue"
+    assert eid in [row[0] for row in store.fts_search("短口语")], "updated user_cue indexed"
+    assert eid not in [row[0] for row in store.fts_search("召回噪音")], "old user_cue removed from FTS"
+    store.update_event(eid, user_cue=None)
+    assert store.get_event(eid)["user_cue"] is None, "clear user_cue to NULL"
+    # Verify v16 -> v17 migration rebuilds events_fts with user_cue column
+    db = sqlite3.connect(str(store.db_path))
+    db.executescript(
+        "DROP TRIGGER IF EXISTS events_fts_ai;"
+        "DROP TRIGGER IF EXISTS events_fts_ad;"
+        "DROP TRIGGER IF EXISTS events_fts_au;"
+        "DROP TABLE IF EXISTS events_fts;"
+        "CREATE VIRTUAL TABLE events_fts USING fts5(text, content='events', content_rowid='id', tokenize='trigram');"
+        "INSERT INTO events_fts(events_fts) VALUES('rebuild');"
+        "UPDATE meta SET value='16' WHERE key='schema_version';"
+    )
+    db.commit()
+    db.close()
+    reopened = Store(store.db_path)
+    try:
+        cols = {r[1] for r in reopened._db.execute("PRAGMA table_info(events_fts)")}
+        assert "user_cue" in cols, f"migrated events_fts missing user_cue: {cols}"
+        ver = int(reopened._db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0])
+        assert ver == 17, f"expected schema 17, got {ver}"
+    finally:
+        reopened.close()
 
 
 def main() -> int:

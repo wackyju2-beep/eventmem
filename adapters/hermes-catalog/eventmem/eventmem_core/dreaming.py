@@ -1348,12 +1348,14 @@ class DreamingEngine:
         payload = change.get("payload") if isinstance(change.get("payload"), Mapping) else {}
         if kind == "event_add":
             ev_kind = str(payload.get("kind") or "").strip()
+            cue = " ".join(str(payload.get("user_cue") or "").split())
             text = str(payload.get("text") or "").strip().replace("\n", " ")
+            body = f"问：{cue}｜{text}" if (cue and text) else (f"问：{cue}" if cue else text)
             vp = str(payload.get("viewpoint") or "").strip()
             vp_tag = f" [by:{vp}]" if vp and vp != "unknown" else ""
             id_s = f"#{int(eid)} " if eid is not None else ""
             k_s = f"({ev_kind}) " if ev_kind else ""
-            return f"- {prefix}{id_s}{k_s}{text}{vp_tag}"
+            return f"- {prefix}{id_s}{k_s}{body}{vp_tag}"
         if kind == "edge_insert":
             src = payload.get("src")
             dst = payload.get("dst")

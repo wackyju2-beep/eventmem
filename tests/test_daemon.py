@@ -360,7 +360,7 @@ def test_data_plane_shares_the_database_over_http():
 
             status, body = api.request("/api/mem/events", method="POST", body={
                 "kind": "结果", "text": "远端宿主写的第一条", "project": "小主机",
-                "session": "dsh:s1", "agent": "dsh"})
+                "session": "dsh:s1", "agent": "dsh", "user_cue": "测试远端写入锚点"})
             check_eq(status, 200, "写事件")
             check_eq(body["agent"], "dsh", "回来时带上来源")
             eid = body["id"]
@@ -369,11 +369,13 @@ def test_data_plane_shares_the_database_over_http():
             check_eq(status, 200, "读事件")
             check_eq(body["text"], "远端宿主写的第一条", "正文")
             check_eq(body["agent"], "dsh", "来源跟着事件走")
+            check_eq(body["user_cue"], "测试远端写入锚点", "user_cue 落库并回显")
 
             # 同一会话第二次召回只给指针；reset 之后恢复完整块
             status, first = api.request("/api/mem/recall", method="POST",
                                         body={"query": "远端宿主", "session": "dsh:s1"})
             check(first["count"] >= 1, f"第一次召回: {first}")
+            check("问：测试远端写入锚点｜远端宿主写的第一条" in first["block"], f"召回渲染 user_cue: {first}")
             check(first["hint"].startswith("[eventmem]"), f"项目候选单独回: {first}")
             status, second = api.request("/api/mem/recall", method="POST",
                                          body={"query": "远端宿主", "session": "dsh:s1"})

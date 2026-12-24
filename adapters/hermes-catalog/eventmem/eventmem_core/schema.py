@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 # ``PRAGMA`` statements are deliberately absent: journal_mode / foreign_keys are no-ops inside a
 # transaction, and executescript() commits whatever is pending. ensure_schema() sets them first.
@@ -71,7 +71,8 @@ CREATE TABLE IF NOT EXISTS events (
   agent      TEXT,                              -- 哪个宿主写的（hermes / dsh …），NULL = v11 之前的老事件
   vec        BLOB,                              -- float32 向量，512 维
   edited_ts  REAL,                              -- 非 NULL = 人工在可视化界面改过（彩虹高光）
-  viewpoint  TEXT NOT NULL DEFAULT 'unknown'   -- v13：user / agent / joint / observed / unknown
+  viewpoint  TEXT NOT NULL DEFAULT 'unknown',  -- v13：user / agent / joint / observed / unknown
+  user_cue   TEXT                               -- v17：一句话概括用户本轮核心诉求/问题（可空）
 );
 
 -- 多对多：一个事件可以同时属于两个项目
@@ -303,22 +304,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_ep_primary
 -- 词法臂：中文靠 trigram 子串匹配（见模块 docstring）
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
   text,
+  user_cue,
   content='events',
   content_rowid='id',
   tokenize='trigram'
 );
 
 CREATE TRIGGER IF NOT EXISTS events_fts_ai AFTER INSERT ON events BEGIN
-  INSERT INTO events_fts(rowid, text) VALUES (new.id, new.text);
+  INSERT INTO events_fts(rowid, text, user_cue) VALUES (new.id, new.text, new.user_cue);
 END;
 
 CREATE TRIGGER IF NOT EXISTS events_fts_ad AFTER DELETE ON events BEGIN
-  INSERT INTO events_fts(events_fts, rowid, text) VALUES ('delete', old.id, old.text);
+  INSERT INTO events_fts(events_fts, rowid, text, user_cue) VALUES ('delete', old.id, old.text, old.user_cue);
 END;
 
-CREATE TRIGGER IF NOT EXISTS events_fts_au AFTER UPDATE OF text ON events BEGIN
-  INSERT INTO events_fts(events_fts, rowid, text) VALUES ('delete', old.id, old.text);
-  INSERT INTO events_fts(rowid, text) VALUES (new.id, new.text);
+CREATE TRIGGER IF NOT EXISTS events_fts_au AFTER UPDATE OF text, user_cue ON events BEGIN
+  INSERT INTO events_fts(events_fts, rowid, text, user_cue) VALUES ('delete', old.id, old.text, old.user_cue);
+  INSERT INTO events_fts(rowid, text, user_cue) VALUES (new.id, new.text, new.user_cue);
 END;
 
 -- 词法臂第二张表：artifact 全文。命令、配置、日志、报错码只在 artifact 里，事件正文
@@ -348,16 +350,16 @@ DREAM_TRIGGERS = """
 CREATE TRIGGER IF NOT EXISTS dream_events_ai AFTER INSERT ON events BEGIN
   INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
   VALUES(new.ts, 'event_add', new.id, new.project_id,
-         json_object('kind', new.kind, 'text', new.text, 'viewpoint', new.viewpoint));
+         json_object('kind', new.kind, 'text', new.text, 'viewpoint', new.viewpoint, 'user_cue', new.user_cue));
 END;
 
 CREATE TRIGGER IF NOT EXISTS dream_events_au AFTER UPDATE OF text, kind, project_id, viewpoint ON events BEGIN
   INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
   VALUES(COALESCE(new.edited_ts, CAST(strftime('%s','now') AS REAL)), 'event_edit', new.id, new.project_id,
-         json_object('kind', new.kind, 'text', new.text, 'viewpoint', new.viewpoint));
+         json_object('kind', new.kind, 'text', new.text, 'viewpoint', new.viewpoint, 'user_cue', new.user_cue));
   INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
   SELECT COALESCE(new.edited_ts, CAST(strftime('%s','now') AS REAL)), 'event_edit', new.id, old.project_id,
-         json_object('kind', new.kind, 'text', new.text, 'viewpoint', new.viewpoint, 'moved_out', 1)
+         json_object('kind', new.kind, 'text', new.text, 'viewpoint', new.viewpoint, 'user_cue', new.user_cue, 'moved_out', 1)
   WHERE old.project_id IS NOT new.project_id;
 END;
 
@@ -595,6 +597,35 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
                                      None, float(ver.get("created_ts") or 0) if "created_ts" in ver else 0.0,
                                      rel))
             prior.append({**ver, "support": sup, "oppose": opp})
+    # v17: nullable user_cue column + events_fts rebuild with user_cue.
+    if "user_cue" not in event_cols:
+        conn.execute("ALTER TABLE events ADD COLUMN user_cue TEXT")
+    try:
+        fts_cols = {row[1] for row in conn.execute("PRAGMA table_info(events_fts)")}
+    except sqlite3.Error:
+        fts_cols = set()
+    if "user_cue" not in fts_cols:
+        conn.executescript(
+            "DROP TRIGGER IF EXISTS events_fts_ai;"
+            "DROP TRIGGER IF EXISTS events_fts_ad;"
+            "DROP TRIGGER IF EXISTS events_fts_au;"
+            "DROP TABLE IF EXISTS events_fts;"
+            "CREATE VIRTUAL TABLE events_fts USING fts5("
+            "  text, user_cue, content='events', content_rowid='id', tokenize='trigram'"
+            ");"
+            "CREATE TRIGGER events_fts_ai AFTER INSERT ON events BEGIN "
+            "  INSERT INTO events_fts(rowid, text, user_cue) VALUES (new.id, new.text, new.user_cue); "
+            "END;"
+            "CREATE TRIGGER events_fts_ad AFTER DELETE ON events BEGIN "
+            "  INSERT INTO events_fts(events_fts, rowid, text, user_cue) VALUES ('delete', old.id, old.text, old.user_cue); "
+            "END;"
+            "CREATE TRIGGER events_fts_au AFTER UPDATE OF text, user_cue ON events BEGIN "
+            "  INSERT INTO events_fts(events_fts, rowid, text, user_cue) VALUES ('delete', old.id, old.text, old.user_cue); "
+            "  INSERT INTO events_fts(rowid, text, user_cue) VALUES (new.id, new.text, new.user_cue); "
+            "END;"
+            "INSERT INTO events_fts(events_fts) VALUES('rebuild');"
+        )
+
     # Dream triggers are part of the migration unit: ``IF NOT EXISTS`` would otherwise
     # keep an older trigger body (e.g. relation writes that only woke the source project).
     for trigger in (

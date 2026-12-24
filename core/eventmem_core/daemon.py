@@ -2134,6 +2134,8 @@ class Daemon:
         if body.get("artifact"):
             art_id = mem.add_artifact(str(body.get("artifact_kind") or "其他"),
                                       str(body["artifact"]))
+        raw_cue = body.get("user_cue")
+        user_cue = " ".join(raw_cue.split()) or None if isinstance(raw_cue, str) else None
         event_id = mem.add_event(
             kind, text, ts=ts,
             project=body.get("project") or None,
@@ -2144,6 +2146,7 @@ class Daemon:
             art_path=str(body.get("path") or "").strip() or None,
             extra_projects=body.get("extra_projects") or None,
             reseat=ts is not None,
+            **({"user_cue": user_cue} if user_cue is not None else {}),
         )
         return 200, {"ok": True, "id": event_id, "agent": body.get("agent") or None}
 
@@ -2351,8 +2354,12 @@ class Daemon:
         text = payload.get("text")
         kind = payload.get("kind")
         has_project = "project" in payload
-        if text is None and kind is None and not has_project:
-            return 400, {"error": "text、kind、project 至少要改一个"}
+        has_user_cue = "user_cue" in payload
+        user_cue_val = payload.get("user_cue")
+        if has_user_cue and user_cue_val is not None and not isinstance(user_cue_val, str):
+            return 400, {"error": "user_cue 必须是字符串或 null"}
+        if text is None and kind is None and not has_project and not has_user_cue:
+            return 400, {"error": "text、kind、project、user_cue 至少要改一个"}
         if text is not None:
             if not isinstance(text, str) or not text.strip():
                 return 400, {"error": "正文不能为空"}
@@ -2377,6 +2384,7 @@ class Daemon:
             kind=kind,
             project_id=(pid if has_project else _KEEP),
             edited_ts=stamp,
+            user_cue=(user_cue_val if has_user_cue else _KEEP),
         )
         updated = store.get_event(event_id) or event
         state, dim, note = self._reembed_event(mem, updated)
@@ -2394,7 +2402,7 @@ class Daemon:
         competing in the vector arm with the text a human just approved.  A missing encoder skips
         the vector only — the text edit always lands.
         """
-        vec = mem.encode("[%s] %s %s" % (event.get("project") or "未归类", event["kind"], event["text"]))
+        vec = mem.encode(mem._event_embed_text(event["kind"], event["text"], event.get("project"), user_cue=event.get("user_cue")))
         if not vec:
             # 正文已经改了，旧向量对应的是改前文本；继续留着会让旧语义阴魂不散。
             mem.store.update_vec(int(event["id"]), None)

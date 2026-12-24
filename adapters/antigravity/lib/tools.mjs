@@ -165,6 +165,7 @@ export function createTools(deps) {
             properties: {
               kind: { type: 'string', enum: [...KINDS], description: t.pKind },
               text: { type: 'string', description: t.pText },
+              user_cue: { type: 'string', description: t.pUserCue },
               project: { type: 'string', description: t.pProject },
               artifact: { type: 'string', description: t.pArtifact },
               artifact_kind: { type: 'string', description: t.pArtifactKind },
@@ -235,9 +236,11 @@ export function createTools(deps) {
         if (extras.error) return extras.error
 
         const artifact = String(item.artifact ?? '')
+        const rawCue = String(item.user_cue ?? '').replace(/\s+/g, ' ').trim()
         prepared.push({
           kind,
           text: redact(text),
+          userCue: rawCue ? redact(rawCue) : '',
           project: resolved.project,
           explicitUnfiled: resolved.explicitUnfiled,
           extras: extras.names,
@@ -259,6 +262,7 @@ export function createTools(deps) {
           body.artifact_kind = item.artifactKind
         }
         if (item.path) body.path = item.path
+        if (item.userCue) body.user_cue = item.userCue
         try {
           const response = await net.post('/api/mem/events', body, { timeoutMs: cfg.timeoutMs })
           written.push({

@@ -55,7 +55,8 @@ def extract_system(*, with_projects: bool = False) -> str:
         "记：结论、决定及理由、持久改变、踩过的坑；不记寒暄、过程性步骤、复述。\n"
         "问答也要记：把「用户问了什么 + 结论/依据是什么」写成一条；"
         "只有寒暄、纯确认、复述已知内容才返回空数组。\n"
-        '只输出严格 JSON，不要代码块、不要解释：{"events":[{"kind":"结果","text":"…"}]}',
+        "每条事件可附带可选字段 user_cue（≤50 字，概括用户本轮核心诉求/问题，不含寒暄；无实质提问则省略）。\n"
+        '只输出严格 JSON，不要代码块、不要解释：{"events":[{"kind":"结果","user_cue":"…","text":"…"}]}',
         "You extract event memory. Read one conversation turn and pull out 0–3 events worth\n"
         "remembering long-term.\n"
         "One sentence per event (first person, ≤120 characters); kind is one of\n"
@@ -64,7 +65,8 @@ def extract_system(*, with_projects: bool = False) -> str:
         "traps hit on the way; skip greetings, step-by-step narration and restatements.\n"
         "Q&A counts too: record what the user asked plus the conclusion or its basis; an empty\n"
         "array is only for greetings, bare confirmations and restating what is already known.\n"
-        'Output strict JSON only, no code fence, no prose: {"events":[{"kind":"结果","text":"…"}]}',
+        "Each event may include an optional user_cue (≤50 chars summarizing the user's core question/request, no pleasantries; omit if trivial).\n"
+        'Output strict JSON only, no code fence, no prose: {"events":[{"kind":"结果","user_cue":"…","text":"…"}]}',
     )
     if not with_projects:
         return base
@@ -164,6 +166,11 @@ def parse_events(raw: str, kinds: tuple[str, ...], limit: int = 3) -> Optional[l
         body = str(item.get("text") or "").strip()
         if kind in kinds and body:
             row: dict[str, Any] = {"kind": kind, "text": body}
+            raw_cue = item.get("user_cue")
+            if isinstance(raw_cue, str):
+                cue = " ".join(raw_cue.split())
+                if cue:
+                    row["user_cue"] = cue
             project = _clean_project(item.get("project")) if "project" in item else top_project
             if project is not None:
                 row["project"] = project

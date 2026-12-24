@@ -62,7 +62,7 @@ _KEEP = object()
 
 
 _EVENT_COLS = ("e.id, e.ts, e.kind, e.text, e.project_id, e.art_id, e.art_path, "
-               "e.src_msg, e.session, e.agent, e.vec")
+               "e.src_msg, e.session, e.agent, e.vec, e.user_cue")
 _EVENT_SELECT = (
     f"SELECT {_EVENT_COLS}, p.name AS project_name "
     "FROM events e LEFT JOIN projects p ON p.id = e.project_id"
@@ -74,6 +74,13 @@ _TERM_RE = re.compile(r"[A-Za-z0-9_]+(?:[.+#\-][A-Za-z0-9_]+)*|[\u3400-\u9fff]+"
 
 class UnknownProject(Exception):
     """Raised when a project name was not registered. The write is rejected, not silently dropped."""
+
+
+def _clean_user_cue(value: Any) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(value.split())
+    return cleaned or None
 
 
 def _sha256(text: str) -> str:
@@ -127,6 +134,7 @@ def _event_row(row: sqlite3.Row) -> dict:
         "art_path": row["art_path"],
         "src_msg": row["src_msg"],
         "vec": bytes(vec) if vec is not None else None,
+        "user_cue": row["user_cue"],
     }
 
 
@@ -433,6 +441,7 @@ class Store:
         vec: Optional[bytes] = None,
         reseat: bool = False,
         viewpoint: Optional[str] = None,
+        user_cue: Optional[str] = None,
     ) -> int:
         """Append one event. ``project`` must already exist (or be None/``unfiled``)."""
         if kind not in KINDS:
@@ -445,6 +454,7 @@ class Store:
         viewpoint = str(viewpoint or "unknown").strip().lower() or "unknown"
         if viewpoint not in VIEWPOINTS:
             raise ValueError(f"viewpoint must be one of {VIEWPOINTS}, got {viewpoint!r}")
+        cue = _clean_user_cue(user_cue)
 
         # 墓碑只拦「从旧消息重新抽取」这条路（src_msg 非空 = backfill/回填）；模型在当下
         # 重新写下同一句话是合法的新事件，不能因为曾经忘过就永远拒绝。
@@ -460,10 +470,10 @@ class Store:
                     extra_ids.append(xid)
 
             cur = self._db.execute(
-                "INSERT INTO events(ts, kind, text, project_id, art_id, art_path, src_msg, session, agent, vec, viewpoint) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO events(ts, kind, text, project_id, art_id, art_path, src_msg, session, agent, vec, viewpoint, user_cue) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 (ts, kind, text, pid, art_id, art_path, src_msg, session,
-                 (agent or "").strip() or None, _as_bytes(vec), viewpoint),
+                 (agent or "").strip() or None, _as_bytes(vec), viewpoint, cue),
             )
             eid = int(cur.lastrowid)
             if pid is not None:
@@ -1041,6 +1051,7 @@ class Store:
         edited_ts: Optional[float] = None,
         vec: Any = None,
         viewpoint: Optional[str] = None,
+        user_cue: Any = _KEEP,
     ) -> bool:
         """Edit an event's text/kind/project and stamp ``edited_ts`` (rainbow highlight in the graph).
 
@@ -1076,6 +1087,9 @@ class Store:
                 raise ValueError(f"viewpoint must be one of {VIEWPOINTS}, got {viewpoint!r}")
             sets.append("viewpoint = ?")
             params.append(viewpoint)
+        if user_cue is not _KEEP:
+            sets.append("user_cue = ?")
+            params.append(_clean_user_cue(user_cue))
         if not sets:
             return False
         if vec is not None:
@@ -1213,9 +1227,10 @@ class Store:
                     "project_id": r["project_id"],
                     "session": r["session"],
                     "edited_ts": r["edited_ts"],
+                    "user_cue": r["user_cue"],
                 }
                 for r in self._db.execute(
-                    "SELECT e.id, e.ts, e.kind, e.text, e.project_id, e.session, e.edited_ts, "
+                    "SELECT e.id, e.ts, e.kind, e.text, e.project_id, e.session, e.edited_ts, e.user_cue, "
                     "       p.name AS project "
                     "FROM events e LEFT JOIN projects p ON p.id = e.project_id "
                     "ORDER BY e.id ASC"
@@ -1743,9 +1758,9 @@ class Store:
         like = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         with self._lock:
             rows = self._db.execute(
-                "SELECT e.id FROM events e WHERE e.text LIKE ? ESCAPE '\\'"
+                "SELECT e.id FROM events e WHERE (e.text LIKE ? ESCAPE '\\' OR COALESCE(e.user_cue, '') LIKE ? ESCAPE '\\')"
                 f"{win} ORDER BY length(e.text) ASC, e.id ASC LIMIT ?",
-                (f"%{like}%", *win_params, limit),
+                (f"%{like}%", f"%{like}%", *win_params, limit),
             ).fetchall()
             for r in rows:
                 keep(int(r["id"]), -1e-12)

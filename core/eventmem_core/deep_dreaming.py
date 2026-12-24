@@ -142,8 +142,13 @@ def _fmt_event_md(ev: Mapping[str, Any], *, include_project: bool = False) -> st
         parts.append(f"[by:{vp}]")
     if ev.get("valid") is False:
         parts.append("[invalid]")
+    cue = " ".join(str(ev.get("user_cue") or "").split())
     line = "- " + " ".join(parts)
-    if text:
+    if cue and text:
+        line += f" 问：{cue}｜{text}"
+    elif cue:
+        line += f" 问：{cue}"
+    elif text:
         line += f" {text}"
     rels = ev.get("relations") or []
     rel_tags: list[str] = []
@@ -780,6 +785,7 @@ class DeepDreamingEngine:
             "project": ev.get("project_name") or ev.get("project") or "*",
             "kind": ev.get("kind"),
             "text": ev.get("text"),
+            "user_cue": ev.get("user_cue"),
             "viewpoint": ev.get("viewpoint") or "unknown",
             "valid": bool(ev.get("valid", True)),
             "relations": relations,
@@ -1212,6 +1218,7 @@ class DeepDreamingEngine:
                             "id": int(ev["id"]), "ts": ev.get("ts"),
                             "project": ev.get("project_name") or ev.get("project") or "*",
                             "kind": ev.get("kind"), "text": ev.get("text"),
+                            "user_cue": ev.get("user_cue"),
                         })
                 item = dict(claim)
                 item["scope"] = claim_scope
@@ -2267,6 +2274,7 @@ class DeepDreamingEngine:
                             "project": ev.get("project_name") or ev.get("project") or "*",
                             "kind": ev.get("kind"),
                             "text": ev.get("text"),
+                            "user_cue": ev.get("user_cue"),
                             "viewpoint": ev.get("viewpoint") or "unknown",
                             "valid": bool(ev.get("valid", True)),
                         }

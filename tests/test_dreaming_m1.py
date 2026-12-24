@@ -732,7 +732,7 @@ class DreamingM1Tests(unittest.TestCase):
         mem, settings = self.make_mem(
             DreamingPolicy(enabled=False),
             db=legacy_db, front=legacy_front)
-        self.assertEqual(SCHEMA_VERSION, 16)
+        self.assertEqual(SCHEMA_VERSION, 17)
         conn = sqlite3.connect(str(legacy_db))
         self.assertEqual(conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0], str(SCHEMA_VERSION))
         self.assertIn("viewpoint", [r[1] for r in conn.execute("PRAGMA table_info(events)")])
@@ -742,9 +742,11 @@ class DreamingM1Tests(unittest.TestCase):
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone())
         conn.close()
         self.assertEqual(mem.store.dream_event_viewpoint(eid), "unknown")
-        self.assertIn("旧库事件仍然可读", mem.recall("旧库事件"))
+        from eventmem_core.settings import RecallPolicy
+        fts_pol = RecallPolicy(rrf_fts_weight=0.3)
+        self.assertIn("旧库事件仍然可读", mem.recall("旧库事件", policy=fts_pol))
         new_eid = mem.add_event("结果", "升级后新写入仍正常", ts=200.0)
-        self.assertIn("升级后新写入仍正常", mem.recall("升级后"))
+        self.assertIn("升级后新写入仍正常", mem.recall("升级后", policy=fts_pol))
         mem.front.write_user("# 偏好\n\n- 升级后偏好仍可写\n")
         self.assertIn("升级后偏好仍可写", mem.front.system_prompt_block())
         client = ScriptedClient([[]])

@@ -59,6 +59,7 @@ ${QA_RULE.zh}
   pEvents: '按发生顺序排列；0 条表示本回合无需记录。',
   pKind: '决定 / 尝试 / 结果 / 变更 / 教训（写中文原词）。',
   pText: '一句话，≤120 字，第一人称；有「为什么」就带上。',
+  pUserCue: '一句话概括用户本轮核心诉求/问题（可选，≤50 字，不含寒暄；留空则省略）。',
   pProject: '现有项目名，或 "unfiled"（日常杂事、一次性任务用 "unfiled"）。不填则继承本会话默认项目。',
   pArtifact: '大块不可压缩的原文：命令、配置、日志、代码。全文单独存，不进事件正文，用 expand 取回。',
   pArtifactKind: '命令 / 配置 / 日志 / 代码 / 其他',
@@ -121,15 +122,17 @@ ${QA_RULE.zh}
 每条一句话（第一人称，≤120 字），kind 只能是 决定 / 尝试 / 结果 / 变更 / 教训。
 记：结论、决定及理由、持久改变、踩过的坑；不记寒暄、过程性步骤、复述。
 ${QA_RULE.zh}
-只输出严格 JSON，不要代码块、不要解释：{"events":[{"kind":"结果","text":"…"}]}`,
+每条事件可附带可选字段 user_cue（≤50 字，概括用户本轮核心诉求/问题，不含寒暄；无实质提问则省略）。
+只输出严格 JSON，不要代码块、不要解释：{"events":[{"kind":"结果","user_cue":"…","text":"…"}]}`,
   extractSystemWithCandidates: `你是事件记忆抽取器。读一轮对话，抽出 0–3 条值得长期记住的事件。
 每条一句话（第一人称，≤120 字），kind 只能是 决定 / 尝试 / 结果 / 变更 / 教训。
 记：结论、决定及理由、持久改变、踩过的坑；不记寒暄、过程性步骤、复述。
 ${QA_RULE.zh}
+每条事件可附带可选字段 user_cue（≤50 字，概括用户本轮核心诉求/问题，不含寒暄；无实质提问则省略）。
 项目归属：可在 JSON 顶层设 "project"（整轮默认），也可在单条事件里设 "project"（单条优先于顶层）。
 project 只能选用户消息中列出的候选项目名，或写 "unfiled"；禁止自造项目名。
 只有明确属于某个候选项目时才填写项目名；一次性日常问答、零散杂事或归属不明确时必须用 "unfiled"。
-只输出严格 JSON，不要代码块、不要解释：{"project":"unfiled","events":[{"kind":"结果","text":"…"}]}`,
+只输出严格 JSON，不要代码块、不要解释：{"project":"unfiled","events":[{"kind":"结果","user_cue":"…","text":"…"}]}`,
   extractUser: (q, a, candidates) => {
     const base = `用户：${q}\n\n助手：${a}`
     const lines = formatCandidates(candidates, '：')
@@ -174,6 +177,7 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
   pEvents: 'In the order they happened; 0 means nothing to record.',
   pKind: '决定 / 尝试 / 结果 / 变更 / 教训 (send the Chinese word).',
   pText: 'One sentence, ≤120 characters, first person; include the why when there is one.',
+  pUserCue: 'One short phrase summarizing the user\'s core request/question this turn (optional, ≤50 chars, no pleasantries; omit if none).',
   pProject: 'An existing project name, or "unfiled" (use "unfiled" for one-off daily/misc tasks). Omitted = inherit the session default project.',
   pArtifact: 'Bulk text that cannot be compressed: commands, configs, logs, code. Stored on its own, '
     + 'never in the event body; fetch it back with expand.',
@@ -237,15 +241,17 @@ If this turn writes nothing, the plugin reads the turn once more after it ends; 
 One sentence per event (first person, ≤120 characters); kind is one of 决定 / 尝试 / 结果 / 变更 / 教训.
 Record conclusions, decisions and their reasons, lasting changes, dead ends and the traps hit; skip greetings, step-by-step narration and restatements.
 ${QA_RULE.en}
-Output strict JSON only, no code fence, no prose: {"events":[{"kind":"结果","text":"…"}]}`,
+Each event may include an optional user_cue (≤50 chars summarizing the user's core question/request, no pleasantries; omit if trivial).
+Output strict JSON only, no code fence, no prose: {"events":[{"kind":"结果","user_cue":"…","text":"…"}]}`,
   extractSystemWithCandidates: `You extract event memory. Read one conversation turn and pull out 0–3 events worth remembering long-term.
 One sentence per event (first person, ≤120 characters); kind is one of 决定 / 尝试 / 结果 / 变更 / 教训.
 Record conclusions, decisions and their reasons, lasting changes, dead ends and the traps hit; skip greetings, step-by-step narration and restatements.
 ${QA_RULE.en}
+Each event may include an optional user_cue (≤50 chars summarizing the user's core question/request, no pleasantries; omit if trivial).
 Project routing: you may set a top-level "project" in the JSON (turn default) or a per-event "project" (per-event takes priority over top-level).
 "project" must be one of the candidate names listed in the user message, or "unfiled" only; never invent a project name.
 Only use a project name when the event clearly belongs to that candidate; use "unfiled" for one-off daily questions, miscellaneous tasks, or uncertain assignment.
-Output strict JSON only, no code fence, no prose: {"project":"unfiled","events":[{"kind":"结果","text":"…"}]}`,
+Output strict JSON only, no code fence, no prose: {"project":"unfiled","events":[{"kind":"结果","user_cue":"…","text":"…"}]}`,
   extractUser: (q, a, candidates) => {
     const base = `User: ${q}\n\nAssistant: ${a}`
     const lines = formatCandidates(candidates, ': ')

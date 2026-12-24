@@ -1914,6 +1914,20 @@ def test_recency_rank_decay_and_exempt_kinds():
             assert f"#{old_res} " in win and f"#{new_res} " not in win, win
 
 
+@test
+def test_user_cue_render_and_embed_text() -> None:
+    """user_cue renders as 问：<cue>｜<text> and feeds _event_embed_text; absent stays identical."""
+    from eventmem_core.core import EventMem
+    from eventmem_core.recall import _render_body
+
+    line_plain = _render_body({"id": 7, "kind": "结果", "text": "已修复"})
+    assert line_plain == "#7 结果 已修复", f"plain render unchanged: {line_plain!r}"
+    line_cue = _render_body({"id": 7, "kind": "结果", "user_cue": "  为什么   崩溃 ", "text": "已修复"})
+    assert line_cue == "#7 结果 问：为什么 崩溃｜已修复", f"user_cue rendered concisely: {line_cue!r}"
+    assert EventMem._event_embed_text("结果", "已修复", "eventmem") == "[eventmem] 结果 已修复", "plain embed"
+    assert EventMem._event_embed_text("结果", "已修复", "eventmem", user_cue="为什么崩溃") == "[eventmem] 结果 问：为什么崩溃｜已修复", "embed text includes user_cue"
+
+
 def main() -> int:
     passed = 0
     failed = 0

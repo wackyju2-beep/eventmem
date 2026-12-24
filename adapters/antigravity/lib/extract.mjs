@@ -94,6 +94,8 @@ export function parseEvents(raw, limit = 3, diagnostics) {
         ? (typeof item.project === 'string' ? item.project.trim() : '')
         : topProject
       const entry = { kind, text: body }
+      const userCue = typeof item.user_cue === 'string' ? item.user_cue.replace(/\s+/g, ' ').trim() : ''
+      if (userCue) entry.user_cue = userCue
       if (project) entry.project = project
       out.push(entry)
     }

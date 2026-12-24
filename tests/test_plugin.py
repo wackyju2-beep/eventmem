@@ -1047,6 +1047,43 @@ def test_no_inline_link_worker() -> None:
         shutil.rmtree(home, ignore_errors=True)
 
 
+@case
+def test_user_cue_schema_dispatch_and_parse() -> None:
+    """Hermes evt_add schema/dispatch and extract.parse_events preserve optional user_cue."""
+    import json
+    from eventmem import tools
+    from eventmem.extract import parse_events
+
+    sch = next(s for s in tools.schemas(CoreSettings()) if s["name"] == "evt_add")
+    item_props = sch["parameters"]["properties"]["events"]["items"]["properties"]
+    check("user_cue" in item_props, "evt_add schema exposes user_cue")
+
+    parsed = parse_events(
+        '{"events":[{"kind":"结果","user_cue":"  怎么  调阈值 ","text":"提高到0.55"}]}',
+        ("决定", "尝试", "结果", "变更", "教训"),
+    )
+    check_eq(parsed, [{"kind": "结果", "text": "提高到0.55", "user_cue": "怎么 调阈值"}], "parse_events user_cue")
+
+    captured = []
+
+    class FakeCore:
+        def project_names(self):
+            return ["eventmem"]
+        def get_project(self, name):
+            return {"name": name, "status": "active"} if name == "eventmem" else None
+        def add_event(self, kind, text, **kwargs):
+            captured.append((kind, text, kwargs))
+            return 101
+
+    ctx = tools.ToolContext(core=FakeCore(), settings=CoreSettings(), session_id="s-cue")
+    raw = tools.handle("evt_add", {"events": [{
+        "kind": "结果", "project": "eventmem", "text": "完成修改", "user_cue": "修一下召回",
+    }]}, ctx)
+    out = json.loads(raw)
+    check(out.get("ok") is True, f"evt_add ok: {out}")
+    check_eq(captured[0][2].get("user_cue"), "修一下召回", "evt_add forwards user_cue")
+
+
 def main() -> int:
     passed = failed = 0
     for fn in CASES:
