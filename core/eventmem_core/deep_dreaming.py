@@ -333,18 +333,22 @@ Rules:
 """
 
 STAGE_B_SYSTEM = """You are the validation and proposal stage of EventMem Deep Dreaming.
-You receive Stage A project-level findings and the current managed front memory (with claim IDs, versions, statuses, and cited evidence). You may call read-only memory tools to verify evidence.
+You receive Stage A project-level findings, the current managed front memory (with claim IDs, versions, statuses), and cited evidence for both claims and Stage A findings under `## Cited Evidence`. Only call read-only memory tools when you genuinely need additional context not already shown.
 
 Front memory admission standard (be conservative and high-precision):
 - `context.md`, `summary.md`, and `user-preferences.md` are concise front memory injected into future sessions — NOT a summary of every event. Specific task records remain in EventMem for on-demand recall.
 - Every proposal MUST do one of two things:
-  1. Update, correct, deduplicate, merge, or retire an existing claim that is outdated, inaccurate, too narrow, conflicting, or superseded (`MODIFY` / `DELETE` / `MERGE`).
-  2. `ADD` a genuinely missing project-wide blind spot: a durable workflow, convention, tooling pitfall, or stable cross-task fact that would cause repeated mistakes or omissions if absent.
+  1. Update, correct, merge, or retire an existing claim that is outdated, inaccurate, too narrow, conflicting, superseded, or a stale one-off subtask note (`MODIFY` / `MERGE` / `DELETE`).
+  2. `ADD` a genuinely missing, independent project-wide blind spot: a durable workflow, convention, tooling pitfall, or stable cross-task fact that would cause repeated mistakes or omissions if absent.
+- Merge-first & document unity:
+  - When a finding refines, narrows, sets a priority, or adds a closely related rule/path to an existing claim, prefer `MODIFY` on that existing claim (keeping it concise) instead of creating a new `ADD` bullet.
+  - When `ADD` is truly needed on a document that already has headings, set `section` to an existing heading shown under that file (e.g. `项目基本信息` or an existing subsection heading) so structure and language stay unified. Only fall back to a generic section enum (`context`, `facts`, `decisions`, `constraints`, `workflow`, `other`) when the document is empty or no existing heading fits.
+  - If an existing `context.md` claim is an outdated single-subtask fact from an already-finished task, propose `DELETE` (requires human review).
 - Hard exclusions for `ADD`:
   - Do NOT add one-off subtask outcomes, per-experiment/per-task metrics, table/cell counts, or draft histories.
   - Do NOT add subtask-level unresolved questions into `open`. `open` is strictly for active project-wide blockers (never subtask tails or already-delivered/superseded work).
   - Do NOT duplicate an existing claim in another section; prefer `MODIFY` on the existing claim instead.
-- Match the language and concise style of the existing document. Prefer sections `context`, `facts`, `decisions`, `constraints`, `workflow`, or `other` for `context.md`.
+- Match the language and concise style of the existing document.
 
 Return a single JSON object (no prose, no Markdown fence):
 {
@@ -357,7 +361,7 @@ Return a single JSON object (no prose, no Markdown fence):
       "operation": "ADD|MODIFY|DELETE|MERGE|SPLIT|UNCERTAIN",
       "project": "project name for ADD (not used for existing claims)",
       "file": "summary.md|context.md|user-preferences.md",
-      "section": "one of preferences, communication, workflow, context, facts, decisions, constraints, open, other, summary",
+      "section": "an existing heading shown under that file, or one of preferences, communication, workflow, context, facts, decisions, constraints, open, other, summary",
       "new_text": "replacement line/paragraph, or empty string for DELETE",
       "merge_claim_ids": ["for MERGE: other existing claim_ids in the same document/section"],
       "parts": ["for SPLIT: independent statements that should become separate entries"],
@@ -374,7 +378,7 @@ Strict rules:
 - ANY text change, even one word or whitespace, or a deletion, MUST be a proposal; never verify and propose the same `claim_id` in one response.
 - Respect `modifiable` / `read-only` labels. Read-only claims cannot be verified or proposed against. Never modify another project unless explicitly modifiable.
 - All event IDs must be real IDs from the selected scope/tool results; never forge or cite out-of-scope IDs.
-- For a new list item use operation `ADD` and a valid section enum. For modifying/deleting an existing claim, use its `claim_id`.
+- For a new list item use operation `ADD` with an existing heading of that file or a valid section enum. For modifying/deleting an existing claim, use its `claim_id`.
 - `DELETE`, `MERGE`, `SPLIT`, and `UNCERTAIN` require human review. `MERGE` lists the other source claim_ids in `merge_claim_ids`; `SPLIT` lists atomic statements in `parts`; `UNCERTAIN` may set `claim_id` to null.
 - For a `human_confirmed` `user-preferences.md` entry, a proposal is allowed only when new evidence contains an explicit user correction. Pure cross-project inference must not overwrite it.
 - Any `user-preferences.md` change requires human review (`requires_human_review=true`).
@@ -1546,18 +1550,6 @@ class DeepDreamingEngine:
                 file = CONTEXT_FILE
             if file not in (SUMMARY_FILE, CONTEXT_FILE, USER_FILE):
                 raise DreamValidationError("ADD requires a valid file")
-            raw_section = raw_item.get("section")
-            if raw_section is None and kind_name == "uncertain":
-                raw_section = "context" if file != SUMMARY_FILE else "summary"
-            if raw_section is None:
-                raise DreamValidationError("ADD requires a section enum")
-            section = str(raw_section or "").strip().lower()
-            if section not in _SECTION_ENUM:
-                raise DreamValidationError("ADD section must be a known section enum")
-            if file == SUMMARY_FILE and section != "summary":
-                raise DreamValidationError("summary.md section must be 'summary'")
-            if file != SUMMARY_FILE and section == "summary":
-                raise DreamValidationError("list files cannot use the summary section")
             project = "*" if file == USER_FILE else str(
                 raw_item.get("project") or scope.get("project") or "").strip()
             if not project:
@@ -1568,6 +1560,27 @@ class DeepDreamingEngine:
                 raise DreamValidationError("ADD targets an unknown project")
             if not self._can_modify(scope, project, file):
                 raise DreamValidationError("proposal target is outside modifiable targets")
+            raw_section = raw_item.get("section")
+            if raw_section is None and kind_name == "uncertain":
+                raw_section = "context" if file != SUMMARY_FILE else "summary"
+            if raw_section is None:
+                raise DreamValidationError("ADD requires a section enum")
+            section = str(raw_section or "").strip().lower()
+            if file == SUMMARY_FILE:
+                if section != "summary":
+                    raise DreamValidationError("summary.md section must be 'summary'")
+            else:
+                if section == "summary":
+                    raise DreamValidationError("list files cannot use the summary section")
+                doc_key = f"{'*' if file == USER_FILE else project}|{file}"
+                existing_headings = {
+                    h for line in str(baseline_docs.get(doc_key, "")).splitlines()
+                    if (h := _heading_section(line, file)) is not None
+                }
+                if section not in _SECTION_ENUM and section not in existing_headings:
+                    raise DreamValidationError(
+                        "ADD section must be a known section enum or an existing document heading"
+                    )
             raw_text = raw_item.get("new_text", raw_item.get("text", raw_item.get("statement", "")))
             if raw_text is None and kind_name == "uncertain":
                 raw_text = raw_item.get("hypothesis", reason)
@@ -2233,8 +2246,32 @@ class DeepDreamingEngine:
             for ev in c.get("evidence_events") or []:
                 if isinstance(ev, Mapping) and ev.get("id") is not None:
                     ev_map[int(ev["id"])] = dict(ev)
+        missing_ids: set[int] = set()
+        for finding in findings_list:
+            if not isinstance(finding, Mapping):
+                continue
+            for raw_eid in finding.get("event_ids") or []:
+                if isinstance(raw_eid, bool) or not isinstance(raw_eid, (int, float)):
+                    continue
+                eid = int(raw_eid)
+                if eid not in ev_map and self._event_readable(scope, eid):
+                    missing_ids.add(eid)
+        if missing_ids:
+            for ev in self.store.get_events(sorted(missing_ids)):
+                if isinstance(ev, Mapping) and ev.get("id") is not None:
+                    eid = int(ev["id"])
+                    if eid not in ev_map:
+                        ev_map[eid] = {
+                            "id": eid,
+                            "ts": ev.get("ts"),
+                            "project": ev.get("project_name") or ev.get("project") or "*",
+                            "kind": ev.get("kind"),
+                            "text": ev.get("text"),
+                            "viewpoint": ev.get("viewpoint") or "unknown",
+                            "valid": bool(ev.get("valid", True)),
+                        }
         if ev_map:
-            lines.extend(["", "## Cited Claim Evidence"])
+            lines.extend(["", "## Cited Evidence"])
             for ev in sorted(ev_map.values(), key=lambda e: (float(e.get("ts") or 0.0), int(e["id"]))):
                 lines.append(_fmt_event_md(ev, include_project=include_proj))
 

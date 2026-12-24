@@ -753,6 +753,75 @@ class DreamingM2Tests(unittest.TestCase):
         self.assertEqual(b_user.count("旧规则 临时改写"), 1)
         self.assertIn("last_confirmed", b_user)
         self.assertEqual(b_user.count("独立跨任务发现"), 1)
+        # Stage A finding evidence is pre-attached under ## Cited Evidence.
+        self.assertIn("## Cited Evidence", b_user)
+        self.assertIn("独立的新事件没有被已有 claim 引用", b_user)
+
+    def test_deep_add_reuses_existing_heading_and_rejects_unknown_section(self):
+        mem, _ = self.make_mem()
+        mem.add_project("alpha")
+        e1 = mem.add_event("决定", "统一交付到指定目录", project="alpha", ts=1700000000.0)
+        mem.add_project("beta")
+        e2 = mem.add_event("结果", "无关外部事件", project="beta", ts=1700000001.0)
+        mem.front.write_context("alpha", "# 项目基本信息\n\n- 现有规则\n")
+
+        # 1. Existing heading "项目基本信息" succeeds and inserts directly under it.
+        client = DeepFakeClient(
+            stage_a={"findings": [{"statement": "交付路径规则", "event_ids": [e1],
+                                   "kind": "fact", "confidence": 0.9}],
+                     "key_points": [], "open_questions": []},
+            stage_b=[{"verifications": [], "proposals": [{
+                "claim_id": None, "operation": "ADD", "file": "context.md",
+                "section": "项目基本信息", "new_text": "成品统一放到 output/ 目录",
+                "reason": "复用现有中文标题", "support_event_ids": [e1], "confidence": 0.9,
+            }]}],
+        )
+        engine = deep_engine(mem, client=client)
+        run = engine.create_run({"current_project": "alpha", "mode": "all",
+                                 "context_tokens": 8192, "max_model_calls": 10})
+        self.assertEqual(run["status"], "ok", run.get("error"))
+        prop = run["detail"]["proposals"][0]
+        engine.apply(run["id"], {"revision": 1, "idempotency_key": "reuse-heading-1",
+                                 "decisions": [{"claim_id": prop["claim_id"], "action": "accept"}]})
+        updated = self.context_path("alpha").read_text(encoding="utf-8")
+        self.assertIn("# 项目基本信息\n\n- 现有规则\n- 成品统一放到 output/ 目录", updated)
+        self.assertNotIn("## facts", updated)
+        self.assertNotIn("## context", updated)
+
+        # 2. Bogus non-existent section is still rejected.
+        bad_client = DeepFakeClient(
+            stage_b=[{"verifications": [], "proposals": [{
+                "claim_id": None, "operation": "ADD", "file": "context.md",
+                "section": "不存在的分区", "new_text": "非法条目",
+                "reason": "test", "support_event_ids": [e1], "confidence": 0.9,
+            }]}],
+        )
+        bad_run = deep_engine(mem, client=bad_client).create_run(
+            {"current_project": "alpha", "mode": "all",
+             "context_tokens": 8192, "max_model_calls": 10})
+        self.assertNotEqual(bad_run["status"], "ok")
+        self.assertIn("existing document heading", str(bad_run.get("error") or ""))
+
+        # 3. Cross-project finding event must NOT leak into ## Cited Evidence.
+        iso_client = DeepFakeClient(
+            stage_a={"findings": [{"statement": "跨项目测试", "event_ids": [e1],
+                                   "kind": "fact", "confidence": 0.8}],
+                     "key_points": [], "open_questions": []},
+        )
+        # Inject unreadable event_id directly into _stage_b_messages to verify filter.
+        ctx, _base = deep_engine(mem, client=iso_client)._build_stage_context(
+            {"project": "alpha", "mode": "all", "modifiable_targets": ["project:alpha"],
+             "cross_project_read": False, "allow_global_prefs": False},
+            {"event_ids": [e1], "findings": [], "open_questions": []},
+        )
+        msgs = deep_engine(mem, client=iso_client)._stage_b_messages(
+            {"project": "alpha", "mode": "all", "modifiable_targets": ["project:alpha"],
+             "cross_project_read": False, "allow_global_prefs": False},
+            ctx, [], [{"id": "f0", "statement": "probe", "event_ids": [e1, e2],
+                       "kind": "fact", "confidence": 0.9}],
+        )
+        self.assertIn("统一交付到指定目录", msgs[1]["content"])
+        self.assertNotIn("无关外部事件", msgs[1]["content"])
 
 
 if __name__ == "__main__":

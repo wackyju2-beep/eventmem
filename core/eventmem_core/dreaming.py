@@ -1461,9 +1461,14 @@ class DreamingEngine:
             "corrects/updates/retires an existing claim or establishes a reusable, cross-task "
             "project rule, pitfall, stable fact, or explicit user preference.\n"
             "- Do NOT ADD one-off subtask results, per-task numbers, drafts, or subtask-level "
-            "open tails. Prefer updating an existing claim over adding a near-duplicate.\n"
+            "open tails. When a finding refines or extends an existing claim, prefer REFINE/SUPERSEDE "
+            "over ADD; if an existing claim is a stale one-off subtask note, propose RETIRE.\n"
+            "- When ADD is truly needed on a file that already has headings, prefer an existing "
+            "heading shown under '## Current Claims' to keep document structure unified; otherwise "
+            "use an allowed section enum.\n"
             "Mechanics:\n"
-            "- ADD must include a valid 'section' enum value. Every modification of an existing "
+            "- ADD must include a valid 'section' (an existing heading of the file or an allowed enum). "
+            "Every modification of an existing "
             "claim must include its exact current 'base_version' and at least one event_id "
             "from this scope as evidence. Never invent event ids or claim ids. RETIRE is a "
             "proposed deletion and will not delete immediately. Human-confirmed preferences "
@@ -1548,8 +1553,18 @@ class DreamingEngine:
                 if file not in self._files(scope):
                     raise DreamValidationError("ADD file is outside the dreaming scope")
                 section = str(intent.get("section") or "").strip().lower()
-                if section not in FILE_SECTIONS[file]:
-                    raise DreamValidationError("ADD requires a valid section enum")
+                if file == SUMMARY_FILE:
+                    if section != "summary":
+                        raise DreamValidationError("ADD requires a valid section enum")
+                else:
+                    if section == "summary":
+                        raise DreamValidationError("ADD requires a valid section enum")
+                    existing_headings = {
+                        h for line in self._read_raw(scope, file).splitlines()
+                        if (h := _heading_section(line, file)) is not None
+                    }
+                    if section not in FILE_SECTIONS[file] and section not in existing_headings:
+                        raise DreamValidationError("ADD requires a valid section enum")
                 text = _clean_line(intent.get("text"))
                 if not text:
                     raise DreamValidationError("ADD requires non-empty text")

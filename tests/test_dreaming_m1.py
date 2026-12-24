@@ -782,6 +782,29 @@ class DreamingM1Tests(unittest.TestCase):
         self.assertIn("所有脚本使用 LF 换行", usr_msg)
         self.assertNotIn("1700000000", usr_msg)
 
+    def test_incremental_add_reuses_existing_heading_and_rejects_bogus_section(self):
+        mem, _ = self.make_mem(DreamingPolicy(enabled=True))
+        mem.add_project("alpha")
+        mem.front.write_context("alpha", "# 项目基本信息\n\n- 旧条目\n")
+        e1 = mem.add_event("决定", "所有交付保留源文件", project="alpha", ts=1700000000.0)
+        client = ScriptedClient([[{
+            "operation": "ADD", "file": "context.md", "section": "项目基本信息",
+            "text": "交付时同时保留源文件", "evidence": [e1], "reason": "复用现有标题",
+        }]])
+        res = mem.dreaming_engine(client=client).run_scope("alpha", "manual", now=1700000100.0)
+        self.assertEqual(res["status"], "ok", res)
+        text = self.project_file("alpha", "context.md").read_text(encoding="utf-8")
+        self.assertIn("# 项目基本信息\n\n- 旧条目\n- 交付时同时保留源文件", text)
+        self.assertNotIn("## context", text)
+
+        e2 = mem.add_event("决定", "另一条事件", project="alpha", ts=1700000200.0)
+        bad = ScriptedClient([[{
+            "operation": "ADD", "file": "context.md", "section": "完全不存在",
+            "text": "非法条目", "evidence": [e2], "reason": "bad",
+        }]])
+        bad_res = mem.dreaming_engine(client=bad).run_scope("alpha", "manual", now=1700000300.0)
+        self.assertNotEqual(bad_res["status"], "ok")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
