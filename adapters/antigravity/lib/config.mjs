@@ -126,8 +126,6 @@ export function resolveConfig(overrides = {}, env = process.env) {
   const auxApiKeyRaw = pick(
     'auxApiKey',
     'EVENTMEM_ANTIGRAVITY_AUX_API_KEY',
-    'OPENAI_API_KEY',
-    'GEMINI_API_KEY',
   )
 
   return {

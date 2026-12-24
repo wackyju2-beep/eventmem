@@ -22,6 +22,7 @@ import urllib.error
 import urllib.request
 from dataclasses import replace
 from typing import Any, Mapping, Optional
+from urllib.parse import urlsplit
 
 from .extra_body import safe_extra_body
 from .settings import DREAM_EFFORTS, DreamingLLM, dreaming_path
@@ -86,14 +87,51 @@ def _headers(config: DreamingLLM) -> dict[str, str]:
     return headers
 
 
+def _url_origin(url: str) -> tuple[str, str]:
+    parsed = urlsplit(str(url or ""))
+    return (parsed.scheme.lower(), parsed.netloc.lower())
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject non-HTTP(S) redirects and strip API credentials on cross-origin hops."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urlsplit(str(newurl or ""))
+        if parsed.scheme.lower() not in ("http", "https"):
+            raise urllib.error.URLError(f"redirect to disallowed scheme: {parsed.scheme!r}")
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None and _url_origin(req.full_url) != _url_origin(newurl):
+            for store in (new_req.headers, new_req.unredirected_hdrs):
+                for key in list(store.keys()):
+                    if key.lower() in ("authorization", "x-api-key"):
+                        del store[key]
+        return new_req
+
+
+_DEFAULT_URLOPEN = urllib.request.urlopen
+_SAFE_OPENER = urllib.request.build_opener(_SafeRedirectHandler())
+_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+_MAX_ERROR_BYTES = 65536
+
+
 def _request_json(config: DreamingLLM, request: urllib.request.Request) -> Any:
+    scheme = urlsplit(str(request.full_url or "")).scheme.lower()
+    if scheme not in ("http", "https"):
+        raise DreamingLLMError(f"dreaming.llm unsupported URL scheme: {scheme!r}",
+                               endpoint=request.full_url)
+    use_safe_opener = urllib.request.urlopen is _DEFAULT_URLOPEN
     try:
-        with urllib.request.urlopen(request, timeout=float(config.timeout)) as response:
-            raw = response.read()
+        opener = _SAFE_OPENER.open if use_safe_opener else urllib.request.urlopen
+        with opener(request, timeout=float(config.timeout)) as response:
+            raw = response.read(_MAX_RESPONSE_BYTES + 1) if use_safe_opener else response.read()
+        if len(raw) > _MAX_RESPONSE_BYTES:
+            raise DreamingLLMError("dreaming.llm response too large",
+                                   endpoint=request.full_url)
     except urllib.error.HTTPError as exc:
         detail = f"HTTP {exc.code}"
         try:
-            body = exc.read().decode("utf-8", "replace").strip()
+            err_raw = exc.read(_MAX_ERROR_BYTES) if use_safe_opener else exc.read()
+            body = err_raw.decode("utf-8", "replace").strip()
         except Exception:  # noqa: BLE001 - best-effort error detail
             body = ""
         if body:
@@ -392,7 +430,7 @@ class OpenAIChatClient(_BaseClient):
             if specs:
                 payload["tools"] = [{"type": "function", "function": spec} for spec in specs]
                 payload["tool_choice"] = "auto"
-        effort = _effort(self.config)
+        effort = _effort(self.config).lower()
         if effort:
             payload["reasoning_effort"] = _openai_effort(effort)
         return _merge_extra_body(payload, self.config)
@@ -491,7 +529,7 @@ class OpenAIResponsesClient(_BaseClient):
                     "parameters": spec["parameters"],
                 } for spec in specs]
                 payload["tool_choice"] = "auto"
-        effort = _effort(self.config)
+        effort = _effort(self.config).lower()
         if effort:
             payload["reasoning"] = {"effort": _openai_effort(effort)}
         return _merge_extra_body(payload, self.config)
@@ -583,11 +621,17 @@ class AnthropicClient(_BaseClient):
                     system_parts.append(text)
                 continue
             if role == "user":
-                append("user", [{"type": "text", "text": _text(message.get("content"))}])
+                text = _text(message.get("content"))
+                append("user", [{"type": "text", "text": text if text else " "}])
                 continue
             if role == "assistant":
                 text = _text(message.get("content"))
                 blocks: list[dict[str, Any]] = []
+                raw_thinking = message.get("thinking_blocks")
+                if isinstance(raw_thinking, list):
+                    for tb in raw_thinking:
+                        if isinstance(tb, Mapping) and tb.get("type") in ("thinking", "redacted_thinking"):
+                            blocks.append(dict(tb))
                 if text:
                     blocks.append({"type": "text", "text": text})
                 for call in _canonical_tool_calls(message):
@@ -598,7 +642,7 @@ class AnthropicClient(_BaseClient):
                         "input": _parse_arguments(call["function"]["arguments"]),
                     })
                 if not blocks:
-                    blocks = [{"type": "text", "text": ""}]
+                    blocks = [{"type": "text", "text": " "}]
                 append("assistant", blocks)
                 continue
             if role == "tool":
@@ -614,7 +658,7 @@ class AnthropicClient(_BaseClient):
                          else (self.config.max_output_tokens or 0))
         if max_tokens <= 0:
             max_tokens = 4096
-        effort = _effort(self.config)
+        effort = _effort(self.config).lower()
         thinking_enabled = False
         if effort:
             if effort in _ANTHROPIC_BUDGETS:
@@ -662,17 +706,29 @@ class AnthropicClient(_BaseClient):
             raise DreamingLLMError("dreaming.llm returned an invalid response")
         texts: list[str] = []
         reasoning: list[str] = []
+        thinking_blocks: list[dict[str, Any]] = []
         calls: list[dict[str, Any]] = []
         for idx, block in enumerate(blocks):
             if not isinstance(block, Mapping):
                 continue
             kind = str(block.get("type") or "")
             if kind == "text":
-                texts.append(str(block.get("text") or ""))
+                tval = str(block.get("text") or "")
+                if tval:
+                    texts.append(tval)
             elif kind == "thinking":
                 thought = block.get("thinking")
                 if isinstance(thought, str) and thought:
                     reasoning.append(thought)
+                saved: dict[str, Any] = {"type": "thinking", "thinking": str(thought or "")}
+                if block.get("signature") is not None:
+                    saved["signature"] = str(block.get("signature"))
+                thinking_blocks.append(saved)
+            elif kind == "redacted_thinking":
+                saved = {"type": "redacted_thinking"}
+                if block.get("data") is not None:
+                    saved["data"] = block.get("data")
+                thinking_blocks.append(saved)
             elif kind == "tool_use":
                 raw_input = block.get("input")
                 args = (raw_input if isinstance(raw_input, str)
@@ -683,11 +739,13 @@ class AnthropicClient(_BaseClient):
                     "type": "function",
                     "function": {"name": str(block.get("name") or ""), "arguments": args},
                 })
-        if not calls and not texts:
+        if not calls and not texts and not thinking_blocks:
             raise DreamingLLMError("dreaming.llm returned an invalid response")
         out: dict[str, Any] = {"role": "assistant", "content": "".join(texts) or None}
         if reasoning:
             out["reasoning"] = "".join(reasoning)
+        if thinking_blocks:
+            out["thinking_blocks"] = thinking_blocks
         if calls:
             out["tool_calls"] = calls
         return out

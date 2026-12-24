@@ -154,7 +154,14 @@ export function createProvider(overrides = {}, deps = {}) {
         return {}
       }
 
-      if (!cfg.prefetch) return {}
+      if (!cfg.prefetch) {
+        store.update(raw, (s) => {
+          s.wrote = false
+          s.pendingReminder = false
+          s.turnSeq = (s.turnSeq || 0) + 1
+        })
+        return {}
+      }
 
       const prev = store.get(raw)
       const initialNumSteps = Number.isInteger(payload.initialNumSteps) ? payload.initialNumSteps : -1
@@ -183,6 +190,7 @@ export function createProvider(overrides = {}, deps = {}) {
       store.update(raw, (s) => {
         s.wrote = false
         s.pendingReminder = false
+        s.turnSeq = (s.turnSeq || 0) + 1
         s.resetPrefetch = reset
         if (boundaryReset) s.lastUserPrefsHash = ''
         if (initialNumSteps >= 0) s.lastInitialNumSteps = initialNumSteps
@@ -268,9 +276,14 @@ export function createProvider(overrides = {}, deps = {}) {
     if (!rawSession || !question || !answer) return { skipped: 'empty' }
     if (isTrivial(question)) return { skipped: 'trivial' }
 
+    const jobTurnSeq = Number.isInteger(job?.turnSeq) ? job.turnSeq : undefined
     const st = store.get(rawSession)
-    if (st.wrote) return { skipped: 'already_wrote' }
-    if (userStepIndex >= 0 && st.lastExtractedStep === userStepIndex) return { skipped: 'already_extracted' }
+    if (st.wrote && (jobTurnSeq === undefined || st.turnSeq === jobTurnSeq)) {
+      return { skipped: 'already_wrote' }
+    }
+    if (userStepIndex >= 0 && st.lastExtractedStep === userStepIndex && jobTurnSeq === undefined) {
+      return { skipped: 'already_extracted' }
+    }
 
     try {
       await sticky.ensure(rawSession)
@@ -354,7 +367,11 @@ export function createProvider(overrides = {}, deps = {}) {
           const written = await net.post('/api/mem/events', body, { timeoutMs: cfg.timeoutMs })
           writtenProjects.push(project)
           if (written && written.id !== undefined) ids.push(written.id)
-          store.update(rawSession, (s) => { s.wrote = true })
+          store.update(rawSession, (s) => {
+            if (jobTurnSeq === undefined || s.turnSeq === jobTurnSeq) {
+              s.wrote = true
+            }
+          })
           info(`turn-end recorded #${written?.id} ${item.kind} (session ${rawSession})`)
         } catch (error) {
           warn(`turn-end write failed (${error?.message || error})`)
@@ -433,6 +450,10 @@ export function createProvider(overrides = {}, deps = {}) {
         question: turn.question,
         answer: turn.answer,
         userStepIndex: turn.userStepIndex,
+        turnSeq: st.turnSeq,
+      }
+      if (turn.userStepIndex >= 0) {
+        store.update(rawSession, (s) => { s.lastExtractedStep = turn.userStepIndex })
       }
       const runInline = cfg.extractSync || options.spawnWorker === false
       if (runInline) {

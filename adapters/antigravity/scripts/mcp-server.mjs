@@ -232,7 +232,7 @@ async function handleRequest(msg) {
 }
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
-let chain = Promise.resolve()
+const inFlight = new Set()
 
 rl.on('line', (line) => {
   const trimmed = line.trim()
@@ -245,18 +245,21 @@ rl.on('line', (line) => {
     sendError(null, -32700, 'Parse error')
     return
   }
-  chain = chain.then(() => handleRequest(msg)).catch((error) => {
+  const task = Promise.resolve().then(() => handleRequest(msg)).catch((error) => {
     provider.notify('error', `MCP handler error: ${error?.message || error}`)
     if (msg && msg.id !== undefined && msg.id !== null) {
       sendError(msg.id, -32603, 'Internal error')
     }
+  }).finally(() => {
+    inFlight.delete(task)
   })
+  inFlight.add(task)
 })
 
 rl.on('close', () => {
   // Let pending libuv async handles (e.g., fetch keep-alive sockets on Windows) finish
   // tearing down naturally instead of calling `process.exit(0)` mid-close.
-  chain.finally(() => {
+  Promise.allSettled([...inFlight]).finally(() => {
     process.exitCode = 0
   })
 })

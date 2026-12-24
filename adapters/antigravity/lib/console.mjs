@@ -84,7 +84,7 @@ export function cleanQuery(raw) {
   const query = String(raw ?? '').replace(/^\?/, '').trim()
   if (!query) return null
   if (query.length > 1000) return undefined
-  if (!/^[A-Za-z0-9._~=&%+\/,-]+$/.test(query) || query.includes('#')) return undefined
+  if (!/^[A-Za-z0-9._~=&%+\/,()!'*-]+$/.test(query) || query.includes('#')) return undefined
   return query
 }
 
@@ -203,8 +203,8 @@ async function handleSetupTest(body) {
   }
   const probe = new Net({ ...probeCfg, timeoutMs: 5000 })
   const health = await probe.health({ timeoutMs: 5000 })
-  const snap = buildSetupSnapshot({ cfg: probeCfg, net: probe, health })
   if (!health) {
+    const snap = buildSetupSnapshot({ cfg: probeCfg, net: probe, health })
     return {
       status: 200,
       ok: true,
@@ -217,12 +217,23 @@ async function handleSetupTest(body) {
       },
     }
   }
+  let authError = ''
+  if (health.auth === 'token' && !probe.token) {
+    authError = 'daemon requires a token; set tokenFile'
+  } else {
+    try {
+      await probe.get('/api/status', { timeoutMs: 5000 })
+    } catch (error) {
+      authError = error && error.message ? error.message : 'status request failed'
+    }
+  }
+  const snap = buildSetupSnapshot({ cfg: probeCfg, net: probe, health })
   return {
     status: 200,
     ok: true,
     body: {
-      ok: true,
-      error: '',
+      ok: !authError,
+      error: authError,
       checks: snap.checks,
       installHints: null,
       health: {
@@ -271,6 +282,9 @@ function handleSetupSave(net, cfg, body) {
     net.baseUrl = next.baseUrl
     net.baseUrlError = ''
     net.expectDbId = next.expectDbId
+    if (typeof net.reloadToken === 'function') {
+      net.reloadToken(next.tokenFile, cfg ? (cfg.token || '') : '')
+    }
     net.lastHealth = null
     net.identityError = ''
   }

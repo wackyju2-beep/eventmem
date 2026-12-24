@@ -534,6 +534,10 @@ def _core_content(name: str) -> bytes:
 """,
             ),
             (
+                '    endpoint_keys = {"provider_id", "protocol", "base_url", "path", "api_key", "api_key_env"}\n',
+                '    endpoint_keys = {"provider_id", "protocol", "base_url", "path"}\n',
+            ),
+            (
                 '# --------------------------------------------------------------------------- validation\n\n'
                 'def _validate(policy: Any, name: str, warn) -> None:\n',
                 '# --------------------------------------------------------------------------- validation\n\n'

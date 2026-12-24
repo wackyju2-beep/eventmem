@@ -6,6 +6,7 @@ import difflib
 import hashlib
 import inspect
 import json
+import os
 import re
 import threading
 import time
@@ -400,6 +401,21 @@ Old proposal revisions are invalid; you may propose a new revision for any still
 """
 
 
+_DEEP_REGISTRY_LOCK = threading.Lock()
+_DEEP_STATE: dict[str, tuple[threading.RLock, set[int], set[int]]] = {}
+
+
+def _deep_state_for(store: Any) -> tuple[threading.RLock, set[int], set[int]]:
+    path = getattr(store, "path", None)
+    key = os.path.realpath(str(path)) if path else f"mem:{id(store)}"
+    with _DEEP_REGISTRY_LOCK:
+        entry = _DEEP_STATE.get(key)
+        if entry is None:
+            entry = (threading.RLock(), set(), set())
+            _DEEP_STATE[key] = entry
+        return entry
+
+
 class DeepDreamingEngine:
     def __init__(self, core: Any, *, client: Any = None):
         self.core = core
@@ -409,9 +425,7 @@ class DeepDreamingEngine:
         self._injected_client = client is not None
         self.client = client or create_client(resolve_dreaming_llm(self.policy, deep=True))
         self.base = DreamingEngine(core, client=self.client)
-        self._lock = threading.RLock()
-        self._cancel: set[int] = set()
-        self._active: set[int] = set()
+        self._lock, self._cancel, self._active = _deep_state_for(self.store)
 
     # ------------------------------------------------------------- utilities
 
@@ -547,7 +561,7 @@ class DeepDreamingEngine:
             # The raw timestamps are preserved for evaluation/estimate helpers when
             # callers use 'all' with explicit bounds; mode == "all" ignores them.
             pass
-        if before is None:
+        if before is None and mode != "all":
             before_raw = body.get("before_ts", body.get("before", body.get("end_ts", body.get("end"))))
             before = _timeline(before_raw)
 
@@ -2477,17 +2491,36 @@ class DeepDreamingEngine:
         return {"claims": claim_snaps, "event_fps": event_fps, "files": files}
 
     def _batch_snapshot_valid(self, scope: Mapping[str, Any],
-                              snapshot: Any) -> bool:
+                              snapshot: Any, *,
+                              check_claims_and_files: bool = False) -> bool:
         if not isinstance(snapshot, Mapping):
             return False
-        # The batch snapshot records claim versions and file hashes for the
-        # final per-item baseline checks.  A concurrent claim edit or manual
-        # Markdown edit is resolved there as a per-item conflict; it must not
-        # throw away the whole batch or turn the run into a spurious partial.
-        # What invalidates a batch is a change to evidence it actually read.
+        # In-pass checks inspect only evidence events so concurrent claim edits
+        # or manual Markdown edits surface as per-item conflicts. Resume checks
+        # pass check_claims_and_files=True so stale paused batches re-run.
         for cid, expected in (snapshot.get("claims") or {}).items():
             if not isinstance(expected, Mapping):
                 return False
+            if not check_claims_and_files:
+                continue
+            current = self.store.dream_claim_get(str(cid))
+            if current is None:
+                return False
+            if (int(current.get("version") or 0) != int(expected.get("version") or 0)
+                    or str(current.get("text_sha") or "") != str(expected.get("text_sha") or "")
+                    or str(current.get("status") or "") != str(expected.get("status") or "")):
+                return False
+        if check_claims_and_files:
+            for file_key, expected_sha in (snapshot.get("files") or {}).items():
+                if "|" not in str(file_key):
+                    continue
+                scope_name, file_name = str(file_key).split("|", 1)
+                try:
+                    cur_raw = self.base._read_raw(scope_name, file_name)
+                except Exception:  # noqa: BLE001
+                    return False
+                if _sha(cur_raw) != str(expected_sha):
+                    return False
         for eid_text, expected_fp in (snapshot.get("event_fps") or {}).items():
             try:
                 eid = int(eid_text)
@@ -2689,7 +2722,7 @@ class DeepDreamingEngine:
                 self._check_cancel(run_id)
                 batch = b_batches[b_index]
                 if batch.get("done") and not self._batch_snapshot_valid(
-                        scope, batch.get("snapshot")):
+                        scope, batch.get("snapshot"), check_claims_and_files=True):
                     batch["done"] = False
                     batch["data"] = None
                     batch["snapshot"] = None
@@ -2710,9 +2743,20 @@ class DeepDreamingEngine:
                     self._validate_stage_b_batch(
                         b_data, scope, allowed_ids, baseline,
                         int(detail.get("revision") or 1), now)
+                    cached_proposals: list[Any] = []
+                    base_claims_map = baseline.get("claims") or {}
+                    for raw_prop in (b_data.get("proposals") or []):
+                        if isinstance(raw_prop, Mapping):
+                            prop = dict(raw_prop)
+                            pcid = str(prop.get("claim_id") or "")
+                            if pcid and prop.get("base_version") is None and pcid in base_claims_map:
+                                prop["base_version"] = int(base_claims_map[pcid].get("version") or 0)
+                            cached_proposals.append(prop)
+                        else:
+                            cached_proposals.append(raw_prop)
                     batch["data"] = {
                         "verifications": list(b_data.get("verifications") or []),
-                        "proposals": list(b_data.get("proposals") or []),
+                        "proposals": cached_proposals,
                     }
                     batch["snapshot"] = self._batch_snapshot(
                         scope, batch, context, baseline, batch.get("data"))
@@ -2736,7 +2780,7 @@ class DeepDreamingEngine:
             stale_batches = []
             for batch in b_batches:
                 if batch.get("done") and not self._batch_snapshot_valid(
-                        scope, batch.get("snapshot")):
+                        scope, batch.get("snapshot"), check_claims_and_files=False):
                     batch["done"] = False
                     batch["data"] = None
                     batch["snapshot"] = None
@@ -2884,7 +2928,7 @@ class DeepDreamingEngine:
                 raise DreamValidationError("run not found")
             if run.get("kind") != "deep":
                 raise DreamValidationError("run is not a deep run")
-            if run.get("status") == "running":
+            if run.get("status") == "running" and run_id in self._active:
                 raise DreamConflictError("run is already running")
             if run.get("status") == "ok" and (run.get("detail") or {}).get("stage_b_done"):
                 return run
@@ -2966,14 +3010,21 @@ class DeepDreamingEngine:
             if run.get("status") not in ("running", "partial", "error"):
                 return run
             if run.get("status") == "running":
-                self._cancel.add(run_id)
-                detail = dict(run.get("detail") or {})
-                detail["cancel_requested"] = True
-                # Preserve any concurrent checkpoint fields by merging on top of latest.
-                latest = self.store.dream_run_get(run_id) or run
-                current_detail = dict(latest.get("detail") or {})
-                current_detail["cancel_requested"] = True
-                self.store.dream_run_update(run_id, detail=current_detail)
+                if run_id in self._active:
+                    self._cancel.add(run_id)
+                    # Preserve any concurrent checkpoint fields by merging on top of latest.
+                    latest = self.store.dream_run_get(run_id) or run
+                    current_detail = dict(latest.get("detail") or {})
+                    current_detail["cancel_requested"] = True
+                    self.store.dream_run_update(run_id, detail=current_detail)
+                else:
+                    detail = dict(run.get("detail") or {})
+                    detail["cancel_requested"] = True
+                    detail["cancelled"] = True
+                    self.store.dream_run_update(
+                        run_id, status="error", error="cancelled",
+                        finished_ts=_now(), detail=detail,
+                    )
                 return self.store.dream_run_get(run_id)
             detail = dict(run.get("detail") or {})
             detail["cancel_requested"] = True
@@ -3342,6 +3393,19 @@ class DeepDreamingEngine:
                     )
                 if target.get("operation") == "modify":
                     target["base_version"] = int(updated["version"])
+                    if str(claim.get("status") or "") in ACTIVE_STATUSES:
+                        refreshed_raw = self.base._read_raw(str(updated["scope"]), str(updated["file"]))
+                        refreshed_fp = _sha(refreshed_raw)
+                        target["old_text"] = str(updated["text"])
+                        target["base_fp"] = refreshed_fp
+                        target["base_raw"] = refreshed_raw
+                        for other in (detail.get("proposals") or []):
+                            if (isinstance(other, dict)
+                                    and str(other.get("status") or "") == "open"
+                                    and str(other.get("scope") or "") == str(updated["scope"])
+                                    and str(other.get("file") or "") == str(updated["file"])):
+                                other["base_fp"] = refreshed_fp
+                                other["base_raw"] = refreshed_raw
             else:
                 with self.base._lock:
                     self.base._execute_intent(

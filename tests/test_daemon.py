@@ -306,6 +306,21 @@ def test_cross_origin_post_is_rejected():
             check_eq(api.request("/api/status", method="GET",
                                  headers={"Host": f"localhost:{api.port}"})[0], 200,
                      "localhost Host allowed")
+            # Path traversal in pack save/delete must be rejected with 400.
+            check_eq(api.request("/api/packs/..%2F..%2Fx/delete", method="POST", body={})[0], 400,
+                     "pack traversal delete rejected")
+            check_eq(api.request("/api/packs/..%2F..%2Fx/config", method="POST", body={})[0], 400,
+                     "pack traversal save rejected")
+            # Oversized Content-Length returns 413 cleanly.
+            import http.client
+            conn = http.client.HTTPConnection("127.0.0.1", api.port, timeout=5)
+            conn.putrequest("POST", "/api/pause")
+            conn.putheader("Content-Type", "application/json")
+            conn.putheader("Content-Length", str(32 * 1024 * 1024))
+            conn.endheaders()
+            resp = conn.getresponse()
+            check_eq(resp.status, 413, "oversized body rejected with 413")
+            conn.close()
     finally:
         remove(db)
 

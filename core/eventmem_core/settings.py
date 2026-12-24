@@ -928,8 +928,13 @@ def _apply_dreaming(current: DreamingPolicy, values: Mapping[str, Any], emit) ->
             changes["llm"] = candidate
 
     if deep_values:
-        base_deep = current.deep_llm if current.deep_llm is not None else (
-            changes.get("llm") or current.llm)
+        endpoint_keys = {"provider_id", "protocol", "base_url", "path", "api_key", "api_key_env"}
+        if current.deep_llm is not None:
+            base_deep = current.deep_llm
+        elif endpoint_keys & set(deep_values):
+            base_deep = DreamingLLM()
+        else:
+            base_deep = changes.get("llm") or current.llm
         candidate = DreamingLLM(**{
             **{f.name: getattr(base_deep, f.name) for f in fields(DreamingLLM)},
             **deep_values,

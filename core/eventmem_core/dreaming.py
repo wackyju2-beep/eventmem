@@ -545,6 +545,21 @@ _READ_TOOLS: list[dict[str, Any]] = [
 ]
 
 
+_REGISTRY_LOCK = threading.Lock()
+_DREAM_LOCKS: dict[str, threading.RLock] = {}
+
+
+def _dream_lock_for(store: Any) -> threading.RLock:
+    path = getattr(store, "path", None)
+    key = os.path.realpath(str(path)) if path else f"mem:{id(store)}"
+    with _REGISTRY_LOCK:
+        lock = _DREAM_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _DREAM_LOCKS[key] = lock
+        return lock
+
+
 class DreamingEngine:
     def __init__(self, core: Any, *, client: Any = None):
         self.core = core
@@ -552,7 +567,7 @@ class DreamingEngine:
         self.front: FrontMemory = core.front
         self.policy: DreamingPolicy = core.settings.dreaming
         self.client = client or create_client(resolve_dreaming_llm(self.policy, deep=False))
-        self._lock = threading.RLock()
+        self._lock = _dream_lock_for(self.store)
 
     # --------------------------------------------------------------- helpers
 
@@ -824,7 +839,7 @@ class DreamingEngine:
             if event is None:
                 return False
             forbidden: list[str] = []
-            for value in (event.get("text"),):
+            for value in (event.get("text"), event.get("user_cue")):
                 if isinstance(value, str) and value and value not in forbidden:
                     forbidden.append(value)
             art_id = event.get("art_id")
@@ -952,6 +967,7 @@ class DreamingEngine:
                     kind="forget", scope=str(ev_project or "*"), files=changed_files,
                     plan={"type": "ops", "ops": ops}, now=now,
                 )
+            self.store.wal_truncate()
         return True
 
     def _event_in_scope(self, event_id: int, scope: str) -> bool:
@@ -2198,7 +2214,7 @@ class DreamingEngine:
 
     def maybe_run(self, *, now: Optional[float] = None, force: bool = False) -> dict[str, Any]:
         now = float(now if now is not None else time.time())
-        if not self.policy.enabled:
+        if not force and not self.policy.enabled:
             return {"skipped": "disabled", "runs": []}
         if not self._client_available():
             return {"skipped": "llm-unavailable", "runs": []}
@@ -2423,7 +2439,20 @@ class DreamingEngine:
                     raise DreamValidationError("proposed claim has no pending RETIRE change")
                 with self._locked_front():
                     raw = self._read_raw(scope, claim["file"])
-                    new_raw = _remove_item_line(raw, claim["file"], claim["section"], claim["text"])
+                    try:
+                        new_raw = _remove_item_line(raw, claim["file"], claim["section"], claim["text"])
+                    except FrontConflict:
+                        retire_payload = retire.get("payload")
+                        if isinstance(retire_payload, str):
+                            try:
+                                retire_payload = json.loads(retire_payload)
+                            except (TypeError, ValueError):
+                                retire_payload = {}
+                        prev_text = str((retire_payload or {}).get("proposed_text") or "")
+                        if prev_text and prev_text != str(claim["text"]):
+                            new_raw = _remove_item_line(raw, claim["file"], claim["section"], prev_text)
+                        else:
+                            raise
                     self._validate_raw(scope, claim["file"], new_raw)
                     ops = [
                         {"op": "claim_update", "claim_id": claim_id, "fields": {
@@ -2591,7 +2620,6 @@ class DreamingEngine:
             files: list[dict[str, Any]] = []
             if status in ACTIVE_STATUSES:
                 raw = self._read_raw(scope, file)
-                self._validate_raw(scope, file, raw)
                 try:
                     new_raw = _replace_item_line(raw, file, str(claim["section"]),
                                                  str(claim["text"]), new_text)
@@ -2599,6 +2627,7 @@ class DreamingEngine:
                     raise self._front_edit_conflict(
                         claim, kind="revise", now=now,
                         reason="external hand edit: exact claim line not found")
+                self._validate_raw(scope, file, new_raw)
                 if new_raw != raw:
                     files.append({"scope": scope, "file": file,
                                   "before": raw, "after": new_raw})
@@ -2697,9 +2726,27 @@ class DreamingEngine:
                             claim, kind="reject", now=now,
                             reason="external hand edit during write")
             elif status == "proposed":
-                baseline = self._confirmed_baseline(claim, include_current=True)
-                restored_status = (str(baseline["status"])
-                                   if baseline is not None else "human_confirmed")
+                changes = [c for c in self.store.dream_changes_claim(claim_id)
+                           if c["status"] == "pending_confirmation"]
+                retire = next((c for c in reversed(changes) if c["operation"] == "RETIRE"), None)
+                prev_status = None
+                if retire is not None:
+                    rpayload = retire.get("payload")
+                    if isinstance(rpayload, str):
+                        try:
+                            rpayload = json.loads(rpayload)
+                        except (TypeError, ValueError):
+                            rpayload = {}
+                    if isinstance(rpayload, dict):
+                        prev_status = rpayload.get("previous_status")
+                if prev_status in ACTIVE_STATUSES:
+                    restored_status = str(prev_status)
+                else:
+                    baseline = self._confirmed_baseline(claim, include_current=True)
+                    if baseline is not None and int(baseline["version"]) == int(claim["version"]):
+                        restored_status = str(baseline["status"])
+                    else:
+                        restored_status = "pending"
                 ops = [
                     {"op": "claim_update", "claim_id": claim_id, "fields": {
                         "status": restored_status, "updated_ts": now}},

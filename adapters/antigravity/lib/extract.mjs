@@ -14,6 +14,7 @@
 
 import { execFile } from 'node:child_process'
 
+import { DEFAULT_AUX_MODEL } from './config.mjs'
 import { KINDS } from './text.mjs'
 
 export const CALL_FAILED = 'call_failed'
@@ -108,7 +109,7 @@ function chooseProtocol(cfg) {
   const explicit = String(cfg.auxProtocol || 'auto').toLowerCase()
   if (explicit === 'openai' || explicit === 'gemini' || explicit === 'agy') return explicit
   if (cfg.auxBaseUrl) return 'openai'
-  if (process.env.GEMINI_API_KEY) return 'gemini'
+  if (process.env.GEMINI_API_KEY && cfg.auxModel && cfg.auxModel !== DEFAULT_AUX_MODEL) return 'gemini'
   return 'agy'
 }
 
@@ -118,7 +119,8 @@ async function callOpenAI({ cfg, systemPrompt, userMessage }) {
     ? cfg.auxBaseUrl
     : `${cfg.auxBaseUrl}/chat/completions`
   const headers = { 'content-type': 'application/json; charset=utf-8' }
-  if (cfg.auxApiKey) headers.authorization = `Bearer ${cfg.auxApiKey}`
+  const apiKey = cfg.auxApiKey || process.env.OPENAI_API_KEY || ''
+  if (apiKey) headers.authorization = `Bearer ${apiKey}`
   let response
   try {
     response = await fetch(url, {
@@ -154,12 +156,15 @@ async function callGemini({ cfg, systemPrompt, userMessage }) {
   const apiKey = cfg.auxApiKey || process.env.GEMINI_API_KEY || ''
   if (!apiKey) throw new ExtractError(CALL_FAILED, 'GEMINI_API_KEY is not configured for gemini protocol')
   const model = encodeURIComponent(cfg.auxModel)
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
   let response
   try {
     response = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json; charset=utf-8' },
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'x-goog-api-key': apiKey,
+      },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userMessage }] }],

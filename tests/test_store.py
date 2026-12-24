@@ -731,11 +731,11 @@ def test_meta_cursor(store: Store) -> None:
 def test_advance_meta_ts_is_a_high_water_mark(store: Store) -> None:
     """几个进程各跑一个 worker：先开始的 pass 后结束，不能把游标改回去。"""
     assert store.advance_meta_ts("nightly_since_ts", 100.0) is True
-    assert store.get_meta("nightly_since_ts") == "100.000"
+    assert store.get_meta("nightly_since_ts") == "100.000000"
     assert store.advance_meta_ts("nightly_since_ts", 50.0) is False
-    assert store.get_meta("nightly_since_ts") == "100.000", "回退必须被拒绝"
+    assert store.get_meta("nightly_since_ts") == "100.000000", "回退必须被拒绝"
     assert store.advance_meta_ts("nightly_since_ts", 150.0) is True
-    assert store.get_meta("nightly_since_ts") == "150.000"
+    assert store.get_meta("nightly_since_ts") == "150.000000"
 
 
 # ------------------------------------------------------------------------------- 警告 / 人工编辑

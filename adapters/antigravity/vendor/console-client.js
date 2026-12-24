@@ -8424,6 +8424,8 @@ window.__ModuleLoader__.load({
       if (!response.ok) {
         const error = new Error((data && data.error) || ('HTTP ' + response.status))
         error.status = response.status
+        error.data = data
+        if (data && typeof data === 'object' && data.details) error.details = data.details
         throw error
       }
       return data

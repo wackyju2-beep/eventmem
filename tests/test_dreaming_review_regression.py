@@ -1518,6 +1518,49 @@ class FourthReview(unittest.TestCase):
         self.assertIsNotNone(kept)
         self.assertEqual(kept["text"], "存活引用[forgotten]内容")
 
+    def test_v070_high_forget_user_cue_and_unstuck_proposed(self):
+        e1 = self.mem.add_event("决定", "普通正文", viewpoint="user", project="alpha",
+                                user_cue="保密用户提问词Z9")
+        self.assertTrue(self.mem.forget(e1))
+        rows = self.store._db.execute(
+            "SELECT payload FROM dream_change_log WHERE event_id = ?", (e1,)
+        ).fetchall()
+        for r in rows:
+            self.assertNotIn("保密用户提问词Z9", str(r["payload"] or ""))
+
+        # Forgetting the sole evidence of a RETIRE change unsticks a 'proposed' claim.
+        e_keep, cid = self.seed("保留条目")
+        e_ret = self.event("提议退役理由")
+        self.store.dream_claim_update(cid, status="proposed", updated_ts=2000.0)
+        self.store.dream_change_add(
+            idempotency_key=f"ret-unstick:{cid}", claim_id=cid, run_id=None,
+            operation="RETIRE", status="pending_confirmation", target_version=1,
+            evidence_ids=[e_ret], reason="retire",
+            payload={"scope": "alpha", "proposed_text": "保留条目", "previous_status": "pending"},
+            created_ts=2000.0,
+        )
+        self.assertTrue(self.mem.forget(e_ret))
+        self.assertEqual(self.store.dream_claim_get(cid)["status"], "pending")
+
+    def test_v070_high_deep_crashed_running_and_normalize_all_before(self):
+        eng1 = deep_engine(self.mem, client=fixture.DeepFakeClient())
+        eng2 = deep_engine(self.mem, client=fixture.DeepFakeClient())
+        self.assertIs(eng1._lock, eng2._lock)
+        self.assertIs(eng1._active, eng2._active)
+        self.assertIs(eng1._cancel, eng2._cancel)
+
+        scope = eng1._normalize_scope({"current_project": "alpha", "mode": "all", "before_ts": 100.0})
+        self.assertIsNone(scope["before_ts"])
+
+        run_id = self.store.dream_run_add(
+            kind="deep", scope="alpha", trigger="manual", started_ts=1000.0,
+            cursor_before=0, changes_count=0,
+        )
+        self.store.dream_run_update(run_id, status="running", detail={"scope": scope})
+        cancelled = eng1.cancel_run(run_id)
+        self.assertEqual(cancelled["status"], "error")
+        self.assertTrue(cancelled["detail"]["cancelled"])
+
 
 if __name__ == '__main__':
     unittest.main()

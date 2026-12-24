@@ -19,6 +19,7 @@ import { TOOL_NAMES } from '../adapters/antigravity/lib/tools.mjs'
 import { extractLastTurn, inspectTranscript, unwrapUserRequest } from '../adapters/antigravity/lib/transcript.mjs'
 import {
   buildConsoleHtml,
+  cleanQuery,
   CONSOLE_MIME,
   CONSOLE_URI,
   forwardConsoleApi,
@@ -102,6 +103,11 @@ async function startMockDaemon(options = {}) {
 
     if (state.token && req.headers.authorization !== `Bearer ${state.token}`) {
       sendJson(res, 401, { error: 'unauthorized' })
+      return
+    }
+
+    if (req.method === 'GET' && path === '/api/status') {
+      sendJson(res, 200, { ok: true, backends: [], paused: false })
       return
     }
 
@@ -1236,6 +1242,29 @@ await test('hook.mjs short-circuits when INTERNAL=1 and degrades silently when t
   const recallRes = await deadProvider.tools.byName.get('mem_recall').execute({ query: 'hi' }, { sessionId: 'dead-1' })
   assert.ok(recallRes.error)
   assert.match(recallRes.error, /eventmem 不可用/)
+})
+
+await test('v0.7.0 high: prefetch=false resets wrote, query allows parens, setup reloads token', async () => {
+  const dir = makeTempDir()
+  // 1) prefetch=false still resets wrote on new turn
+  const p = createProvider({ baseUrl: 'http://127.0.0.1:9', stateDir: dir, prefetch: false })
+  p.store.update('s-np', (s) => { s.wrote = true; s.pendingReminder = true })
+  await p.handlePreInvocation({ conversationId: 's-np', rootConversationId: 's-np', invocationNum: 0, lastUserInput: 'hi' })
+  const after = p.store.get('s-np')
+  assert.equal(after.wrote, false)
+  assert.equal(after.pendingReminder, false)
+  assert.equal(after.turnSeq, 1)
+
+  // 2) cleanQuery accepts unescaped encodeURIComponent characters ()!'*
+  assert.equal(cleanQuery('project=App%20(v2)'), 'project=App%20(v2)')
+
+  // 3) Net.reloadToken updates token in place
+  const tokenFile = join(dir, 'daemon.token')
+  writeFileSync(tokenFile, 'tok-fresh\n', 'utf8')
+  const net = new Net({ baseUrl: 'http://127.0.0.1:9' })
+  assert.equal(net.token, '')
+  net.reloadToken(tokenFile)
+  assert.equal(net.token, 'tok-fresh')
 })
 
 // Clean up temp dirs

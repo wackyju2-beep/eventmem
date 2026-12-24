@@ -8,7 +8,7 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { DEFAULT_AGENT } from './config.mjs'
@@ -78,6 +78,7 @@ function defaultState(id) {
     lastCompactionStep: -1,
     lastCompactionCount: 0,
     lastExtractedStep: -1,
+    turnSeq: 0,
     lastUserPrefsHash: '',
     updatedAt: 0,
   }
@@ -100,6 +101,7 @@ function normalizeState(id, raw) {
       ? raw.lastCompactionCount
       : 0,
     lastExtractedStep: Number.isInteger(raw.lastExtractedStep) ? raw.lastExtractedStep : -1,
+    turnSeq: Number.isInteger(raw.turnSeq) && raw.turnSeq >= 0 ? raw.turnSeq : 0,
     lastUserPrefsHash: typeof raw.lastUserPrefsHash === 'string' ? raw.lastUserPrefsHash : '',
     updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0,
   }
@@ -136,13 +138,32 @@ export class SessionStore {
 
   _writeDisk(state) {
     if (!this.sessionsDir) return
+    let tmp = ''
     try {
       mkdirSync(this.sessionsDir, { recursive: true })
       const target = this._fileFor(state.id)
-      const tmp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+      tmp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
       writeFileSync(tmp, JSON.stringify(state) + '\n', 'utf8')
-      renameSync(tmp, target)
+      let lastErr = null
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        try {
+          renameSync(tmp, target)
+          lastErr = null
+          break
+        } catch (err) {
+          lastErr = err
+          const code = err && err.code
+          if (code !== 'EPERM' && code !== 'EACCES') break
+          const end = Date.now() + 10 * (attempt + 1)
+          while (Date.now() < end) { /* short Windows rename backoff */ }
+        }
+      }
+      if (lastErr) throw lastErr
+      tmp = ''
     } catch {
+      if (tmp) {
+        try { unlinkSync(tmp) } catch { /* best-effort */ }
+      }
       // Never break a host turn on state persistence error.
     }
   }
@@ -172,6 +193,41 @@ export class SessionStore {
     return state
   }
 
+  _withLock(id, fn) {
+    if (!this.sessionsDir) return fn()
+    const lockPath = `${this._fileFor(id)}.lock`
+    let acquired = false
+    try {
+      mkdirSync(this.sessionsDir, { recursive: true })
+      const deadline = Date.now() + 2000
+      while (Date.now() < deadline) {
+        try {
+          const fd = openSync(lockPath, 'wx')
+          closeSync(fd)
+          acquired = true
+          break
+        } catch (err) {
+          if (!err || err.code !== 'EEXIST') break
+          try {
+            if (Date.now() - statSync(lockPath).mtimeMs > 5000) {
+              unlinkSync(lockPath)
+              continue
+            }
+          } catch { /* retry */ }
+          const end = Date.now() + 10
+          while (Date.now() < end) { /* brief lock spin */ }
+        }
+      }
+    } catch { /* degrade to unlocked */ }
+    try {
+      return fn()
+    } finally {
+      if (acquired) {
+        try { unlinkSync(lockPath) } catch { /* best-effort */ }
+      }
+    }
+  }
+
   /**
    * Atomically read, mutate, persist, and return a session state object.
    * @param {string} id
@@ -180,12 +236,14 @@ export class SessionStore {
   update(id, mutator) {
     const key = String(id || '').trim()
     if (!key) return defaultState('')
-    const state = this.get(key)
-    mutator(state)
-    state.updatedAt = Date.now()
-    this.memory.set(key, state)
-    this._writeDisk(state)
-    return state
+    return this._withLock(key, () => {
+      const state = this.get(key)
+      mutator(state)
+      state.updatedAt = Date.now()
+      this.memory.set(key, state)
+      this._writeDisk(state)
+      return state
+    })
   }
 
   /**

@@ -128,7 +128,10 @@ async function forward(net, method, route, request, timeoutMs, ctx, options = {}
     const detail = error && error.body && typeof error.body === 'object' && error.body.error
       ? String(error.body.error)
       : (error && error.message ? String(error.message) : 'daemon unreachable')
-    return json(status, { error: detail })
+    const body = error && error.body && typeof error.body === 'object' && !Array.isArray(error.body)
+      ? { ...error.body, error: detail }
+      : { error: detail }
+    return json(status, body)
   }
 }
 
@@ -215,7 +218,7 @@ export function registerConsole(ctx, cfg, net, options = {}) {
         }
         // Only a plain query string is forwarded; fragments and a second '?'
         // are rejected before the daemon sees them.
-        if (query && (!/^[A-Za-z0-9._~=&%+\/,-]+$/.test(query) || query.includes('#'))) {
+        if (query && (!/^[A-Za-z0-9._~=&%+\/,()!'*-]+$/.test(query) || query.includes('#'))) {
           return json(404, { error: 'not found' })
         }
         return forward(net, request.method, route, request, timeoutFor(cfg, route), ctx, { ...options, query })

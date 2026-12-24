@@ -181,10 +181,10 @@ CURSOR_KEY = "nightly_since_ts"
 
 
 def cursor_after(ts: float) -> float:
-    """Return the smallest 3-decimal value >= ``ts`` so ``WHERE ts > cursor`` clears it."""
+    """Return the smallest 6-decimal value >= ``ts`` so ``WHERE ts > cursor`` clears it."""
     val = float(ts)
-    rounded = round(val, 3)
-    return rounded if rounded >= val else round(rounded + 0.001, 3)
+    rounded = round(val, 6)
+    return rounded if rounded >= val else round(rounded + 1e-6, 6)
 #: Meta key asking the next run to start *earlier* than the cursor — set by the graph after a
 #: batch project/kind edit, whose candidate set depends on the projects that were just changed.
 #: It never moves a pass forward and never re-asks a judged pair (``pair_evals`` is checked

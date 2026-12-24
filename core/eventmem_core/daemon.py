@@ -945,13 +945,17 @@ class Daemon:
             try:
                 result = self.run_dream_once(trigger="manual", wait=False)
                 if isinstance(result, dict) and result.get("skipped"):
-                    return 200, {"ok": True, "skipped": result["skipped"], "runs": []}
+                    skipped = str(result["skipped"])
+                    resp_status = ("unavailable" if skipped in (
+                        "llm-unavailable", "front-memory-unavailable", "disabled")
+                        else "noop")
+                    return 200, {"ok": True, "status": resp_status, "skipped": skipped, "runs": []}
                 runs = result.get("runs") if isinstance(result, dict) else []
                 if not isinstance(runs, list):
                     runs = []
                 if not runs:
-                    return 200, {"ok": True, "skipped": "no-changes", "runs": []}
-                return 200, {"ok": True, "runs": runs}
+                    return 200, {"ok": True, "status": "noop", "skipped": "no-changes", "runs": []}
+                return 200, {"ok": True, "status": "ok", "runs": runs}
             except DreamConflictError as exc:
                 return 409, {"error": str(exc)}
             except Exception as exc:  # noqa: BLE001
@@ -1657,8 +1661,14 @@ class Daemon:
         return 200, {"ok": True, "pack": self.backend_status(pack), "warnings": warnings}
 
     def save_pack(self, name: str, body: Any) -> tuple[int, dict[str, Any]]:
+        try:
+            name = install_mod.validate_name(str(name or "").strip())
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
         folder = Path(self.packs_root) / name if self.packs_root else None
-        if folder is None or not (folder / packs_mod.PACK_FILE).exists():
+        if folder is None or folder.resolve().parent != Path(self.packs_root).resolve():
+            return 400, {"error": "invalid pack name"}
+        if not (folder / packs_mod.PACK_FILE).exists():
             return 404, {"error": f"没有后端 {name}"}
         try:
             _, text = self._pack_text(body)
@@ -1676,8 +1686,14 @@ class Daemon:
     def delete_pack(self, name: str, body: Any) -> tuple[int, dict[str, Any]]:
         import shutil
 
+        try:
+            name = install_mod.validate_name(str(name or "").strip())
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
         folder = Path(self.packs_root) / name if self.packs_root else None
-        if folder is None or not (folder / packs_mod.PACK_FILE).exists():
+        if folder is None or folder.resolve().parent != Path(self.packs_root).resolve():
+            return 400, {"error": "invalid pack name"}
+        if not (folder / packs_mod.PACK_FILE).exists():
             return 404, {"error": f"没有后端 {name}"}
         chain = tuple(getattr(self.settings.decision, "backends", ()) or ())
         force = isinstance(body, dict) and bool(body.get("force"))
@@ -2676,6 +2692,10 @@ class _DrainServer(ThreadingHTTPServer):
     block_on_close = True
 
 
+class _PayloadTooLarge(Exception):
+    """Raised when an HTTP request body exceeds ``_MAX_BODY_BYTES``."""
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "eventmem-daemon/1"
     # Do not let an abandoned connection block server_close while draining HTTP.
@@ -2705,6 +2725,9 @@ class _Handler(BaseHTTPRequestHandler):
         raw = json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
         self._send(status, raw, "application/json; charset=utf-8")
 
+    _MAX_BODY_BYTES = 16 * 1024 * 1024
+    _MAX_DRAIN_BYTES = 65536
+
     def _read_body(self) -> Any:
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -2712,6 +2735,9 @@ class _Handler(BaseHTTPRequestHandler):
             length = 0
         if length <= 0:
             return None
+        if length > self._MAX_BODY_BYTES:
+            self.close_connection = True
+            raise _PayloadTooLarge("request body too large")
         raw = self.rfile.read(length)
         if not raw.strip():
             return None
@@ -2727,6 +2753,9 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
+            return
+        if length > self._MAX_DRAIN_BYTES:
+            self.close_connection = True
             return
         if length > 0:
             try:
@@ -2819,6 +2848,8 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 query = parse_qs(split_url.query)
                 body = {key: values[-1] for key, values in query.items() if values} if query else None
+        except _PayloadTooLarge as exc:
+            return self._send_json(413, {"error": str(exc)})
         except (ValueError, UnicodeDecodeError):
             return self._send_json(400, {"error": "请求体不是合法 JSON"})
 

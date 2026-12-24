@@ -173,4 +173,10 @@ test('dreaming routes keep query strings, bodies, and deep-run timeouts', async 
   const runOnceCall = calls.find((c) => c.path === '/api/run-once')
   assert.ok(runOnceCall, 'run-once must be forwarded')
   assert.equal(runOnceCall.options.timeoutMs, 180000)
+
+  // Query strings with encodeURIComponent unescaped chars like ()!'* are accepted.
+  const parens = await handler(new Request(
+    'http://localhost/api/eventmem?path=' + encodeURIComponent('dream/claims?project=App%20(v2)'),
+  ))
+  assert.equal(parens.status, 200)
 })

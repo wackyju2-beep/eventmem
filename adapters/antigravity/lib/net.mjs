@@ -93,6 +93,12 @@ export class Net {
     this.healthPending = null
   }
 
+  reloadToken(tokenFile, token = '') {
+    const resolved = resolveToken({ tokenFile, token })
+    this.token = resolved.token
+    this.tokenError = resolved.tokenError
+  }
+
   url(path) {
     if (this.baseUrlError) throw new MemError(this.baseUrlError, { kind: 'identity' })
     return this.baseUrl + (String(path).startsWith('/') ? path : '/' + path)

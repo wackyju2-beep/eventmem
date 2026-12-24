@@ -741,10 +741,19 @@ class Store:
             self._db.execute(
                 "INSERT INTO meta(key, value) VALUES(?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (str(key), "%.3f" % float(value)),
+                (str(key), "%.6f" % float(value)),
             )
             self._db.commit()
         return True
+
+    def wal_truncate(self) -> None:
+        """Best-effort WAL truncate after a committed forget transaction."""
+        with self._lock:
+            if self._dream_tx_depth <= 0:
+                try:
+                    self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                except sqlite3.Error:
+                    pass
 
     def clear_meta_if(self, key: str, expect: str) -> bool:
         """Compare-and-set delete: drop the row only while it still holds ``expect``.
@@ -2709,6 +2718,24 @@ class Store:
                         "reason = ? WHERE id = ?",
                         (float(now), (reason + " (evidence forgotten)").strip(), int(item["id"])),
                     )
+                    if str(item.get("operation") or "").upper() == "RETIRE" and item.get("claim_id"):
+                        cid = str(item["claim_id"])
+                        crow = self._db.execute(
+                            "SELECT status, confirmed_ts FROM dream_claims WHERE id = ?",
+                            (cid,),
+                        ).fetchone()
+                        if crow is not None and str(crow["status"]) == "proposed":
+                            prev_status = payload.get("previous_status") if isinstance(payload, dict) else None
+                            if prev_status in ("pending", "human_confirmed", "deep_verified"):
+                                restored = str(prev_status)
+                            elif crow["confirmed_ts"] is not None:
+                                restored = "human_confirmed"
+                            else:
+                                restored = "pending"
+                            self._db.execute(
+                                "UPDATE dream_claims SET status = ?, updated_ts = ? WHERE id = ?",
+                                (restored, float(now), cid),
+                            )
             # Change-log rows are touched only when the row's own event id or an
             # explicit reference inside its payload matches.
             log_rows = self._db.execute(
@@ -2726,6 +2753,7 @@ class Store:
                     new_payload = scrub(payload)
                     if own:
                         new_payload.pop("text", None)
+                        new_payload.pop("user_cue", None)
                         new_payload["forgotten"] = True
                     if new_payload != payload:
                         self._db.execute(

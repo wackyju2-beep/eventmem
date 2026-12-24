@@ -56,7 +56,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: adapter contract (defaults, identity, token, setup, on-demand launch)
-        run: node --test tests/test_dsh_adapter.mjs tests/test_dsh_console.mjs tests/test_dsh_daemon_launch.mjs
+        run: node --test tests/test_dsh_adapter.mjs tests/test_dsh_console.mjs tests/test_dsh_daemon_launch.mjs tests/test_antigravity_adapter.mjs
       - name: install setup and console smoke test dependencies
         run: npm ci --prefix tools/dsh-console-smoke
       - name: adapter setup UI
@@ -79,13 +79,13 @@ jobs:
       - name: onboarding on DSH, Hermes and standalone Web
         env:
           EVENTMEM_TEST_NODE_MODULES: ${{ github.workspace }}/tools/dsh-console-smoke/node_modules
-        run: node --test tests/test_console_onboarding.mjs tests/test_web_onboarding.mjs tests/test_v062_ui_contracts.cjs
+        run: node --test tests/test_console_onboarding.mjs tests/test_web_onboarding.mjs tests/test_console_dreaming.mjs tests/test_web_dreaming.mjs tests/test_v062_ui_contracts.cjs
       - name: graph source, generation and renderer contracts
         env:
           EVENTMEM_TEST_NODE_MODULES: ${{ github.workspace }}/tools/dsh-console-smoke/node_modules
         run: |
           node tools/build-graph.mjs --check
-          node --test tests/test_graph_canvas.cjs tests/test_graph_geometry.cjs tests/test_graph_filters.cjs tests/test_graph_lasso.cjs tests/test_graph_flight.cjs tests/test_graph_focus_contract.cjs tests/test_graph_page.cjs tests/test_graph_theme.cjs tests/test_projection_css_regression.cjs tests/test_graph_inspector.cjs tests/test_spaces_motion.cjs
+          node --test tests/test_graph_canvas.cjs tests/test_graph_geometry.cjs tests/test_graph_filters.cjs tests/test_graph_lasso.cjs tests/test_graph_flight.cjs tests/test_graph_focus_contract.cjs tests/test_graph_page.cjs tests/test_graph_theme.cjs tests/test_projection_css_regression.cjs tests/test_graph_inspector.cjs tests/test_spaces_motion.cjs tests/test_graph_menu_glide.cjs tests/test_select_glide.cjs
       - name: syntax check
         run: |
           node --check adapters/dsh/index.js
@@ -103,6 +103,24 @@ jobs:
         run: node --check adapters/dsh/lib/state.js
       - name: syntax check text.js
         run: node --check adapters/dsh/lib/text.js
+      - name: syntax check Antigravity adapter
+        run: |
+          node --check adapters/antigravity/lib/config.mjs
+          node --check adapters/antigravity/lib/console.mjs
+          node --check adapters/antigravity/lib/extract.mjs
+          node --check adapters/antigravity/lib/middleware.mjs
+          node --check adapters/antigravity/lib/net.mjs
+          node --check adapters/antigravity/lib/notify.mjs
+          node --check adapters/antigravity/lib/provider.mjs
+          node --check adapters/antigravity/lib/redact.mjs
+          node --check adapters/antigravity/lib/state.mjs
+          node --check adapters/antigravity/lib/sticky.mjs
+          node --check adapters/antigravity/lib/text.mjs
+          node --check adapters/antigravity/lib/tools.mjs
+          node --check adapters/antigravity/lib/transcript.mjs
+          node --check adapters/antigravity/scripts/extract-worker.mjs
+          node --check adapters/antigravity/scripts/hook.mjs
+          node --check adapters/antigravity/scripts/mcp-server.mjs
 
   # The MCP adapter is a separate Python package; core CI deliberately does not
   # install mcp/httpx, so run its protocol tests where those dependencies exist.

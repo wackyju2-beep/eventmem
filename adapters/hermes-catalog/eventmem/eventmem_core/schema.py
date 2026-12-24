@@ -494,12 +494,21 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE dream_versions ADD COLUMN invalidated INTEGER NOT NULL DEFAULT 0"
         )
+    meta_ver_row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    try:
+        stored_version = int(meta_ver_row[0]) if meta_ver_row is not None else 0
+    except (TypeError, ValueError):
+        stored_version = 0
+
     # v16 repair: older confirmations created a new same-text version without copying
     # the prior version's evidence.  Backfill only from an exact same-text prior
     # version and only for still-existing events; untraceable rows stay untouched.
-    try:
-        claim_rows = conn.execute("SELECT id, version FROM dream_claims").fetchall()
-    except sqlite3.Error:
+    if stored_version < SCHEMA_VERSION:
+        try:
+            claim_rows = conn.execute("SELECT id, version FROM dream_claims").fetchall()
+        except sqlite3.Error:
+            claim_rows = []
+    else:
         claim_rows = []
     for crow in claim_rows:
         cid = str(crow[0])
@@ -628,19 +637,47 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
 
     # Dream triggers are part of the migration unit: ``IF NOT EXISTS`` would otherwise
     # keep an older trigger body (e.g. relation writes that only woke the source project).
-    for trigger in (
+    # Gate refresh behind schema_version or missing triggers and run it inside one
+    # BEGIN IMMEDIATE transaction so concurrent writers never hit a trigger-loss window.
+    dream_trigger_names = (
         "dream_events_ai", "dream_events_au", "dream_events_ad",
         "dream_ep_ai", "dream_ep_au", "dream_ep_ad",
         "dream_edges_ai", "dream_edges_au", "dream_edges_ad",
-    ):
-        conn.execute(f"DROP TRIGGER IF EXISTS {trigger}")
-    conn.executescript(DREAM_TRIGGERS)
-
-    conn.execute(
-        "INSERT INTO meta(key, value) VALUES('schema_version', ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (str(SCHEMA_VERSION),),
     )
+    existing_triggers = {
+        str(r[0]) for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+        ).fetchall()
+    }
+    need_dream_triggers = (
+        stored_version < SCHEMA_VERSION
+        or any(name not in existing_triggers for name in dream_trigger_names)
+    )
+    if need_dream_triggers:
+        stmts = [s.strip() for s in DREAM_TRIGGERS.split("END;") if s.strip()]
+        create_stmts = [s + "\nEND;" for s in stmts if "CREATE TRIGGER" in s]
+        started_tx = False
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+            started_tx = True
+        try:
+            for trigger in dream_trigger_names:
+                conn.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+            for stmt in create_stmts:
+                conn.execute(stmt)
+            if started_tx:
+                conn.execute("COMMIT")
+        except Exception:
+            if started_tx and conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+
+    if stored_version != SCHEMA_VERSION:
+        conn.execute(
+            "INSERT INTO meta(key, value) VALUES('schema_version', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(SCHEMA_VERSION),),
+        )
 
     # ``count(*)`` on an external-content FTS table is answered from the *content* table, so it
     # is never 0 while ``events`` has rows — it cannot detect a missing index. The ``_docsize``

@@ -1693,7 +1693,7 @@ async function runDreamIncremental() {
   hideDreamIncrementalNotice();
   try {
     const r = await api("/api/dream/incremental", {});
-    const status = String(r?.status || "ok");
+    const status = String(r?.status || (r?.skipped ? "noop" : "ok"));
     if (status === "ok") {
       toast(t("已整理新增记忆", "New memories organized"), "ok");
       await refreshDreaming();
@@ -5845,7 +5845,11 @@ scheduleSection.append(historyCard);
 $("sched-save").setAttribute("data-st", "仅保存未来设置");
 $("sched-reset").setAttribute("data-st", "恢复调度默认值");
 scheduleSection.querySelectorAll("h2")[0].setAttribute("data-st", "预设（每轮问多少对）");
-scheduleSection.querySelectorAll("h2")[1].setAttribute("data-st", "候选选择与成本");
+const tierCardEl = $("f-heads") ? $("f-heads").closest(".card, .ems-card, section, div") : null;
+const tierHeading = tierCardEl && tierCardEl.parentElement ? tierCardEl.parentElement.querySelector("h2") : null;
+if (tierHeading && tierHeading !== scheduleSection.querySelectorAll("h2")[0]) {
+  tierHeading.setAttribute("data-st", "候选选择与成本");
+}
 scheduleSection.querySelectorAll("[data-preset]").forEach((el) => el.setAttribute("data-st", el.textContent));
 for (const id of ["f-heads", "f-cos", "f-session", "f-lessons", "f-skeleton", "f-cross", "f-crosscos", "f-poll"]) {
   const label = $(id).parentElement.querySelector("label");
@@ -5865,7 +5869,15 @@ function invalidateSchedulePreviews() {
   $("recal-apply").disabled = true; $("backfill-start").disabled = true;
   $("recal-result").textContent = ""; $("backfill-result").textContent = "";
 }
-scheduleSection.querySelectorAll("input").forEach((el) => el.addEventListener("input", invalidateSchedulePreviews));
+const scheduleInputs = () => {
+  const seen = new Set(scheduleSection.querySelectorAll("input"));
+  for (const id of ["f-heads", "f-cos", "f-margin", "f-session", "f-recent", "f-lessons", "f-skeleton", "f-cross", "f-crosscos", "f-poll"]) {
+    const el = $(id);
+    if (el) seen.add(el);
+  }
+  return [...seen];
+};
+scheduleInputs().forEach((el) => el.addEventListener("input", invalidateSchedulePreviews));
 
 const PRESETS = {
   light: { heads_vec_top_k: 5, session_heads_top_k: 3, unclosed_lessons: 1,
@@ -5953,7 +5965,7 @@ function scheduleEdges() {
     schedule_weekday: +$("f-schedule-weekday").value,
   };
   for (const [key] of SCHEDULE_ACCEPT.slice(1)) edges[key] = +$("f-" + key).value;
-  if ([...scheduleSection.querySelectorAll("input[type=number]")].some((input) => input.value.trim() === "" || !input.validity.valid))
+  if (scheduleInputs().filter((input) => input.type === "number").some((input) => input.value.trim() === "" || !input.validity.valid))
     throw new Error(st("请输入有效数值（置信度与 margin 为 0–1）"));
   return edges;
 }

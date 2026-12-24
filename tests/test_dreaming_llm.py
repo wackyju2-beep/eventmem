@@ -1025,6 +1025,85 @@ class DaemonDreamSetupTests(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertEqual(payload, {"error": "not found"})
 
+    def test_v070_high_redirect_strips_credentials_and_blocks_disallowed_schemes(self):
+        import urllib.error
+        import urllib.request
+        from eventmem_core.dream_llm import _SafeRedirectHandler, _request_json
+
+        handler = _SafeRedirectHandler()
+        req = urllib.request.Request(
+            "https://origin.example/v1/chat/completions",
+            headers={"Authorization": "Bearer sk-secret", "x-api-key": "sk-ant"},
+        )
+        hop = handler.redirect_request(
+            req, None, 302, "Found", {}, "https://other.example/next",
+        )
+        self.assertNotIn("Authorization", hop.headers)
+        self.assertNotIn("X-api-key", hop.headers)
+        self.assertNotIn("Authorization", hop.unredirected_hdrs)
+        with self.assertRaises(urllib.error.URLError):
+            handler.redirect_request(req, None, 302, "Found", {}, "ftp://other.example/x")
+        file_req = urllib.request.Request("file:///etc/passwd")
+        with self.assertRaises(DreamingLLMError):
+            _request_json(config(protocol="openai-chat"), file_req)
+
+    def test_v070_high_anthropic_thinking_blocks_and_effort_case(self):
+        from eventmem_core.dream_llm import AnthropicClient
+
+        cfg = config(protocol="anthropic", base_url="https://api.anthropic.com",
+                     model="claude-x", reasoning_effort="HIGH", max_output_tokens=16384)
+        client = AnthropicClient(cfg)
+        parsed = client._parse({
+            "content": [
+                {"type": "thinking", "thinking": "step 1", "signature": "sig-abc"},
+                {"type": "tool_use", "id": "tu_1", "name": "recall", "input": {"q": "hi"}},
+            ],
+        })
+        self.assertEqual(parsed["thinking_blocks"][0]["signature"], "sig-abc")
+        payload = client._payload(
+            [
+                {"role": "user", "content": ""},
+                parsed,
+                {"role": "tool", "tool_call_id": "tu_1", "content": "ok"},
+            ],
+            tools=None, max_output_tokens=16384,
+        )
+        self.assertEqual(payload["thinking"]["type"], "enabled")
+        assistant_blocks = payload["messages"][1]["content"]
+        self.assertEqual(assistant_blocks[0]["type"], "thinking")
+        self.assertEqual(assistant_blocks[0]["signature"], "sig-abc")
+        self.assertEqual(assistant_blocks[1]["type"], "tool_use")
+        self.assertTrue(payload["messages"][0]["content"][0]["text"])
+
+    def test_v070_high_deep_llm_does_not_inherit_llm_credentials(self):
+        from eventmem_core.settings import CoreSettings, apply
+
+        merged = {
+            "dreaming": {
+                "enabled": True,
+                "llm": {
+                    "provider_id": "p-main",
+                    "protocol": "openai-chat",
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key": "sk-openai-only",
+                    "model": "gpt-4o-mini",
+                    "reasoning_effort": "high",
+                },
+                "deep_llm": {
+                    "protocol": "anthropic",
+                    "base_url": "https://api.anthropic.com",
+                    "api_key_env": "ANTHROPIC_API_KEY",
+                    "model": "claude-sonnet-4",
+                },
+            },
+        }
+        s = apply(CoreSettings(), merged, strict=True)
+        self.assertIsNotNone(s.dreaming.deep_llm)
+        self.assertEqual(s.dreaming.deep_llm.api_key, "")
+        self.assertEqual(s.dreaming.deep_llm.provider_id, "")
+        self.assertEqual(s.dreaming.deep_llm.api_key_env, "ANTHROPIC_API_KEY")
+        self.assertEqual(s.dreaming.deep_llm.reasoning_effort, "")
+
 
 if __name__ == "__main__":
     unittest.main()

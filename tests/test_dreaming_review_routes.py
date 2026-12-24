@@ -616,6 +616,34 @@ class ReviewRoutesTests(unittest.TestCase):
         self.assertEqual(status, 400, payload)
         self.assertIn("EVENTMEM_", payload["error"])
 
+    def test_v070_high_reject_proposed_preserves_pending_and_manual_when_disabled(self):
+        # 1) Rejecting RETIRE on a pending claim must restore 'pending', not 'human_confirmed'.
+        _, seed = self.seed_claim("待审旧条目", ts=1600.0)
+        cid = seed["id"]
+        ver = int(seed["version"])
+        self.mem.store.dream_claim_update(cid, status="proposed", updated_ts=1700.0)
+        self.mem.store.dream_change_add(
+            idempotency_key=f"retire-pend:{cid}", claim_id=cid, run_id=None,
+            operation="RETIRE", status="pending_confirmation", target_version=ver,
+            evidence_ids=[], reason="retire",
+            payload={"scope": "alpha", "proposed_text": "待审旧条目", "previous_status": "pending"},
+            created_ts=1700.0,
+        )
+        status, payload = self.daemon.dream_route("POST", ["claims", cid, "reject"], {"version": ver})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(self.mem.store.dream_claim_get(cid)["status"], "pending")
+
+        # 2) Manual incremental works even when policy.enabled=False and returns explicit status.
+        self.daemon.settings = CoreSettings(
+            db_path="", front_memory_root=str(self.root / "front"),
+            language="zh", dreaming=DreamingPolicy(enabled=False, llm=policy().llm),
+        )
+        self.mem.settings = self.daemon.settings
+        self.daemon.dream_client = ReviewClient([])
+        status, payload = self.daemon.dream_route("POST", ["incremental"], {})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["status"], "noop")
+
 
 if __name__ == "__main__":
     unittest.main()
