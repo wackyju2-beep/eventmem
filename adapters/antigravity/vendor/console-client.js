@@ -291,26 +291,25 @@ const eventmemTheme = (() => {
       width:fit-content; max-width:100%; margin:0 auto; padding:6px 12px; min-height:49px; border:1px solid var(--em-border); border-radius:999px;
       background:var(--em-panel); box-shadow:var(--em-panel-shadow), var(--em-rim-top); flex:none;
     }
-    .ems-identity,.ems-command-actions {display:flex; align-items:center; gap:8px; min-width:0}
+    .ems-identity,.ems-command-actions {--ems-id-gap:8px; display:flex; align-items:center; gap:var(--ems-id-gap); min-width:0}
     .ems-identity::after,.ems-command-actions::before {content:''; flex:none; width:1px; height:16px; border-radius:1px; background:color-mix(in srgb,var(--em-text-primary) 12%,transparent)}
-    .ems-identity::after {width:0; margin-left:0; margin-right:0; opacity:0; transition:width 540ms var(--ems-spring), margin 540ms var(--ems-spring), opacity 220ms var(--ems-fluid)}
-    .ems-command[data-expanded] .ems-identity::after {width:1px; margin-left:10px; margin-right:10px; opacity:1}
+    .ems-identity::after {width:0; margin-left:calc(-1 * var(--ems-id-gap)); margin-right:0; opacity:0; transition:width 460ms var(--ems-fluid), margin 460ms var(--ems-fluid), opacity 220ms var(--ems-fluid)}
+    .ems-command[data-expanded] .ems-identity::after {width:1px; margin-left:calc(10px - var(--ems-id-gap)); margin-right:10px; opacity:1}
     .ems-command-actions {justify-content:flex-end}
     .ems-island-menu {flex:none; width:0; min-width:0; overflow:hidden; opacity:0; pointer-events:none; transform:translate3d(-8px,0,0); margin-left:0; margin-right:0;
-      transition:width 460ms var(--ems-spring), margin-left 460ms var(--ems-spring), margin-right 460ms var(--ems-spring), opacity 120ms var(--ems-fluid), transform 320ms var(--ems-fluid)}
-    .ems-command[data-expanded] .ems-island-menu {width:var(--ems-menu-w,max-content); opacity:1; pointer-events:auto; transform:translate3d(0,0,0); margin-left:-20px; margin-right:-20px; transition:width 520ms var(--ems-spring), margin-left 520ms var(--ems-spring), margin-right 520ms var(--ems-spring), opacity 160ms var(--ems-fluid), transform 360ms var(--ems-fluid)}
+      transition:width 460ms var(--ems-fluid), margin-left 460ms var(--ems-fluid), margin-right 460ms var(--ems-fluid), opacity 220ms var(--ems-fluid), transform 460ms var(--ems-fluid)}
+    .ems-command[data-expanded] .ems-island-menu {width:var(--ems-menu-w,max-content); opacity:1; pointer-events:auto; transform:translate3d(0,0,0); margin-left:-20px; margin-right:-20px}
     .ems-island-menu-inner {display:flex; align-items:center; gap:10px; width:max-content; padding-inline:20px; transform:none; opacity:0;
-      transition:opacity 120ms var(--ems-fluid)}
-    .ems-command[data-expanded] .ems-island-menu-inner {opacity:1;
-      transition:opacity 220ms var(--ems-fluid) 60ms}
-    .ems-command .ems-identity > .ems-status-capsule {padding:4px; gap:0; line-height:1; transition:padding 360ms var(--ems-spring), gap 360ms var(--ems-spring)}
+      transition:opacity 220ms var(--ems-fluid)}
+    .ems-command[data-expanded] .ems-island-menu-inner {opacity:1}
+    .ems-command .ems-identity > .ems-status-capsule {padding:4px; gap:0; line-height:1; transition:padding 460ms var(--ems-fluid), gap 460ms var(--ems-fluid)}
     .ems-command[data-expanded] .ems-identity > .ems-status-capsule {padding:4px 10px; gap:6px}
-    .ems-status-label {display:inline-block; width:auto; max-width:120px; overflow:hidden; white-space:nowrap; opacity:1;
-      transition:max-width 360ms var(--ems-spring), opacity 180ms var(--ems-fluid)}
-    .ems-command:not([data-expanded]) .ems-status-label {width:0; max-width:0; opacity:0; transition:max-width 160ms var(--ems-fluid), opacity 100ms var(--ems-fluid)}
-    .ems-brand {display:inline-block; max-width:120px; overflow:hidden; white-space:nowrap; font:700 12px var(--em-mono); letter-spacing:.12em; opacity:1; transform:translate3d(0,0,0);
-      transition:max-width 420ms var(--ems-spring), margin 420ms var(--ems-spring), opacity 180ms var(--ems-fluid), transform 360ms var(--ems-spring)}
-    .ems-command[data-expanded] .ems-brand {max-width:0; margin-right:-8px; opacity:0; transform:translate3d(-8px,0,0); transition:max-width 360ms var(--ems-spring), margin 360ms var(--ems-spring), opacity 140ms var(--ems-fluid), transform 300ms var(--ems-fluid)}
+    .ems-status-label {display:inline-block; max-width:120px; overflow:hidden; white-space:nowrap; opacity:1;
+      transition:max-width 460ms var(--ems-fluid), opacity 220ms var(--ems-fluid)}
+    .ems-command:not([data-expanded]) .ems-status-label {max-width:0; opacity:0}
+    .ems-brand {display:inline-block; max-width:90px; overflow:hidden; white-space:nowrap; font:700 12px/1 var(--em-mono); letter-spacing:.12em; opacity:1; transform:translate3d(0,0,0);
+      transition:max-width 460ms var(--ems-fluid), margin 460ms var(--ems-fluid), opacity 220ms var(--ems-fluid), transform 460ms var(--ems-fluid)}
+    .ems-command[data-expanded] .ems-brand {max-width:0; margin-right:calc(-1 * var(--ems-id-gap)); opacity:0; transform:translate3d(-8px,0,0)}
     .ems-dot {display:inline-block; height:7px; width:7px; flex:none; border-radius:50%; background:var(--em-text-weak)}
     .ems-dot[data-on] {background:var(--em-success); box-shadow:0 0 7px color-mix(in srgb,var(--em-success) 35%,transparent)}
     .ems-status-mark {position:relative; display:inline-flex; align-items:center; justify-content:center; width:13px; height:13px; flex:none; line-height:0}
@@ -411,6 +410,8 @@ const eventmemTheme = (() => {
     .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project) {isolation:isolate}
     .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-day,.em-atlas-project) > * {position:relative; z-index:1}
     .ems-workspace .ems-card > .ems-card-head {z-index:2}
+    .ems-workspace .ems-card > .ems-dream-filters {z-index:3}
+    .ems-workspace .ems-card:has(.ems-select-list),.ems-workspace .ems-card > :has(.ems-select-list) {z-index:4}
     .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project) > .ems-rim {position:absolute; inset:0; z-index:0; pointer-events:none; border-radius:inherit; overflow:hidden; padding:1px; opacity:0; transition:opacity 160ms var(--ems-fluid); mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); mask-composite:exclude}
     .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project)[data-rim] > .ems-rim {opacity:1}
     .ems-rim-light {position:absolute; left:-160px; top:-160px; width:320px; height:320px; border-radius:50%; pointer-events:none; background:radial-gradient(circle,color-mix(in srgb,var(--em-text-primary) 34%,transparent) 0%,transparent 68%); transform:translate3d(0,0,0)}
@@ -560,6 +561,7 @@ const eventmemTheme = (() => {
     .ems-drawer .emc-grid,.ems-drawer .emg-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
     .ems-workspace .emc-modal-backdrop,.ems-workspace .emg-modal-backdrop {z-index:11}
     .ems-select {position:relative; display:inline-block; color-scheme:inherit}
+    .ems-select:has(.ems-select-list) {z-index:5}
     .ems-select > button {min-width:90px; justify-content:space-between}
     .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:8px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit; isolation:isolate}
     .ems-select-pill {position:absolute; left:0; top:0; z-index:0; width:0; height:0; pointer-events:none; border:1px solid color-mix(in srgb,var(--em-border-hover) 70%,transparent); border-radius:8px; background:color-mix(in srgb,var(--em-primary-bg) 8%,transparent); box-shadow:inset 0 1px 0 color-mix(in srgb,var(--em-text-primary) 8%,transparent); opacity:0; transform:translate3d(0,0,0)}
@@ -649,6 +651,7 @@ const eventmemTheme = (() => {
     .ems-dream-notice {justify-content:space-between; background:var(--em-panel); margin-top:8px}
     .ems-dream-bento {grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr); align-items:start; gap:var(--ems-gap)}
     .ems-dream-filters {display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-bottom:9px}
+    .ems-dream-bulk-actions {display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-inline-start:auto}
     .ems-dream-row-actions {display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding-top:2px}
     .ems-dream-empty {border:1px dashed var(--em-border); border-radius:12px; padding:12px; text-align:center; color:var(--em-text-secondary); font-size:12px}
     .ems-dream-open {margin-left:auto; color:var(--em-text-secondary); font:11px var(--em-mono)}
@@ -734,9 +737,9 @@ const eventmemTheme = (() => {
     .ems-runtime-entry-main {display:grid; gap:3px; min-width:0}
     .ems-runtime-entry-meta {display:flex; align-items:center; gap:6px; flex:none; font:11px var(--em-mono)}
     @container ems-workspace (max-width:780px) {.ems-service-grid {grid-template-columns:minmax(0,1fr)}.ems-dream-bento {grid-template-columns:minmax(0,1fr)}}
-    @container ems-workspace (max-width:900px) {.ems-brand {font-size:10px;letter-spacing:.06em}.ems-identity,.ems-command-actions {gap:4px}.ems-command {gap:5px;padding:6px 9px}.ems-command-actions .ems-button {padding:4px 6px}.ems-theme-label {display:none}.ems-run-readout[data-running] {max-width:140px;padding:3px 7px;font-size:9px}}
+    @container ems-workspace (max-width:900px) {.ems-brand {font-size:10px;letter-spacing:.06em}.ems-identity,.ems-command-actions {--ems-id-gap:4px}.ems-command {gap:0;padding:6px 9px}.ems-command-actions .ems-button {padding:4px 6px}.ems-theme-label {display:none}.ems-run-readout[data-running] {max-width:140px;padding:3px 7px;font-size:9px}}
     @container ems-workspace (max-width:620px) {.ems-bento {grid-template-columns:minmax(0,1fr)}.ems-archive {height:auto; grid-template-rows:none}.ems-archive > :is(.ems-preferences,.ems-projects) {max-height:max(480px,calc(100dvh - 180px))}.ems-card {border-radius:14px}.ems-identity > .ems-button {padding:4px 6px;font-size:10px}.ems-segments > button {padding:4px 7px}.ems-command {gap:0;padding:5px 8px}.ems-command-actions {gap:3px}.ems-queue {max-width:110px;white-space:normal;text-align:center;line-height:1.1}.ems-kind-grid {gap:3px}.ems-kind {padding:5px}.ems-kind-name {font-size:11px;gap:3px}.ems-run-readout[data-running] {max-width:100px;padding:3px 6px;font-size:9px}}
-    @container ems-workspace (max-width:360px) {.ems-identity > .ems-button {white-space:normal;text-align:center;line-height:1.08}.ems-command {gap:3px}.ems-queue {display:none}.ems-run-readout[data-running] {max-width:72px;padding:2px 5px;font-size:8px}.ems-command-actions {gap:2px}}
+    @container ems-workspace (max-width:360px) {.ems-identity > .ems-button {white-space:normal;text-align:center;line-height:1.08}.ems-command {gap:0}.ems-queue {display:none}.ems-run-readout[data-running] {max-width:72px;padding:2px 5px;font-size:8px}.ems-command-actions {gap:2px}}
     @media(prefers-reduced-motion:reduce) {.ems-ambient {display:none}.ems-gauge-num {animation:none}.ems-flow,.ems-dream-capsule[data-running]::after,.ems-identity > .ems-button[data-running]::after,.ems-command[data-running]::after,.ems-button[data-state='busy'][data-running]::before {animation:none; background:none}.ems-workspace::before,.ems-workspace *, .ems-workspace *::before,.ems-workspace *::after {animation-duration:.01ms !important; animation-delay:0ms !important; transition-duration:.01ms !important}}
     `
     return module.exports
@@ -941,6 +944,14 @@ const eventmemTheme = (() => {
       思考强度:'Reasoning effort', 管理模型与端点:'Manage models & endpoints', 个端点:'endpoints', 深度整理模型:'Deep organize model', 深度整理思考强度:'Deep organize effort',
       '密钥与连接参数在「管理模型与端点」中管理。':'Keys and connection details live under “Manage models & endpoints”.', 本次模型:'Model for this run', '模型覆盖（可选）':'Model override (optional)',
       '留空沿用当前模型':'Leave blank to use the active model',
+      '一键确认':'Confirm all', '一键驳回':'Reject all', '确认全部':'Confirm all', '全部驳回':'Reject all',
+      '正在确认':'Confirming', '正在驳回':'Rejecting',
+      '确认当前列表中的 {n} 条待审核内容？':'Confirm all {n} pending entries in the current list?',
+      '确认驳回当前列表中的 {n} 条待审核内容？':'Reject all {n} pending entries in the current list?',
+      '已批量确认 {n} 条':'Confirmed {n} entries', '已批量驳回 {n} 条':'Rejected {n} entries',
+      '已确认 {ok}/{total} 条，{fail} 条失败：{err}':'Confirmed {ok}/{total}; {fail} failed: {err}',
+      '已驳回 {ok}/{total} 条，{fail} 条失败：{err}':'Rejected {ok}/{total}; {fail} failed: {err}',
+      '操作失败':'Action failed',
 
     }
     const KIND_NAMES = { decision:'决定', attempt:'尝试', result:'结果', change:'变更', lesson:'教训' }
@@ -2072,6 +2083,9 @@ const eventmemTheme = (() => {
         const [busyClaim, setBusyClaim] = useState('')
         const [rejectingId, setRejectingId] = useState('')
         const [rejectReason, setRejectReason] = useState('')
+        const [bulkConfirmMode, setBulkConfirmMode] = useState('')
+        const [bulkRejectReason, setBulkRejectReason] = useState('')
+        const [bulkProgress, setBulkProgress] = useState(null)
         const [actionError, setActionError] = useState('')
         const [organizing, setOrganizing] = useState(false)
         const [organizeNotice, setOrganizeNotice] = useState('')
@@ -2084,6 +2098,8 @@ const eventmemTheme = (() => {
         const claimQuery = `dream/claims?limit=200${claimStatus === 'open' ? '&status=pending,candidate,proposed' : claimStatus === 'all' ? '' : `&status=${encodeURIComponent(claimStatus)}`}${projectFilter !== 'all' ? `&project=${encodeURIComponent(projectFilter)}` : ''}`
         const claimsView = useResource(api, claimQuery, `${version}:${tick}`, 5000)
         const claims = claimsView.data?.claims || []
+        const reviewableClaims = claims.filter(claim => ['pending', 'candidate', 'proposed'].includes(claim.status))
+        const reviewBusy = Boolean(busyClaim) || Boolean(bulkProgress)
         const projectNames = (projects || archiveView.data?.projects || []).map(p => typeof p === 'string' ? p : p.name).filter(Boolean)
         const dreamViews = [statusView, configView, runsView, claimsView]
         const unavailable = dreamViews.some(dreamUnavailable)
@@ -2146,6 +2162,41 @@ const eventmemTheme = (() => {
           }
           finally { setBusyClaim(''); settleAction(node, ok, t(action === 'confirm' ? '已确认' : action === 'reject' ? '已驳回' : '已恢复')) }
         }
+        const actBulkClaims = async (action, extra, node) => {
+          const targets = reviewableClaims.slice()
+          if (!targets.length || reviewBusy) return
+          actionState(node, 'busy')
+          setActionError(''); setRejectingId(''); setRejectReason('')
+          setBulkProgress({ action, done:0, total:targets.length })
+          let succeeded = 0, failed = 0, firstError = ''
+          try {
+            for (let i = 0; i < targets.length; i++) {
+              const claim = targets[i]
+              try {
+                const body = { version:claim.version, ...(extra || {}) }
+                await api(`dream/claims/${claim.id}/${action}`, body)
+                succeeded += 1
+              } catch (error) {
+                failed += 1
+                if (!firstError) firstError = claimActionError(error, t)
+              }
+              setBulkProgress({ action, done:i + 1, total:targets.length })
+            }
+            if (failed === 0) {
+              notify(t(action === 'confirm' ? '已批量确认 {n} 条' : '已批量驳回 {n} 条').replace('{n}', String(succeeded)))
+            } else if (succeeded > 0) {
+              const template = t(action === 'confirm' ? '已确认 {ok}/{total} 条，{fail} 条失败：{err}' : '已驳回 {ok}/{total} 条，{fail} 条失败：{err}')
+              setActionError(template.replace('{ok}', String(succeeded)).replace('{total}', String(targets.length)).replace('{fail}', String(failed)).replace('{err}', firstError || t('操作失败')))
+            } else {
+              setActionError(firstError || t('操作失败'))
+            }
+            setBulkConfirmMode(''); setBulkRejectReason('')
+            reloadAll()
+          } finally {
+            setBulkProgress(null)
+            settleAction(node, failed === 0 && succeeded > 0, t(action === 'confirm' ? '已确认' : '已驳回'))
+          }
+        }
         return h(React.Fragment, null,
           h('div', { className:'ems-scroll' }, h('div', { className:'ems-dream-wrap' },
             h('div', { className:'ems-dream-top' },
@@ -2163,15 +2214,39 @@ const eventmemTheme = (() => {
                 action:button(t('刷新'), { onClick:refresh }) },
                 actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
                 h('div', { className:'ems-dream-filters' },
-                  h(Select, { label:t('审核状态'), value:claimStatus, onChange:value => { setActionError(''); setClaimStatus(value) }, options:[
+                  h(Select, { label:t('审核状态'), value:claimStatus, onChange:value => { setActionError(''); setBulkConfirmMode(''); setBulkRejectReason(''); setRejectingId(''); setRejectReason(''); setClaimStatus(value) }, options:[
                     { value:'open', label:t('待确认 / 待决定') },
                     { value:'all', label:t('全部') },
                     ...Object.entries(CLAIM_STATUS_LABELS).map(([value, label]) => ({ value, label:t(label) })),
                   ] }),
-                  h(Select, { label:t('项目'), value:projectFilter, onChange:value => { setActionError(''); setProjectFilter(value) }, options:[
+                  h(Select, { label:t('项目'), value:projectFilter, onChange:value => { setActionError(''); setBulkConfirmMode(''); setBulkRejectReason(''); setRejectingId(''); setRejectReason(''); setProjectFilter(value) }, options:[
                     { value:'all', label:t('全部项目') }, { value:'*', label:t('全局偏好') },
                     ...projectNames.map(name => ({ value:name, label:name })),
-                  ] })),
+                  ] }),
+                  h('div', { className:'ems-dream-bulk-actions' },
+                    button(t('一键确认'), { className:'ems-button strong', disabled:reviewBusy || !reviewableClaims.length || bulkConfirmMode === 'confirm', 'data-claim-bulk-confirm':'',
+                      onClick:() => { setActionError(''); setRejectingId(''); setRejectReason(''); setBulkConfirmMode('confirm'); setBulkRejectReason('') } }),
+                    button(t('一键驳回'), { disabled:reviewBusy || !reviewableClaims.length || bulkConfirmMode === 'reject', 'data-claim-bulk-reject':'',
+                      onClick:() => { setActionError(''); setRejectingId(''); setRejectReason(''); setBulkConfirmMode('reject'); setBulkRejectReason('') } }))),
+                bulkConfirmMode && reviewableClaims.length ? h('div', { className:'ems-dream-reject ems-dream-bulk-panel', 'data-claim-bulk-panel':bulkConfirmMode },
+                  h('div', { className:'ems-conversation-text' },
+                    t(bulkConfirmMode === 'confirm' ? '确认当前列表中的 {n} 条待审核内容？' : '确认驳回当前列表中的 {n} 条待审核内容？').replace('{n}', String(reviewableClaims.length))),
+                  bulkConfirmMode === 'reject' ? h('label', { className:'ems-field ems-field-wide' }, t('驳回原因（可选）'),
+                    h('textarea', { className:'ems-input ems-textarea', rows:2, maxLength:1000, value:bulkRejectReason,
+                      placeholder:t('可补充原因，便于后续追溯'), 'data-claim-bulk-reject-reason':'',
+                      onChange:event => setBulkRejectReason(event.target.value) })) : null,
+                  h('div', { className:'ems-edit-actions' },
+                    button(t('取消'), { disabled:Boolean(bulkProgress), onClick:() => { setBulkConfirmMode(''); setBulkRejectReason('') } }),
+                    button(
+                      bulkProgress
+                        ? `${t(bulkProgress.action === 'confirm' ? '正在确认' : '正在驳回')} ${bulkProgress.done}/${bulkProgress.total}…`
+                        : `${t(bulkConfirmMode === 'confirm' ? '确认全部' : '全部驳回')} (${reviewableClaims.length})`,
+                      { className:'ems-button strong', disabled:reviewBusy, 'data-claim-bulk-submit':bulkConfirmMode,
+                        onClick:event => {
+                          const mode = bulkConfirmMode
+                          const reason = mode === 'reject' ? bulkRejectReason.trim() : ''
+                          return actBulkClaims(mode, reason ? { reason } : null, event.currentTarget)
+                        } }))) : null,
                 claims.length ? h('div', { className:'ems-dream-list ems-dream-review-list', ...claimGlide.container }, claimGlide.pill, claims.map((claim, idx) => {
                   const target = claim.scope === '*' ? t('全局偏好') : (claim.project || claim.scope || t('项目'))
                   const place = claim.file ? `${claim.project || claim.scope || t('项目')} / ${claim.file}${claim.section ? ` / ${claim.section}` : ''}` : target
@@ -2188,8 +2263,8 @@ const eventmemTheme = (() => {
                       dim(`${t('来源事件')} · ${evidence.length ? evidence.join(' ') : t('暂无来源事件')}`, { className:'ems-dim ems-mono' }),
                       dim(`${t('版本')} v${claim.version}`, { className:'ems-dim ems-mono' })),
                     h('div', { className:'ems-dream-row-actions' },
-                      button(t('确认'), { className:'ems-button strong', disabled:Boolean(busyClaim) || !reviewable, 'data-claim-confirm':'', onClick:event => actClaim(claim, 'confirm', null, event.currentTarget) }),
-                      button(t('驳回'), { disabled:Boolean(busyClaim) || !reviewable || rejectingId === claim.id, 'data-claim-action':'reject', 'data-claim-reject':'', onClick:() => { setActionError(''); setRejectingId(claim.id); setRejectReason('') } }),
+                      button(t('确认'), { className:'ems-button strong', disabled:reviewBusy || !reviewable, 'data-claim-confirm':'', onClick:event => actClaim(claim, 'confirm', null, event.currentTarget) }),
+                      button(t('驳回'), { disabled:reviewBusy || !reviewable || rejectingId === claim.id, 'data-claim-action':'reject', 'data-claim-reject':'', onClick:() => { setActionError(''); setBulkConfirmMode(''); setBulkRejectReason(''); setRejectingId(claim.id); setRejectReason('') } }),
                       button(t('详情'), { 'data-claim-action':'details', onClick:() => { setActionError(''); setClaimId(claim.id) } })),
                     rejectingId === claim.id ? h('div', { className:'ems-dream-reject', 'data-claim-reject-confirm':'' },
                       h('div', { className:'ems-conversation-text' }, t('确认驳回这条待审核内容？')),
@@ -2199,7 +2274,7 @@ const eventmemTheme = (() => {
                           onChange:event => setRejectReason(event.target.value) })),
                       h('div', { className:'ems-edit-actions' },
                         button(t('取消'), { onClick:() => { setRejectingId(''); setRejectReason('') } }),
-                        button(t(busyClaim === `${claim.id}:reject` ? '正在驳回…' : '确认驳回'), { className:'ems-button strong', disabled:Boolean(busyClaim),
+                        button(t(busyClaim === `${claim.id}:reject` ? '正在驳回…' : '确认驳回'), { className:'ems-button strong', disabled:reviewBusy,
                           'data-claim-reject-confirm-submit':'',
                           onClick:event => { const reason = rejectReason.trim(); return actClaim(claim, 'reject', reason ? { reason } : null, event.currentTarget) } }))) : null)
                 })) : h('div', { className:'ems-dream-empty' }, t(claimsView.loading ? '载入中' : '暂无待审核条目'))),
@@ -3330,7 +3405,9 @@ const eventmemTheme = (() => {
         const popref = useRef(null)
         const islandRef = useRef(null)
         const menuInnerRef = useRef(null)
+        const ISLAND_CLOSE_DELAY_MS = 2000
         const islandHover = useRef(false)
+        const islandKeyFocus = useRef(false)
         const poppedRef = useRef(false)
         const islandCloseTimer = useRef(null)
         const statusButton = useRef(null)
@@ -3384,16 +3461,20 @@ const eventmemTheme = (() => {
           clearIslandTimer()
           islandCloseTimer.current = setTimeout(() => {
             islandCloseTimer.current = null
-            if (islandHover.current || poppedRef.current || activeIsInNavigation()) return
+            if (islandHover.current || poppedRef.current || islandKeyFocus.current) return
+            if (activeIsInNavigation()) islandRef.current?.ownerDocument?.activeElement?.blur?.()
             setIslandOpen(false)
-          }, 400)
+          }, ISLAND_CLOSE_DELAY_MS)
         }
         const onIslandEnter = () => { islandHover.current = true; openIsland() }
         const onIslandLeave = () => { islandHover.current = false; scheduleIslandClose() }
+        const onIslandPointerDown = () => { islandKeyFocus.current = false }
+        const onIslandKeyDown = () => { islandKeyFocus.current = true }
         const onIslandBlur = event => {
           const next = event.relatedTarget
           if (next && islandRef.current?.contains(next)) return
-          if (islandHover.current || poppedRef.current || (next && navigation.current?.contains(next))) return
+          islandKeyFocus.current = false
+          if (islandHover.current || poppedRef.current) return
           scheduleIslandClose()
         }
         useEffect(() => () => clearIslandTimer(), [])
@@ -3516,6 +3597,7 @@ const eventmemTheme = (() => {
           h('header', {
             className:'ems-command', ref:islandRef, 'data-running':runActive || undefined, 'data-expanded':islandExpanded || undefined,
             onMouseEnter:onIslandEnter, onMouseLeave:onIslandLeave, onClick:() => { if (!islandOpen) openIsland() },
+            onPointerDownCapture:onIslandPointerDown, onKeyDownCapture:onIslandKeyDown,
             onFocusCapture:openIsland, onBlurCapture:onIslandBlur,
           },
             h('div', { className:'ems-identity', ref:popref }, h('b', { className:'ems-brand' }, 'EVENTMEM'),

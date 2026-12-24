@@ -302,3 +302,95 @@ test('a confirm dialog cancels through its exit animation', async () => {
     await act(async () => root.unmount())
   } finally { window.getComputedStyle = computed; dom.window.close() }
 })
+
+test('dynamic island collapses exactly 2000ms after mouseleave even after clicking a tab', async () => {
+  const { dom, root, act, click } = await mount()
+  const origSetTimeout = global.setTimeout
+  const origClearTimeout = global.clearTimeout
+  const winSetTimeout = window.setTimeout
+  const winClearTimeout = window.clearTimeout
+  const scheduled = new Map()
+  let nextTimer = 90000
+  const interceptSet = (fallback) => (fn, delay, ...args) => {
+    if (delay === 2000) {
+      const id = nextTimer++
+      scheduled.set(id, { fn, delay, args, cleared:false })
+      return id
+    }
+    return fallback(fn, delay, ...args)
+  }
+  const interceptClear = (fallback) => (id) => {
+    const entry = scheduled.get(id)
+    if (entry) { entry.cleared = true; scheduled.delete(id); return }
+    return fallback(id)
+  }
+  global.setTimeout = interceptSet(origSetTimeout)
+  global.clearTimeout = interceptClear(origClearTimeout)
+  window.setTimeout = interceptSet(winSetTimeout)
+  window.clearTimeout = interceptClear(winClearTimeout)
+  try {
+    const header = document.querySelector('.ems-command')
+    const graphTab = document.querySelector('[data-segment="graph"]')
+    const expanded = () => header.hasAttribute('data-expanded')
+    const fire = async (node, type, init = {}) => act(async () => node.dispatchEvent(new window.MouseEvent(type, { bubbles:true, relatedTarget:document.body, ...init })))
+    const flushTimers = async () => {
+      const entries = [...scheduled.values()]
+      scheduled.clear()
+      for (const entry of entries) {
+        if (!entry.cleared) await act(async () => entry.fn(...entry.args))
+      }
+    }
+
+    assert.equal(expanded(), false)
+    await fire(header, 'mouseover')
+    assert.equal(expanded(), true)
+
+    // Click a tab (mouse pointerdown + focus + click), then leave: must schedule 2000ms and collapse.
+    await act(async () => {
+      graphTab.dispatchEvent(new window.Event('pointerdown', { bubbles:true }))
+      graphTab.focus()
+    })
+    await click(graphTab)
+    assert.equal(document.activeElement, graphTab)
+    await fire(header, 'mouseout')
+    assert.equal(scheduled.size, 1, 'mouseleave schedules one 2000ms collapse timer')
+    assert.equal(expanded(), true, 'island stays expanded before 2000ms elapses')
+
+    // Re-entering before 2000ms cancels the collapse timer.
+    await fire(header, 'mouseover')
+    assert.equal(scheduled.size, 0, 'mouseenter cancels the pending collapse timer')
+    assert.equal(expanded(), true)
+
+    // Leaving again schedules 2000ms; firing it collapses and blurs the mouse-clicked tab.
+    await fire(header, 'mouseout')
+    assert.equal(scheduled.size, 1)
+    await flushTimers()
+    assert.equal(expanded(), false, 'island collapses after 2000ms')
+    assert.notEqual(document.activeElement, graphTab, 'mouse-clicked tab is blurred on collapse')
+
+    // Keyboard navigation keeps the island open until focus leaves the header.
+    await fire(header, 'mouseover')
+    await act(async () => {
+      graphTab.dispatchEvent(new window.KeyboardEvent('keydown', { key:'Tab', bubbles:true }))
+      graphTab.focus()
+    })
+    await fire(header, 'mouseout')
+    await flushTimers()
+    assert.equal(expanded(), true, 'keyboard focus inside the island keeps it open after mouseleave')
+
+    await act(async () => {
+      graphTab.dispatchEvent(new window.FocusEvent('focusout', { bubbles:true, relatedTarget:document.body }))
+    })
+    assert.equal(scheduled.size, 1, 'blurring out of the header schedules the 2000ms collapse')
+    await flushTimers()
+    assert.equal(expanded(), false)
+
+  } finally {
+    await act(async () => root.unmount())
+    global.setTimeout = origSetTimeout
+    global.clearTimeout = origClearTimeout
+    window.setTimeout = winSetTimeout
+    window.clearTimeout = winClearTimeout
+    dom.window.close()
+  }
+})

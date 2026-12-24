@@ -880,3 +880,82 @@ test('detached 409 shows the manual-edit detached message instead of stale versi
     await ui.cleanup()
   }
 })
+
+test('dreaming review supports bulk confirm and bulk reject with partial failure handling', async () => {
+  const calls = []
+  let failRejectId = ''
+  const reviewClaims = [
+    { id:'bulk-1', scope:'project:test', project:'test', status:'pending', version:2, text:'条目一', file:'context.md', section:'facts', updated_ts:1700000000, evidence:[{ event_id:1 }] },
+    { id:'bulk-2', scope:'project:test', project:'test', status:'proposed', version:3, text:'条目二', file:'context.md', section:'facts', updated_ts:1700000001, evidence:[{ event_id:2 }] },
+    { id:'bulk-3', scope:'project:test', project:'test', status:'human_confirmed', version:4, text:'已确认条目', file:'context.md', section:'facts', updated_ts:1700000002, evidence:[{ event_id:3 }] },
+  ]
+  let currentClaims = reviewClaims
+  let claimsLoads = 0
+  const api = async (route, body) => {
+    calls.push({ route, body })
+    if (route === 'mem/archive') return { preferences:{ configured:true, text:'' }, projects:[{ id:1, name:'test', events:3, description:'', summary:'', context:'' }], sessions:[] }
+    if (route === 'stats') return { kinds:{} }
+    if (route === 'status') return { ok:true, backends:[], runs:[] }
+    if (route === 'dream/status') return { enabled:true, llm_configured:true, scopes:[] }
+    if (route === 'dream/runs?limit=20') return { runs:[] }
+    if (route.startsWith('dream/claims?')) { claimsLoads += 1; return { claims:currentClaims } }
+    if (route.endsWith('/confirm')) return { ok:true }
+    if (route.endsWith('/reject')) {
+      if (failRejectId && route.includes(`/claims/${failRejectId}/reject`)) {
+        throw Object.assign(new Error('version conflict'), { status:409 })
+      }
+      return { ok:true }
+    }
+    return {}
+  }
+  const ui = mount(api)
+  try {
+    await ui.render()
+    await ui.flush(30)
+    await ui.click(document.querySelector('.ems-command [data-segment="dreaming"]'))
+    await ui.waitFor(() => document.querySelector('[data-claim-id="bulk-1"]'), 'bulk claims render')
+
+    const confirmBtn = () => document.querySelector('[data-claim-bulk-confirm]')
+    const rejectBtn = () => document.querySelector('[data-claim-bulk-reject]')
+    assert.equal(confirmBtn().disabled, false)
+    assert.equal(rejectBtn().disabled, false)
+
+    // Bulk confirm only targets pending + proposed (2 items), skipping human_confirmed.
+    await ui.click(confirmBtn())
+    await ui.waitFor(() => document.querySelector('[data-claim-bulk-panel="confirm"]'), 'bulk confirm panel opens')
+    assert.ok(document.querySelector('[data-claim-bulk-panel="confirm"]').textContent.includes('2 条待审核内容'))
+    const loadsBeforeConfirm = claimsLoads
+    await ui.click(document.querySelector('[data-claim-bulk-submit="confirm"]'))
+    await ui.waitFor(() => claimsLoads > loadsBeforeConfirm, 'claims reload after bulk confirm')
+    const confirmCalls = calls.filter(call => call.route.endsWith('/confirm'))
+    assert.deepEqual(confirmCalls, [
+      { route:'dream/claims/bulk-1/confirm', body:{ version:2 } },
+      { route:'dream/claims/bulk-2/confirm', body:{ version:3 } },
+    ])
+    assert.equal(document.querySelector('[data-claim-bulk-panel]'), null, 'panel closes after bulk confirm')
+
+    // Bulk reject with reason and partial 409 failure.
+    failRejectId = 'bulk-2'
+    await ui.click(rejectBtn())
+    await ui.waitFor(() => document.querySelector('[data-claim-bulk-panel="reject"]'), 'bulk reject panel opens')
+    assertUnifiedControls(document.querySelector('[data-claim-bulk-panel="reject"]'), 'bulk reject panel')
+    await ui.setValue(document.querySelector('[data-claim-bulk-reject-reason]'), '批量清理')
+    const loadsBeforeReject = claimsLoads
+    await ui.click(document.querySelector('[data-claim-bulk-submit="reject"]'))
+    await ui.waitFor(() => document.querySelector('.ems-dream-review .ems-error'), 'partial failure alert renders')
+    assert.match(document.querySelector('.ems-dream-review .ems-error').textContent, /已驳回 1\/2 条，1 条失败：/)
+    assert.ok(claimsLoads > loadsBeforeReject, 'claims reload even on partial failure')
+    const rejectCalls = calls.filter(call => call.route.endsWith('/reject'))
+    assert.deepEqual(rejectCalls, [
+      { route:'dream/claims/bulk-1/reject', body:{ version:2, reason:'批量清理' } },
+      { route:'dream/claims/bulk-2/reject', body:{ version:3, reason:'批量清理' } },
+    ])
+
+    // When no reviewable claims remain, both bulk buttons are disabled.
+    currentClaims = [reviewClaims[2]]
+    await ui.click(ui.button('刷新', document.querySelector('.ems-dream-review')))
+    await ui.waitFor(() => confirmBtn().disabled && rejectBtn().disabled, 'bulk buttons disable when nothing is reviewable')
+  } finally {
+    await ui.cleanup()
+  }
+})

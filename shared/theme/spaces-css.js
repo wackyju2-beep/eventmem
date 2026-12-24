@@ -36,26 +36,25 @@ module.exports = `
   width:fit-content; max-width:100%; margin:0 auto; padding:6px 12px; min-height:49px; border:1px solid var(--em-border); border-radius:999px;
   background:var(--em-panel); box-shadow:var(--em-panel-shadow), var(--em-rim-top); flex:none;
 }
-.ems-identity,.ems-command-actions {display:flex; align-items:center; gap:8px; min-width:0}
+.ems-identity,.ems-command-actions {--ems-id-gap:8px; display:flex; align-items:center; gap:var(--ems-id-gap); min-width:0}
 .ems-identity::after,.ems-command-actions::before {content:''; flex:none; width:1px; height:16px; border-radius:1px; background:color-mix(in srgb,var(--em-text-primary) 12%,transparent)}
-.ems-identity::after {width:0; margin-left:0; margin-right:0; opacity:0; transition:width 540ms var(--ems-spring), margin 540ms var(--ems-spring), opacity 220ms var(--ems-fluid)}
-.ems-command[data-expanded] .ems-identity::after {width:1px; margin-left:10px; margin-right:10px; opacity:1}
+.ems-identity::after {width:0; margin-left:calc(-1 * var(--ems-id-gap)); margin-right:0; opacity:0; transition:width 460ms var(--ems-fluid), margin 460ms var(--ems-fluid), opacity 220ms var(--ems-fluid)}
+.ems-command[data-expanded] .ems-identity::after {width:1px; margin-left:calc(10px - var(--ems-id-gap)); margin-right:10px; opacity:1}
 .ems-command-actions {justify-content:flex-end}
 .ems-island-menu {flex:none; width:0; min-width:0; overflow:hidden; opacity:0; pointer-events:none; transform:translate3d(-8px,0,0); margin-left:0; margin-right:0;
-  transition:width 460ms var(--ems-spring), margin-left 460ms var(--ems-spring), margin-right 460ms var(--ems-spring), opacity 120ms var(--ems-fluid), transform 320ms var(--ems-fluid)}
-.ems-command[data-expanded] .ems-island-menu {width:var(--ems-menu-w,max-content); opacity:1; pointer-events:auto; transform:translate3d(0,0,0); margin-left:-20px; margin-right:-20px; transition:width 520ms var(--ems-spring), margin-left 520ms var(--ems-spring), margin-right 520ms var(--ems-spring), opacity 160ms var(--ems-fluid), transform 360ms var(--ems-fluid)}
+  transition:width 460ms var(--ems-fluid), margin-left 460ms var(--ems-fluid), margin-right 460ms var(--ems-fluid), opacity 220ms var(--ems-fluid), transform 460ms var(--ems-fluid)}
+.ems-command[data-expanded] .ems-island-menu {width:var(--ems-menu-w,max-content); opacity:1; pointer-events:auto; transform:translate3d(0,0,0); margin-left:-20px; margin-right:-20px}
 .ems-island-menu-inner {display:flex; align-items:center; gap:10px; width:max-content; padding-inline:20px; transform:none; opacity:0;
-  transition:opacity 120ms var(--ems-fluid)}
-.ems-command[data-expanded] .ems-island-menu-inner {opacity:1;
-  transition:opacity 220ms var(--ems-fluid) 60ms}
-.ems-command .ems-identity > .ems-status-capsule {padding:4px; gap:0; line-height:1; transition:padding 360ms var(--ems-spring), gap 360ms var(--ems-spring)}
+  transition:opacity 220ms var(--ems-fluid)}
+.ems-command[data-expanded] .ems-island-menu-inner {opacity:1}
+.ems-command .ems-identity > .ems-status-capsule {padding:4px; gap:0; line-height:1; transition:padding 460ms var(--ems-fluid), gap 460ms var(--ems-fluid)}
 .ems-command[data-expanded] .ems-identity > .ems-status-capsule {padding:4px 10px; gap:6px}
-.ems-status-label {display:inline-block; width:auto; max-width:120px; overflow:hidden; white-space:nowrap; opacity:1;
-  transition:max-width 360ms var(--ems-spring), opacity 180ms var(--ems-fluid)}
-.ems-command:not([data-expanded]) .ems-status-label {width:0; max-width:0; opacity:0; transition:max-width 160ms var(--ems-fluid), opacity 100ms var(--ems-fluid)}
-.ems-brand {display:inline-block; max-width:120px; overflow:hidden; white-space:nowrap; font:700 12px var(--em-mono); letter-spacing:.12em; opacity:1; transform:translate3d(0,0,0);
-  transition:max-width 420ms var(--ems-spring), margin 420ms var(--ems-spring), opacity 180ms var(--ems-fluid), transform 360ms var(--ems-spring)}
-.ems-command[data-expanded] .ems-brand {max-width:0; margin-right:-8px; opacity:0; transform:translate3d(-8px,0,0); transition:max-width 360ms var(--ems-spring), margin 360ms var(--ems-spring), opacity 140ms var(--ems-fluid), transform 300ms var(--ems-fluid)}
+.ems-status-label {display:inline-block; max-width:120px; overflow:hidden; white-space:nowrap; opacity:1;
+  transition:max-width 460ms var(--ems-fluid), opacity 220ms var(--ems-fluid)}
+.ems-command:not([data-expanded]) .ems-status-label {max-width:0; opacity:0}
+.ems-brand {display:inline-block; max-width:90px; overflow:hidden; white-space:nowrap; font:700 12px/1 var(--em-mono); letter-spacing:.12em; opacity:1; transform:translate3d(0,0,0);
+  transition:max-width 460ms var(--ems-fluid), margin 460ms var(--ems-fluid), opacity 220ms var(--ems-fluid), transform 460ms var(--ems-fluid)}
+.ems-command[data-expanded] .ems-brand {max-width:0; margin-right:calc(-1 * var(--ems-id-gap)); opacity:0; transform:translate3d(-8px,0,0)}
 .ems-dot {display:inline-block; height:7px; width:7px; flex:none; border-radius:50%; background:var(--em-text-weak)}
 .ems-dot[data-on] {background:var(--em-success); box-shadow:0 0 7px color-mix(in srgb,var(--em-success) 35%,transparent)}
 .ems-status-mark {position:relative; display:inline-flex; align-items:center; justify-content:center; width:13px; height:13px; flex:none; line-height:0}
@@ -156,6 +155,8 @@ module.exports = `
 .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project) {isolation:isolate}
 .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-day,.em-atlas-project) > * {position:relative; z-index:1}
 .ems-workspace .ems-card > .ems-card-head {z-index:2}
+.ems-workspace .ems-card > .ems-dream-filters {z-index:3}
+.ems-workspace .ems-card:has(.ems-select-list),.ems-workspace .ems-card > :has(.ems-select-list) {z-index:4}
 .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project) > .ems-rim {position:absolute; inset:0; z-index:0; pointer-events:none; border-radius:inherit; overflow:hidden; padding:1px; opacity:0; transition:opacity 160ms var(--ems-fluid); mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); mask-composite:exclude}
 .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project)[data-rim] > .ems-rim {opacity:1}
 .ems-rim-light {position:absolute; left:-160px; top:-160px; width:320px; height:320px; border-radius:50%; pointer-events:none; background:radial-gradient(circle,color-mix(in srgb,var(--em-text-primary) 34%,transparent) 0%,transparent 68%); transform:translate3d(0,0,0)}
@@ -305,6 +306,7 @@ module.exports = `
 .ems-drawer .emc-grid,.ems-drawer .emg-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
 .ems-workspace .emc-modal-backdrop,.ems-workspace .emg-modal-backdrop {z-index:11}
 .ems-select {position:relative; display:inline-block; color-scheme:inherit}
+.ems-select:has(.ems-select-list) {z-index:5}
 .ems-select > button {min-width:90px; justify-content:space-between}
 .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:8px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit; isolation:isolate}
 .ems-select-pill {position:absolute; left:0; top:0; z-index:0; width:0; height:0; pointer-events:none; border:1px solid color-mix(in srgb,var(--em-border-hover) 70%,transparent); border-radius:8px; background:color-mix(in srgb,var(--em-primary-bg) 8%,transparent); box-shadow:inset 0 1px 0 color-mix(in srgb,var(--em-text-primary) 8%,transparent); opacity:0; transform:translate3d(0,0,0)}
@@ -394,6 +396,7 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-dream-notice {justify-content:space-between; background:var(--em-panel); margin-top:8px}
 .ems-dream-bento {grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr); align-items:start; gap:var(--ems-gap)}
 .ems-dream-filters {display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-bottom:9px}
+.ems-dream-bulk-actions {display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-inline-start:auto}
 .ems-dream-row-actions {display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding-top:2px}
 .ems-dream-empty {border:1px dashed var(--em-border); border-radius:12px; padding:12px; text-align:center; color:var(--em-text-secondary); font-size:12px}
 .ems-dream-open {margin-left:auto; color:var(--em-text-secondary); font:11px var(--em-mono)}
@@ -479,8 +482,8 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-runtime-entry-main {display:grid; gap:3px; min-width:0}
 .ems-runtime-entry-meta {display:flex; align-items:center; gap:6px; flex:none; font:11px var(--em-mono)}
 @container ems-workspace (max-width:780px) {.ems-service-grid {grid-template-columns:minmax(0,1fr)}.ems-dream-bento {grid-template-columns:minmax(0,1fr)}}
-@container ems-workspace (max-width:900px) {.ems-brand {font-size:10px;letter-spacing:.06em}.ems-identity,.ems-command-actions {gap:4px}.ems-command {gap:5px;padding:6px 9px}.ems-command-actions .ems-button {padding:4px 6px}.ems-theme-label {display:none}.ems-run-readout[data-running] {max-width:140px;padding:3px 7px;font-size:9px}}
+@container ems-workspace (max-width:900px) {.ems-brand {font-size:10px;letter-spacing:.06em}.ems-identity,.ems-command-actions {--ems-id-gap:4px}.ems-command {gap:0;padding:6px 9px}.ems-command-actions .ems-button {padding:4px 6px}.ems-theme-label {display:none}.ems-run-readout[data-running] {max-width:140px;padding:3px 7px;font-size:9px}}
 @container ems-workspace (max-width:620px) {.ems-bento {grid-template-columns:minmax(0,1fr)}.ems-archive {height:auto; grid-template-rows:none}.ems-archive > :is(.ems-preferences,.ems-projects) {max-height:max(480px,calc(100dvh - 180px))}.ems-card {border-radius:14px}.ems-identity > .ems-button {padding:4px 6px;font-size:10px}.ems-segments > button {padding:4px 7px}.ems-command {gap:0;padding:5px 8px}.ems-command-actions {gap:3px}.ems-queue {max-width:110px;white-space:normal;text-align:center;line-height:1.1}.ems-kind-grid {gap:3px}.ems-kind {padding:5px}.ems-kind-name {font-size:11px;gap:3px}.ems-run-readout[data-running] {max-width:100px;padding:3px 6px;font-size:9px}}
-@container ems-workspace (max-width:360px) {.ems-identity > .ems-button {white-space:normal;text-align:center;line-height:1.08}.ems-command {gap:3px}.ems-queue {display:none}.ems-run-readout[data-running] {max-width:72px;padding:2px 5px;font-size:8px}.ems-command-actions {gap:2px}}
+@container ems-workspace (max-width:360px) {.ems-identity > .ems-button {white-space:normal;text-align:center;line-height:1.08}.ems-command {gap:0}.ems-queue {display:none}.ems-run-readout[data-running] {max-width:72px;padding:2px 5px;font-size:8px}.ems-command-actions {gap:2px}}
 @media(prefers-reduced-motion:reduce) {.ems-ambient {display:none}.ems-gauge-num {animation:none}.ems-flow,.ems-dream-capsule[data-running]::after,.ems-identity > .ems-button[data-running]::after,.ems-command[data-running]::after,.ems-button[data-state='busy'][data-running]::before {animation:none; background:none}.ems-workspace::before,.ems-workspace *, .ems-workspace *::before,.ems-workspace *::after {animation-duration:.01ms !important; animation-delay:0ms !important; transition-duration:.01ms !important}}
 `
