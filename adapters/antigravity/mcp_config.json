@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "memory": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/mcp-server.mjs"
+      ],
+      "tools": {
+        "evt_add": { "eager": true },
+        "mem_recall": { "eager": true },
+        "expand": { "eager": true },
+        "mem_neighbors": { "eager": true },
+        "proj_add": { "eager": true },
+        "proj_list": { "eager": true },
+        "evt_forget": { "eager": true },
+        "front_update": { "eager": true }
+      }
+    }
+  }
+}

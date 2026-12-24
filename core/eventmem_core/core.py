@@ -12,6 +12,7 @@ new capabilities get a method here rather than a public module.
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import logging
 import time
@@ -323,13 +324,30 @@ class EventMem:
             return ""
 
     def front_project_context(self, project: str, *, suggested: bool = False,
-                              policy: Optional[RecallPolicy] = None) -> str:
-        """The dynamic layer for one project (summary + basic info)."""
+                              policy: Optional[RecallPolicy] = None,
+                              state: Optional[R.RecallState] = None) -> str:
+        """The dynamic layer for one project (summary + basic info).
+
+        When *state* is provided, deduplicate per session by hashing ``(project, body)``
+        (excluding the first heading line so ``suggested=True -> False`` on the same
+        unchanged project does not re-inject the entire block).
+        """
         try:
             front = self.front if policy is None else FrontMemory(self.settings.front_memory_root, policy)
-            return front.project_context(project, suggested=suggested)
+            text = front.project_context(project, suggested=suggested)
         except Exception:  # noqa: BLE001 - optional context must not discard recall
             return ""
+        if not text or state is None:
+            return text
+        name = str(project or "").strip()
+        body = text.split("\n", 1)[1] if "\n" in text else text
+        digest = hashlib.sha256(f"{name}\x00{body}".encode("utf-8")).hexdigest()
+        hashes = getattr(state, "front_project_hashes", None)
+        if isinstance(hashes, dict):
+            if hashes.get(name) == digest:
+                return ""
+            hashes[name] = digest
+        return text
 
     def update_front(self, target: str, *, project: str = "", content: str = "",
                      expected: Optional[str] = None, policy: Optional[RecallPolicy] = None) -> str:

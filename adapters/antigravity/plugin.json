@@ -1,0 +1,8 @@
+{
+  "name": "eventmem",
+  "displayName": "eventmem",
+  "version": "0.1.0",
+  "logo": "assets/logo.svg",
+  "description": "Local long-term event memory adapter for Antigravity, talking to the eventmem daemon over loopback HTTP.",
+  "author": "eventmem"
+}

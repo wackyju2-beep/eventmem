@@ -112,12 +112,15 @@ class RecallState:
       迭代/包含/``len`` 照旧，``update()`` 把 id 记成活跃状态。
     - ``skeleton_projects``：本会话已经给过骨架的项目名。骨架按项目计数，长会话中途
       换项目时新焦点项目仍会拿到自己的「为什么 / 到哪了」。
+    - ``front_project_hashes``：本会话已经给过的项目前置记忆 ``{project_name: sha256}``
+      （只哈希正文，不哈希 suggested/bound 标题行，避免绑定同一项目时重发整篇 ``context.md``）。
 
     不传 state 的调用是无状态的（每轮都给骨架、不去重），老行为不变。
     """
 
     seen_state: dict[int, tuple[str, "int | None"]] = field(default_factory=dict)
     skeleton_projects: set[str] = field(default_factory=set)
+    front_project_hashes: dict[str, str] = field(default_factory=dict)
 
     @property
     def seen_ids(self) -> "_SeenIdsView":

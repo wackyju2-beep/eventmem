@@ -51,6 +51,52 @@ class FrontMemoryTests(unittest.TestCase):
                 front.ensure_project("../outside")
             self.assertFalse((Path(temp) / "outside").exists())
 
+    def test_front_project_context_deduplicates_per_session_state(self):
+        from eventmem_core import CoreSettings, EventMem
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            db = root / "events.db"
+            front_root = root / "front"
+            mem = EventMem(CoreSettings(db_path=str(db), front_memory_root=str(front_root)))
+            try:
+                mem.add_project("Alpha")
+                mem.add_project("Beta")
+                mem.front.ensure_project("Alpha")
+                mem.front.write_summary("Alpha", "Alpha summary")
+                mem.front.write_context("Alpha", "- alpha rule v1")
+                mem.front.ensure_project("Beta")
+                mem.front.write_summary("Beta", "Beta summary")
+                mem.front.write_context("Beta", "- beta rule v1")
+
+                state = mem.new_recall_state()
+                first = mem.front_project_context("Alpha", suggested=True, state=state)
+                self.assertIn("alpha rule v1", first)
+
+                # Same unchanged project (even transitioning suggested -> bound) is skipped.
+                self.assertEqual(mem.front_project_context("Alpha", suggested=True, state=state), "")
+                self.assertEqual(mem.front_project_context("Alpha", suggested=False, state=state), "")
+
+                # Different project still renders once.
+                beta = mem.front_project_context("Beta", suggested=False, state=state)
+                self.assertIn("beta rule v1", beta)
+                self.assertEqual(mem.front_project_context("Beta", suggested=False, state=state), "")
+
+                # Updated context.md re-injects automatically.
+                mem.front.write_context("Alpha", "- alpha rule v2")
+                updated = mem.front_project_context("Alpha", suggested=False, state=state)
+                self.assertIn("alpha rule v2", updated)
+                self.assertEqual(mem.front_project_context("Alpha", suggested=False, state=state), "")
+
+                # Fresh RecallState (new session / compaction / rewind) injects again.
+                fresh = mem.front_project_context("Alpha", suggested=False, state=mem.new_recall_state())
+                self.assertIn("alpha rule v2", fresh)
+
+                # Stateless call (state=None) keeps returning full text.
+                self.assertIn("alpha rule v2", mem.front_project_context("Alpha", suggested=False))
+            finally:
+                mem.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -982,6 +982,34 @@ def test_recall_http_project_context_requires_unambiguous_nomination():
                 check_eq(explicit["context_bound"], False, "nomination is not session binding")
                 check_eq(mem.session_project("explicit"), "", "suggestion does not bind")
 
+                # Repeat recall in same session skips duplicate project_context.
+                status, explicit2 = api.request("/api/mem/recall", method="POST",
+                                                body={"query": "check Alpha again", "session": "explicit"})
+                check_eq(status, 200, "second explicit recall returns normally")
+                check_eq(explicit2["context_project"], "Alpha", "context_project stays populated")
+                check_eq(explicit2["project_context"], "", "duplicate project_context is suppressed")
+
+                # Binding the same unchanged project does not re-inject the same body.
+                mem.set_session_project("explicit", "Alpha")
+                status, explicit_bound = api.request("/api/mem/recall", method="POST",
+                                                     body={"query": "unrelated", "session": "explicit"})
+                check_eq(status, 200, "bound recall returns normally")
+                check_eq(explicit_bound["context_bound"], True, "bound flag flips true")
+                check_eq(explicit_bound["project_context"], "", "unchanged body stays deduplicated on bind")
+
+                # Reset restores full project_context.
+                status, explicit_reset = api.request("/api/mem/recall", method="POST",
+                                                     body={"query": "unrelated", "session": "explicit", "reset": True})
+                check_eq(status, 200, "reset recall returns normally")
+                check("Alpha private project context" in explicit_reset["project_context"], "reset re-injects project_context")
+
+                # Editing context.md re-injects without reset.
+                mem.front.write_context("Alpha", "Alpha updated project context")
+                status, explicit_edited = api.request("/api/mem/recall", method="POST",
+                                                      body={"query": "unrelated", "session": "explicit"})
+                check_eq(status, 200, "edited recall returns normally")
+                check("Alpha updated project context" in explicit_edited["project_context"], "updated context re-injects")
+
                 mem.set_session_project("bound", "Beta")
                 status, bound = api.request("/api/mem/recall", method="POST",
                                             body={"query": "unrelated question", "session": "bound"})

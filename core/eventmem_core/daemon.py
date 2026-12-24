@@ -2217,7 +2217,7 @@ class Daemon:
         hint = mem.project_hint(query, qvec=qvec, selected=selected, policy=policy) or ""
         bound = mem.session_project(session)
         project = bound or (selected[0] if selected else "")
-        front = mem.front_project_context(project, suggested=not bound, policy=policy)
+        front = mem.front_project_context(project, suggested=not bound, policy=policy, state=state)
         return 200, {"block": block, "hint": hint, "count": _rendered_count(block),
                      "stateless": not bool(session), "project_context": front,
                      "context_project": project or "", "context_bound": bool(bound)}

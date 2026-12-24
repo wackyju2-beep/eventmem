@@ -696,7 +696,7 @@ class EventMemProvider(MemoryProvider):
             logger.debug("eventmem: project hint failed (%s)", exc)
             hint = ""
         project = self._session_project or (selected[0] if selected else "")
-        front = core.front_project_context(project, suggested=not self._session_project, policy=policy)
+        front = core.front_project_context(project, suggested=not self._session_project, policy=policy, state=state)
         if front:
             block = (front + "\n\n" + block) if block.strip() else front
         if hint:

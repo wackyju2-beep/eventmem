@@ -1,0 +1,227 @@
+/**
+ * eventmem / antigravity — cross-process persistent per-session state store.
+ *
+ * Antigravity runs one persistent MCP stdio server plus short-lived hook subprocesses
+ * (`SessionStart`, `PreInvocation`, `PostToolUse`, `Stop`), and multiple conversations
+ * or subagents can run concurrently. Every mutable session flag therefore lives on disk
+ * under `<stateDir>/sessions/<sha256>.json`, updated atomically via temp file + rename.
+ */
+
+import { createHash, randomBytes } from 'node:crypto'
+import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { DEFAULT_AGENT } from './config.mjs'
+
+export const DEFAULT_MAX_SESSIONS = 256
+
+/**
+ * Strip any leading `<agent>:` prefix before re-tagging so IDs never double-prefix.
+ * @param {unknown} raw
+ * @param {string} [agent]
+ * @returns {string}
+ */
+export function tagSession(raw, agent = DEFAULT_AGENT) {
+  const value = String(raw ?? '').trim()
+  if (!value) return ''
+  const prefix = `${String(agent || DEFAULT_AGENT).trim() || DEFAULT_AGENT}:`
+  return value.startsWith(prefix) ? value : `${prefix}${value}`
+}
+
+/**
+ * Resolve the top-level root conversation ID from either a hook payload or an MCP `_meta`.
+ * Subagents share the root conversation ID for project stickiness and event tagging.
+ * @param {Record<string, any> | null | undefined} input
+ * @returns {string}
+ */
+export function resolveSessionId(input) {
+  if (!input || typeof input !== 'object') return ''
+  const meta = input._meta && typeof input._meta === 'object' ? input._meta : input
+  const candidates = [
+    meta['antigravity.google/root_conversation_id'],
+    input.rootConversationId,
+    meta.rootConversationId,
+    input.conversationId,
+    meta.conversationId,
+    input.conversation_id,
+    meta.conversation_id,
+  ]
+  for (const c of candidates) {
+    if (c !== undefined && c !== null && String(c).trim()) {
+      return String(c).trim()
+    }
+  }
+  return ''
+}
+
+/**
+ * @param {Record<string, any> | null | undefined} payload
+ * @returns {boolean} true when a hook payload comes from a nested subagent
+ */
+export function isSubagentPayload(payload) {
+  if (!payload || typeof payload !== 'object') return false
+  const root = payload.rootConversationId ? String(payload.rootConversationId).trim() : ''
+  const conv = payload.conversationId ? String(payload.conversationId).trim() : ''
+  return Boolean(root && conv && root !== conv)
+}
+
+function defaultState(id) {
+  return {
+    id,
+    project: '',
+    projectLoaded: false,
+    projectDirty: false,
+    wrote: false,
+    resetPrefetch: true,
+    pendingReminder: false,
+    lastInitialNumSteps: -1,
+    lastCompactionStep: -1,
+    lastCompactionCount: 0,
+    lastExtractedStep: -1,
+    lastUserPrefsHash: '',
+    updatedAt: 0,
+  }
+}
+
+function normalizeState(id, raw) {
+  const base = defaultState(id)
+  if (!raw || typeof raw !== 'object') return base
+  return {
+    id,
+    project: typeof raw.project === 'string' ? raw.project : '',
+    projectLoaded: Boolean(raw.projectLoaded),
+    projectDirty: Boolean(raw.projectDirty),
+    wrote: Boolean(raw.wrote),
+    resetPrefetch: raw.resetPrefetch === undefined ? true : Boolean(raw.resetPrefetch),
+    pendingReminder: Boolean(raw.pendingReminder),
+    lastInitialNumSteps: Number.isInteger(raw.lastInitialNumSteps) ? raw.lastInitialNumSteps : -1,
+    lastCompactionStep: Number.isInteger(raw.lastCompactionStep) ? raw.lastCompactionStep : -1,
+    lastCompactionCount: Number.isInteger(raw.lastCompactionCount) && raw.lastCompactionCount >= 0
+      ? raw.lastCompactionCount
+      : 0,
+    lastExtractedStep: Number.isInteger(raw.lastExtractedStep) ? raw.lastExtractedStep : -1,
+    lastUserPrefsHash: typeof raw.lastUserPrefsHash === 'string' ? raw.lastUserPrefsHash : '',
+    updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0,
+  }
+}
+
+export class SessionStore {
+  /**
+   * @param {string} stateDir base directory for persistent adapter state
+   * @param {{maxSessions?: number}} [options]
+   */
+  constructor(stateDir, options = {}) {
+    this.stateDir = String(stateDir || '').trim()
+    this.sessionsDir = this.stateDir ? join(this.stateDir, 'sessions') : ''
+    this.maxSessions = Number.isInteger(options.maxSessions) && options.maxSessions > 0
+      ? options.maxSessions
+      : DEFAULT_MAX_SESSIONS
+    this.memory = new Map()
+  }
+
+  _fileFor(id) {
+    const hash = createHash('sha256').update(String(id)).digest('hex').slice(0, 32)
+    return join(this.sessionsDir, `${hash}.json`)
+  }
+
+  _readDisk(id) {
+    if (!this.sessionsDir) return null
+    try {
+      const raw = readFileSync(this._fileFor(id), 'utf8')
+      return normalizeState(id, JSON.parse(raw))
+    } catch {
+      return null
+    }
+  }
+
+  _writeDisk(state) {
+    if (!this.sessionsDir) return
+    try {
+      mkdirSync(this.sessionsDir, { recursive: true })
+      const target = this._fileFor(state.id)
+      const tmp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+      writeFileSync(tmp, JSON.stringify(state) + '\n', 'utf8')
+      renameSync(tmp, target)
+    } catch {
+      // Never break a host turn on state persistence error.
+    }
+  }
+
+  /**
+   * Load the latest state for a session (always checking disk when backed by `stateDir`).
+   * @param {string} id
+   */
+  get(id) {
+    const key = String(id || '').trim()
+    if (!key) return defaultState('')
+    if (this.sessionsDir) {
+      const disk = this._readDisk(key)
+      if (disk) {
+        this.memory.set(key, disk)
+        return disk
+      }
+      const fresh = defaultState(key)
+      this.memory.set(key, fresh)
+      return fresh
+    }
+    let state = this.memory.get(key)
+    if (!state) {
+      state = defaultState(key)
+      this.memory.set(key, state)
+    }
+    return state
+  }
+
+  /**
+   * Atomically read, mutate, persist, and return a session state object.
+   * @param {string} id
+   * @param {(state: ReturnType<typeof defaultState>) => void} mutator
+   */
+  update(id, mutator) {
+    const key = String(id || '').trim()
+    if (!key) return defaultState('')
+    const state = this.get(key)
+    mutator(state)
+    state.updatedAt = Date.now()
+    this.memory.set(key, state)
+    this._writeDisk(state)
+    return state
+  }
+
+  /**
+   * Bound the number of stored session files by `updatedAt` (oldest evicted first).
+   * @param {number} [max]
+   */
+  prune(max = this.maxSessions) {
+    const cap = Number.isInteger(max) && max > 0 ? max : this.maxSessions
+    while (this.memory.size > cap) {
+      const oldest = this.memory.keys().next()
+      if (oldest.done) break
+      this.memory.delete(oldest.value)
+    }
+    if (!this.sessionsDir) return
+    try {
+      const files = readdirSync(this.sessionsDir).filter((f) => f.endsWith('.json'))
+      if (files.length <= cap) return
+      const entries = []
+      for (const name of files) {
+        const path = join(this.sessionsDir, name)
+        let updatedAt = 0
+        try {
+          const parsed = JSON.parse(readFileSync(path, 'utf8'))
+          updatedAt = Number.isFinite(parsed && parsed.updatedAt) ? parsed.updatedAt : 0
+        } catch {
+          updatedAt = 0
+        }
+        entries.push({ path, updatedAt })
+      }
+      entries.sort((a, b) => a.updatedAt - b.updatedAt)
+      const toRemove = entries.length - cap
+      for (let i = 0; i < toRemove; i += 1) {
+        try { unlinkSync(entries[i].path) } catch { /* best-effort */ }
+      }
+    } catch {
+      // Ignore prune failures.
+    }
+  }
+}
