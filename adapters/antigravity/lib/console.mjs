@@ -64,6 +64,10 @@ const POST_ROUTES = [
 ]
 
 const HEAVY_TIMEOUT_MS = 180000
+const CONSOLE_STORAGE_FILENAME = 'console-storage.json'
+const MAX_STORAGE_KEYS = 64
+const MAX_STORAGE_KEY_LEN = 128
+const MAX_STORAGE_VAL_LEN = 4096
 const HEAVY_ROUTE = /^(mem\/graph|mem\/events$|recalibrate\/|backfill\/|embed\/reembed$|dream\/)/
 
 /** Reject traversal, double slashes, escapes, fragments, and unexpected characters. */
@@ -273,6 +277,93 @@ function handleSetupSave(net, cfg, body) {
   return { status: 200, ok: true, body: { ok: true, config: next } }
 }
 
+function resolveStorageFile(cfg) {
+  if (cfg && typeof cfg.stateDir === 'string' && cfg.stateDir.trim()) {
+    return join(cfg.stateDir.trim(), CONSOLE_STORAGE_FILENAME)
+  }
+  if (cfg && typeof cfg.configFile === 'string' && cfg.configFile.trim()) {
+    return join(dirname(cfg.configFile.trim()), CONSOLE_STORAGE_FILENAME)
+  }
+  return ''
+}
+
+function readConsoleStorage(cfg) {
+  const target = resolveStorageFile(cfg)
+  if (!target) return {}
+  try {
+    const parsed = JSON.parse(readFileSync(target, 'utf8'))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out = Object.create(null)
+    let count = 0
+    for (const [k, v] of Object.entries(parsed)) {
+      if (count >= MAX_STORAGE_KEYS) break
+      if (typeof k !== 'string' || k.length === 0 || k.length > MAX_STORAGE_KEY_LEN) continue
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
+      if (typeof v !== 'string' || v.length > MAX_STORAGE_VAL_LEN) continue
+      out[k] = v
+      count += 1
+    }
+    return { ...out }
+  } catch {
+    return {}
+  }
+}
+
+function handleUiStorage(cfg, body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { status: 400, ok: false, body: { ok: false, error: 'invalid storage op' } }
+  }
+  const op = body.op
+  if (op !== 'set' && op !== 'remove' && op !== 'clear') {
+    return { status: 400, ok: false, body: { ok: false, error: 'invalid storage op' } }
+  }
+  let key = ''
+  let val = ''
+  if (op === 'set' || op === 'remove') {
+    if (
+      typeof body.key !== 'string' ||
+      body.key.length === 0 ||
+      body.key.length > MAX_STORAGE_KEY_LEN ||
+      body.key === '__proto__' ||
+      body.key === 'constructor' ||
+      body.key === 'prototype'
+    ) {
+      return { status: 400, ok: false, body: { ok: false, error: 'invalid storage key' } }
+    }
+    key = body.key
+    if (op === 'set') {
+      val = String(body.value ?? '')
+      if (val.length > MAX_STORAGE_VAL_LEN) {
+        return { status: 400, ok: false, body: { ok: false, error: 'storage value too long' } }
+      }
+    }
+  }
+  const target = resolveStorageFile(cfg)
+  if (!target) {
+    return { status: 200, ok: true, body: { ok: true, persisted: false } }
+  }
+  const current = readConsoleStorage(cfg)
+  let next
+  if (op === 'set') {
+    if (!Object.prototype.hasOwnProperty.call(current, key) && Object.keys(current).length >= MAX_STORAGE_KEYS) {
+      return { status: 400, ok: false, body: { ok: false, error: 'storage key limit reached' } }
+    }
+    next = { ...current, [key]: val }
+  } else if (op === 'remove') {
+    next = { ...current }
+    delete next[key]
+  } else {
+    next = {}
+  }
+  try {
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, JSON.stringify(next, null, 2) + '\n', 'utf8')
+  } catch (error) {
+    return { status: 500, ok: false, body: { ok: false, error: error && error.message ? error.message : String(error) } }
+  }
+  return { status: 200, ok: true, body: { ok: true, persisted: true } }
+}
+
 /**
  * Forward one console API call to the daemon (or answer local `setup*` routes).
  * Never throws.
@@ -300,6 +391,9 @@ export async function forwardConsoleApi(net, cfg, args = {}) {
   }
   if (route === 'setup/save' && method === 'POST') {
     return handleSetupSave(net, cfg, args.body)
+  }
+  if (route === 'ui/storage' && method === 'POST') {
+    return handleUiStorage(cfg, args.body)
   }
   if (!route || !isAllowedRoute(method, route)) {
     return { status: 404, ok: false, body: { error: 'not found' } }
@@ -343,7 +437,7 @@ function escapeCloseTag(text, tag) {
  * template literal so regex escapes like `/^\/?api\//` can NEVER be stripped by JS string
  * interpolation!
  */
-function runBridgeBootstrap() {
+function runBridgeBootstrap(initialStorage) {
   var PROTOCOL_VERSION = '2026-01-26'
   var MAX_CONCURRENT = 4
   var nextId = 1
@@ -374,7 +468,58 @@ function runBridgeBootstrap() {
       } catch (_e2) {}
     }
   }
-  ensureStorage('localStorage')
+  function persistStorage(body) {
+    try {
+      var run = function () {
+        callDaemonApi({ method: 'POST', route: 'ui/storage', body: body }).catch(function () {})
+      }
+      if (typeof ready !== 'undefined' && ready && typeof ready.then === 'function') {
+        ready.then(run, run)
+      } else {
+        run()
+      }
+    } catch (_e) {}
+  }
+
+  function installPersistentLocalStorage(seed) {
+    var mem = Object.create(null)
+    if (seed && typeof seed === 'object') {
+      var seedKeys = Object.keys(seed)
+      for (var i = 0; i < seedKeys.length; i += 1) {
+        var sk = seedKeys[i]
+        if (typeof seed[sk] === 'string') mem[sk] = seed[sk]
+      }
+    }
+    var stub = {
+      getItem: function (key) {
+        var k = String(key)
+        return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null
+      },
+      setItem: function (key, val) {
+        var k = String(key)
+        var v = String(val)
+        mem[k] = v
+        persistStorage({ op: 'set', key: k, value: v })
+      },
+      removeItem: function (key) {
+        var k = String(key)
+        delete mem[k]
+        persistStorage({ op: 'remove', key: k })
+      },
+      clear: function () {
+        mem = Object.create(null)
+        persistStorage({ op: 'clear' })
+      },
+      key: function (i) { return Object.keys(mem)[i] || null },
+      get length() { return Object.keys(mem).length },
+    }
+    try {
+      Object.defineProperty(window, 'localStorage', { value: stub, configurable: true })
+    } catch (_e) {
+      try { window.localStorage = stub } catch (_e2) {}
+    }
+  }
+  installPersistentLocalStorage(initialStorage)
   ensureStorage('sessionStorage')
 
   function applyHostContext(ctx) {
@@ -664,6 +809,11 @@ export async function buildConsoleHtml(net, cfg) {
     const reactJs = readFileSync(VENDOR_REACT, 'utf8')
     const reactDomJs = readFileSync(VENDOR_REACT_DOM, 'utf8')
     const clientJs = readFileSync(clientPath, 'utf8')
+    const initialStorage = readConsoleStorage(cfg)
+    const serializedStorage = JSON.stringify(initialStorage)
+      .replace(/</g, '\\u003c')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029')
 
     return [
       '<!doctype html>',
@@ -677,7 +827,7 @@ export async function buildConsoleHtml(net, cfg) {
       '*, *::before, *::after { box-sizing: border-box; }',
       '.emc.em-console { width: 100%; height: 100%; }',
       '</style>',
-      '<script>(' + escapeCloseTag(runBridgeBootstrap.toString(), 'script') + ')()</script>',
+      '<script>(' + escapeCloseTag(runBridgeBootstrap.toString(), 'script') + ')(' + serializedStorage + ')</script>',
       '</head>',
       '<body data-ds-dark-theme="">',
       '<div id="root"></div>',

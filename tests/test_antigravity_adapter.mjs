@@ -1077,6 +1077,122 @@ await test('console allowlist, HTML inlining, offline fallback, and MCP App RPCs
   }
 })
 
+
+await test('console localStorage persists via ui/storage and hydrates iframe bootstrap', async () => {
+  const daemon = await startMockDaemon()
+  const dir = makeTempDir()
+  try {
+    const net = new Net({ baseUrl: daemon.baseUrl })
+    const cfg = { baseUrl: daemon.baseUrl, stateDir: dir, timeoutMs: 3000 }
+    const storageFile = join(dir, 'console-storage.json')
+
+    // Invalid ops/keys rejected with 400
+    assert.equal((await forwardConsoleApi(net, cfg, { method: 'POST', route: 'ui/storage', body: { op: 'noop' } })).status, 400)
+    assert.equal((await forwardConsoleApi(net, cfg, { method: 'POST', route: 'ui/storage', body: { op: 'set', key: '', value: 'x' } })).status, 400)
+    assert.equal((await forwardConsoleApi(net, cfg, { method: 'POST', route: 'ui/storage', body: { op: 'set', key: 'k'.repeat(129), value: 'x' } })).status, 400)
+
+    // Persist onboarding completion flag
+    const setRes = await forwardConsoleApi(net, cfg, {
+      method: 'POST',
+      route: 'ui/storage',
+      body: { op: 'set', key: 'eventmem.onboarding.v1', value: 'done' },
+    })
+    assert.equal(setRes.status, 200)
+    assert.deepEqual(setRes.body, { ok: true, persisted: true })
+    assert.deepEqual(JSON.parse(readFileSync(storageFile, 'utf8')), { 'eventmem.onboarding.v1': 'done' })
+
+    // buildConsoleHtml embeds persisted storage and overrides even a working dummy localStorage
+    const html = await buildConsoleHtml(net, cfg)
+    const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)]
+    assert.ok(scriptMatches.length >= 5)
+    for (let i = 0; i < scriptMatches.length; i += 1) {
+      assert.doesNotThrow(() => new Function(scriptMatches[i][1]), `inline script #${i} has syntax error`)
+    }
+
+    const posted = []
+    let messageHandler = null
+    const dummyLocalStorage = {
+      getItem: () => null,
+      setItem() {},
+      removeItem() {},
+      clear() {},
+      key: () => null,
+      length: 0,
+    }
+    const fakeWindow = {
+      location: { origin: 'null', href: 'about:blank' },
+      localStorage: dummyLocalStorage,
+      parent: {
+        postMessage(msg) {
+          posted.push(msg)
+        },
+      },
+      addEventListener(type, fn) {
+        if (type === 'message') messageHandler = fn
+      },
+      fetch: async () => new Response('{}'),
+    }
+    new Function('window', 'document', scriptMatches[0][1])(fakeWindow, {
+      documentElement: { setAttribute() {}, style: { setProperty() {} } },
+      body: { setAttribute() {}, removeAttribute() {} },
+    })
+
+    // Unconditionally overridden and hydrated from console-storage.json
+    assert.notEqual(fakeWindow.localStorage, dummyLocalStorage)
+    assert.equal(fakeWindow.localStorage.getItem('eventmem.onboarding.v1'), 'done')
+    assert.equal(fakeWindow.localStorage.length, 1)
+
+    // setItem updates synchronously and posts daemon_api ui/storage after ui/initialize resolves
+    fakeWindow.localStorage.setItem('k2', 'v2')
+    assert.equal(fakeWindow.localStorage.getItem('k2'), 'v2')
+    const initMsg = posted.find((m) => m && m.method === 'ui/initialize')
+    assert.ok(initMsg && typeof messageHandler === 'function')
+    messageHandler({
+      source: fakeWindow.parent,
+      data: { jsonrpc: '2.0', id: initMsg.id, result: {} },
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    const storageRpc = posted.find(
+      (m) => m && m.method === 'tools/call' && m.params?.name === 'daemon_api' && m.params?.arguments?.route === 'ui/storage',
+    )
+    assert.ok(storageRpc, 'expected daemon_api ui/storage RPC after setItem')
+    assert.deepEqual(storageRpc.params.arguments.body, { op: 'set', key: 'k2', value: 'v2' })
+
+    // remove and clear update console-storage.json
+    const rmRes = await forwardConsoleApi(net, cfg, { method: 'POST', route: 'ui/storage', body: { op: 'remove', key: 'eventmem.onboarding.v1' } })
+    assert.equal(rmRes.status, 200)
+    assert.deepEqual(JSON.parse(readFileSync(storageFile, 'utf8')), {})
+    await forwardConsoleApi(net, cfg, { method: 'POST', route: 'ui/storage', body: { op: 'set', key: 'temp', value: '1' } })
+    const clrRes = await forwardConsoleApi(net, cfg, { method: 'POST', route: 'ui/storage', body: { op: 'clear' } })
+    assert.equal(clrRes.status, 200)
+    assert.deepEqual(JSON.parse(readFileSync(storageFile, 'utf8')), {})
+
+    // MCP stdio round-trip: POST ui/storage -> resources/read embeds persisted key
+    const requests = [
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'daemon_api',
+          arguments: { method: 'POST', route: 'ui/storage', body: { op: 'set', key: 'eventmem.onboarding.v1', value: 'done' } },
+        },
+      },
+      { jsonrpc: '2.0', id: 2, method: 'resources/read', params: { uri: CONSOLE_URI } },
+    ]
+    const res = await runCommand(process.execPath, [MCP_SERVER], {
+      stdin: requests.map((r) => JSON.stringify(r)).join('\n') + '\n',
+      env: { EVENTMEM_ANTIGRAVITY_BASE_URL: daemon.baseUrl, EVENTMEM_ANTIGRAVITY_STATE_DIR: dir },
+    })
+    assert.equal(res.code, 0, res.stderr)
+    const lines = res.stdout.trim().split('\n').map((l) => JSON.parse(l))
+    assert.equal(lines[0].result.structuredContent.status, 200)
+    assert.ok(lines[1].result.contents[0].text.includes('"eventmem.onboarding.v1":"done"'))
+  } finally {
+    await daemon.close()
+  }
+})
+
 // ------------------------------------------------------------------ Hook CLI + degradation
 
 await test('hook.mjs short-circuits when INTERNAL=1 and degrades silently when tunnel is down', async () => {
