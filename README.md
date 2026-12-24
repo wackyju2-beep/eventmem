@@ -6,62 +6,106 @@
 
 *Memory that remembers what changed.*
 
-A local, persistent memory layer for AI agents. It records decisions, attempts, results, changes and lessons as events, and can link a later event to the one it changes.
+A local, persistent memory layer for AI agents. It records decisions, attempts, results, changes, and lessons as structured events, links later events to the ones they revise, and optionally distills them into versioned, evidence-backed Markdown notes.
 
 ![The Star chart: a focused spiral galaxy of events, directed relations, and kind and relation filters](docs/img/graph-view.png)
 
-*The screenshots show the DSH console in Simplified Chinese, running in a test host against a temporary database of synthetic events. They show neither personal data nor benchmark results.*
+*Screenshots show the DSH console (v0.7.0) in Simplified Chinese against an isolated temporary SQLite database of synthetic events. They contain neither personal data nor benchmark results.*
 
 ## Why eventmem?
 
-**Facts change.** Instead of leaving two conflicting chunks for an agent to reconcile, store the old event, the new event, and their relationship:
+**Facts change.** Instead of returning two conflicting chunks and asking the agent to guess which one is current, store the old event, the new event, and the directed relation between them:
 
 ```text
 [11-05] decision  Use a 256 GB SSD as the mini PC's system disk.
 [11-06] change    Switch the system disk to a 2 TB NVMe drive. → changes the decision above
 ```
 
-When recall finds the old decision and has that link, it can mark the decision as superseded and bring in the newer event. A missing or incorrect link can still change what the agent sees; see [Limitations](#limitations).
+When recall finds the older decision and that link exists, it resolves the `[current]` head to the hit's original position and applies a soft penalty to the stale event itself so evolution history remains legible without crowding the context budget. Missing or incorrect links still affect what the agent sees; see [Limitations](#limitations).
 
-**Work moves between hosts.** DSH can record a deployment result under a project, and Hermes can recall it in a separate session, or vice versa. Both use the same eventmem database, not the same conversation history. Recall depends on what was recorded and on the query.
+**Events distill into living notes.** Optional **Dreaming** reads incremental change cursors (or runs windowed **Deep Dreaming**) with an independent LLM, producing versioned claims tied to source event IDs and syncing them into managed Markdown (`user-preferences.md` and per-project `summary.md` / `context.md`) without overwriting manual edits.
+
+**One memory across hosts.** Hermes, DSH, Antigravity, and generic MCP clients can share the same local SQLite database over loopback HTTP or an SSH tunnel. They share recorded events and relations, not raw conversation transcripts.
 
 ## Console: four workspaces
 
-Open **Memory console** (记忆后台) from the DSH sidebar or the Hermes desktop status bar. The host console supports English and Simplified Chinese, though the Hermes Star chart still has Chinese controls. Appearance can follow the host's light/dark mode or use a fixed **Light** (paper) or **Dark** (obsidian) palette, without inheriting the host's accent colors.
+Open **Memory console** (`记忆后台`) from the DSH sidebar or the Hermes desktop status bar; Antigravity ships an embedded MCP App console with the same workspace model. The host console supports English and Simplified Chinese (Hermes Star chart controls are still Chinese). Appearance can follow the host theme or lock to **Light** (Paper) or **Dark** (Obsidian), without inheriting host accent colors.
 
 ### Archive
 
-Edit standing preferences in place, or open a project to edit its one-line summary and longer context. Project and event-kind cards lead into the Star chart. The session view shows event counts and activity times, not transcripts or AI summaries. Preference edits check the original Markdown before saving, so a concurrent edit is not silently overwritten.
+Browse and edit standing preferences in place (grouped by Markdown heading), open any project to edit its one-line summary and longer context, or jump from project/kind cards straight into the Star chart. The **Session activity** view shows event counts and activity timestamps—not transcripts or generated summaries. **Memory pulse** summarizes total atoms, active edges, judged pairs, and kind distribution. Preference saves check the raw Markdown before writing so concurrent edits are not silently overwritten.
 
-![Archive with standing preferences, project files and event counts](docs/img/archive.png)
+![Archive with standing preferences, project archive and memory pulse](docs/img/archive.png)
 
 ### Star chart
 
-Start with the **Calendar** and **Projects** card stack: pick a day on the heatmap or a project to open its spiral galaxy. Pan and zoom, filter by kind or relation in the dock, or narrow by date, project and session. The search bar accepts semantic text queries when the encoder is available, and exact IDs or ranges such as `#56` and `30-42` without it.
+Enter through the **Calendar** and **Projects** card stack (see the hero screenshot above). Pick a day on the activity heatmap or a project to fly into its spiral galaxy. Pan and zoom, filter by kind or relation in the bottom dock, or narrow by date, project, and session. Search supports semantic queries when an encoder is configured, and exact IDs or ranges (`#56`, `30-42`) even without one.
 
-Select an atom (one event) or relation to inspect and correct it. **New** starts with the focused or filtered date and project. Deleting an atom requires a second click and permanently removes it and its connected relations in one transaction. You can also select multiple atoms to edit their kind or project together.
+Select an atom (event) or edge to inspect and edit it; **New** pre-fills the focused date and project. Multi-select atoms to update kind or project in bulk. Forgetting/deleting an atom requires inline confirmation and runs in a transaction—removing connected edges and cascading into Dreaming's derived Markdown, evidence, versions, and proposals.
 
-![Star chart entrance with stacked calendar and project cards and an activity heatmap](docs/img/console-overview.png)
+### Dreaming
+
+Dreaming is a top-level workspace for reviewing and maintaining distilled knowledge:
+
+- **Incremental Dreaming** triggers on change thresholds (defaults: 30 changes, 60 minutes idle, or 24 hours max wait) using a monotonic change cursor.
+- **Deep Dreaming** performs windowed discovery, cross-verification, proposal review, comment-based revision, bulk confirm/reject/apply/rollback, token/call budgets, and Cancel/Resume.
+- **Multi-protocol LLM setup** supports OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages, with multiple reusable providers/models, per-run `reasoning_effort`, optional `extra_body`, and default 256K context / 32K output budgets. Legacy single-endpoint `dreaming.llm` configs remain compatible.
+- **Safety invariants**: managed Markdown writes go through a crash-recoverable write-intent journal with optimistic locking; external manual edits are preserved on conflict. Turning Dreaming off or leaving the model unconfigured leaves ordinary reads, writes, and recall unchanged.
+
+![Dreaming workspace with pending review queue, bulk actions and run history](docs/img/dreaming.png)
 
 ### Settings
 
-The console has four top-level spaces: **Archive**, **Star chart**, **Dreaming** and **Settings**. **Settings** keeps **Run & settings** and **Live logs** together. **01 Service & schedule** joins the queue and run controls, the service connection, auto-schedule switches and recent passes. Automatic runs can be triggered by new events, a polling interval, or a daily or weekly time on the daemon host; **Off** leaves manual runs available. **02 Models & backends** groups edge judgments (active chain and nodes), the local runtime and model management drawer, and the inline Dreaming model settings. **03 Memory budget** holds the four budget cards.
+**Settings** consolidates **Run & settings** and **Live logs**:
 
-**Memory budget** separates the character limits for standing preferences and injected project context (3,000 and 4,000 by default) from the estimated token limits for event recall and the project skeleton (600 and 850 by default). Lowering a limit does not truncate stored text; over-budget preference writes are rejected. Saving future judgement settings does not rewrite history: historical recalibration previews the effect on saved judgements and requires a matching preview token to apply. Recorded manual edge deletions are respected; older deletions without a record cannot be inferred. Historical backfill is separate and asks a backend to judge previously unjudged pairs.
+- **Service & schedule**: queue and run controls, service connection, schedule modes (`immediate`, `interval`, `daily`, `weekly`, or `off`), and recent passes.
+- **Models & backends**: ordered relation-judgment chain (pack nodes), local runtime and GGUF model management drawer, and inline Dreaming model selection with a multi-provider manager.
+- **Memory budget**: character caps for standing preferences (`3,000`) and injected project context (`4,000`), plus the estimated token cap for event recall (`600`). (`skeleton_budget` remains in older configs and the UI as a compatibility no-op after the legacy project skeleton was removed.) Lowering a limit never truncates stored Markdown; over-budget preference writes are rejected.
 
-![Settings with the scheduler, backend chain, recent passes and memory budgets](docs/img/engine.png)
+Saving future judgment settings does not rewrite history. Historical **recalibration** previews impact against saved probabilities and requires a matching preview token to apply; recorded manual edge deletions are respected. Historical **backfill** is separate and asks a backend to judge previously unjudged pairs.
 
-**Dreaming** is its own space with automatic-organize status, **Organize new** (incremental), **Start deep organizing**, the pending review queue and a unified run timeline. Pending items can be confirmed, rejected, or sent back to the model with comments; run and claim details show the redacted conversation that produced them. Configure its model inline under **Settings → Models & backends → Dreaming**, or open **Manage models & endpoints** to keep several API endpoints (with optional `extra_body` fields and explicit key clearing) and choose separate models and reasoning effort for incremental and deep organizing. Supported protocols are OpenAI Chat Completions, OpenAI Responses and Anthropic Messages; the legacy single-endpoint `dreaming.llm` config still works. Incremental passes trigger after 30 changes, 60 minutes idle, or 24 hours without processing. A claim takes effect in managed Markdown immediately, and its review status never leaks into normal recall or injection. Deep Dreaming starts from the **Dreaming** space with read-only exploration and proposal review. Star chart node details also let you forget a memory after an inline confirmation. Turning Dreaming off or leaving the model unconfigured leaves normal reads, writes, and recall unchanged. See [`examples/dreaming.yaml`](examples/dreaming.yaml), [settings](docs/settings.md), and the [data-plane API](docs/api.md).
+![Settings with service schedule, backend chain, Dreaming models and memory budgets](docs/img/settings.png)
 
 ## Quick start
 
 | Capability | Requirements |
 | --- | --- |
-| Store events and search literal matches | Python 3.11+, SQLite with FTS5 and the trigram tokenizer, and a host adapter for agent integration. No GPU or relation judge required. |
-| Add semantic recall and Star chart text search | Optional vector runtime and Qwen3-Embedding-0.6B ONNX files (`tokenizer.json` and `model_int8.onnx`) in the [model directory](docs/settings.md). Without the encoder, ordinary recall uses FTS5; Star chart ID search still works. |
-| Extract events at turn end | A working auxiliary model in the host; it can be local or remote. |
-| Build relations automatically | A daemon and a configured decision backend; a CPU backend is an option. |
-| Use the full console or share across hosts | Full host integrations and one daemon per database. For cross-machine sharing, tunnel the HTTP API over SSH. |
+| Store events & literal FTS5 search | Python 3.11+, SQLite with FTS5 and the `trigram` tokenizer, plus a host adapter. No GPU or judge model needed. |
+| Semantic recall & Star chart text search | Optional vector runtime and a local ONNX embedding model (e.g., Qwen3-Embedding-0.6B `tokenizer.json` + `model_int8.onnx`) in the [model directory](docs/settings.md), or an OpenAI-compatible HTTP `/v1/embeddings` endpoint. Without an encoder, recall falls back to FTS5 and Star chart ID search still works. |
+| Turn-end event extraction | A working auxiliary model in the host (local or remote). |
+| Automatic relation building | One running daemon and a configured decision backend (CPU backends supported). |
+| Dreaming (incremental & deep) | Optional independent LLM endpoint (`openai-chat`, `openai-responses`, or `anthropic`). See [`examples/dreaming.yaml`](examples/dreaming.yaml). |
+| Cross-machine sharing | One daemon per database, accessed over SSH tunneling. |
+
+### Linux + Hermes
+
+```bash
+git clone https://github.com/wackyju2-beep/eventmem.git ~/eventmem
+cd ~/eventmem && bash ./install.sh
+```
+
+Merge into `${HERMES_HOME:-$HOME/.hermes}/config.yaml` (keeping any other enabled plugins):
+
+```yaml
+memory:
+  provider: eventmem
+plugins:
+  enabled: [eventmem-graph, eventmem-gui]
+```
+
+Restart Hermes processes, start a new session, and run **Cmd/Ctrl+K → Reload desktop plugins** in the desktop app. New installs launch the daemon on demand and exit after 10 idle minutes; pass `--autostart` for always-on login startup, or `--links-only` to link plugins without touching the daemon. Only `--no-autostart` or `--uninstall` removes existing autostart.
+
+Manual launch example from the clone:
+
+```bash
+em_home="${HERMES_HOME:-$HOME/.hermes}"
+"$HOME/.hermes/hermes-agent/.venv/bin/python" adapters/hermes/run.py daemon \
+  --hermes-home "$em_home" --db "$em_home/eventmem/events.db" --host 127.0.0.1 --port 9123
+```
+
+Health check: `curl -fsS http://127.0.0.1:9123/api/health`. The daemon's `/` serves a lightweight operations page; use **Memory console** in the desktop app for the four full workspaces.
+
+> **Hermes Catalog Edition:** [`adapters/hermes-catalog/eventmem/`](adapters/hermes-catalog/eventmem/README.md) is an alternative **provider-only** build for the official Hermes plugin catalog. It excludes the daemon, worker, graph, console, and local Dreaming credential handling (secrets come only through Hermes' profile secret scope).
 
 ### Windows + DSH
 
@@ -71,71 +115,63 @@ Set-Location D:\eventmem
 .\install.cmd
 ```
 
-The installer creates a venv, installs core, PyYAML and the optional vector runtime, starts the daemon on `127.0.0.1:9123` and runs a self-check. A new install runs on demand and stops after 10 idle minutes. Use `-Autostart` for login startup and always-on operation. Reinstalling without a flag preserves existing startup; `-NoAutostart` explicitly removes it. The installer can install Python 3.12 with `winget`; use `-NoPythonInstall` or `-NoVector` to skip those optional steps. The data directory is `%HERMES_HOME%\eventmem` if set, otherwise `%USERPROFILE%\.hermes\eventmem`.
+The installer sets up a venv, installs core, PyYAML, and the optional vector runtime, starts the daemon on `127.0.0.1:9123`, and runs a self-check. New installs run on demand (10-minute idle timeout); pass `-Autostart` for always-on startup, `-NoPythonInstall` or `-NoVector` to skip optional steps, and `-RequireToken` to require Bearer auth. Data lives in `%HERMES_HOME%\eventmem` (or `%USERPROFILE%\.hermes\eventmem`).
 
-In DSH, choose **Plugins → Add plugin** and select `D:\eventmem\adapters\dsh`. The bundle is a separate install and uses local mode by default. Open **Memory console → Settings → Service connection**. If you installed with `-RequireToken`, point **token file (optional)** (`tokenFile`) at the `daemon.token` path printed by the installer. See the [DSH adapter guide](adapters/dsh/README.md) for version compatibility, options and manual self-check commands.
+In DSH, go to **Plugins → Add plugin** and select `D:\eventmem\adapters\dsh`. If you used `-RequireToken`, point `tokenFile` under **Settings → Service connection** to the printed `daemon.token` path. Details: [DSH adapter guide](adapters/dsh/README.md).
 
-### Linux + Hermes
+### Antigravity
 
-With Hermes installed, link the full integration:
-
-```bash
-git clone https://github.com/wackyju2-beep/eventmem.git ~/eventmem
-cd ~/eventmem && bash ./install.sh
-```
-
-Merge this into `${HERMES_HOME:-$HOME/.hermes}/config.yaml`, keeping any existing enabled plugins. Both listed plugins are needed for the full console:
-
-```yaml
-memory:
-  provider: eventmem
-plugins:
-  enabled: [eventmem-graph, eventmem-gui]
-```
-
-Restart the relevant Hermes host processes, start a new session, and use **Cmd/Ctrl+K → Reload desktop plugins** in the desktop app. `install.sh` links the Hermes plugins and starts the daemon. A new install runs on demand and stops after 10 idle minutes. Use `--autostart` for persistent startup; without either flag, reinstalling preserves already-enabled startup. Only `--no-autostart` or `--uninstall` removes it. To link plugins without installing or starting the daemon, use `--links-only`. For a manual launch from the clone, use the Python environment of your Hermes installation (adjust the interpreter path if needed):
+Requires Node.js ≥ 20 with **zero npm dependencies**. Provides 8 MCP tools, lifecycle hooks (prefetch, post-tool reminder, detached turn-end extraction), and an embedded MCP App console:
 
 ```bash
-em_home="${HERMES_HOME:-$HOME/.hermes}"
-"$HOME/.hermes/hermes-agent/.venv/bin/python" adapters/hermes/run.py daemon \
-  --hermes-home "$em_home" --db "$em_home/eventmem/events.db" --host 127.0.0.1 --port 9123
+agy plugin validate --strict ./adapters/antigravity
+agy plugin install ./adapters/antigravity
 ```
 
-In another terminal, run `curl -fsS http://127.0.0.1:9123/api/health`. The daemon's own `/` serves a smaller operations UI; use the desktop status bar's **Memory console** for the four workspaces. The [Hermes catalog edition](adapters/hermes-catalog/eventmem/README.md) is an alternative **provider-only** install, not the full daemon or console. Antigravity users can install [`adapters/antigravity/`](adapters/antigravity/README.md).
+Details: [Antigravity adapter guide](adapters/antigravity/README.md).
 
-The Hermes provider runs the standard launcher on demand: one health probe at session start, a detached standard launch (with `--idle-timeout 600`) only when that probe finds the configured loopback endpoint connection-unavailable, a health check every few minutes while connected, and no respawn after an explicit stop. In a tunneled setup where the daemon lives on another machine (see [Share over SSH](#share-over-ssh)), set `EVENTMEM_NO_LOCAL_LAUNCH=1` in the Hermes environment so the provider never spawns a competing local daemon against the forwarded port; a missing launcher otherwise fails silently.
+### Generic MCP clients
+
+[`adapters/mcp/`](adapters/mcp/README.md) is a thin stdio or Streamable HTTP proxy for Cursor, Claude Desktop, Gemini web, and other MCP clients. It never opens SQLite, supports a physical `--read-only` mode, and includes Bearer auth plus single-user OAuth 2.0 (PKCE, refresh rotation, scrypt password hash) for remote HTTP clients.
 
 ### Share over SSH
 
-Start the daemon on the machine that owns the database, using the same database as Hermes. In DSH, choose **Memory console → Settings → Service connection → Remote memory**, enter a working non-interactive SSH alias, then **Test connection** and **Save and reload**. If local port `9123` is already in use, set the daemon address to `http://127.0.0.1:9124` to use local port `9124`, leaving the remote port at `9123`. In manual adapter config, set both `baseUrl` and `tunnelLocalPort`, and set `tunnelRemotePort` to the actual remote port. Pin `expectDbId` from the intended daemon's health response so the client cannot silently adopt a different eventmem database on the local port.
+Run one daemon on the machine owning the database. In DSH, select **Memory console → Settings → Service connection → Remote memory**, enter a non-interactive SSH alias, test, and save. If local port `9123` is busy, use `http://127.0.0.1:9124` (updating both `baseUrl` and `tunnelLocalPort` when editing config manually). Pin `expectDbId` from `/api/health` to avoid silently connecting to another database.
 
-Alternatively, keep DSH in local mode at `http://127.0.0.1:9124` and run the forward yourself, replacing `my-server` with your SSH alias:
+Or maintain the tunnel yourself:
 
 ```sh
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9124:127.0.0.1:9123 my-server
 ```
 
-**When you own the forward.** A manually forwarded loopback port looks exactly like a local daemon, so a host still configured as local may try to start a competing one when the tunnel is down. Set `EVENTMEM_NO_LOCAL_LAUNCH=1` in that host's environment (both the DSH adapter and the Hermes provider honor it); `mode: remote` / `tunnel: true` already skip launching without it.
+When managing your own forward, set `EVENTMEM_NO_LOCAL_LAUNCH=1` in the client host environment so it does not spawn a competing local daemon while the tunnel is down.
 
-**Verify the handoff:** record a distinctive result in DSH, recall it in a new Hermes session, then use `expand` on the returned ID to check the event's source and project. Try the reverse direction too. This is a suggested check, not a guarantee that a particular query will match.
+**Handoff check:** record a distinctive result in one host (e.g., DSH), start a new session in another (e.g., Hermes or Antigravity), recall it, and run `expand` on the returned ID to inspect its project and source.
 
 ## How it works and architecture
 
-1. **Record.** An agent writes an event, or the adapter asks the host's auxiliary model to extract events at turn end. Long material such as logs can be attached as an artifact.
-2. **Relate.** The worker selects candidate pairs. The daemon probes the ordered decision chain at the start of a pass, chooses the first available backend, and uses it for the whole pass. Managed local models, externally run services and remote endpoints can be combined. A failed pass does not advance the cursor or switch models midway; the next pass probes again.
-3. **Recall.** FTS5 and optional local embeddings find relevant events, fused with weighted RRF (default `1.0` vector to `0.30` FTS): semantic ranking leads, while exact literal hits still count. Project skeletons prefer events that have not been superseded. When a hit is stale, recall resolves its `[current]` head to the hit's original RRF position and applies a soft penalty to the stale hit itself (six ranks back), so relevant history stays visible without low-relevance stale facts crowding the 12-item budget. Existing links can surface corrections and nearby context; `mem_recall`, `mem_neighbors` and `expand` let an agent search, follow links and read the source. Standing preferences and project notes are stored as Markdown, separate from the event rows in SQLite. The host can inject preferences as stable system context and project notes as turn-specific context.
+1. **Record.** Agents write events explicitly via `evt_add` (with optional `user_cue`, `project`, `links`, and long `artifact` payloads), or adapters ask the host's auxiliary model to extract 0–3 events at turn end.
+2. **Relate.** The worker selects candidate pairs and probes the ordered decision chain once per pass. It sticks to the first available backend for the whole pass; failures never advance the cursor or mix distributions mid-pass.
+3. **Recall.** Starting in v0.7.0, recall defaults to **pure vector ranking** (`rrf_vec_weight: 1.0`, `rrf_fts_weight: 0.0`, `min_score: 0.62`, `top1_margin: 0.05`) with project-rank recency decay, automatically falling back to FTS5 when no encoder is available. Set `rrf_fts_weight > 0` to enable weighted hybrid RRF. Temporal queries support `after`, `before`, `around` (`window_days`), and `include_stale`. Stale hits resolve their `[current]` head to the hit's original rank and take a soft penalty (`STALE_RANK_PENALTY = 6`). The legacy project skeleton segment has been removed in favor of `summary.md` + `context.md`; `project_hint` and `project_context` are deduplicated per session.
+4. **Dream.** Incremental and Deep Dreaming read the monotonic `dream_change_log` cursor, attach structured event evidence, maintain versioned claims, and apply crash-safe updates to managed Markdown files.
 
-Core (`eventmem_core`) owns storage, recall and relation logic. Hermes calls it locally; DSH uses the daemon's HTTP data plane (`/api/mem/*`), without opening SQLite. `shared/graph` and `shared/theme` supply the generated host console UI. In Hermes, Archive, Dreaming and Settings reach the daemon through the dashboard proxy, while the Star chart uses the current profile's database via its own dashboard API. A custom daemon target does not redirect the Hermes Star chart: keep them pointed at the same database.
+`eventmem_core` owns storage (**SQLite schema v17** + Markdown front memory), recall, relations, and Dreaming. Hermes accesses it in-process (except dashboard Archive/Dreaming/Settings routes, which proxy through the daemon); DSH, Antigravity, and MCP talk solely to the daemon's HTTP data plane (`/api/mem/*`) without opening SQLite. Shared UI assets live in `shared/graph` and `shared/theme`.
 
-The UI and model-facing strings can be localized. The stored/API values stay Chinese in both languages: kinds are `决定/尝试/结果/变更/教训` (decision, attempt, result, change, lesson); relations are `改变/否定/重复/因为/细化` (change, negate, repeat, because, refine).
+Canonical stored/API labels remain Chinese in both UI languages: kinds `决定 / 尝试 / 结果 / 变更 / 教训` (decision, attempt, result, change, lesson) and relations `改变 / 否定 / 重复 / 因为 / 细化` (change, negate, repeat, because, refine).
 
-**Security boundary.** Keep SQLite and its WAL on the database host's local disk, never on a network share. Run only one daemon per database. The daemon binds to loopback by default and refuses a non-loopback bind without a bearer token (`--token` or `--token-file`). With a token configured, API calls require it except for a minimal `/api/health` response; static console assets are public. POSTs with a foreign `Origin` are rejected; server-to-server calls without `Origin` are allowed. Enable a token on shared machines, keep the service on trusted loopback, and use SSH rather than exposing it on an untrusted network. Local storage does not mean all model calls are local: remote extraction and decision backends receive the text they are asked to process.
+### Security boundary
 
-## Evaluation and recall tuning
+- Keep SQLite and its WAL on local disk (never a network share) and run **one daemon per database**.
+- The daemon binds loopback by default and rejects non-loopback binds without `--token` or `--token-file`. Loopback requests validate both `Host` and `Origin` to block DNS rebinding and cross-origin POSTs; request/response sizes are bounded.
+- Settings files are written with `0o600` permissions. Dreaming provider keys are origin-pinned (cleared if `base_url` origin changes), block `EVENTMEM_*` env references, and strip auth headers on cross-origin HTTP redirects.
+- The Hermes catalog edition strips local Dreaming credential paths completely and reads optional secrets only through Hermes' profile secret scope.
+- Local storage does not imply local inference: configured remote extraction, embedding, decision, or Dreaming endpoints receive the text they process.
 
-These measurements cover offline retrieval and edge-aware evolution only. They do not measure end-to-end LLM answer accuracy or automatic event extraction quality. The dataset and model weights are not distributed with this repository.
+## Offline evaluation (LoCoMo)
 
-On LoCoMo's official `observation` atomic facts (10 conversations, 1,982 scored questions; Reachable subset `N=1,296` excluding C5 adversarial questions), using the local `Qwen3-Embedding-0.6B` ONNX encoder and FTS5:
+These numbers cover offline retrieval and edge-aware evolution only—not end-to-end LLM answer accuracy or automatic extraction quality. Datasets and model weights are not bundled.
+
+On LoCoMo's official `observation` atomic facts (10 conversations, 1,982 scored questions; Reachable subset `N=1,296` excluding C5 adversarial questions) using local `Qwen3-Embedding-0.6B` ONNX and FTS5:
 
 | Setting | Fuse@10 | InBlock-Hit / Full | AvgTok |
 | --- | ---: | ---: | ---: |
@@ -144,43 +180,40 @@ On LoCoMo's official `observation` atomic facts (10 conversations, 1,982 scored 
 | `hybrid_default` (`1.0 : 0.30`, 600 tok / 12 items) | 85.8% | 87.6% / 75.8% | 392 |
 | `hybrid_wide` (2,000 tok / 24 items) | 85.8% | 92.4% / 82.2% | 734 |
 
-Default `rrf_fts_weight` moved from `1.0` to `0.30` (vector weight stays `1.0`, so the ratio goes from `1.0 : 1.0` to `1.0 : 0.30`), lifting Fuse@10 by 1.3 pp overall (C1 +3.7 pp, C3 +6.3 pp) and InBlock-Full by 1.2 pp; `top_k=20` and the 600-token / 12-item budget stay (widening `top_k` to 40 lowered Fuse@10), while `hybrid_wide` shows the larger-budget gain at nearly twice the tokens.
+Because `vec_only` outperformed both `1.0 : 1.0` and `1.0 : 0.30` hybrid fusion at the default budget (`86.5%` Fuse@10, `88.1% / 76.5%` InBlock), v0.7.0 switches the default to pure vector ranking (`rrf_fts_weight: 0.0`) with automatic FTS5 fallback when no encoder is available.
 
-On `conv-26`, after 1,550 judged pairs from the local 4B model, most of the five borderline change/negate samples below `margin=0.15` were refinements or parallel events, so the margin remains `0.15`. With `STALE_RANK_PENALTY = 6`, the edge-aware run stays at InBlock-Hit 86.78% / InBlock-Full 76.03%; resolved `[current]` hits rise from 20 to 35 questions while redundant stale hits fall from 40 to 13.
-
-Reproduction and per-category tables: [`benchmarks/locomo/README.md`](benchmarks/locomo/README.md).
+On `conv-26` (1,550 pairs judged by the local 4B model), `margin` stays `0.15`. With `STALE_RANK_PENALTY = 6`, edge-aware recall stays at InBlock-Hit `86.78%` / InBlock-Full `76.03%`, while resolved `[current]` hits rose from 20 to 35 questions and redundant stale hits fell from 40 to 13. Reproduction and per-category tables: [`benchmarks/locomo/README.md`](benchmarks/locomo/README.md).
 
 ## Documentation
 
 | Topic | Guide |
 | --- | --- |
-| Core, hosts and data flow | [Architecture](docs/architecture.md) |
-| Console interaction and shared renderer | [Memory atlas](docs/graph-atlas.md) |
-| Relation meanings, evidence and thresholds | [Relations](docs/relations.md) |
-| Preview/apply, manual edits and historical limits | [Recalibration safety](docs/recalibration-safety.md) |
-| Decision protocols, backend packs and models | [Backends](docs/backends.md) · [Example packs](examples/backends/) |
-| Configuration layers, schedule and recall budgets | [Settings](docs/settings.md) |
-| HTTP data plane, identity and authentication | [API](docs/api.md) |
-| Host integration | [DSH adapter](adapters/dsh/README.md) · [MCP adapter](adapters/mcp/README.md) · [Hermes catalog provider](adapters/hermes-catalog/eventmem/README.md) · [Original adapter handoff (historical)](docs/ADAPTER-BRIEF.md) |
-| Reproducible fixtures and what they measure | [Benchmarks](benchmarks/README.md) · [LoCoMo evaluation](benchmarks/locomo/README.md) |
-
-[`adapters/mcp/`](adapters/mcp/README.md) is the generic client path: a thin stdio or Streamable HTTP proxy from Cursor, Claude Desktop, Gemini web and other MCP clients to the daemon. It never opens SQLite, supports a physical read-only mode, and has its own install and security guide in the [MCP adapter README](adapters/mcp/README.md).
+| Core, hosts, and data flow | [Architecture](docs/architecture.md) |
+| Star chart interaction and shared renderer | [Memory atlas](docs/graph-atlas.md) |
+| Relations, evidence, and thresholds | [Relations](docs/relations.md) |
+| Preview/apply and historical safety | [Recalibration safety](docs/recalibration-safety.md) |
+| Decision protocols, packs, and models | [Backends](docs/backends.md) · [Example packs](examples/backends/) |
+| Configuration layers, budgets, and Dreaming | [Settings](docs/settings.md) · [`examples/dreaming.yaml`](examples/dreaming.yaml) |
+| HTTP data plane and authentication | [API](docs/api.md) |
+| Host adapters | [DSH](adapters/dsh/README.md) · [Antigravity](adapters/antigravity/README.md) · [MCP](adapters/mcp/README.md) · [Hermes catalog](adapters/hermes-catalog/eventmem/README.md) · [Historical brief](docs/ADAPTER-BRIEF.md) |
+| Benchmarks | [Smoke suite](benchmarks/README.md) · [LoCoMo](benchmarks/locomo/README.md) |
+| Release history | [CHANGELOG](CHANGELOG.md) |
 
 <a id="limitations"></a>
 
 ## Limitations and design choices
 
-- eventmem is for changing facts and project history. For a static document collection, ordinary RAG may be simpler. Existing chunks from other systems are not imported automatically, and an agent can choose the wrong project.
-- Automatic judgement is fallible. The policy prefers to omit uncertain edges; fewer edges do not prove better accuracy. Measuring false positives and missed links requires human-labelled data. Search still works without edges but may not recognize the relationship between events.
-- DSH's `evt_add` writes validated supplied `links` after the events; failures appear in `edge_errors` and do not roll back events. The worker and the graph's manual relation editor are separate paths.
-- This is a personal project, not a hosted service or an immutable audit log. Events and relations can be edited or permanently deleted. Back up important data; interfaces and schema can change.
+- Designed for evolving facts and project history; for static document corpora, ordinary RAG is simpler. Data from other memory tools is not imported automatically, and agents can still pick the wrong project.
+- Automatic relation judgment and Dreaming are fallible. Policies favor omitting uncertain edges; measuring precision/recall requires human-labeled data.
+- `evt_add` validates supplied `links` after committing events; edge failures are returned in `edge_errors` without rolling back events.
+- This is a personal project, not a hosted service or immutable audit log. Events, edges, and managed notes can be edited or permanently deleted. Back up `events.db` and `front/` before upgrades.
 
 ## Motivation
 
-I built eventmem for my own agent on a mini PC without a GPU. Chunked recall kept returning paragraphs with outdated facts but no indication of what had changed. The agent had to guess, and sometimes repeated an old number as current. I wanted the change itself to be data: a relationship I could trace and correct instead of rediscovering it on every recall.
+I built eventmem for my own agent running on a GPU-less mini PC. Chunked recall kept returning paragraphs containing outdated facts with no clue about what had changed, leaving the agent to guess and occasionally repeat stale numbers as current. I wanted the change itself—and the distilled understanding backed by it—to be inspectable, editable data.
 
 ## Development and license
 
-The [CI workflow](.github/workflows/tests.yml) runs `tests/test_*.py` with Python 3.11 and 3.12 on Ubuntu, checks the Hermes catalog copy, and runs a benchmark smoke test. A separate `mcp-adapter` job installs `adapters/mcp` and runs its three protocol test files on Python 3.11 and 3.12. On Ubuntu and Windows, Node 22 runs the DSH adapter and host contracts, plus selected front-end regressions in `tests/test_*.cjs` and `tests/test_dsh_front.mjs`: Archive/preferences, budgets, scheduling, workspace layout, and the Star chart's canvas, geometry, filters, selection, flight and themes. It also checks generated graph assets and adapter syntax. A Windows job checks the installer contract and parses the DSH package metadata.
+The [CI workflow](.github/workflows/tests.yml) runs all `tests/test_*.py` scripts on Ubuntu (Python 3.11 and 3.12), validates the Hermes catalog copy, runs `benchmarks/run.py` (model-free, network-free smoke), tests `adapters/mcp` in an isolated job, runs Node 22 adapter/UI/host/Antigravity syntax & regression suites on Ubuntu and Windows, verifies generated graph artifacts, and checks Windows installer contracts.
 
-`python benchmarks/run.py` is a model-free, network-free CI smoke test for literal recall ranking and a lexical relation baseline, not semantic recall or decision-model accuracy. For semantic recall and edge-aware ablations with the local 0.6B encoder and 4B decision model, see [`benchmarks/locomo/`](benchmarks/locomo/README.md). MIT; see [LICENSE](LICENSE). Third-party model weights are not bundled and have their own licenses.
+Licensed under the [MIT License](LICENSE). Third-party model weights are not bundled and remain under their own licenses.
