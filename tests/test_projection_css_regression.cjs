@@ -45,6 +45,7 @@ test('hover rim light sits behind content in each isolated panel and long rows s
   assert.match(declarations(css, '.ems-ambient'), /width:520px/)
   assert.match(declarations(css, '.ems-ambient'), /height:520px/)
   assert.match(declarations(css, '.ems-ambient'), /pointer-events:none/)
+  assert.match(declarations(css, '.ems-workspace'), /\boverflow:clip\b/)
   assert.match(declarations(css, '.ems-ambient[data-on]'), /opacity:\.06/)
   const command = declarations(css, '.ems-command')
   assert.doesNotMatch(command, /backdrop-filter/)

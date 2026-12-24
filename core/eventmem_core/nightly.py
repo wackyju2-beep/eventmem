@@ -75,6 +75,7 @@ __all__ = [
     "MARGIN",
     "CURSOR_KEY",
     "RESEAT_KEY",
+    "cursor_after",
 ]
 
 #: Question 1 — the conflict axis, including an explicit none label.
@@ -177,6 +178,13 @@ MAX_FAIL_STREAK = _POLICY.max_fail_streak
 
 #: Meta key holding the timestamp the next run starts from.
 CURSOR_KEY = "nightly_since_ts"
+
+
+def cursor_after(ts: float) -> float:
+    """Return the smallest 3-decimal value >= ``ts`` so ``WHERE ts > cursor`` clears it."""
+    val = float(ts)
+    rounded = round(val, 3)
+    return rounded if rounded >= val else round(rounded + 0.001, 3)
 #: Meta key asking the next run to start *earlier* than the cursor — set by the graph after a
 #: batch project/kind edit, whose candidate set depends on the projects that were just changed.
 #: It never moves a pass forward and never re-asks a judged pair (``pair_evals`` is checked
@@ -332,6 +340,7 @@ class _Nightly:
             "backend": self._backend_name(),
             "skipped": "stopped" if self._stopped else ("jev-error" if self._had_failure else None),
             "stopped": self._stopped,
+            "max_ts": _ts(new[-1]),
         }
         if self._aborted:
             _log.warning("eventmem nightly: aborted after %d decide failures (pairs=%d edges=%d)",
@@ -1175,7 +1184,9 @@ def main(argv: list[str] | None = None, *, settings: "CoreSettings | None" = Non
         result = build_edges(store, jev, cursor, st.edges)
         ok = result.get("skipped") not in ("jev-unavailable", "jev-error")
         if ok and not args.no_cursor:
-            store.advance_meta_ts(CURSOR_KEY, run_start - 120.0)
+            max_ts = result.get("max_ts")
+            next_cursor = cursor_after(max_ts) if max_ts is not None else run_start
+            store.advance_meta_ts(CURSOR_KEY, next_cursor)
 
         result["db"] = db
         result["since_ts"] = round(cursor, 3)

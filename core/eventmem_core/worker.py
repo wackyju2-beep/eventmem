@@ -134,7 +134,9 @@ def run_once(settings: CoreSettings, *, ensure: bool = True,
         # dedupes — so a stop costs time, never correctness.)
         if result.get("skipped") not in ("jev-unavailable", "jev-error", "stopped"):
             # 高水位：手工 nightly 或第二个实例同时跑时，先开始的 pass 后结束也不能把游标改回去。
-            store.advance_meta_ts(N.CURSOR_KEY, run_start - 120.0)
+            max_ts = result.get("max_ts")
+            next_cursor = N.cursor_after(max_ts) if max_ts is not None else run_start
+            store.advance_meta_ts(N.CURSOR_KEY, next_cursor)
             # 这一轮确实从 reseat 点开始跑了 → 标记作废；用 CAS 清，避免抹掉期间新写的标记。
             if reseat > 0 and cursor == reseat and raw_reseat:
                 store.clear_meta_if(N.RESEAT_KEY, raw_reseat)

@@ -268,7 +268,7 @@ const eventmemTheme = (() => {
       --ems-inset: color-mix(in srgb, var(--em-canvas-bg) 88%, var(--em-text-primary));
       --ems-gap: clamp(10px, 1.8vw, 22px);
       --ems-ease: cubic-bezier(.22,1,.36,1);
-      flex: 1; min-width: 0; min-height: 0; display:flex; flex-direction:column; position:relative; isolation:isolate; container:ems-workspace / inline-size;
+      flex: 1; min-width: 0; min-height: 0; display:flex; flex-direction:column; position:relative; isolation:isolate; overflow:clip; container:ems-workspace / inline-size;
       padding: var(--ems-gap); color:var(--em-text-primary); accent-color:var(--em-text-primary);
       font-variant-numeric: tabular-nums;
       background-color:var(--em-canvas-bg);
