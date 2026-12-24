@@ -12,6 +12,7 @@
 
 - 受管写入统一使用带乐观锁与长度校验的原子事务；重复 apply/rollback 幂等，重复提案自动抑制，失败不推进游标。
 - 文档补充 Dreaming API、架构、设置与最小配置示例（`examples/dreaming.yaml`）。
+- Hermes catalog 目录版凭据隔离：生成副本移除 Dreaming 客户端的本地 `api_key`/`api_key_env` 读取与 settings 写入时的密钥保留钩子，目录版不提供 Dreaming 凭据存储；同步器对新增凭据边界做严格校验。
 
 ## [0.6.6] - 2026-12-16
 

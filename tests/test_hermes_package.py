@@ -91,24 +91,37 @@ print("catalog forget ok")
 
     def test_security_transforms_do_not_mutate_canonical_sources(self):
         canonical_provider = (ROOT / "adapters" / "hermes" / "eventmem" / "provider.py").read_text(encoding="utf-8")
+        canonical_adapter_settings = (ROOT / "adapters" / "hermes" / "eventmem" / "settings.py").read_text(encoding="utf-8")
         canonical_embed = (ROOT / "core" / "eventmem_core" / "embed.py").read_text(encoding="utf-8")
         canonical_settings = (ROOT / "core" / "eventmem_core" / "settings.py").read_text(encoding="utf-8")
+        canonical_dream_llm = (ROOT / "core" / "eventmem_core" / "dream_llm.py").read_text(encoding="utf-8")
         self.assertIn("EVENTMEM_DAEMON_TOKEN_FILE", canonical_provider)
         self.assertIn("dict(os.environ)", canonical_provider)
+        self.assertIn("_carry_provider_keys", canonical_adapter_settings)
+        self.assertIn("provider.api_key_env", canonical_adapter_settings)
         self.assertIn("self._api_key", canonical_embed)
         self.assertIn("self._api_key_env", canonical_embed)
         self.assertIn('api_key: str = ""', canonical_settings)
         self.assertIn('api_key_env: str = ""', canonical_settings)
+        self.assertIn("def _api_key(", canonical_dream_llm)
+        self.assertIn("os.environ.get(env", canonical_dream_llm)
 
         catalog_provider = (CATALOG / "provider.py").read_text(encoding="utf-8")
+        catalog_adapter_settings = (CATALOG / "settings.py").read_text(encoding="utf-8")
         catalog_embed = (CATALOG / "eventmem_core" / "embed.py").read_text(encoding="utf-8")
         catalog_settings = (CATALOG / "eventmem_core" / "settings.py").read_text(encoding="utf-8")
+        catalog_dream_llm = (CATALOG / "eventmem_core" / "dream_llm.py").read_text(encoding="utf-8")
         self.assertNotIn("EVENTMEM_DAEMON_TOKEN_FILE", catalog_provider)
         self.assertNotIn("dict(os.environ)", catalog_provider)
         self.assertIn('get_secret("EVENTMEM_DAEMON_TOKEN")', catalog_provider)
+        self.assertNotIn("api_key", catalog_adapter_settings)
+        self.assertNotIn("_carry_provider_keys", catalog_adapter_settings)
         self.assertNotIn("api_key", catalog_embed)
         self.assertIn('get_secret("EVENTMEM_EMBEDDING_API_KEY")', catalog_embed)
         self.assertNotIn("api_key", catalog_settings)
+        self.assertNotIn("api_key", catalog_dream_llm)
+        self.assertIn("def _credential(", catalog_dream_llm)
+        self.assertNotIn("os.environ", catalog_dream_llm)
 
     def test_sync_detects_drift_in_security_transformed_files(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -120,12 +133,16 @@ print("catalog forget ok")
                 self.assertEqual((dest / rel).read_bytes(), contents)
 
             (dest / "provider.py").write_text("EVENTMEM_DAEMON_TOKEN_FILE\n", encoding="utf-8")
+            (dest / "settings.py").write_text("api_key\n", encoding="utf-8")
             (dest / "eventmem_core" / "embed.py").write_text("self._api_key\n", encoding="utf-8")
             (dest / "eventmem_core" / "settings.py").write_text("api_key: str = ''\n", encoding="utf-8")
+            (dest / "eventmem_core" / "dream_llm.py").write_text("_api_key\n", encoding="utf-8")
             problems = sync.check(dest)
             self.assertIn("different: provider.py", problems)
+            self.assertIn("different: settings.py", problems)
             self.assertIn("different: eventmem_core/embed.py", problems)
             self.assertIn("different: eventmem_core/settings.py", problems)
+            self.assertIn("different: eventmem_core/dream_llm.py", problems)
 
             sync.sync(dest)
             self.assertEqual(sync.check(dest), [])
@@ -148,6 +165,15 @@ print("catalog forget ok")
                 with self.assertRaises(ValueError):
                     sync._adapter_content("provider.py")
 
+                adapter_settings_src = adapter_copy / "settings.py"
+                adapter_settings_src.write_text(
+                    adapter_settings_src.read_text(encoding="utf-8").replace(
+                        "def _carry_provider_keys(", "def _changed_carry_keys("),
+                    encoding="utf-8",
+                )
+                with self.assertRaises(ValueError):
+                    sync._adapter_content("settings.py")
+
                 embed_src = core_copy / "embed.py"
                 embed_src.write_text(
                     embed_src.read_text(encoding="utf-8").replace("def _key(self) -> str:", "def _changed_key(self) -> str:"),
@@ -163,6 +189,15 @@ print("catalog forget ok")
                 )
                 with self.assertRaises(ValueError):
                     sync._core_content("settings.py")
+
+                dream_src = core_copy / "dream_llm.py"
+                dream_src.write_text(
+                    dream_src.read_text(encoding="utf-8").replace(
+                        "def _api_key(config: DreamingLLM) -> str:", "def _changed_key(config: DreamingLLM) -> str:"),
+                    encoding="utf-8",
+                )
+                with self.assertRaises(ValueError):
+                    sync._core_content("dream_llm.py")
 
 
 class IsolatedCatalogTests(unittest.TestCase):
@@ -465,6 +500,26 @@ class _StubServer:
 
 
 class CatalogSecurityTests(unittest.TestCase):
+    def test_catalog_settings_store_handles_dreaming_providers_without_key_fields(self):
+        script = r'''
+store = settings_mod.FileStore(str(root / "home"))
+result = store.write({
+    "dreaming": {
+        "providers": [{"id": "p1", "name": "Local", "protocol": "openai-chat",
+                       "base_url": "http://127.0.0.1:9/v1", "models": "m1"}],
+        "llm": {"provider_id": "p1", "model": "m1"},
+    }
+})
+assert [p.id for p in result.dreaming.providers] == ["p1"], result.dreaming
+assert result.dreaming.llm.provider_id == "p1"
+raw = pathlib.Path(store.path).read_text(encoding="utf-8")
+assert "api_key" not in raw, raw
+print("catalog settings write ok")
+'''
+        res = _run_isolated_catalog_script(script)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("catalog settings write ok", res.stdout)
+
     def test_multi_profile_secret_scope_and_ignores_decoy_env_file_and_config(self):
         script = r'''
 _install_secret_scope()

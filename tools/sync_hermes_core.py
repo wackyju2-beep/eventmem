@@ -81,6 +81,29 @@ def _adapter_content(name: str) -> bytes:
                 '        except Exception:\n'
                 '            return language()\n\n'
                 '    set_language_provider(provider)\n' + text[end:])
+        text = _replace_exact(text, (
+            (
+                '        merged = merge(self.read(), mapping)\n'
+                '        _carry_provider_keys(merged, self.load())\n'
+                '        clean = build(self.home, db=self.db, section={}, warn=None)\n'
+                '        apply(clean, merged, strict=True)      # raises ValueError; nothing written\n'
+                '        _strip_clear_flags(merged)\n'
+                '        write_overrides(merged, self.home)\n',
+                '        merged = merge(self.read(), mapping)\n'
+                '        clean = build(self.home, db=self.db, section={}, warn=None)\n'
+                '        apply(clean, merged, strict=True)      # raises ValueError; nothing written\n'
+                '        write_overrides(merged, self.home)\n',
+            ),
+        ), context="adapter settings security boundary")
+        marker = '\n\ndef _carry_provider_keys('
+        if text.count(marker) != 1:
+            raise ValueError("adapter settings security boundary no longer matches expected source")
+        tail = text[text.index(marker):]
+        if tail.count('\ndef ') != 2 or '\ndef _strip_clear_flags(' not in tail:
+            raise ValueError("adapter settings security boundary has unexpected trailing functions")
+        text = text[:text.index(marker)].rstrip() + '\n'
+        if "api_key" in text:
+            raise ValueError("adapter settings security boundary still references api_key")
     if name == "provider.py":
         replacements = (
             (
@@ -226,9 +249,38 @@ def _adapter_content(name: str) -> bytes:
 
 def _core_content(name: str) -> bytes:
     path = CORE / name
-    if name not in ("settings.py", "embed.py"):
+    if name not in ("settings.py", "embed.py", "dream_llm.py"):
         return path.read_bytes()
     text = path.read_text(encoding="utf-8")
+    if name == "dream_llm.py":
+        replacements = (
+            (
+                'import json\nimport os\nimport time\n',
+                'import json\nimport time\n',
+            ),
+            (
+                'def _api_key(config: DreamingLLM) -> str:\n'
+                '    direct = str(getattr(config, "api_key", "") or "").strip()\n'
+                '    if direct:\n'
+                '        return direct\n'
+                '    env = str(getattr(config, "api_key_env", "") or "").strip()\n'
+                '    return os.environ.get(env, "").strip() if env else ""\n',
+                'def _credential(config: DreamingLLM) -> str:\n'
+                '    """The catalog provider-only build has no Dreaming credential route."""\n'
+                '    return ""\n',
+            ),
+            (
+                '    key = _api_key(config)\n',
+                '    key = _credential(config)\n',
+            ),
+        )
+        text = _replace_exact(text, replacements, context="core dream_llm security boundary")
+        if "api_key" in text:
+            raise ValueError("core dream_llm security boundary still references api_key")
+        if text.count("_credential(") != 2:
+            raise ValueError("core dream_llm security boundary missing credential stub")
+        if re.search(r"\bos\.", text):
+            raise ValueError("core dream_llm security boundary still reads os.environ")
     if name == "settings.py":
         replacements = (
             (

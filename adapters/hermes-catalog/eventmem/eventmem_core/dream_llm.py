@@ -16,7 +16,6 @@ It also exposes the two small helpers the daemon uses for provider setup:
 from __future__ import annotations
 
 import json
-import os
 import time
 import urllib.error
 import urllib.request
@@ -45,12 +44,9 @@ class DreamingLLMError(RuntimeError):
 
 # --------------------------------------------------------------------------- helpers
 
-def _api_key(config: DreamingLLM) -> str:
-    direct = str(getattr(config, "api_key", "") or "").strip()
-    if direct:
-        return direct
-    env = str(getattr(config, "api_key_env", "") or "").strip()
-    return os.environ.get(env, "").strip() if env else ""
+def _credential(config: DreamingLLM) -> str:
+    """The catalog provider-only build has no Dreaming credential route."""
+    return ""
 
 
 def _join(base: str, path: str) -> str:
@@ -76,7 +72,7 @@ def _models_url(config: DreamingLLM) -> str:
 
 def _headers(config: DreamingLLM) -> dict[str, str]:
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    key = _api_key(config)
+    key = _credential(config)
     if config.protocol == "anthropic":
         if key:
             headers["x-api-key"] = key

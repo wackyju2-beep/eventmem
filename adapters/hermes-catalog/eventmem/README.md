@@ -86,9 +86,12 @@ noting the catalog-specific credential rules below.
   recall remains available. An available scope with no key still permits an
   explicitly configured anonymous service. The standalone distribution's
   credential configuration is separate.
-- The core includes an HTTP decision-model client used by relation-building code;
-  this package does not install or start a relation worker. The separately
-  installed daemon may be probed, started and kept alive as described above.
+- The core includes an HTTP decision-model client used by relation-building code
+  and the Dreaming model client used by the separately installed daemon's
+  dreaming runner; this package does not install or start a relation worker,
+  does not expose or start dreaming runs, and has no credential route for
+  either client. The separately installed daemon may be probed, started and
+  kept alive as described above.
 - The separately installed daemon and console bind loopback by default and can
   require a bearer token (`--token` or `--token-file`); with a token set, every
   route except the minimal health probe needs it, and a non-loopback bind without
