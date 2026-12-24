@@ -135,6 +135,8 @@ class RecallPolicy:
     """How much context a recall injects and how it is fused/expanded."""
 
     budget_tokens: int = 600
+    # Deprecated no-ops: project skeleton was removed in favor of summary.md + context.md;
+    # kept so existing settings.yaml files and settings UIs stay compatible.
     skeleton_budget: int = 850
     user_preferences_chars: int = 3000
     project_context_chars: int = 4000

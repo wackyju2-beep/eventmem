@@ -260,48 +260,14 @@ def test_blank_query_returns_empty():
 
 
 @test
-def test_skeleton_old_decision_survives_tight_budget():
-    """§6 的核心 bug：预算紧张时最老的「决定」不能被时间排序截掉。"""
-    store = _tight_store()
-    out = recall(store, None, "训练数据 盘", budget_tokens=120, top_k=20)
-    assert out, "应当有输出"
-    segs = segments(out)
-    assert len(segs) == 2, "首轮应有「骨架段 + 命中段」:\n" + out
-    skeleton_seg, body_seg = segs
-    assert "#1" in skeleton_seg, "项目骨架里最早的「决定」缺失:\n" + out
-    assert "#5" in skeleton_seg, "最新「变更」缺失:\n" + out
-    assert "#4" in skeleton_seg, "最新「教训」缺失:\n" + out
-    # 骨架段固定按 决定 → 最新结果/变更 → 最新教训，不按时间
-    assert (skeleton_seg.index("#1") < skeleton_seg.index("#5") < skeleton_seg.index("#4")), \
-        "骨架段顺序应为 决定→结果→教训:\n" + skeleton_seg
-    # 又新又长的边缘命中不能靠时间霸占预算
-    assert "#12" not in out, "填表事件挤掉了骨架:\n" + out
-    assert len(body_seg.split("\n")) < 12, "预算明显超了:\n" + out
-    # 命中段仍是组内 ts 倒序；日期只在变化时打印
-    dates, last = [], None
-    for line in body_seg.split("\n"):
-        m = re.match(r"\[(\d{4}-\d{2}-\d{2})\]", line)
-        if m:
-            last = m.group(1)
-        dates.append(last)
-    assert dates == sorted(dates, reverse=True), "命中段没有按 ts 倒序渲染:\n" + out
-    # 反证：预算足够时它们都是候选
-    full = recall(store, None, "训练数据 盘", budget_tokens=3000)
-    assert "#12" in full and "#1" in full
-
-
-@test
 def test_budget_is_respected():
     store = _tight_store()
     budget = 120
     out = recall(store, None, "训练数据 盘", budget_tokens=budget)
     segs = segments(out)
-    assert len(segs) == 2, "首轮应有骨架段 + 命中段:\n" + out
-    used_body = sum(estimate_tokens(line) + 1 for line in segs[-1].split("\n"))
+    assert len(segs) == 1, "去掉骨架后应只有单段命中:\n" + out
+    used_body = sum(estimate_tokens(line) + 1 for line in segs[0].split("\n"))
     assert used_body <= budget, "命中段估算 %d 超过预算 %d:\n%s" % (used_body, budget, out)
-    used_skel = sum(estimate_tokens(line) + 1 for line in segs[0].split("\n"))
-    assert used_skel <= recall_mod.SKELETON_BUDGET, \
-        "骨架段估算 %d 超过独立预算 %d:\n%s" % (used_skel, recall_mod.SKELETON_BUDGET, out)
 
 
 @test
@@ -397,73 +363,6 @@ def test_current_state_resolution_stops_on_a_branch():
     out = recall(store, None, "zzzqqq", budget_tokens=600)
     assert "当前" not in out, "分叉时不该标当前：\n" + out
     assert "#10" in out and ("#20" in out or "#25" in out), out
-
-
-@test
-def test_skeleton_skips_superseded_roles_and_falls_back():
-    """骨架角色优先选活跃事件；角色全失效时才回退到原来那条。"""
-    store = FakeStore()
-    project = "P"
-    # 两条决定都被 #3 取代/否定：最早/最新都只能回退，保证骨架不空缺。
-    store.add(1, ts(2026, 9, 1), "决定", "最早决定", project=project)
-    store.add(2, ts(2026, 9, 2), "决定", "最新决定", project=project)
-    store.add(3, ts(2026, 9, 3), "尝试", "新方案同时取代两条决定", project=project)
-    store.add_edge(3, 1, "改变")
-    store.add_edge(3, 2, "否定")
-    # 最新结果 #10 已失效；#11 更早但活跃，应跳过 #10 选 #11。
-    store.add(10, ts(2026, 10, 1), "结果", "最新结果但已被取代", project=project)
-    store.add(11, ts(2026, 9, 20), "结果", "较早但仍活跃的结果", project=project)
-    store.add(12, ts(2026, 10, 2), "尝试", "结果被新尝试取代", project=project)
-    store.add_edge(12, 10, "改变")
-
-    skeleton = recall_mod._skeleton(store, store.projects[project], [])
-    ids = [e["id"] for e in skeleton]
-    assert ids[:2] == [1, 2], "决定全失效时应回退到最早/最新两条：%r" % ids
-    assert 10 not in ids, "最新结果已失效时不该占骨架：%r" % ids
-    assert 11 in ids, "应跳过失效的 #10，选活跃的 #11：%r" % ids
-
-
-@test
-def test_skeleton_uses_embedded_superseded_by_without_edges_into():
-    """项目行自带 superseded_by 时优先用它，不再为候选查 edges_into。"""
-    store = FakeStore()
-    project = "P"
-    store.add(10, ts(2026, 10, 1), "结果", "最新结果但已失效", project=project)
-    store.add(11, ts(2026, 9, 20), "结果", "较早但仍活跃的结果", project=project)
-    store.events[10]["superseded_by"] = [{"id": 12, "ts": ts(2026, 10, 2), "rel": "改变"}]
-
-    real = store.edges_into
-
-    def guarded(eid):
-        if int(eid) == 10:
-            raise RuntimeError("embedded superseded_by 存在时不应查 edges_into")
-        return real(eid)
-
-    store.edges_into = guarded
-    skeleton = recall_mod._skeleton(store, store.projects[project], [])
-    assert [e["id"] for e in skeleton] == [11], "应使用 embedded superseded_by 跳过 #10"
-
-
-@test
-def test_stale_skeleton_hit_resolves_current_into_hit_segment():
-    """RRF 命中落在骨架且已失效时，仍要 resolve_current 把 [当前] 末端带进命中段。"""
-    store = FakeStore(fts_override={"q": [(10, 5.0), (30, 4.0), (40, 3.0)]})
-    project = "P"
-    store.add(1, ts(2026, 9, 1), "决定", "项目为什么做", project=project)
-    store.add(10, ts(2026, 10, 1), "结果", "最新结果但已失效", project=project)
-    store.add(20, ts(2026, 10, 2), "尝试", "取代旧结果的新值", project=project)
-    store.add_edge(20, 10, "改变")
-    store.add(30, ts(2026, 10, 3), "尝试", "另一个活跃命中", project=project)
-    store.add(40, ts(2026, 10, 4), "尝试", "第三个活跃命中", project=project)
-
-    out = recall(store, None, "q", budget_tokens=600, max_items=10)
-    segs = segments(out)
-    assert len(segs) == 2, "首轮应有骨架段和命中段：\n" + out
-    assert "#10" in segs[0], "失效结果应回退进骨架段：\n" + out
-    assert "#20" in segs[1], "骨架命中的失效事件没有把当前值带进命中段：\n" + out
-    line20 = next(line for line in segs[1].split("\n") if "#20" in line)
-    assert "当前" in line20, line20
-    assert "#10" not in segs[1], "骨架里的 #10 不该在命中段重复：\n" + out
 
 
 @test
@@ -684,40 +583,6 @@ def test_vector_path_pure_python_matches_numpy():
 
 
 @test
-def test_skeleton_picks_up_to_five():
-    """骨架 ≤5 条：最早决定 / 最新决定 / 最新结果 / 最新变更 / 最新教训。"""
-    store = FakeStore()
-    for i in range(10, 30):
-        store.add(i, ts(2026, 9, 1, 9) + i * 3600, "尝试", "阶段推进记录 %d" % i, project="Qwen训练")
-    store.add(5, ts(2026, 9, 3), "决定", "骨架：最早决定", project="Qwen训练")
-    store.add(8, ts(2026, 9, 7), "决定", "骨架：最新决定", project="Qwen训练")
-    store.add(6, ts(2026, 9, 4), "结果", "骨架：早一点的结果", project="Qwen训练")
-    store.add(9, ts(2026, 9, 8), "结果", "骨架：最新结果", project="Qwen训练")
-    store.add(10, ts(2026, 9, 9), "变更", "骨架：最新变更", project="Qwen训练")
-    store.add(7, ts(2026, 9, 5), "教训", "骨架：早一点的教训", project="Qwen训练")
-    store.add(11, ts(2026, 9, 10), "教训", "骨架：最新教训", project="Qwen训练")
-    store.add(900, ts(2026, 9, 2), "尝试", "被反复引用的里程碑", project="Qwen训练")
-    for src in (12, 13, 14, 15, 16):
-        store.add_edge(src, 900, "细化")
-    skeleton = recall_mod._skeleton(store, store.projects["Qwen训练"], [])
-    ids = [e["id"] for e in skeleton]
-    assert ids == [5, 8, 9, 10, 11], \
-        "骨架应是 最早决定/最新决定/最新结果/最新变更/最新教训：%r" % ids
-    assert 900 not in ids, "里程碑不该再被强塞进骨架"
-    assert recall_mod.SKELETON_MAX == 5, recall_mod.SKELETON_MAX
-
-
-@test
-def test_skeleton_skips_missing_roles():
-    """角色缺失就跳过：只有一条决定时不重复，不足 5 条是常态。"""
-    store = FakeStore()
-    store.add(1, ts(2026, 9, 1), "决定", "唯一决定", project="P")
-    store.add(2, ts(2026, 9, 2), "结果", "唯一结果", project="P")
-    skeleton = recall_mod._skeleton(store, store.projects["P"], [])
-    assert [e["id"] for e in skeleton] == [1, 2]
-
-
-@test
 def test_token_estimate_counts_cjk_as_one():
     assert estimate_tokens("中文") == 2
     assert estimate_tokens("abcd") == 1
@@ -726,26 +591,6 @@ def test_token_estimate_counts_cjk_as_one():
 
 
 # --------------------------------------------------------------------------- 跨轮状态（会话内不重复）
-
-
-@test
-def test_skeleton_is_given_once_per_project_per_session():
-    """骨架每个项目每会话只给一次；第二轮起命中里没有的骨架条目不再出现。"""
-    store = FakeStore(fts_override={"NVMe 系统盘": [(5, 5.0), (6, 4.0), (7, 3.0), (8, 2.0), (9, 1.0)]})
-    store.add(1, ts(2026, 10, 1), "决定", "当初只批了 5000 块预算", project="小主机")
-    store.add(5, ts(2026, 11, 6, 10), "变更", "换成 2T NVMe 系统盘", project="小主机")
-    store.add(6, ts(2026, 11, 6, 11), "结果", "NVMe 装好后开机 8 秒", project="小主机")
-    store.add(7, ts(2026, 11, 6, 12), "教训", "NVMe 别用杂牌", project="小主机")
-    store.add(8, ts(2026, 11, 6, 13), "尝试", "NVMe 温度压测", project="小主机")
-    store.add(9, ts(2026, 11, 6, 14), "结果", "NVMe 待机 41 度", project="小主机")
-
-    state = recall_mod.RecallState()
-    first = recall(store, None, "NVMe 系统盘", budget_tokens=400, state=state)
-    assert "#1" in first, "首轮应给骨架里最早的「决定」:\n" + first
-    second = recall(store, None, "NVMe 系统盘", budget_tokens=400, state=state)
-    assert "#1" not in second, "骨架不该在第二轮再次出现:\n" + second
-    third = recall(store, None, "NVMe 系统盘", budget_tokens=400, state=state)
-    assert "#1" not in third, "骨架第三轮也不该出现:\n" + third
 
 
 @test
@@ -777,7 +622,6 @@ def test_repeat_pointer_does_not_consume_item_slots():
         store.add(i, ts(2026, 11, 1, 9) + i * 60, "结果", "盘容量与温度观测 第 %d 次" % i, project="小主机")
 
     state = recall_mod.RecallState()
-    state.skeleton_projects.add("小主机")   # 本用例只看命中段：骨架段按会话记账已给过
     first = recall(store, None, "盘", budget_tokens=600, max_items=2, state=state)
     ids_first = {int(m) for m in re.findall(r"#(\d+)", first)}
     assert len(ids_first) <= 2, first
@@ -791,69 +635,7 @@ def test_repeat_pointer_does_not_consume_item_slots():
 
 
 @test
-def test_skeleton_returns_for_a_new_project_mid_session():
-    """长会话中途换项目：新焦点项目仍会拿到自己的骨架。"""
-    store = FakeStore(fts_override={
-        "NVMe": [(11, 5.0), (12, 4.0), (13, 3.0)],
-        "推优": [(21, 5.0), (22, 4.0), (23, 3.0)],
-    })
-    store.add(3, ts(2026, 10, 1), "决定", "小主机当初决定不扩容", project="小主机")
-    store.add(11, ts(2026, 11, 6, 10), "变更", "小主机换 2T NVMe", project="小主机")
-    store.add(12, ts(2026, 11, 6, 11), "结果", "小主机 NVMe 装好", project="小主机")
-    store.add(13, ts(2026, 11, 6, 12), "教训", "小主机 NVMe 别买杂牌", project="小主机")
-    store.add(2, ts(2026, 10, 2), "决定", "今年推优只报本科生", project="团支部")
-    store.add(21, ts(2026, 11, 7, 10), "变更", "推优名单确定 3 人", project="团支部")
-    store.add(22, ts(2026, 11, 7, 11), "结果", "推优材料收齐", project="团支部")
-    store.add(23, ts(2026, 11, 7, 12), "教训", "推优别忘交表", project="团支部")
-
-    state = recall_mod.RecallState()
-    first = recall(store, None, "NVMe", budget_tokens=500, state=state)
-    assert "#3" in first, "首轮应给「小主机」的骨架:\n" + first
-    second = recall(store, None, "推优", budget_tokens=500, state=state)
-    assert "#2" in second, "换到新项目后应给它自己的骨架:\n" + second
-    assert "#3" not in second, "不该把上一个项目的骨架再拖出来:\n" + second
-
-
-@test
-def test_first_recall_is_two_segments_and_later_is_one():
-    """首轮 = 骨架段 + 命中段（空行分开，骨架条目不在命中段重复）；后续只剩命中段。"""
-    store = FakeStore(fts_override={"NVMe 系统盘": [(5, 5.0), (6, 4.0), (7, 3.0), (8, 2.0), (9, 1.0)]})
-    store.add(1, ts(2026, 10, 1), "决定", "当初只批了 5000 块预算", project="小主机")
-    store.add(5, ts(2026, 11, 6, 10), "变更", "换成 2T NVMe 系统盘", project="小主机")
-    store.add(6, ts(2026, 11, 6, 11), "结果", "NVMe 装好后开机 8 秒", project="小主机")
-    store.add(7, ts(2026, 11, 6, 12), "教训", "NVMe 别用杂牌", project="小主机")
-    store.add(8, ts(2026, 11, 6, 13), "尝试", "NVMe 温度压测", project="小主机")
-    store.add(9, ts(2026, 11, 6, 14), "结果", "NVMe 待机 41 度", project="小主机")
-
-    state = recall_mod.RecallState()
-    first = recall(store, None, "NVMe 系统盘", state=state)
-    segs = segments(first)
-    assert len(segs) == 2, "首轮应分「骨架段 + 命中段」:\n" + first
-    assert "#1" in segs[0] and "#7" in segs[0] and "#9" in segs[0], "骨架段缺条目:\n" + first
-    assert segments(first)[0].index("#1") < segs[0].index("#9") < segs[0].index("#7"), \
-        "骨架段应为 决定→结果→教训:\n" + segs[0]
-    assert "#1" not in segs[1] and "#7" not in segs[1] and "#9" not in segs[1], \
-        "骨架条目不该在命中段重复:\n" + first
-    used_body = sum(estimate_tokens(line) + 1 for line in segs[1].split("\n"))
-    assert used_body <= recall_mod.DEFAULT_BUDGET, "命中段超默认预算:\n" + first
-
-    second = recall(store, None, "NVMe 系统盘", state=state)
-    assert len(segments(second)) == 1, "后续不该再有骨架段:\n" + second
-
-
-@test
-def test_skeleton_segment_has_its_own_budget():
-    """命中段预算压到 1 也不影响骨架段：两段预算互不占用。"""
-    store = _tight_store()
-    out = recall(store, None, "训练数据 盘", budget_tokens=1)
-    segs = segments(out)
-    assert len(segs) == 1, "命中段被压空时只剩骨架段:\n" + out
-    assert "#1" in segs[0] and "#5" in segs[0] and "#4" in segs[0], out
-
-
-@test
-def test_default_budgets_are_850_and_600():
-    assert recall_mod.SKELETON_BUDGET == 850
+def test_default_budget_is_600():
     assert recall_mod.DEFAULT_BUDGET == 600
 
 
@@ -879,7 +661,6 @@ def test_repeat_pointer_is_capped_and_never_renders_bodies():
         store.add(i, ts(2026, 11, 8, 9) + i * 60, "结果", "观测记录 第 %d 条" % i, project="小主机")
     state = recall_mod.RecallState()
     state.seen_ids.update(range(1, 13))
-    state.skeleton_projects.add("小主机")   # 只看命中段的指针行为
 
     out = recall(store, None, "观测记录", budget_tokens=850, state=state)
     pointer = [ln for ln in body_lines(out) if "同上文" in ln]
@@ -918,7 +699,6 @@ def test_max_items_cap():
     for i in range(1, 31):
         store.add(i, ts(2026, 10, 25) + i, "结果", "训练结果 第%d 次" % i, project="Qwen训练")
     state = recall_mod.RecallState()
-    state.skeleton_projects.add("Qwen训练")   # 只看命中段的条数上限
     out = recall(store, None, "训练结果", budget_tokens=3000, max_items=5, state=state)
     lines = body_lines(out)
     assert 0 < len(lines) <= 5, "max_items 没生效：%d 行\n%s" % (len(lines), out)
@@ -1490,8 +1270,8 @@ def test_rank_projects_activity_count_is_not_capped_by_centroid_window():
 
 
 @test
-def test_same_timestamp_id_order_marks_superseded_and_skips_skeleton():
-    """同 ts 下 #2 改变 #1：必须按 (ts,id) 把 #1 标失效，并从骨架跳过。"""
+def test_same_timestamp_id_order_marks_superseded():
+    """同 ts 下 #2 改变 #1：必须按 (ts,id) 把 #1 标失效。"""
     store = FakeStore()
     project = "P"
     t = ts(2026, 9, 1)
@@ -1505,29 +1285,10 @@ def test_same_timestamp_id_order_marks_superseded_and_skips_skeleton():
     assert 1 in marks, "同 ts、更大 id 的改变边必须把 #1 标失效: %r" % marks
     assert "已失效" in marks[1], marks
 
-    skeleton = recall_mod._skeleton(store, store.projects[project], [])
-    ids = [e["id"] for e in skeleton]
-    assert 1 not in ids, "失效的 #1 不该进骨架: %r" % ids
-    assert 3 in ids, "应回退到更早的活跃结果 #3: %r" % ids
-
     store.fts_override["q"] = [(1, 9.0)]
     out = recall(store, None, "q", budget_tokens=600)
     line1 = next(line for line in out.split("\n") if line.startswith("#1 ") or "] #1 " in line)
     assert "已失效" in line1, line1
-
-
-@test
-def test_skeleton_budget_trimmed_candidate_can_enter_hit_segment():
-    """骨架候选被 skeleton_budget 裁掉后，若命中 RRF，仍必须进命中段。"""
-    store = FakeStore(fts_override={"q": [(1, 9.0), (2, 8.0)]})
-    project = "P"
-    store.add(1, ts(2026, 9, 1), "决定", "why " * 80, project=project)
-    store.add(2, ts(2026, 9, 2), "结果", "active result", project=project)
-    out = recall(store, None, "q", budget_tokens=600, skeleton_budget=40, max_items=10)
-    body = body_lines(out)
-    assert any("#1 " in line for line in body), \
-        "被骨架预算裁掉的 #1 没有进入命中段:\n" + out
-    assert any("#2 " in line for line in body), out
 
 
 @test
@@ -1784,7 +1545,6 @@ def test_recall_time_window_is_pushed_into_both_retrieval_arms():
 
     with tempfile.TemporaryDirectory() as tmp:
         with Store(Path(tmp) / "events.db") as store:
-            # 事件不挂项目：项目骨架按「最近决定」独立挑选，不属于时间窗候选池。
             hist = [
                 store.add_event("结果", query + " 第 1 批", ts=hist_in,
                                 session="s", vec=vec_bytes(enc, query + " 第 1 批")),
@@ -1815,7 +1575,6 @@ def test_recall_time_window_is_pushed_into_both_retrieval_arms():
 
     assert "#%d " % hist[0] in out, out
     assert "#%d " % hist[1] in out, out
-    # 只约束命中段（带日期的行）：项目骨架的「到哪了」按设计给的是当前状态，不属时间窗候选。
     for eid in recent[:5]:
         dated = re.search(r"\[20\d\d-\d\d-\d\d\] #%d " % eid, out)
         assert dated is None, "近期事件越过了时间窗:\n" + out
@@ -1867,8 +1626,8 @@ def test_strict_window_drops_chain_and_session_neighbours():
 
 
 @test
-def test_cross_turn_skeleton_rerenders_after_background_negation():
-    """首轮看过 #1、后台补了否定边，次轮首次出现骨架段时 #1 必须重新展开。
+def test_cross_turn_rerenders_after_background_negation_from_window_query():
+    """首轮看过 #1、后台补了否定边，次轮再命中时 #1 必须重新展开并标注已失效。
 
     回归点：``shown = seen_shown()`` 在批量失效校验之前计算，status 还全是 ACTIVE，
     于是 #1 被当成「未变条目」只给 ``#1 同上文``，纠正被吞掉。
@@ -1880,15 +1639,12 @@ def test_cross_turn_skeleton_rerenders_after_background_negation():
             e1 = store.add_event("决定", "训练数据 kvtraindata 放 D 盘", project="P",
                                  ts=ts(2026, 10, 1))
             state = recall_mod.RecallState()
-            # 首轮是时间窗查询：骨架段按设计不出现，但 #1 正文已经给过。
             first = recall(store, None, "kvtraindata", budget_tokens=700, state=state,
                            after="2026-10-01", before="2026-10-01")
             assert "#%d " % e1 in first, first
-            assert "P" not in state.skeleton_projects, state.skeleton_projects
             e2 = store.add_event("变更", "kvtraindata 方案作废", project="P",
                                  ts=ts(2026, 10, 2))
             store.add_edge(e2, e1, "否定", 1.0, "human")
-            # 骨架段只对「命中集中到某项目（≥3 条且占 1/3）」的项目出现。
             store.add_event("结果", "kvtraindata 备份脚本写完", project="P",
                             ts=ts(2026, 10, 3))
             second = recall(store, None, "kvtraindata", budget_tokens=700, state=state)
@@ -2046,6 +1802,24 @@ def test_project_hint_deduplicates_per_session_state():
                 store, None, "check Alpha status", limit=2, front_root=str(root),
             )
             assert stateless1.startswith("[eventmem] 可用项目") and stateless1 == stateless2
+
+
+@test
+def test_recall_omits_unmatched_project_skeleton():
+    """移除项目骨架后，未命中的最早决定不再被强塞进召回块，且兼容旧 skeleton_budget 参数。"""
+    store = FakeStore(fts_override={"NVMe 系统盘": [(5, 5.0), (6, 4.0), (7, 3.0), (8, 2.0), (9, 1.0)]})
+    store.add(1, ts(2026, 10, 1), "决定", "当初只批了 5000 块预算", project="小主机")
+    store.add(5, ts(2026, 11, 6, 10), "变更", "换成 2T NVMe 系统盘", project="小主机")
+    store.add(6, ts(2026, 11, 6, 11), "结果", "NVMe 装好后开机 8 秒", project="小主机")
+    store.add(7, ts(2026, 11, 6, 12), "教训", "NVMe 别用杂牌", project="小主机")
+    store.add(8, ts(2026, 11, 6, 13), "尝试", "NVMe 温度压测", project="小主机")
+    store.add(9, ts(2026, 11, 6, 14), "结果", "NVMe 待机 41 度", project="小主机")
+
+    out = recall(store, None, "NVMe 系统盘", budget_tokens=400, skeleton_budget=850)
+    segs = segments(out)
+    assert len(segs) == 1, "应只返回单段命中:\n" + out
+    assert "#1 " not in out, "未命中的最早决定不应再作为骨架强行注入:\n" + out
+    assert "#5 " in out and "#9 " in out, out
 
 
 def main() -> int:

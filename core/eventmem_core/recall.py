@@ -2,15 +2,14 @@
 
 设计：``notes/memory-arch-v2.1.md`` §6。三条铁律：
 
-1. **装填顺序 ≠ 渲染顺序。** 先按优先级（①项目骨架 ②RRF 命中+一跳邻居 ③同会话邻居）
+1. **装填顺序 ≠ 渲染顺序。** 先按优先级（①RRF 命中+一跳邻居 ②同会话邻居）
    在 token 预算内装填并整条裁剪，最后才按 ``[项目]`` 分组、组内 ts 倒序渲染。
-   如果先按时间排序再切预算，项目骨架里那条最早的「决定」时间戳最老，必然被截掉——
-   正好丢掉「为什么」这一角；同时一条昨天发生的边缘命中会靠时间霸占预算。
+   项目背景与现状由前置记忆（``summary.md`` + ``context.md``）承担，不再在召回里塞固定骨架。
 2. **链要双向取全。** 命中「改变/否定」链上任意一条，就带出整条连通分量。只向前追
    前驱会漏掉新值（命中旧事件时把三个月的 256G 当今天的事实），只向后追新会丢掉
    旧值（"以前是 256G"拼不出来）。
 3. **同一会话不重复给正文。** 传 ``state`` 时，已经渲染过的 id 只留 ``#id … 同上文``
-   指针；骨架按项目记账，每个项目每会话只给一次（换项目时新项目仍会拿到骨架）。
+   指针。
 
 输出为空串表示"没有可注入的记忆"，调用方据此不注入。
 """
@@ -54,11 +53,7 @@ CHAIN_RELS = ("改变", "否定")
 # 只带一跳：命中旧值→拖出新值，命中新值→拖出被取代的旧值。整链会退化成整库
 # （实测 56 条事件在一个 改变/否定 连通分量里），把预算和槽位吃光。
 CHAIN_MAX_DEPTH = _POLICY.chain_max_depth
-#: 骨架最多几条：最早决定 / 最新决定 / 最新结果 / 最新变更 / 最新教训
-SKELETON_MAX = _POLICY.skeleton_max
-#: 骨架段的预算（每会话/压缩后首轮给一次；骨架只有 ≤5 条，850 是上限不是实际用量）
-SKELETON_BUDGET = _POLICY.skeleton_budget
-#: 每轮「骨架以外」段的预算（保守估算：CJK 1 字≈1 token）
+#: 每轮命中段的预算（保守估算：CJK 1 字≈1 token）
 DEFAULT_BUDGET = _POLICY.budget_tokens
 UNFILED = "未归类"
 HEADER = "需要原文用 expand(#id)"
@@ -111,19 +106,16 @@ class RecallState:
       入边（或人工/重标定改了边），同一 id 必须能重新完整渲染纠正后的内容与标记。
     - ``seen_ids``：``seen_state`` 的只读兼容视图（v0.6.4 及以前的 API 只读 ``set[int]``）：
       迭代/包含/``len`` 照旧，``update()`` 把 id 记成活跃状态。
-    - ``skeleton_projects``：本会话已经给过骨架的项目名。骨架按项目计数，长会话中途
-      换项目时新焦点项目仍会拿到自己的「为什么 / 到哪了」。
     - ``front_project_hashes``：本会话已经给过的项目前置记忆 ``{project_name: sha256}``
       （只哈希正文，不哈希 suggested/bound 标题行，避免绑定同一项目时重发整篇 ``context.md``）。
     - ``project_hint_catalog``：本会话上次发送 ``project_hint`` 时的活跃项目目录摘要
       （按项目名排序后的 ``(name, summary)`` sha256）。
     - ``project_hint_shown``：当前目录摘要下本会话已经展示过的项目名集合。
 
-    不传 state 的调用是无状态的（每轮都给骨架、不去重），老行为不变。
+    不传 state 的调用是无状态的（不去重），老行为不变。
     """
 
     seen_state: dict[int, tuple[str, "int | None"]] = field(default_factory=dict)
-    skeleton_projects: set[str] = field(default_factory=set)
     front_project_hashes: dict[str, str] = field(default_factory=dict)
     project_hint_catalog: str = ""
     project_hint_shown: set[str] = field(default_factory=set)
@@ -336,15 +328,11 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
            state: "RecallState | None" = None) -> str:
     """检索并渲染记忆块。
 
-    输出最多两段，空行分隔，表头只打一次：
+    输出单段命中结果（项目概览由前置记忆 ``summary.md`` + ``context.md`` 承担）：
+    RRF 命中 + 一跳 改变/否定 邻居 + 同会话邻居，预算 ``budget_tokens``（默认 600）。
+    ``skeleton_budget`` 参数已废弃，仅为兼容旧调用方保留并被忽略。
 
-    1. **骨架段**（每项目每会话一次，压缩/重置/撤销后重置）：最早决定 / 最新决定 /
-       最新结果 / 最新变更 / 最新教训（≤5 条，缺角色跳过），独立预算
-       ``skeleton_budget``（默认 850），按 决定→结果→变更→教训 排；
-    2. **命中段**（每轮）：RRF 命中 + 一跳 改变/否定 邻居 + 同会话邻居，预算
-       ``budget_tokens``（默认 600）。
-
-    ``state`` 是跨轮状态（每会话一份）：骨架按项目记账；本会话已经给过正文的 id
+    ``state`` 是跨轮状态（每会话一份）：本会话已经给过正文的 id
     再命中时只输出一行 ``#id … 同上文`` 指针——除非该事件的有效性状态变了（后台新判了
     ``否定``/``改变`` 边），这时重新完整渲染纠正后的内容。
 
@@ -359,9 +347,9 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
       ``[当前]`` 替换，让旧决定/历史原因按原始相关度参与排序；失效标记仍如实标注。
     """
     del now  # 显式说明：渲染只依赖事件 ts，不依赖调用时刻
+    del skeleton_budget  # deprecated, kept for signature compatibility
     pol = policy or _POLICY
     budget_tokens = pol.budget_tokens if budget_tokens is None else int(budget_tokens)
-    skeleton_budget = pol.skeleton_budget if skeleton_budget is None else int(skeleton_budget)
     top_k = pol.top_k if top_k is None else int(top_k)
     min_score = pol.min_score if min_score is None else float(min_score)
     max_items = pol.max_items if max_items is None else int(max_items)
@@ -447,37 +435,12 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
                     continue
         return chain
 
-    # ① 骨架段（独立预算）：最早决定 / 最新决定 / 最新结果 / 最新变更 / 最新教训，最多 5 条。
-    #    骨架只回答「为什么 / 到哪了」，**不展开链**：成熟项目里一条骨架的 改变/否定 链
-    #    等于整库，会把槽位和预算全吃光。每个项目每会话只给一次。
-    #    时间查询（after/before/around）问的是那个时间段发生了什么，骨架只讲项目最早/最新，
-    #    除了占预算没有用处，所以直接不给。
-    skeleton: list[dict] = []
-    skeleton_owner: dict[int, str] = {}
-    skeleton_ids: set[int] = set()
-    skeleton_scan = [] if time_query else _focus_projects(events, order)
-    for name, pid, _count in skeleton_scan:
-        if state is not None and name in state.skeleton_projects:
-            continue
-        fallback = [events[eid] for eid in order if events[eid].get("project") == name]
-        for ev in _skeleton(store, pid, fallback, pol.skeleton_max):
-            try:
-                eid = int(ev["id"])
-            except (KeyError, TypeError, ValueError):
-                continue
-            if eid in skeleton_ids:
-                continue
-            skeleton_ids.add(eid)
-            skeleton.append(ev)
-            skeleton_owner[eid] = name
-            pull_chain(eid)       # 只为算失效标记，链成员不进骨架段
-
-    # ①.5 有效性校验与图展开解耦（v0.6.5）：图仍然只展开一跳，但「它现在还有没有效」
-    #     必须看**全库**入边。一条 ``WHERE dst IN (...)`` 的批量 SQL 拿外部 改变/否定 边，
-    #     与链自带的 superseded_by 取「最新者」，于是 #2 在 1 跳外被 #3 否定时也能标成
-    #     [已失效·被MM-DD否定]，不会再以「未失效普通事实」的身份裸露给主模型。
-    #     先把所有命中的链展开并池化（命中段本来也要逐条展开），再一次性批量校验，
-    #     避免「边展开边标记」变成 N+1 查询。
+    # ① 有效性校验与图展开解耦（v0.6.5）：图仍然只展开一跳，但「它现在还有没有效」
+    #    必须看**全库**入边。一条 ``WHERE dst IN (...)`` 的批量 SQL 拿外部 改变/否定 边，
+    #    与链自带的 superseded_by 取「最新者」，于是 #2 在 1 跳外被 #3 否定时也能标成
+    #    [已失效·被MM-DD否定]，不会再以「未失效普通事实」的身份裸露给主模型。
+    #    先把所有命中的链展开并池化（命中段本来也要逐条展开），再一次性批量校验，
+    #    避免「边展开边标记」变成 N+1 查询。
     for eid in order:
         pull_chain(eid)
     if chain_pool:
@@ -487,18 +450,9 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
     shown = seen_shown()
 
     # ② 命中段：按 RRF 从高到低遍历，每条带出**一跳**的 改变/否定 邻居
-    #    （命中旧值→拖出新值，命中新值→拖出被取代的旧值）。骨架段已给的 id 不重复。
+    #    （命中旧值→拖出新值，命中新值→拖出被取代的旧值）。
     #    装填优先级用 (tier, effective_rank, seq) 表达，而不是把失效命中硬踢到队尾：
     #    高相关旧值仍可能进块，弱相关旧值自然会落到活跃命中之后被预算淘汰。
-    # 骨架候选与实际渲染是两回事：预算/``max_items`` 可能把候选裁掉。命中段只应
-    # 跳过真正已经给出正文的 id，否则被裁掉的骨架候选会永久丢失。
-    skel_result = RenderResult()
-    if skeleton:
-        skel_result = _render(skeleton, marks, {}, budget_tokens=skeleton_budget,
-                              max_items=max_items, shown=shown, sort_rows=False,
-                              single=False, header=False, repeat_max=pol.repeat_max)
-    skeleton_rendered_ids = skel_result.new_ids | skel_result.repeat_ids
-
     priority: dict[int, tuple[tuple[int, float, int], dict]] = {}
     seq = 0
 
@@ -531,8 +485,6 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
             eid = int(ev["id"])
         except (TypeError, ValueError):
             return False
-        if eid in skeleton_rendered_ids:
-            return False
         if not in_window(ev):
             return False
         seq += 1
@@ -543,7 +495,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         priority[eid] = (key, ev)
         return True
 
-    new_hits = [eid for eid in order if eid not in shown and eid not in skeleton_rendered_ids]
+    new_hits = [eid for eid in order if eid not in shown]
     resolved: set[int] = set()
 
     def resolve_current(seed_ev: dict, rank: int) -> "dict | None":
@@ -576,7 +528,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
             hid = int(head["id"])
         except (TypeError, ValueError):
             return None
-        if hid == seed or hid in skeleton_rendered_ids:
+        if hid == seed:
             return None
         existing = marks.get(hid)
         if existing is not None and existing != current_mark():
@@ -603,12 +555,6 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         ev = events[eid]
         members = pull_chain(eid)              # 先算失效标记，再决定入队顺序
         stale = bool(marks.get(eid))
-        if eid in skeleton_rendered_ids:
-            # 骨架已经给过这条正文；它若已失效，仍要把「当前值」带进命中段。
-            # eid 自己不重复进 basket，避免骨架/命中段同 id 双份。
-            if stale and eid not in shown and not include_stale:
-                resolve_current(ev, rank)
-            continue
         head: dict | None = None
         if stale:
             if include_stale:
@@ -666,57 +612,48 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         _mark_superseded(store, body_fresh, marks, status)
     # 批量校验可能改了状态：重算「同上文」视图，让刚变成失效的条目重新展开正文。
     shown = seen_shown()
-    body_result = RenderResult()
-    if not skeleton_rendered_ids and not body:
+    if not body:
         return ""
     # 先按「多项目」成本装填（行首带 [项目] 是上界），渲染后再按真正留下的项目决定表头。
-    if body:
-        # around 模式的排序就是融合名次：不能被渲染阶段「组内 ts 倒序」重排掉，
-        # 否则「当天无关杂项」会盖过高相关的近邻事件。融合分当组序，行内保留 basket 顺序。
-        if around_ts is not None:
-            body_scores = {eid: 1.0 / (idx + 1.0)
-                           for idx, (eid, _score) in enumerate(hits)}
-        else:
-            body_scores = dict(hits)
-        body_result = _render(body, marks, body_scores,
-                              budget_tokens=budget_tokens, max_items=max_items,
-                              shown=shown, sort_rows=around_ts is None,
-                              single=False, header=False, repeat_max=pol.repeat_max)
-
-    seg_texts = [r.text for r in (skel_result, body_result) if r.text]
-    if not seg_texts:
+    # around 模式的排序就是融合名次：不能被渲染阶段「组内 ts 倒序」重排掉，
+    # 否则「当天无关杂项」会盖过高相关的近邻事件。融合分当组序，行内保留 basket 顺序。
+    if around_ts is not None:
+        body_scores = {eid: 1.0 / (idx + 1.0)
+                       for idx, (eid, _score) in enumerate(hits)}
+    else:
+        body_scores = dict(hits)
+    body_result = _render(body, marks, body_scores,
+                          budget_tokens=budget_tokens, max_items=max_items,
+                          shown=shown, sort_rows=around_ts is None,
+                          single=False, header=False, repeat_max=pol.repeat_max)
+    if not body_result.text:
         return ""
-    projects = skel_result.projects | body_result.projects
+    body_text = body_result.text
+    projects = body_result.projects
     if not projects:      # 整轮只有「同上文」指针：项目从候选集合里取
-        projects = {ev.get("project") or unfiled() for ev in (skeleton + body)}
+        projects = {ev.get("project") or unfiled() for ev in body}
     if len(projects) == 1:
         name = next(iter(projects))
         prefix = "[%s] " % name
-        seg_texts = ["\n".join(line[len(prefix):] if line.startswith(prefix) else line
-                               for line in seg.split("\n")) for seg in seg_texts]
+        body_text = "\n".join(line[len(prefix):] if line.startswith(prefix) else line
+                              for line in body_text.split("\n"))
         header = prefix + header_text()
     else:
         header = header_text()
-    text = header + "\n" + "\n\n".join(seg_texts)
+    text = header + "\n" + body_text
     if not text:
         return ""
 
     if state is not None:
         # 只有**真的渲染进最终输出块**（正文或指针）的条目才写回状态：被预算/max_items
         # 裁掉的条目保持旧状态，下一轮仍会尝试展开，不会被误记为「已经给过」。
-        rendered = (skel_result.new_ids | skel_result.repeat_ids
-                    | body_result.new_ids | body_result.repeat_ids)
+        rendered = body_result.new_ids | body_result.repeat_ids
         for eid in rendered:
             try:
                 key = int(eid)
             except (TypeError, ValueError):
                 continue
             state.seen_state[key] = status_of(key)
-        # 骨架按项目记账：只有这一轮真的把它给出去了（正文或指针）才算给过。
-        for eid in skel_result.new_ids | skel_result.repeat_ids:
-            name = skeleton_owner.get(eid)
-            if name:
-                state.skeleton_projects.add(name)
     return text
 
 
@@ -1012,24 +949,6 @@ def _get_events(store, ids: list[int]) -> list[dict]:
     return out
 
 
-def _focus_projects(events: dict[int, dict], order: list[int]) -> list[tuple[str, Any, int]]:
-    """命中集中到某项目：≥3 条且占命中数 ≥1/3。"""
-    counts: dict[str, int] = {}
-    pid_by_name: dict[str, Any] = {}
-    for eid in order:
-        ev = events.get(eid) or {}
-        name = ev.get("project")
-        if not name:
-            continue
-        counts[name] = counts.get(name, 0) + 1
-        pid_by_name.setdefault(name, ev.get("project_id"))
-    total = len(order)
-    focus = [(name, pid_by_name.get(name), n) for name, n in counts.items()
-             if n >= 3 and n * 3 >= total]
-    focus.sort(key=lambda row: (-row[2], str(row[0])))
-    return focus
-
-
 def _source_is_newer(ts: float, eid: int, src_ts: Any, src_id: Any) -> bool:
     """True when ``(src_ts, src_id)`` is newer than ``(ts, eid)``.
 
@@ -1103,99 +1022,6 @@ def _event_superseded(store, ev: dict, by_id: dict[int, dict]) -> bool:
         if _source_is_newer(ts, eid, src_ts, src_id):
             return True
     return False
-
-
-def _skeleton(store, pid: Any, fallback: list[dict], limit: int = SKELETON_MAX) -> list[dict]:
-    """项目骨架：为什么干 / 现在到哪 / 卡在哪，最多 ``SKELETON_MAX`` 条（5）。
-
-    五角：**最早决定**（为什么干）、**最新决定**（现在的方向）、**最新结果**、
-    **最新变更**、**最新教训**（卡在哪）。同一角色没有就跳过，所以不足 5 条是常态。
-
-    「否定」在 schema 里是**关系**不是类型；没有「教训」时，用"最新的被否定事件"
-    兜底这最后一角。
-    """
-    events = _project_events(store, pid)
-    if not events:
-        events = list(fallback or [])
-    if not events:
-        return []
-
-    picked: list[dict] = []
-    picked_ids: set[int] = set()
-    by_id: dict[int, dict] = {}
-    for ev in events:
-        try:
-            by_id[int(ev["id"])] = ev
-        except (KeyError, TypeError, ValueError):
-            continue
-
-    def take(ev: Any) -> None:
-        if not isinstance(ev, dict) or ev.get("id") is None:
-            return
-        try:
-            eid = int(ev["id"])
-        except (TypeError, ValueError):
-            return
-        if eid in picked_ids:
-            return
-        picked_ids.add(eid)
-        picked.append(ev)
-
-    def key(ev: dict) -> tuple[float, int]:
-        return (float(ev.get("ts") or 0.0), int(ev.get("id") or 0))
-
-    def pick(kind: str, newest: bool) -> "dict | None":
-        rows = [e for e in events if e.get("kind") == kind]
-        if not rows:
-            return None
-        ordered = sorted(rows, key=key, reverse=newest)
-        fallback = ordered[0]               # 全部失效时保留原逻辑的那一条
-        for ev in ordered:
-            if not _event_superseded(store, ev, by_id):
-                return ev
-        return fallback
-
-    take(pick("决定", newest=False))       # 为什么干（最早决定，优先活跃）
-    take(pick("决定", newest=True))        # 现在的方向（最新决定，优先活跃）
-    take(pick("结果", newest=True))        # 最新结果
-    take(pick("变更", newest=True))        # 最新变更
-    take(pick("教训", newest=True))        # 最新教训
-    if not any(e.get("kind") == "教训" for e in events):
-        # 项目里没有「教训」时，退而取"最新的被否定事件"。按 ts 从新到旧扫，命中即停，
-        # 免得为一个几乎不出现的骨架角把整个项目的事件都查一遍边。
-        for ev in sorted(events, key=key, reverse=True):
-            if ev.get("id") is None:
-                continue
-            if any(edge.get("rel") == "否定" for edge in _edges_into(store, ev.get("id"))):
-                take(ev)
-                break
-
-    return picked[:limit]
-
-
-def _project_events(store, pid: Any) -> list[dict]:
-    if pid is None:
-        return []
-    fn = getattr(store, "project_events", None)
-    if fn is None:
-        return []
-    try:
-        rows = fn(int(pid)) or []
-    except Exception:  # noqa: BLE001
-        return []
-    return [r for r in rows if isinstance(r, dict)]
-
-
-def _inbound_degree(store, eid: Any) -> int:
-    if eid is None:
-        return 0
-    fn = getattr(store, "inbound_degree", None)
-    if fn is None:
-        return 0
-    try:
-        return int(fn(int(eid)) or 0)
-    except Exception:  # noqa: BLE001
-        return 0
 
 
 def _chain(store, eid: int, max_depth: int = CHAIN_MAX_DEPTH) -> list[dict]:
@@ -1421,7 +1247,7 @@ def _render(basket: list[dict], marks: dict[int, str] | None = None,
     ``shown`` 是本会话之前已经给过正文的 id：这些条目不再占条目配额与正文预算，
     只在块尾合成一行 ``#id … 同上文`` 指针（统一计一次 token）。
 
-    ``sort_rows=False`` 保留 basket 顺序（骨架段用）；``single`` / ``header`` 供两段式
+    ``sort_rows=False`` 保留 basket 顺序（``around`` 模式用）；``single`` / ``header`` 供外层
     外层统一拼表头：``header=False`` 时只返回正文行，项目前缀仍按 ``single`` 决定。
     """
     marks = marks or {}
