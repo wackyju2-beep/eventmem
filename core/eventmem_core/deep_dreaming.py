@@ -406,7 +406,7 @@ _DEEP_STATE: dict[str, tuple[threading.RLock, set[int], set[int]]] = {}
 
 
 def _deep_state_for(store: Any) -> tuple[threading.RLock, set[int], set[int]]:
-    path = getattr(store, "path", None)
+    path = getattr(store, "db_path", None) or getattr(store, "path", None)
     key = os.path.realpath(str(path)) if path else f"mem:{id(store)}"
     with _DEEP_REGISTRY_LOCK:
         entry = _DEEP_STATE.get(key)

@@ -55,7 +55,11 @@ export function isStateChanging(name, args) {
   if (MUTATION_TOOLS.has(name)) return true
   if (SHELL_TOOLS.has(name)) {
     const command = commandOf(args)
-    return Boolean(command) && MUTATING_COMMAND.test(command)
+    if (!command) return false
+    const scrubbed = command
+      .replace(/\b\d*>>?\s*\/dev\/null\b/g, ' ')
+      .replace(/\b\d*>&\d+\b/g, ' ')
+    return MUTATING_COMMAND.test(scrubbed)
   }
   return false
 }

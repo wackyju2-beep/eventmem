@@ -1102,6 +1102,50 @@ def test_user_cue_crud_fts_and_v16_migration(store: Store) -> None:
         reopened.close()
 
 
+@case
+def test_v071_high2_advance_meta_ts_monotonic_and_concurrent(store):
+    import math
+    import threading
+    from eventmem_core.store import Store
+
+    assert store.advance_meta_ts("cursor_test", 100.0) is True
+    assert store.advance_meta_ts("cursor_test", 100.0) is False
+    assert store.advance_meta_ts("cursor_test", 50.0) is False
+    assert store.advance_meta_ts("cursor_test", math.nan) is False
+    assert store.advance_meta_ts("cursor_test", -1.0) is False
+    assert abs(float(store.get_meta("cursor_test")) - 100.0) < 1e-6
+    assert store.advance_meta_ts("cursor_test", 250.5) is True
+    assert abs(float(store.get_meta("cursor_test")) - 250.5) < 1e-6
+
+    s2 = Store(store.db_path)
+    try:
+        barrier = threading.Barrier(2)
+        def worker(conn, val):
+            barrier.wait()
+            conn.advance_meta_ts("cursor_race", val)
+        t1 = threading.Thread(target=worker, args=(store, 500.0))
+        t2 = threading.Thread(target=worker, args=(s2, 300.0))
+        t1.start(); t2.start()
+        t1.join(); t2.join()
+        assert abs(float(store.get_meta("cursor_race")) - 500.0) < 1e-6
+    finally:
+        s2.close()
+
+
+@case
+def test_v071_medium1_dream_forget_scrub_corrupt_json(store):
+    eid = store.add_event("结果", "secret-token-xyz 应被清理", project=None)
+    store._db.execute(
+        "INSERT INTO dream_write_intents(ts, updated_ts, kind, status, scope, claim_id, files, plan, result, error) "
+        "VALUES(1.0, 1.0, 'apply', 'pending', 'global', 'c1', '{bad-json', 'secret-token-xyz 应被清理 broken', '{oops', '')"
+    )
+    store._db.commit()
+    store.dream_forget_scrub(eid, ["secret-token-xyz 应被清理"], [], now=10.0)
+    row = store._db.execute("SELECT status, error FROM dream_write_intents WHERE claim_id='c1'").fetchone()
+    assert row["status"] == "conflict"
+    assert row["error"] == "evidence forgotten"
+
+
 def main() -> int:
     for fn in CASES:
         tmpdir = None

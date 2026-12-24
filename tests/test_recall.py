@@ -1967,6 +1967,44 @@ def test_min_score_and_top1_margin_cutoff() -> None:
     assert recall(store_low, FixedQ(), "q", budget_tokens=500, policy=pol) == ""
 
 
+@test
+def test_v071_high3_np_vector_search_rejects_nan():
+    import math
+    if recall_mod._np is None:
+        return
+    rows = [
+        (1, [1.0, 0.0, 0.0]),
+        (2, [math.nan, 0.0, 0.0]),
+    ]
+    out_q = recall_mod._np_vector_search(rows, [math.nan, 0.0, 0.0], 5, 0.0)
+    assert out_q == [], f"expected empty on NaN query, got {out_q}"
+    out_db = recall_mod._np_vector_search(rows, [1.0, 0.0, 0.0], 5, 0.0)
+    assert all(math.isfinite(score) for _eid, score in out_db), f"non-finite score in {out_db}"
+    assert len(out_db) == 1 and out_db[0][0] == 1, f"expected only normal vector, got {out_db}"
+
+
+@test
+def test_v071_medium2_recall_hybrid_flag_when_qvec_none():
+    class FakeEncoder:
+        def encode(self, text: str, is_query: bool = False) -> list[float]:
+            return [1.0, 0.0]
+
+    st = FakeStore()
+    st.add(1, 1700000100.0, "结果", "alpha beta gamma", project="p", vec=[1.0, 0.0])
+    captured = {}
+    orig = recall_mod._apply_recency_decay
+    def spy(store, hits, events, **kwargs):
+        captured.update(kwargs)
+        return orig(store, hits, events, **kwargs)
+    recall_mod._apply_recency_decay = spy
+    try:
+        pol = recall_mod.RecallPolicy(rrf_vec_weight=1.0, rrf_fts_weight=0.5, min_score=0.0)
+        recall_mod.recall(st, FakeEncoder(), "alpha beta gamma", qvec=None, policy=pol)
+    finally:
+        recall_mod._apply_recency_decay = orig
+    assert captured.get("hybrid") is True, f"expected hybrid=True, got {captured}"
+
+
 def main() -> int:
     passed = 0
     failed = 0

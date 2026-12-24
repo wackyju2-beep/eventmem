@@ -129,13 +129,16 @@ export function extractLastTurn(transcriptPath, fallbackUserInput = '') {
         const fullPath = join(dirname(transcriptPath), 'transcript_full.jsonl')
         if (fullPath !== transcriptPath && existsSync(fullPath)) {
           for (const fullEntry of readJsonl(fullPath)) {
-            if (typeof fullEntry.content === 'string') {
-              fullContentMap.set(parseStepIndex(fullEntry), fullEntry.content)
+            if (String(fullEntry.type || '') !== 'PLANNER_RESPONSE') continue
+            const fullIdx = parseStepIndex(fullEntry)
+            if (fullIdx >= 0 && typeof fullEntry.content === 'string') {
+              fullContentMap.set(fullIdx, fullEntry.content)
             }
           }
         }
       }
-      const full = fullContentMap.get(parseStepIndex(entry))
+      const entryIdx = parseStepIndex(entry)
+      const full = entryIdx >= 0 ? fullContentMap.get(entryIdx) : undefined
       if (typeof full === 'string') content = full
     }
     if (content && content.trim()) answerParts.push(content.trim())

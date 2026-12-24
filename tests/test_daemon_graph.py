@@ -445,6 +445,66 @@ def test_semantic_ranking_uses_stored_vectors():
         finish(daemon, db)
 
 
+@case
+def test_v071_medium3_4_5_routes_and_validation():
+    db = fresh_db()
+    daemon = daemon_mod.Daemon(settings_for(db))
+    try:
+        a = seed(daemon, "决定", "event a")
+        b = seed(daemon, "结果", "event b")
+        with running_server(daemon) as srv:
+            # Medium-3: percent-encoded API segment decodes; %2e%2e static traversal blocked
+            seen_parts = []
+            orig_route = daemon.route
+            def spy_route(method, parts, body=None, *, authorized=True):
+                seen_parts.append(list(parts))
+                return orig_route(method, parts, body, authorized=authorized)
+            daemon.route = spy_route
+            try:
+                srv.request("/api/backends/no%20such%20backend/probe", method="POST", body={})
+            finally:
+                daemon.route = orig_route
+            check_eq(seen_parts, [["api", "backends", "no such backend", "probe"]],
+                     "percent-encoded segment decoded")
+            code_trav, _ = srv.request("/ui/%2e%2e/%2e%2e/etc/passwd")
+            check_eq(code_trav, 404, "percent-encoded traversal blocked")
+
+            # Medium-5: graph API rejects bool IDs and invalid conf / min_score
+            for bad_body in [
+                {"src": True, "dst": b, "rel": "因为"},
+                {"src": a, "dst": False, "rel": "因为"},
+                {"src": a, "dst": b, "rel": "因为", "conf": 1.5},
+                {"src": a, "dst": b, "rel": "因为", "conf": -0.1},
+                {"src": a, "dst": b, "rel": "因为", "conf": "nan"},
+                {"src": a, "dst": b, "rel": "因为", "conf": "inf"},
+            ]:
+                code, _ = srv.request("/api/mem/graph/edge", method="POST", body=bad_body)
+                check_eq(code, 400, f"edge rejects {bad_body}")
+
+            code, _ = srv.request("/api/mem/graph/edge/delete", method="POST",
+                                  body={"src": True, "dst": b, "rel": "因为"})
+            check_eq(code, 400, "edge/delete rejects bool src")
+
+            code, _ = srv.request("/api/mem/graph/positions", method="POST",
+                                  body={"positions": [{"id": True, "x": 1.0, "y": 2.0, "z": 3.0}]})
+            check_eq(code, 400, "positions rejects bool id")
+
+            for bad_min in ["nan", "inf", True, "abc"]:
+                code, _ = srv.request("/api/mem/graph/semantic", method="POST",
+                                      body={"q": "event", "min_score": bad_min})
+                check_eq(code, 400, f"semantic rejects min_score={bad_min!r}")
+
+            # Medium-4: GET /api/restart blocked while draining
+            daemon._restart_requested.set()
+            try:
+                code, _ = srv.request("/api/restart", method="GET")
+                check_eq(code, 503, "GET /api/restart returns 503 while draining")
+            finally:
+                daemon._restart_requested.clear()
+    finally:
+        finish(daemon, db)
+
+
 def main() -> int:
     passed = failed = 0
     for fn in CASES:

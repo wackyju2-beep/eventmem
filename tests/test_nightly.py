@@ -1140,6 +1140,14 @@ def test_a_stop_after_one_pair_keeps_that_pair():
     check("stop: the pair was kept", len(store.edges) >= 1, repr(store.edges))
 
 
+def test_v071_high3_nan_vectors_do_not_score_one():
+    import math
+    assert nightly_mod._decode_vec([math.nan, 1.0, 0.0]) is None
+    assert nightly_mod._decode_vec([math.inf, 1.0, 0.0]) is None
+    assert nightly_mod._cos((math.nan, 1.0), (1.0, 0.0)) == 0.0
+    assert nightly_mod._cos((math.inf, 1.0), (1.0, 0.0)) == 0.0
+
+
 TESTS = [
     ("jev unavailable", test_jev_unavailable_short_circuits),
     ("q1 two questions", test_q1_asks_two_questions_and_writes_change),
@@ -1186,6 +1194,7 @@ TESTS = [
     ("progress hook broken", test_a_broken_progress_hook_costs_nothing),
     ("stop before first pair", test_a_stop_before_the_first_pair_asks_nothing),
     ("stop after one pair", test_a_stop_after_one_pair_keeps_that_pair),
+    ("nan vectors rejected", test_v071_high3_nan_vectors_do_not_score_one),
 ]
 
 

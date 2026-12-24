@@ -1810,3 +1810,32 @@ test('Detached reject conflict shows the manual-edit message, not stale version'
   assert.match(message, /档案已被手动修改，已跳过自动改写并脱离托管。/);
   assert.doesNotMatch(message, /版本已过期/);
 });
+
+test('v0.7.1 Medium-6/7/8/9/10 UI regressions', () => {
+  // Medium-6: submitRevise falls back when conversation is empty array and does not wipe previous conversation
+  assert.match(APP_JS, /Array\.isArray\(result\?\.conversation\)\s*&&\s*result\.conversation\.length/);
+  assert.match(APP_JS, /if\s*\(conv\s*&&\s*conv\.length\)\s*state\.revisedConversation\s*=\s*conv/);
+
+  // Medium-7: scheduleApply restores button.disabled in finally based on schedulePreviews[kind]
+  const applyStart = APP_JS.indexOf('async function scheduleApply(kind)');
+  assert.ok(applyStart > 0);
+  const applySlice = APP_JS.slice(applyStart, applyStart + 1200);
+  assert.match(applySlice, /finally\s*\{\s*button\.disabled\s*=\s*!schedulePreviews\[kind\];\s*\}/);
+
+  // Medium-8: memory budget save validates empty and non-finite inputs before POST
+  const budgetStart = APP_JS.indexOf('if ($("memory-budget-save-btn"))');
+  assert.ok(budgetStart > 0);
+  const budgetSlice = APP_JS.slice(budgetStart, budgetStart + 1200);
+  assert.match(budgetSlice, /if\s*\(!raw\)\s*throw/);
+  assert.match(budgetSlice, /!Number\.isFinite\(parsed\)/);
+
+  // Medium-9: refreshModels preserves lastConfigData and lastStatusData on transient null
+  assert.match(APP_JS, /if\s*\(cfg\s*!==\s*null\)\s*lastConfigData\s*=\s*cfg;/);
+  assert.match(APP_JS, /if\s*\(stData\s*!==\s*null\)\s*lastStatusData\s*=\s*stData;/);
+
+  // Medium-10: refreshArchive invokes refreshOverview()
+  const archStart = APP_JS.indexOf('async function refreshArchive()');
+  assert.ok(archStart > 0);
+  const archSlice = APP_JS.slice(archStart, archStart + 400);
+  assert.match(archSlice, /refreshOverview\(\)/);
+});

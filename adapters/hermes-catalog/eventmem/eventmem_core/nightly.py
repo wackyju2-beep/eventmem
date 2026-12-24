@@ -1078,7 +1078,7 @@ def _decode_vec(blob) -> tuple[float, ...] | None:
     if not values:
         return None
     norm = math.sqrt(sum(v * v for v in values))
-    if norm <= 0.0:
+    if not math.isfinite(norm) or norm <= 0.0:
         return None
     return tuple(v / norm for v in values)
 
@@ -1089,6 +1089,8 @@ def _cos(a: tuple[float, ...], b: tuple[float, ...]) -> float:
     dot = 0.0
     for x, y in zip(a, b):
         dot += x * y
+    if not math.isfinite(dot):
+        return 0.0
     return max(-1.0, min(1.0, dot))
 
 

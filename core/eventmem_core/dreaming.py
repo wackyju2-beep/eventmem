@@ -12,6 +12,7 @@ import datetime
 import difflib
 import hashlib
 import json
+import os
 import re
 import threading
 import time
@@ -550,7 +551,7 @@ _DREAM_LOCKS: dict[str, threading.RLock] = {}
 
 
 def _dream_lock_for(store: Any) -> threading.RLock:
-    path = getattr(store, "path", None)
+    path = getattr(store, "db_path", None) or getattr(store, "path", None)
     key = os.path.realpath(str(path)) if path else f"mem:{id(store)}"
     with _REGISTRY_LOCK:
         lock = _DREAM_LOCKS.get(key)

@@ -1316,7 +1316,7 @@ else
           say_ok "pinned --idle-timeout 0 in preserved eventmem-daemon.service"
           systemctl --user daemon-reload >/dev/null 2>&1 || true
         elif [ "$_unit_rc" = "2" ]; then
-          say_warn "could not read a single ExecStart= in $_unit_path; leaving the unit unchanged"
+          say_warn "could not read a single ExecStart= in $UNIT_PATH; leaving the unit unchanged"
         fi
         if systemctl --user is-active --quiet eventmem-daemon.service >/dev/null 2>&1; then
           # systemd owns this process; let it restart its unit instead of racing it over HTTP.

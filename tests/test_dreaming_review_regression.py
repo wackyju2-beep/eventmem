@@ -1561,6 +1561,21 @@ class FourthReview(unittest.TestCase):
         self.assertEqual(cancelled["status"], "error")
         self.assertTrue(cancelled["detail"]["cancelled"])
 
+    def test_v071_high1_same_db_lock_and_state_across_store_instances(self):
+        from eventmem_core.dreaming import _dream_lock_for
+        from eventmem_core.deep_dreaming import _deep_state_for
+        from eventmem_core.store import Store
+
+        db_path = self.store.db_path
+        s1 = Store(db_path)
+        s2 = Store(db_path)
+        try:
+            self.assertIs(_dream_lock_for(s1), _dream_lock_for(s2))
+            self.assertIs(_deep_state_for(s1), _deep_state_for(s2))
+        finally:
+            s1.close()
+            s2.close()
+
 
 if __name__ == '__main__':
     unittest.main()

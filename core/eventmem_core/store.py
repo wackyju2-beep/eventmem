@@ -730,21 +730,20 @@ class Store:
         A plain write would let the older pass rewind the cursor and make the next one redo
         work that is already done; the cursor is a high-water mark, never a last-writer.
         """
+        val = float(value)
+        if not math.isfinite(val) or val <= 0.0:
+            return False
+        formatted = "%.6f" % val
         with self._lock:
-            row = self._db.execute("SELECT value FROM meta WHERE key = ?", (str(key),)).fetchone()
-            try:
-                current = float(row["value"]) if row is not None else 0.0
-            except (TypeError, ValueError):
-                current = 0.0
-            if float(value) <= current:
-                return False
-            self._db.execute(
+            cur = self._db.execute(
                 "INSERT INTO meta(key, value) VALUES(?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (str(key), "%.6f" % float(value)),
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value "
+                "WHERE CAST(meta.value AS REAL) < CAST(excluded.value AS REAL)",
+                (str(key), formatted),
             )
+            moved = bool(cur.rowcount and cur.rowcount > 0)
             self._db.commit()
-        return True
+        return moved
 
     def wal_truncate(self) -> None:
         """Best-effort WAL truncate after a committed forget transaction."""
@@ -2796,23 +2795,37 @@ class Store:
                     )
             # Write intents: structured references only.  Pending unrelated intents
             # in the same scope/file are left alone.
+            def _safe_json_loads(raw: Any, default: Any) -> tuple[Any, bool]:
+                if not raw:
+                    return default, True
+                try:
+                    return json.loads(raw), True
+                except (TypeError, ValueError):
+                    return raw, False
+
             intent_rows = self._db.execute(
                 "SELECT id, status, scope, claim_id, files, plan, result "
                 "FROM dream_write_intents").fetchall()
             for row in intent_rows:
                 row_claim = str(row["claim_id"] or "")
-                files = json.loads(row["files"]) if row["files"] else []
-                plan = json.loads(row["plan"]) if row["plan"] else {}
-                result = json.loads(row["result"]) if row["result"] else None
+                files, files_ok = _safe_json_loads(row["files"], [])
+                plan, plan_ok = _safe_json_loads(row["plan"], {})
+                result, result_ok = _safe_json_loads(row["result"], None)
+                raw_fallback = (
+                    (not files_ok and any(t and t in str(row["files"] or "") for t in texts))
+                    or (not plan_ok and any(t and t in str(row["plan"] or "") for t in texts))
+                    or (not result_ok and any(t and t in str(row["result"] or "") for t in texts))
+                )
                 intent_affected = (
                     row_claim in scrub_ids
                     or refs_event([files, plan, result])
                     or refs_claim([files, plan, result])
+                    or raw_fallback
                 )
                 if not intent_affected:
                     continue
                 blob = json.dumps([files, plan, result], ensure_ascii=False, default=str)
-                hit = any(text and text in blob for text in texts)
+                hit = raw_fallback or any(text and text in blob for text in texts)
                 new_files = scrub(files)
                 new_plan = scrub(plan)
                 new_result = scrub(result) if result is not None else None
@@ -2823,15 +2836,20 @@ class Store:
                 if changed or should_conflict:
                     status = "conflict" if should_conflict else row["status"]
                     error = "evidence forgotten" if should_conflict else ""
+                    enc_files = (json.dumps(new_files, ensure_ascii=False)
+                                 if files_ok else str(new_files))
+                    enc_plan = (json.dumps(new_plan, ensure_ascii=False, sort_keys=True)
+                                if plan_ok else str(new_plan))
+                    enc_result = (
+                        None if new_result is None
+                        else (json.dumps(new_result, ensure_ascii=False, sort_keys=True)
+                              if result_ok else str(new_result))
+                    )
                     self._db.execute(
                         "UPDATE dream_write_intents SET status = ?, updated_ts = ?, "
                         "error = CASE WHEN ? = '' THEN error ELSE ? END, files = ?, plan = ?, "
                         "result = ? WHERE id = ?",
-                        (status, float(now), error, error,
-                         json.dumps(new_files, ensure_ascii=False),
-                         json.dumps(new_plan, ensure_ascii=False, sort_keys=True),
-                         json.dumps(new_result, ensure_ascii=False, sort_keys=True)
-                         if new_result is not None else None,
+                        (status, float(now), error, error, enc_files, enc_plan, enc_result,
                          int(row["id"])),
                     )
             # Text owned by deleted/scrubbed claims (claim rows only; kept claims'

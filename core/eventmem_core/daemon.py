@@ -92,7 +92,7 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import install as install_mod
 from . import candidate_backfill
@@ -1333,27 +1333,30 @@ class Daemon:
         has already evaluated, and that ledger is ``pair_evals``.  Manual deletions
         (``edge_deletions``) stay — those are the operator's decisions, not model output.
         """
-        if self._pass_lock.locked():
+        if not self._pass_lock.acquire(blocking=False):
             return 409, {"error": "本轮还在跑，先 POST /api/stop 再清空"}
-        path = self.settings.db_path
-        if not path or not os.path.exists(path):
-            return 200, {"ok": True, "edges": 0, "pairs": 0, "cursor": 0}
         try:
-            conn = sqlite3.connect(path, timeout=10.0)
+            path = self.settings.db_path
+            if not path or not os.path.exists(path):
+                return 200, {"ok": True, "edges": 0, "pairs": 0, "cursor": 0}
             try:
-                conn.execute("PRAGMA busy_timeout=5000")
-                edges = int(conn.execute("DELETE FROM edges").rowcount or 0)
-                pairs = int(conn.execute("DELETE FROM pair_evals").rowcount or 0)
-                conn.execute(
-                    "INSERT INTO meta(key, value) VALUES('nightly_since_ts', '0') "
-                    "ON CONFLICT(key) DO UPDATE SET value = '0'")
-                conn.commit()
-            finally:
-                conn.close()
-        except sqlite3.Error as exc:
-            return 503, {"error": f"清空失败：{exc}"}
-        _log.info("eventmem daemon: cleared %d edges + %d pair evals; cursor reset", edges, pairs)
-        return 200, {"ok": True, "edges": edges, "pairs": pairs, "cursor": 0}
+                conn = sqlite3.connect(path, timeout=10.0)
+                try:
+                    conn.execute("PRAGMA busy_timeout=5000")
+                    edges = int(conn.execute("DELETE FROM edges").rowcount or 0)
+                    pairs = int(conn.execute("DELETE FROM pair_evals").rowcount or 0)
+                    conn.execute(
+                        "INSERT INTO meta(key, value) VALUES('nightly_since_ts', '0') "
+                        "ON CONFLICT(key) DO UPDATE SET value = '0'")
+                    conn.commit()
+                finally:
+                    conn.close()
+            except sqlite3.Error as exc:
+                return 503, {"error": f"清空失败：{exc}"}
+            _log.info("eventmem daemon: cleared %d edges + %d pair evals; cursor reset", edges, pairs)
+            return 200, {"ok": True, "edges": edges, "pairs": pairs, "cursor": 0}
+        finally:
+            self._pass_lock.release()
 
     def clear_notices(self) -> tuple[int, dict[str, Any]]:
         """Clear the extraction-failure notices (the operator fixed the model)."""
@@ -1485,6 +1488,7 @@ class Daemon:
 
     def _backfill_worker(self, settings, plan) -> None:
         started = self._backfill['started']
+        prepared = False
         def progress(state):
             self._backfill.update(pairs=state['pairs'], edges=state['edges'])
             self._live = {'backend': str(getattr(client, 'active_name', '') or ''),
@@ -1494,6 +1498,7 @@ class Daemon:
             self._live = {'backend': '', 'pairs': 0, 'edges': 0,
                           'since': started, 'updated': started}
             if not self._abort.is_set() and not self._stop.is_set():
+                prepared = True
                 self.prepare(settings)
                 if not settings.decision.backends and settings.decision.url:
                     if not W.ensure_service(settings.decision.start_script, settings.decision.url):
@@ -1518,6 +1523,11 @@ class Daemon:
             _log.warning('eventmem daemon: backfill failed (%s)', exc)
             self._backfill.update(state='error', error=f'{type(exc).__name__}: {exc}')
         finally:
+            if prepared:
+                try:
+                    self.release()
+                except Exception as exc:  # noqa: BLE001
+                    _log.warning('eventmem daemon: backfill release failed (%s)', exc)
             self._backfill['finished'] = time.time()
             self._live = None
             self._pass_lock.release()
@@ -2369,9 +2379,16 @@ class Daemon:
             top = 16
         top = max(1, min(top, 200))
         raw_min = payload.get("min_score")
-        try:
-            min_score = float(raw_min) if raw_min is not None else None
-        except (TypeError, ValueError):
+        if raw_min is not None:
+            if isinstance(raw_min, bool):
+                return 400, {"error": "min_score 必须是有限数"}
+            try:
+                min_score = float(raw_min)
+            except (TypeError, ValueError):
+                return 400, {"error": "min_score 必须是有限数"}
+            if not math.isfinite(min_score):
+                return 400, {"error": "min_score 必须是有限数"}
+        else:
             min_score = None
         mem = self.mem()
         qvec = mem.query_vector(query)
@@ -2518,11 +2535,20 @@ class Daemon:
         return 200, {"ok": True, "updated": len(found), "missing": missing, "vector": vector,
                      "cross": int(cross), "reseat": reseat or None}
 
+    @staticmethod
+    def _parse_int_id(value: Any) -> int:
+        if isinstance(value, bool) or value is None:
+            raise ValueError("id must be an integer")
+        if isinstance(value, float):
+            if not math.isfinite(value) or not value.is_integer():
+                raise ValueError("id must be an integer")
+        return int(value)
+
     def mem_graph_edge(self, body: Any) -> tuple[int, dict[str, Any]]:
         """Create or re-point a human relation. ``old_rel`` present = replace it."""
         payload = body if isinstance(body, dict) else {}
         try:
-            src, dst = int(payload["src"]), int(payload["dst"])
+            src, dst = self._parse_int_id(payload["src"]), self._parse_int_id(payload["dst"])
         except (KeyError, TypeError, ValueError):
             return 400, {"error": "src/dst 必须是事件编号"}
         rel = payload.get("rel")
@@ -2531,9 +2557,17 @@ class Daemon:
             return 400, {"error": f"关系必须是 {'/'.join(RELS)}"}
         if old_rel is not None and old_rel not in RELS:
             return 400, {"error": "old_rel 不合法"}
-        try:
-            conf = float(payload.get("conf")) if payload.get("conf") is not None else 0.5
-        except (TypeError, ValueError):
+        raw_conf = payload.get("conf")
+        if raw_conf is not None:
+            if isinstance(raw_conf, bool):
+                return 400, {"error": "conf 必须是 0 到 1 之间的有限数"}
+            try:
+                conf = float(raw_conf)
+            except (TypeError, ValueError):
+                return 400, {"error": "conf 必须是 0 到 1 之间的有限数"}
+            if not math.isfinite(conf) or not (0.0 <= conf <= 1.0):
+                return 400, {"error": "conf 必须是 0 到 1 之间的有限数"}
+        else:
             conf = 0.5
         self.mem().store.set_edge(src, dst, rel, conf, old_rel=old_rel)
         return 200, {"ok": True, "src": src, "dst": dst, "rel": rel}
@@ -2541,7 +2575,7 @@ class Daemon:
     def mem_graph_edge_delete(self, body: Any) -> tuple[int, dict[str, Any]]:
         payload = body if isinstance(body, dict) else {}
         try:
-            src, dst = int(payload["src"]), int(payload["dst"])
+            src, dst = self._parse_int_id(payload["src"]), self._parse_int_id(payload["dst"])
         except (KeyError, TypeError, ValueError):
             return 400, {"error": "src/dst 必须是事件编号"}
         rel = payload.get("rel")
@@ -2559,7 +2593,7 @@ class Daemon:
         rows = []
         for item in items[:MAX_GRAPH_POSITIONS]:
             try:
-                event_id = int(item["id"])
+                event_id = self._parse_int_id(item["id"])
                 x, y, z = float(item["x"]), float(item["y"]), float(item["z"])
             except (KeyError, TypeError, ValueError):
                 return 400, {"error": f"位置条目不合法：{item!r}"}
@@ -2845,8 +2879,8 @@ class _Handler(BaseHTTPRequestHandler):
         if method == "GET" and not path.startswith("/api/"):
             return self._serve_static(path)
 
-        parts = [part for part in path.split("/") if part]
-        is_restart = parts == ["api", "restart"]
+        parts = [unquote(part) for part in path.split("/") if part]
+        is_restart = method == "POST" and parts == ["api", "restart"]
         is_shutdown = method == "POST" and parts == ["api", "shutdown"]
         # A browser on another site must not be able to drive a loopback service through a
         # simple cross-origin form POST. Applies to every API write, not only restart.
@@ -2890,7 +2924,10 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _serve_static(self, path: str) -> None:
         """``/`` and ``/ui/…`` out of :data:`UI_DIR`; nothing else is reachable."""
-        rel = "index.html" if path in ("", "/") else path.lstrip("/")
+        decoded = unquote(path)
+        if "\x00" in decoded or "\\" in decoded:
+            return self._send_json(404, {"error": "not found"})
+        rel = "index.html" if decoded in ("", "/") else decoded.lstrip("/")
         if rel.startswith("ui/"):
             rel = rel[3:]
         if not rel or ".." in Path(rel).parts:

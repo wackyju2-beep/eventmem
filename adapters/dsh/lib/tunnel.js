@@ -31,10 +31,11 @@ function defaultArgs(cfg) {
 
 export class TunnelSupervisor {
   /**
-   * @param {{cfg: any, probe: () => Promise<unknown>, notify: (level: string, message: string) => void}} options
+   * @param {{cfg: any, net?: any, probe: () => Promise<unknown>, notify: (level: string, message: string) => void}} options
    */
   constructor(options) {
     this.cfg = options.cfg
+    this.net = options.net || null
     this.probe = options.probe
     this.notify = options.notify
     this.child = null
@@ -112,6 +113,11 @@ export class TunnelSupervisor {
       if (health) {
         this.attempt = 0
         this.state('info', `using an existing tunnel to ${this.cfg.baseUrl}`)
+        return
+      }
+      if (this.net && (this.net.lastHealthKind === 'identity' || this.net.identityError)) {
+        const detail = this.net.lastHealthError || this.net.identityError || 'identity mismatch'
+        this.state('warn', `tunnel endpoint identity mismatch; refusing to respawn ssh: ${detail}`)
         return
       }
       this.spawnTunnel()

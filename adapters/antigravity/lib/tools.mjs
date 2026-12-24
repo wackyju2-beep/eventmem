@@ -452,14 +452,14 @@ export function createTools(deps) {
         const archived = project.status === 'archived' || project.archived === true
         projects.invalidate()
         const rawSession = String(context.sessionId || '').trim()
-        if (!archived && rawSession) await sticky.save(rawSession, name)
+        if (!archived && rawSession && !context.isSubagent) await sticky.save(rawSession, name)
         const out = {
           ok: true,
           id: project.id,
           name: project.name || name,
           existed: Boolean(project.existed),
         }
-        if (!archived && rawSession) out.session_project = name
+        if (!archived && rawSession && !context.isSubagent) out.session_project = name
         if (archived) out.note = t.noteArchived
         return out
       } catch (error) {

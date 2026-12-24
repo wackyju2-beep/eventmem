@@ -76,6 +76,11 @@ def main() -> int:
         check(all(item.startswith(".") or item.startswith("node:") for item in imports),
               f"{name} imports only relative/node modules")
 
+    # High-6: ensure install.sh does not reference the out-of-scope $_unit_path variable
+    install_sh = (repo / "install.sh").read_text(encoding="utf-8")
+    check("ExecStart= in $_unit_path" not in install_sh, "install.sh does not reference unbound $_unit_path in ExecStart warning")
+    check("ExecStart= in $UNIT_PATH" in install_sh, "install.sh references $UNIT_PATH in ExecStart warning")
+
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 

@@ -399,7 +399,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         hits = _apply_recency_decay(
             store, hits, events, vec_scores=vec_scores,
             half_life=pol.recency_rank_half_life, floor=pol.recency_rank_floor,
-            hybrid=(qvec is not None and pol.rrf_fts_weight > 0 and pol.rrf_vec_weight > 0),
+            hybrid=(bool(vec_scores) and pol.rrf_fts_weight > 0 and pol.rrf_vec_weight > 0),
         )
 
     # 闭区间过滤在候选阶段生效：先按时间筛，再谈排序/预算。
@@ -992,7 +992,7 @@ def _np_vector_search(rows: Iterable, qvec: list[float], top_k: int,
     mat = _np.vstack([v[:d] for _eid, v in pairs]).astype(_np.float32, copy=False)
     qv = _np.asarray(qvec[:d], dtype=_np.float32)
     qn = float(_np.linalg.norm(qv))
-    if not qn:
+    if not qn or not math.isfinite(qn):
         return []
     norms = _np.linalg.norm(mat, axis=1)
     norms[norms == 0] = 1.0
@@ -1001,7 +1001,7 @@ def _np_vector_search(rows: Iterable, qvec: list[float], top_k: int,
     out: list[tuple[int, float]] = []
     for i in _np.argsort(-sims, kind="stable"):
         sim = float(sims[int(i)])
-        if sim < min_score:
+        if not math.isfinite(sim) or sim < min_score:
             continue
         out.append((int(ids[int(i)]), sim))
         if len(out) >= top_k:

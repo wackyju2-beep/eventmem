@@ -939,5 +939,29 @@ await test('evt_add and parseEvents forward optional user_cue', async () => {
   })
 })
 
+await test('v0.7.1 Medium-14: TunnelSupervisor does not respawn SSH on identity mismatch', async () => {
+  const { TunnelSupervisor } = await import('../adapters/dsh/lib/tunnel.js')
+  const notes = []
+  let spawned = 0
+  const sup = new TunnelSupervisor({
+    cfg: { baseUrl: 'http://127.0.0.1:9123', tunnelHost: 'host', tunnelLocalPort: 9123, tunnelRemotePort: 9123, tunnelSsh: 'ssh', tunnelIntervalMs: 60000 },
+    net: { lastHealthKind: 'identity', identityError: 'connected database id wrong does not match expectDbId expected', lastHealthError: 'db mismatch' },
+    probe: async () => null,
+    notify: (level, message) => notes.push({ level, message }),
+  })
+  sup.spawnTunnel = () => { spawned += 1 }
+  await sup.check()
+  assert.equal(spawned, 0)
+  assert.ok(notes.some((n) => n.level === 'warn' && n.message.includes('identity mismatch')))
+})
+
+await test('v0.7.1 Medium-15: isStateChanging strips /dev/null and fd-dup redirects', async () => {
+  const { isStateChanging } = await import('../adapters/dsh/lib/middleware.js')
+  assert.equal(isStateChanging('bash', { command: 'ls /foo 2>/dev/null' }), false)
+  assert.equal(isStateChanging('bash', { command: 'command -v git 2>/dev/null' }), false)
+  assert.equal(isStateChanging('bash', { command: 'echo hi 2>&1' }), false)
+  assert.equal(isStateChanging('bash', { command: 'echo hi > out.txt' }), true)
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exitCode = failed ? 1 : 0

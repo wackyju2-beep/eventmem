@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1265,6 +1265,63 @@ await test('v0.7.0 high: prefetch=false resets wrote, query allows parens, setup
   assert.equal(net.token, '')
   net.reloadToken(tokenFile)
   assert.equal(net.token, 'tok-fresh')
+})
+
+await test('v0.7.1 Medium-11/12/13: subagent proj_add, transcript_full filter, spawn rollback', async () => {
+  const dir = makeTempDir('ag-v071-')
+  // Medium-11: subagent calling proj_add must not overwrite parent sticky project
+  const savedSticky = new Map([['parent-s', 'ParentProj']])
+  const stickyStore = {
+    async save(s, n) { savedSticky.set(s, n) },
+    async get(s) { return savedSticky.get(s) },
+  }
+  const { createTools } = await import('../adapters/antigravity/lib/tools.mjs')
+  const tools = createTools({
+    cfg: { timeoutMs: 2000 },
+    net: { post: async () => ({ project: { id: 7, name: 'SubProj', existed: false } }) },
+    projects: { invalidate() {} },
+    sticky: stickyStore,
+    t: strings('zh'),
+  })
+  const projAdd = tools.byName.get('proj_add')
+  const subOut = await projAdd.execute({ name: 'SubProj' }, { sessionId: 'parent-s', isSubagent: true })
+  assert.equal(subOut.ok, true)
+  assert.equal(subOut.session_project, undefined)
+  assert.equal(await stickyStore.get('parent-s'), 'ParentProj')
+
+  // Medium-12: transcript_full.jsonl only fills PLANNER_RESPONSE entries with step_index >= 0
+  const trDir = join(dir, 'tr')
+  mkdirSync(trDir, { recursive: true })
+  const compactPath = join(trDir, 'transcript.jsonl')
+  const fullPath = join(trDir, 'transcript_full.jsonl')
+  writeFileSync(compactPath, [
+    JSON.stringify({ type: 'USER_INPUT', step_index: 0, content: '<USER_REQUEST>question</USER_REQUEST>' }),
+    JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'compact-answer', truncated_fields: ['content'] }),
+  ].join('\n') + '\n', 'utf8')
+  writeFileSync(fullPath, [
+    JSON.stringify({ type: 'USER_INPUT', content: 'MUST_NOT_LEAK_USER_TEXT' }),
+    JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'NO_STEP_INDEX' }),
+  ].join('\n') + '\n', 'utf8')
+  const extracted = extractLastTurn(compactPath, '')
+  assert.equal(extracted.answer, 'compact-answer')
+
+  // Medium-13: synchronous spawn failure rolls back lastExtractedStep so turn can retry
+  const trPath2 = join(dir, 'tr2.jsonl')
+  writeFileSync(trPath2, [
+    JSON.stringify({ type: 'USER_INPUT', step_index: 5, content: '<USER_REQUEST>fix the memory lock bug in store.py</USER_REQUEST>' }),
+    JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: 6, content: 'Patched advance_meta_ts atomically and verified tests pass.' }),
+  ].join('\n') + '\n', 'utf8')
+  const p = createProvider(
+    { stateDir: join(dir, 'state'), extract: true, extractSync: false, baseUrl: 'http://127.0.0.1:9' },
+    { spawnImpl: () => { throw new Error('spawn ENOENT') } },
+  )
+  await p.handleStop({
+    conversationId: 's-rb',
+    rootConversationId: 's-rb',
+    transcriptPath: trPath2,
+    terminationReason: 'NO_TOOL_CALL',
+  })
+  assert.notEqual(p.store.get('s-rb').lastExtractedStep, 5)
 })
 
 // Clean up temp dirs

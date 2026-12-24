@@ -394,7 +394,7 @@ export function createProvider(overrides = {}, deps = {}) {
     }
   }
 
-  function spawnExtractWorker(job) {
+  function spawnExtractWorker(job, onError) {
     const spawner = deps.spawnImpl || spawn
     const jobsDir = join(cfg.stateDir || '.', 'jobs')
     mkdirSync(jobsDir, { recursive: true })
@@ -405,15 +405,23 @@ export function createProvider(overrides = {}, deps = {}) {
       answer: redact(String(job?.answer || '')),
     }
     writeFileSync(jobFile, JSON.stringify({ overrides, job: safeJob }), { encoding: 'utf8', mode: 0o600 })
-    const child = spawner(process.execPath, [EXTRACT_WORKER, jobFile], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-      env: { ...process.env, EVENTMEM_ANTIGRAVITY_INTERNAL: '1' },
-    })
+    let child
+    try {
+      child = spawner(process.execPath, [EXTRACT_WORKER, jobFile], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+        env: { ...process.env, EVENTMEM_ANTIGRAVITY_INTERNAL: '1' },
+      })
+    } catch (error) {
+      try { unlinkSync(jobFile) } catch { /* best-effort */ }
+      if (typeof onError === 'function') onError(error)
+      throw error
+    }
     if (child && typeof child.on === 'function') {
-      child.on('error', () => {
+      child.on('error', (error) => {
         try { unlinkSync(jobFile) } catch { /* best-effort */ }
+        if (typeof onError === 'function') onError(error)
       })
     }
     if (child && typeof child.unref === 'function') child.unref()
@@ -463,14 +471,25 @@ export function createProvider(overrides = {}, deps = {}) {
         userStepIndex: turn.userStepIndex,
         turnSeq: st.turnSeq,
       }
-      if (turn.userStepIndex >= 0) {
-        store.update(rawSession, (s) => { s.lastExtractedStep = turn.userStepIndex })
-      }
+      const prevStep = st.lastExtractedStep
       const runInline = cfg.extractSync || options.spawnWorker === false
       if (runInline) {
-        await runTurnEndExtraction(job)
+        const res = await runTurnEndExtraction(job)
+        if (res && res.ok !== false && turn.userStepIndex >= 0) {
+          store.update(rawSession, (s) => { s.lastExtractedStep = turn.userStepIndex })
+        }
       } else {
-        spawnExtractWorker(job)
+        const rollback = () => {
+          if (turn.userStepIndex >= 0) {
+            store.update(rawSession, (s) => {
+              if (s.lastExtractedStep === turn.userStepIndex) s.lastExtractedStep = prevStep
+            })
+          }
+        }
+        if (turn.userStepIndex >= 0) {
+          store.update(rawSession, (s) => { s.lastExtractedStep = turn.userStepIndex })
+        }
+        spawnExtractWorker(job, rollback)
       }
       return {}
     } catch (error) {

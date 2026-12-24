@@ -1527,6 +1527,7 @@ async function refreshArchive() {
     archiveLoading = false;
   }
   renderArchive();
+  refreshOverview().catch(() => {});
 }
 
 if ($("archive-layer-prefs")) $("archive-layer-prefs").onclick = () => setArchiveLayer("preferences");
@@ -2518,15 +2519,21 @@ function openDreamClaimModal(claimId, opts = {}) {
         const result = await api(`/api/dream/claims/${claimKey}/revise`, { version: state.claim.version, question });
         if (result?.claim && typeof result.claim === "object") state.claim = { ...state.claim, ...result.claim };
         const run = result?.run && typeof result.run === "object" ? result.run : null;
-        let conv = Array.isArray(result?.conversation) ? result.conversation : null;
-        if (!conv) conv = dreamRunConversation(run);
+        let conv = Array.isArray(result?.conversation) && result.conversation.length ? result.conversation : null;
+        if (!conv) {
+          const fromRun = dreamRunConversation(run);
+          if (fromRun.length) conv = fromRun;
+        }
         if (!conv) {
           const rid = result?.run_id ?? run?.id;
           if (rid != null) {
-            try { conv = dreamRunConversation(await api(`/api/dream/runs/${encodeURIComponent(rid)}`)); } catch { /* keep previous conversation */ }
+            try {
+              const fetched = dreamRunConversation(await api(`/api/dream/runs/${encodeURIComponent(rid)}`));
+              if (fetched.length) conv = fetched;
+            } catch { /* keep previous conversation */ }
           }
         }
-        if (conv) state.revisedConversation = conv;
+        if (conv && conv.length) state.revisedConversation = conv;
         state.reply = String(result?.reply ?? "").trim() || t("已提交修改意见", "Revision submitted");
         state.reviseText = "";
         toast(t("已提交修改意见", "Revision submitted"), "ok");
@@ -5579,12 +5586,14 @@ async function refreshModels() {
     api("/api/status").catch(() => null),
   ]);
   lastModelsData = m;
-  lastConfigData = cfg;
-  lastStatusData = stData;
+  if (cfg !== null) lastConfigData = cfg;
+  if (stData !== null) lastStatusData = stData;
+  const effCfg = lastConfigData;
+  const effStatus = lastStatusData;
   syncMirrors(m?.presets?.mirrors);
-  renderQuickSetup(m, cfg, stData);
-  renderDreamingConfig(cfg);
-  const mb = cfg?.effective?.recall || {};
+  renderQuickSetup(m, effCfg, effStatus);
+  renderDreamingConfig(effCfg);
+  const mb = effCfg?.effective?.recall || {};
   const recallFields = {
     "recall-user-preferences-chars": mb.user_preferences_chars ?? 3000,
     "recall-budget-tokens": mb.budget_tokens ?? 600,
@@ -6059,6 +6068,7 @@ async function scheduleApply(kind) {
     if (kind === "backfill") { renderBackfill(result.backfill); await refreshBackfillStatus(); }
     else $("recal-result").textContent = recalText(result, st);
   } catch (e) { toast(e.message, "err"); }
+  finally { button.disabled = !schedulePreviews[kind]; }
 }
 $("recal-preview").onclick = () => schedulePreview("recalibrate");
 $("recal-apply").onclick = () => scheduleApply("recalibrate");
@@ -6109,19 +6119,31 @@ if ($("memory-budget-save-btn")) {
   $("memory-budget-save-btn").onclick = async () => {
     const btn = $("memory-budget-save-btn");
     const msg = $("memory-budget-msg");
-    const num = (id, min) => Math.max(min, Math.round(Number($(id)?.value)));
+    const parseBudget = (id, min) => {
+      const raw = String($(id)?.value ?? "").trim();
+      if (!raw) throw new Error(t("记忆预算必须填写有效数字", "Memory budget fields must be valid numbers"));
+      const parsed = Number(raw);
+      if (!Number.isFinite(parsed)) throw new Error(t("记忆预算必须填写有效数字", "Memory budget fields must be valid numbers"));
+      return Math.max(min, Math.round(parsed));
+    };
+    let recall;
+    try {
+      recall = {
+        user_preferences_chars: parseBudget("recall-user-preferences-chars", 1),
+        budget_tokens: parseBudget("recall-budget-tokens", 100),
+        skeleton_budget: parseBudget("recall-skeleton-budget", 100),
+        project_context_chars: parseBudget("recall-project-context-chars", 1),
+      };
+    } catch (e) {
+      if (msg) msg.textContent = String(e.message || e);
+      toast(String(e.message || e), "err");
+      return;
+    }
     btn.disabled = true;
     liquidState(btn, "busy");
     if (msg) msg.textContent = t("保存中…", "Saving…");
     try {
-      const saved = await api("/api/config", {
-        recall: {
-          user_preferences_chars: num("recall-user-preferences-chars", 1),
-          budget_tokens: num("recall-budget-tokens", 100),
-          skeleton_budget: num("recall-skeleton-budget", 100),
-          project_context_chars: num("recall-project-context-chars", 1),
-        },
-      });
+      const saved = await api("/api/config", { recall });
       lastConfigData = saved;
       const savedRecall = {
         "recall-user-preferences-chars": saved.effective?.recall?.user_preferences_chars,

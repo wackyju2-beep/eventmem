@@ -181,6 +181,7 @@ export function apply(ctx, rawConfig) {
   } else if (cfg.tunnel) {
     tunnel = new TunnelSupervisor({
       cfg,
+      net,
       probe: () => net.health({ timeoutMs: 2500 }),
       notify,
     })

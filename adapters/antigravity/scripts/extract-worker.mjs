@@ -10,6 +10,10 @@ import { readFileSync, unlinkSync } from 'node:fs'
 
 import { createProvider } from '../lib/provider.mjs'
 
+const HARD_TIMEOUT_MS = Number(process.env.EVENTMEM_EXTRACT_WORKER_TIMEOUT_MS) > 0
+  ? Number(process.env.EVENTMEM_EXTRACT_WORKER_TIMEOUT_MS)
+  : 90_000
+
 async function main() {
   const jobFile = process.argv[2]
   if (!jobFile) return
@@ -22,8 +26,16 @@ async function main() {
     try { unlinkSync(jobFile) } catch { /* best-effort cleanup */ }
   }
   if (!parsed || typeof parsed !== 'object' || !parsed.job) return
-  const provider = createProvider(parsed.overrides || {})
-  await provider.runTurnEndExtraction(parsed.job)
+  const timer = setTimeout(() => {
+    process.exit(124)
+  }, HARD_TIMEOUT_MS)
+  if (typeof timer.unref === 'function') timer.unref()
+  try {
+    const provider = createProvider(parsed.overrides || {})
+    await provider.runTurnEndExtraction(parsed.job)
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 main().catch(() => {

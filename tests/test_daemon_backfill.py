@@ -186,5 +186,50 @@ class BackfillAPI(unittest.TestCase):
             self.assertEqual(store._db.execute('select count(*) from edges').fetchone()[0], 0)
             self.assertEqual(store._db.execute('select count(*) from pair_evals').fetchone()[0], 3)
 
+    def test_v071_high4_backfill_worker_releases_on_success_and_error(self):
+        events = []
+        orig_prepare = self.d.prepare
+        orig_release = self.d.release
+        orig_exec = daemon_mod.candidate_backfill.execute
+        self.d.prepare = lambda s: events.append('prepare')
+        self.d.release = lambda: events.append('release')
+        self.addCleanup(lambda: setattr(self.d, 'prepare', orig_prepare))
+        self.addCleanup(lambda: setattr(self.d, 'release', orig_release))
+        self.addCleanup(lambda: setattr(daemon_mod.candidate_backfill, 'execute', orig_exec))
+
+        class FakePlan:
+            token = 'tok'
+
+        # Normal exit
+        daemon_mod.candidate_backfill.execute = lambda *a, **k: {'status': 'completed', 'pairs': 0, 'edges': 0}
+        self.d._backfill = {'state': 'running', 'started': 0.0, 'pairs': 0, 'edges': 0}
+        self.d._pass_lock.acquire()
+        self.d._backfill_worker(self.d.settings, FakePlan())
+        self.assertEqual(events, ['prepare', 'release'])
+        self.assertFalse(self.d._pass_lock.locked())
+
+        # Exception path
+        events.clear()
+        def boom(*a, **k):
+            raise RuntimeError('boom')
+        daemon_mod.candidate_backfill.execute = boom
+        self.d._backfill = {'state': 'running', 'started': 0.0, 'pairs': 0, 'edges': 0}
+        self.d._pass_lock.acquire()
+        self.d._backfill_worker(self.d.settings, FakePlan())
+        self.assertEqual(events, ['prepare', 'release'])
+        self.assertFalse(self.d._pass_lock.locked())
+
+    def test_v071_high5_clear_edges_holds_pass_lock(self):
+        self.assertTrue(self.d._pass_lock.acquire(blocking=False))
+        try:
+            code, _ = self.d.clear_edges()
+            self.assertEqual(code, 409)
+        finally:
+            self.d._pass_lock.release()
+        code, payload = self.d.clear_edges()
+        self.assertEqual(code, 200)
+        self.assertTrue(payload['ok'])
+        self.assertFalse(self.d._pass_lock.locked())
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
