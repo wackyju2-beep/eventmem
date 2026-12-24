@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import re
@@ -114,6 +115,9 @@ class RecallState:
       换项目时新焦点项目仍会拿到自己的「为什么 / 到哪了」。
     - ``front_project_hashes``：本会话已经给过的项目前置记忆 ``{project_name: sha256}``
       （只哈希正文，不哈希 suggested/bound 标题行，避免绑定同一项目时重发整篇 ``context.md``）。
+    - ``project_hint_catalog``：本会话上次发送 ``project_hint`` 时的活跃项目目录摘要
+      （按项目名排序后的 ``(name, summary)`` sha256）。
+    - ``project_hint_shown``：当前目录摘要下本会话已经展示过的项目名集合。
 
     不传 state 的调用是无状态的（每轮都给骨架、不去重），老行为不变。
     """
@@ -121,6 +125,8 @@ class RecallState:
     seen_state: dict[int, tuple[str, "int | None"]] = field(default_factory=dict)
     skeleton_projects: set[str] = field(default_factory=set)
     front_project_hashes: dict[str, str] = field(default_factory=dict)
+    project_hint_catalog: str = ""
+    project_hint_shown: set[str] = field(default_factory=set)
 
     @property
     def seen_ids(self) -> "_SeenIdsView":
@@ -2108,7 +2114,8 @@ def project_hint(store, encoder, query: str, *, limit: "int | None" = None,
                  qvec: "list[float] | None" = None,
                  policy: "RecallPolicy | None" = None,
                  front_root: "str | None" = None,
-                 selected: "list[str] | None" = None) -> str:
+                 selected: "list[str] | None" = None,
+                 state: "RecallState | None" = None) -> str:
     """一行项目候选，按名称/简介/基本信息/历史内容的加权相似度与字面匹配排序。
 
     四个分量的初始权重是：项目名称 12%、一句话简介 15%、基本信息 context.md 18%、
@@ -2131,31 +2138,50 @@ def project_hint(store, encoder, query: str, *, limit: "int | None" = None,
     if not ranked:
         return ""
 
-    if selected is not None:
-        top1 = ranked[0]
-        min_score = pol.project_suggest_min_score
-        margin = pol.project_suggest_margin
-        has_runner_up = len(ranked) > 1 and ranked[1]["score"] > -2.0
-        gap = top1["score"] - ranked[1]["score"] if has_runner_up else 0.0
-        threshold_ok = (
-            (top1["score"] >= min_score
-             or math.isclose(top1["score"], min_score, rel_tol=0.0, abs_tol=1e-12))
-            and (
-                not has_runner_up
-                or gap >= margin
-                or math.isclose(gap, margin, rel_tol=0.0, abs_tol=1e-12)
-            )
+    chosen_name = ""
+    top1 = ranked[0]
+    min_score = pol.project_suggest_min_score
+    margin = pol.project_suggest_margin
+    has_runner_up = len(ranked) > 1 and ranked[1]["score"] > -2.0
+    gap = top1["score"] - ranked[1]["score"] if has_runner_up else 0.0
+    threshold_ok = (
+        (top1["score"] >= min_score
+         or math.isclose(top1["score"], min_score, rel_tol=0.0, abs_tol=1e-12))
+        and (
+            not has_runner_up
+            or gap >= margin
+            or math.isclose(gap, margin, rel_tol=0.0, abs_tol=1e-12)
         )
-        unique_lexical_ok = top1["lexical"] > 0.0 and all(
-            item["lexical"] == 0.0 for item in ranked[1:]
-        )
-        if threshold_ok or unique_lexical_ok:
-            selected.append(top1["name"])
+    )
+    unique_lexical_ok = top1["lexical"] > 0.0 and all(
+        item["lexical"] == 0.0 for item in ranked[1:]
+    )
+    if threshold_ok or unique_lexical_ok:
+        chosen_name = top1["name"]
+        if selected is not None:
+            selected.append(chosen_name)
 
     try:
         take = max(1, int(pol.project_hint_limit if limit is None else limit))
     except (TypeError, ValueError):
         take = pol.project_hint_limit
+    shown_batch = [item["name"] for item in ranked[:take]]
+    if state is not None:
+        catalog_key = "\x00".join(
+            f"{item['name']}\x1f{item['summary']}"
+            for item in sorted(ranked, key=lambda r: r["name"])
+        )
+        catalog_digest = hashlib.sha256(catalog_key.encode("utf-8")).hexdigest()
+        shown = getattr(state, "project_hint_shown", None)
+        prev_catalog = getattr(state, "project_hint_catalog", "")
+        if isinstance(shown, set):
+            if prev_catalog == catalog_digest and shown:
+                if not chosen_name or chosen_name in shown:
+                    return ""
+            elif prev_catalog != catalog_digest:
+                shown.clear()
+                state.project_hint_catalog = catalog_digest
+            shown.update(shown_batch)
     names = [
         item["name"] + (tr("（%s）", " (%s)") % item["summary"] if item["summary"] else "")
         for item in ranked[:take]

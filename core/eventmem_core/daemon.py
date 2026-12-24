@@ -2214,7 +2214,7 @@ class Daemon:
             return 400, {"error": str(exc)}
         # 项目候选与召回块分开回：宿主自己决定拼成一段还是两段（Hermes 是拼在块尾）。
         selected: list[str] = []
-        hint = mem.project_hint(query, qvec=qvec, selected=selected, policy=policy) or ""
+        hint = mem.project_hint(query, qvec=qvec, selected=selected, policy=policy, state=state) or ""
         bound = mem.session_project(session)
         project = bound or (selected[0] if selected else "")
         front = mem.front_project_context(project, suggested=not bound, policy=policy, state=state)

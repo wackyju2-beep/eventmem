@@ -735,11 +735,13 @@ class EventMem:
 
     def project_hint(self, query: str, *, qvec: Any = None,
                      selected: Optional[list[str]] = None,
-                     policy: Optional[RecallPolicy] = None) -> str:
+                     policy: Optional[RecallPolicy] = None,
+                     state: Optional[R.RecallState] = None) -> str:
         try:
             return R.project_hint(self.store, self.encoder(), query,
                                   policy=policy or self.settings.recall, qvec=qvec,
-                                  front_root=self.settings.front_memory_root, selected=selected) or ""
+                                  front_root=self.settings.front_memory_root, selected=selected,
+                                  state=state) or ""
         except Exception:  # noqa: BLE001
             return ""
 

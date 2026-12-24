@@ -378,10 +378,12 @@ def test_data_plane_shares_the_database_over_http():
             status, second = api.request("/api/mem/recall", method="POST",
                                          body={"query": "远端宿主", "session": "dsh:s1"})
             check("同上文" in second["block"], f"第二次应只给指针: {second}")
+            check_eq(second["hint"], "", "同一会话重复召回不重发项目候选")
             status, again = api.request("/api/mem/recall", method="POST",
                                         body={"query": "远端宿主", "session": "dsh:s1",
                                               "reset": True})
             check("同上文" not in again["block"], f"reset 后恢复完整块: {again}")
+            check(again["hint"].startswith("[eventmem]"), f"reset 后恢复项目候选: {again}")
 
             # 不带 session = 无状态，每次都完整给
             status, stateless = api.request("/api/mem/recall", method="POST",
@@ -392,6 +394,8 @@ def test_data_plane_shares_the_database_over_http():
             check_eq(stateless_again["stateless"], True, "无 session 仍标无状态")
             check_eq(stateless_again["block"], stateless["block"],
                      "无 session 连续调用每次都完整返回，不共享已展示状态")
+            check_eq(stateless_again["hint"], stateless["hint"],
+                     "无 session 连续调用每次都返回项目候选")
 
             status, body = api.request("/api/mem/neighbors", method="POST",
                                        body={"event_id": eid})

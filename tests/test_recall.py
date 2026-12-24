@@ -1959,6 +1959,95 @@ def test_project_hint_ignores_weak_context_lexical_hit():
     assert line, "候选行仍应给出，只是不自动选定项目"
 
 
+@test
+def test_project_hint_deduplicates_per_session_state():
+    """project_hint 按会话状态去重，目录变化/切换至未见项目/重置后仍会补发。"""
+    from eventmem_core.front_memory import FrontMemory
+    from eventmem_core.store import Store
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "front"
+        front = FrontMemory(str(root))
+        with Store(Path(tmp) / "events.db") as store:
+            store.add_project("Alpha")
+            store.add_project("Beta")
+            store.add_project("Gamma")
+            front.write_summary("Alpha", "Alpha summary")
+            front.write_summary("Beta", "Beta summary")
+            front.write_summary("Gamma", "Gamma summary")
+
+            state = recall_mod.RecallState()
+            sel1: list[str] = []
+            first = recall_mod.project_hint(
+                store, None, "check Alpha status", limit=2,
+                front_root=str(root), selected=sel1, state=state,
+            )
+            assert first.startswith("[eventmem] 可用项目"), first
+            assert sel1 == ["Alpha"], sel1
+
+            # 同一目录摘要下，即使查询导致候选顺序变化也去重，且 selected 仍照常产出。
+            sel2: list[str] = []
+            second = recall_mod.project_hint(
+                store, None, "check Beta status", limit=2,
+                front_root=str(root), selected=sel2, state=state,
+            )
+            assert second == "", second
+            assert sel2 == ["Beta"], sel2
+
+            # 会话中途明确切换到未在首轮 top-2 出现过的 Gamma，应补发一次，下轮再去重。
+            sel3: list[str] = []
+            switched = recall_mod.project_hint(
+                store, None, "check Gamma status", limit=2,
+                front_root=str(root), selected=sel3, state=state,
+            )
+            assert switched.startswith("[eventmem] 可用项目"), switched
+            assert "Gamma" in switched, switched
+            assert sel3 == ["Gamma"], sel3
+
+            sel4: list[str] = []
+            after_switch = recall_mod.project_hint(
+                store, None, "check Gamma again", limit=2,
+                front_root=str(root), selected=sel4, state=state,
+            )
+            assert after_switch == "", after_switch
+            assert sel4 == ["Gamma"], sel4
+
+            # 更新项目简介或新增项目会改变目录摘要，补发一次。
+            front.write_summary("Alpha", "Alpha summary v2")
+            edited = recall_mod.project_hint(
+                store, None, "check Alpha status", limit=2,
+                front_root=str(root), state=state,
+            )
+            assert edited.startswith("[eventmem] 可用项目"), edited
+            assert "Alpha summary v2" in edited, edited
+            assert recall_mod.project_hint(
+                store, None, "check Alpha status", limit=2,
+                front_root=str(root), state=state,
+            ) == ""
+
+            store.add_project("Delta")
+            front.write_summary("Delta", "Delta summary")
+            added = recall_mod.project_hint(
+                store, None, "check Alpha status", limit=2,
+                front_root=str(root), state=state,
+            )
+            assert added.startswith("[eventmem] 可用项目"), added
+
+            # 新 RecallState（新会话/压缩/重置）与无状态调用（state=None）均会正常输出。
+            fresh = recall_mod.project_hint(
+                store, None, "check Alpha status", limit=2,
+                front_root=str(root), state=recall_mod.RecallState(),
+            )
+            assert fresh.startswith("[eventmem] 可用项目"), fresh
+            stateless1 = recall_mod.project_hint(
+                store, None, "check Alpha status", limit=2, front_root=str(root),
+            )
+            stateless2 = recall_mod.project_hint(
+                store, None, "check Alpha status", limit=2, front_root=str(root),
+            )
+            assert stateless1.startswith("[eventmem] 可用项目") and stateless1 == stateless2
+
+
 def main() -> int:
     passed = 0
     failed = 0

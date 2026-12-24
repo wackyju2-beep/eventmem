@@ -157,7 +157,7 @@ class MergeTests(unittest.TestCase):
         mem.front.write_summary('archived', 'Candidate summary')
         mem.query_vector = lambda _query: None
         mem.recall = lambda *_args, **_kwargs: 'event #42'
-        def hint(_query, *, qvec, selected, policy):
+        def hint(_query, *, qvec, selected, policy, state=None):
             selected.append('archived')
             return 'candidate hint'
         mem.project_hint = hint

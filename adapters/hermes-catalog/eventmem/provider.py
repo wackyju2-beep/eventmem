@@ -741,7 +741,7 @@ class EventMemProvider(MemoryProvider):
         # 「这一回合没有任何命中」正是模型最不知道该往哪个项目里写的时候。
         selected: list[str] = []
         try:
-            hint = core.project_hint(text, qvec=qvec, selected=selected, policy=policy)
+            hint = core.project_hint(text, qvec=qvec, selected=selected, policy=policy, state=state)
         except Exception as exc:  # noqa: BLE001 - candidates are a nicety, not a guarantee
             logger.debug("eventmem: project hint failed (%s)", exc)
             hint = ""
