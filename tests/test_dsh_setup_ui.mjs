@@ -71,6 +71,7 @@ function createVdomHarness() {
       node.props.ref.current = {
         ownerDocument: globalThis.document,
         classList: { contains: () => false },
+        style: { setProperty: () => {}, removeProperty: () => {} },
         contains: () => false,
         focus: () => {},
         getAttribute: () => null,

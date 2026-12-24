@@ -6,12 +6,17 @@ endpoint or environment secret is touched.
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 import urllib.error
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+
+CORE = Path(__file__).resolve().parent.parent / "core"
+if str(CORE) not in sys.path:
+    sys.path.insert(0, str(CORE))
 
 from eventmem_core import daemon as daemon_module
 from eventmem_core.daemon import Daemon, _sanitize_dream_config
