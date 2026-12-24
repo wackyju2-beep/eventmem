@@ -501,7 +501,7 @@ class DreamReview(unittest.TestCase):
                for i in range(100)]
         client = fixture.DeepFakeClient()
         engine = deep_engine(self.mem, client=client)
-        run = engine.create_run({'current_project': 'alpha', 'context_tokens': 4096,
+        run = engine.create_run({'current_project': 'alpha', 'context_tokens': 2400,
                                  'max_output_tokens': 256, 'max_model_calls': 1,
                                  'cross_project_read': False})
         self.assertEqual(run['status'], 'partial')
@@ -919,7 +919,7 @@ class ThirdReview(unittest.TestCase):
                          (len(client.calls) - before, retry.get('error')))
 
     def test_C12_resumed_batch_verification_respects_old_evidence_snapshot(self):
-        self.seed_many(30)
+        self.seed_many(80)
         seen = {}
 
         def first_answer(messages, tools):
@@ -1219,7 +1219,7 @@ class FourthReview(unittest.TestCase):
         self.assertNotEqual(self.store.dream_claim_get(cid)["status"], "deep_verified")
 
     def test_H08_cited_extra_tool_evidence_changes_across_resume(self):
-        self.seed_many(30)
+        self.seed_many(80)
         extra = self.event("补充证据：确认要在本机归档")
         seen = {}
 

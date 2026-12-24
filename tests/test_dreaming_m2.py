@@ -52,7 +52,80 @@ class ScriptedClient:
 
 
 def _payload_from_user(content):
+    import re as _re
     text = str(content or "")
+    if "## Events" in text:
+        events = []
+        in_events = False
+        for line in text.splitlines():
+            if line.strip() == "## Events":
+                in_events = True
+                continue
+            if in_events and line.startswith("## "):
+                break
+            if in_events and line.startswith("- "):
+                m = _re.search(r"#(\d+)\b", line)
+                if m:
+                    events.append({"id": int(m.group(1)), "text": line})
+        return {"batch": {"events": events}}
+    if "### Batch " in text:
+        batches = []
+        cur = None
+        for line in text.splitlines():
+            if line.startswith("### Batch "):
+                cur = {"findings": []}
+                batches.append(cur)
+                continue
+            if cur is not None and line.startswith("- ["):
+                end = line.find("] ")
+                meta = line[3:end] if end > 3 else ""
+                stmt = line[end + 2:].strip() if end > 3 else line[2:].strip()
+                eids = [int(x) for x in _re.findall(r"#(\d+)", meta)]
+                cur["findings"].append({"statement": stmt, "event_ids": eids})
+        return {"batches": batches}
+    if "## Current Front Memory & Claims" in text or "## Stage A Findings" in text:
+        findings = []
+        claims = []
+        section = ""
+        for line in text.splitlines():
+            if line.startswith("## Stage A Findings"):
+                section = "findings"
+                continue
+            if line.startswith("## Current Front Memory & Claims"):
+                section = "claims"
+                continue
+            if line.startswith("## "):
+                section = ""
+                continue
+            if section == "findings" and line.startswith("- ["):
+                end = line.find("] ")
+                meta = line[3:end] if end > 3 else ""
+                stmt = line[end + 2:].strip() if end > 3 else line[2:].strip()
+                parts = [p.strip() for p in meta.split("|")]
+                fid = parts[0] if parts else ""
+                eids = [int(x) for x in _re.findall(r"#(\d+)", meta)]
+                findings.append({"id": fid, "statement": stmt, "event_ids": eids})
+            elif section == "claims" and line.startswith("- [clm_"):
+                end = line.find("] ")
+                meta = line[3:end] if end > 3 else ""
+                body = line[end + 2:].strip() if end > 3 else ""
+                parts = [p.strip() for p in meta.split("|")]
+                cid = parts[0] if parts else ""
+                ver = 1
+                status = ""
+                eids = []
+                for p in parts[1:]:
+                    if p.startswith("v") and p[1:].isdigit():
+                        ver = int(p[1:])
+                    elif p.startswith("ev:"):
+                        eids = [int(x) for x in _re.findall(r"#(\d+)", p)]
+                    elif p and p != "read-only":
+                        status = p
+                claims.append({
+                    "claim_id": cid, "version": ver, "status": status,
+                    "evidence": eids, "text": body,
+                })
+        return {"findings": findings, "claims": claims}
     idx = text.find("{")
     if idx < 0:
         return {}
@@ -618,6 +691,68 @@ class DreamingM2Tests(unittest.TestCase):
         self.assertIn("enabled", ops)
         self.assertIn("llm_configured", ops)
         self.assertIsInstance(ops["scopes"], list)
+
+    def test_clean_markdown_prompts_and_admission_rules(self):
+        import re as _re
+        from eventmem_core.deep_dreaming import STAGE_A_SYSTEM, STAGE_B_SYSTEM
+
+        self.assertIn("on-demand", STAGE_A_SYSTEM)
+        self.assertIn("open_questions", STAGE_A_SYSTEM)
+        self.assertIn("Front memory admission standard", STAGE_B_SYSTEM)
+        self.assertIn("one-off subtask outcomes", STAGE_B_SYSTEM)
+
+        mem, _ = self.make_mem()
+        mem.add_project("alpha")
+        e1 = mem.add_event("决定", "统一使用 UTF-8 LF", project="alpha", ts=1700000000.0)
+        e2 = mem.add_event("变更", "补充 LF 校验脚本", project="alpha", ts=1700086400.0)
+        e3 = mem.add_event("结果", "独立的新事件没有被已有 claim 引用", project="alpha", ts=1700172800.0)
+        mem.store.add_edge(e2, e1, "细化", 1.0, "human")
+        self.seed_claims(mem, "alpha", ["旧规则"], ts=1700000000.0)
+        existing = self.claims_by_text(mem, "alpha")["旧规则"]
+        # Confirm baseline matches current text -> Stage B must NOT duplicate last_confirmed.
+        mem.dreaming_engine().confirm_claim(existing["id"], now=1700001000.0)
+        existing = self.claims_by_text(mem, "alpha")["旧规则"]
+        # Also create a pending claim whose text diverged from its confirmed baseline.
+        self.refine_claim(mem, "alpha", existing, "旧规则 临时改写", "新证据", 1700090000.0)
+
+        client = DeepFakeClient(stage_a={
+            "findings": [{
+                "statement": "独立跨任务发现", "event_ids": [e3],
+                "kind": "pattern", "confidence": 0.9,
+            }],
+            "key_points": [],
+            "open_questions": [],
+        })
+        engine = deep_engine(mem, client=client)
+        run = engine.create_run({"current_project": "alpha", "mode": "all",
+                                 "context_tokens": 8192, "max_model_calls": 10})
+        self.assertEqual(run["status"], "ok", run.get("error"))
+
+        stage_a_calls = [c for c in client.calls if "blind discovery stage" in c[0]["content"]]
+        stage_b_calls = [c for c in client.calls if "validation and proposal stage" in c[0]["content"]]
+        self.assertEqual(len(stage_a_calls), 1)
+        # Orphan finding and existing claim fit together -> must stay in 1 Stage B batch!
+        self.assertEqual(len(stage_b_calls), 1)
+
+        a_user = stage_a_calls[0][1]["content"]
+        self.assertIn("## Events", a_user)
+        self.assertRegex(a_user, r"\[\d{4}-\d{2}-\d{2}\]")
+        self.assertIsNone(_re.search(r"1700000000\.\d+", a_user))
+        self.assertNotIn("context_tokens", a_user)
+        self.assertNotIn("max_model_calls", a_user)
+        self.assertNotIn('"viewpoint": "unknown"', a_user)
+        # Relation pointer stays compact without copying neighbor event body.
+        self.assertIn(f"#{e2}", a_user)
+        self.assertEqual(a_user.count("统一使用 UTF-8 LF"), 1)
+
+        b_user = stage_b_calls[0][1]["content"]
+        self.assertIn("## Stage A Findings", b_user)
+        self.assertIn("## Current Front Memory & Claims", b_user)
+        self.assertNotIn("context_tokens", b_user)
+        # Diverged pending claim shows last_confirmed once, and current text once.
+        self.assertEqual(b_user.count("旧规则 临时改写"), 1)
+        self.assertIn("last_confirmed", b_user)
+        self.assertEqual(b_user.count("独立跨任务发现"), 1)
 
 
 if __name__ == "__main__":

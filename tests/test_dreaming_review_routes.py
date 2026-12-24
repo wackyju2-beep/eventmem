@@ -59,16 +59,30 @@ class DeepReviewClient:
         self.calls.append([dict(m) for m in messages])
         system = str(messages[0].get("content") or "")
         if "blind discovery stage" in system:
-            payload = {}
+            import re as _re
             text = str(messages[1].get("content") or "")
-            start = text.find("{")
-            if start >= 0:
-                try:
-                    payload = json.loads(text[start:])
-                except ValueError:
-                    payload = {}
-            events = ((payload.get("batch") or {}).get("events") or [])
-            ids = [int(ev["id"]) for ev in events if ev.get("id") is not None]
+            ids = []
+            if "## Events" in text:
+                in_events = False
+                for line in text.splitlines():
+                    if line.strip() == "## Events":
+                        in_events = True
+                        continue
+                    if in_events and line.startswith("## "):
+                        break
+                    if in_events and line.startswith("- "):
+                        m = _re.search(r"#(\d+)\b", line)
+                        if m:
+                            ids.append(int(m.group(1)))
+            else:
+                start = text.find("{")
+                if start >= 0:
+                    try:
+                        payload = json.loads(text[start:])
+                    except ValueError:
+                        payload = {}
+                    events = ((payload.get("batch") or {}).get("events") or [])
+                    ids = [int(ev["id"]) for ev in events if ev.get("id") is not None]
             data = {"findings": [], "key_points": [], "open_questions": []}
             if ids:
                 data["findings"] = [{
@@ -280,12 +294,14 @@ class ReviewRoutesTests(unittest.TestCase):
         # The revision prompt carried the prior conversation and the feedback.
         request = client.calls[0]
         self.assertIn("revise exactly one pending memory claim", request[0]["content"])
-        request_body = json.loads(request[1]["content"])
-        self.assertEqual(request_body["feedback"], "更简洁一些")
-        self.assertIn("待审事实", request_body["conversation"])
-        self.assertIn("用户:", request_body["conversation"])
-        self.assertEqual(request_body["claim"]["id"], cid)
-        self.assertEqual(request_body["claim"]["version"], version)
+        request_body = request[1]["content"]
+        self.assertIn("## Claim to Revise", request_body)
+        self.assertIn(f"- ID: {cid} (v{version},", request_body)
+        self.assertIn("## Prior Discussion", request_body)
+        self.assertIn("待审事实", request_body)
+        self.assertIn("用户:", request_body)
+        self.assertIn("## User Feedback", request_body)
+        self.assertIn("更简洁一些", request_body)
 
         # Claim detail exposes the persisted conversation; pending change shows new text.
         status, detail = self.daemon.dream_route("GET", ["claims", cid], {})

@@ -765,6 +765,23 @@ class DreamingM1Tests(unittest.TestCase):
         self.assertIn("升级后偏好仍可写", mem2.front.system_prompt_block())
         self.assertIsNotNone(new_eid)
 
+    def test_incremental_prompt_uses_clean_markdown_user_message(self):
+        mem, _ = self.make_mem(DreamingPolicy(enabled=True))
+        mem.add_project("alpha")
+        mem.add_event("决定", "所有脚本使用 LF 换行", project="alpha", ts=1700000000.0)
+        client = ScriptedClient([[]])
+        res = mem.dreaming_engine(client=client).run_scope("alpha", "manual", now=1700000100.0)
+        self.assertEqual(res["status"], "ok", res)
+        sys_msg = client.messages[0][0]["content"]
+        usr_msg = client.messages[0][1]["content"]
+        self.assertIn("Front memory admission standard", sys_msg)
+        self.assertNotIn("Unprocessed changes:", sys_msg)
+        self.assertNotIn("Active/candidate claims:", sys_msg)
+        self.assertIn("## Current Claims", usr_msg)
+        self.assertIn("## Unprocessed Changes", usr_msg)
+        self.assertIn("所有脚本使用 LF 换行", usr_msg)
+        self.assertNotIn("1700000000", usr_msg)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -8,6 +8,7 @@ the management API.
 
 from __future__ import annotations
 
+import datetime
 import difflib
 import hashlib
 import json
@@ -1323,6 +1324,106 @@ class DreamingEngine:
         scoring.sort(key=lambda item: (item[0], item[1]), reverse=True)
         return [claim for _score, _idx, claim in scoring]
 
+    @staticmethod
+    def _fmt_date(ts: Any) -> str:
+        if ts is None or isinstance(ts, bool):
+            return ""
+        try:
+            val = float(ts)
+        except (TypeError, ValueError):
+            return ""
+        if val <= 0:
+            return ""
+        try:
+            return datetime.datetime.fromtimestamp(val).strftime("%Y-%m-%d")
+        except (OSError, OverflowError, ValueError):
+            return ""
+
+    @classmethod
+    def _format_change_md(cls, change: Mapping[str, Any]) -> str:
+        date_s = cls._fmt_date(change.get("ts"))
+        prefix = f"[{date_s}] " if date_s else ""
+        kind = str(change.get("kind") or "").strip()
+        eid = change.get("event_id")
+        payload = change.get("payload") if isinstance(change.get("payload"), Mapping) else {}
+        if kind == "event_add":
+            ev_kind = str(payload.get("kind") or "").strip()
+            text = str(payload.get("text") or "").strip().replace("\n", " ")
+            vp = str(payload.get("viewpoint") or "").strip()
+            vp_tag = f" [by:{vp}]" if vp and vp != "unknown" else ""
+            id_s = f"#{int(eid)} " if eid is not None else ""
+            k_s = f"({ev_kind}) " if ev_kind else ""
+            return f"- {prefix}{id_s}{k_s}{text}{vp_tag}"
+        if kind == "edge_insert":
+            src = payload.get("src")
+            dst = payload.get("dst")
+            rel = str(payload.get("rel") or "").strip()
+            if src is not None and dst is not None and rel:
+                return f"- {prefix}edge #{int(src)} -[{rel}]-> #{int(dst)}"
+        if kind == "event_forget" and eid is not None:
+            return f"- {prefix}forgotten #{int(eid)}"
+        if kind == "project_assign" and eid is not None:
+            return f"- {prefix}assigned #{int(eid)} to scope"
+        id_s = f"#{int(eid)} " if eid is not None else ""
+        detail = json.dumps(payload, ensure_ascii=False, default=str) if payload else ""
+        return f"- {prefix}{kind} {id_s}{detail}".rstrip()
+
+    @classmethod
+    def _render_incremental_user(cls, scope: str, changes: list[dict[str, Any]],
+                                 claims: list[dict[str, Any]],
+                                 index_claims: Optional[list[dict[str, Any]]] = None) -> str:
+        scope_label = "global" if scope == "*" else scope
+        lines: list[str] = [
+            "Process the unprocessed changes below. Return ONLY JSON intents.",
+            "",
+            f"## Scope: {scope_label}",
+            "",
+            "## Current Claims",
+        ]
+        if not claims:
+            lines.append("*(none)*")
+        else:
+            grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+            for c in claims:
+                key = (str(c.get("file") or ""), str(c.get("section") or ""))
+                grouped.setdefault(key, []).append(c)
+            for (file_name, section), items in grouped.items():
+                lines.append(f"### {file_name} / {section}")
+                for c in items:
+                    cid = str(c.get("claim_id") or c.get("id") or "")
+                    ver = c.get("version")
+                    status = str(c.get("status") or "")
+                    ev_ids = [f"#{int(x)}" for x in (c.get("evidence") or [])]
+                    meta = [cid]
+                    if ver is not None:
+                        meta.append(f"v{int(ver)}")
+                    if status:
+                        meta.append(status)
+                    if ev_ids:
+                        meta.append("ev: " + ", ".join(ev_ids))
+                    text = str(c.get("text") or "").strip().replace("\n", " ")
+                    lines.append(f"- [{' | '.join(meta)}] {text}")
+                    lc = c.get("last_confirmed")
+                    if isinstance(lc, Mapping):
+                        lc_text = str(lc.get("text") or "").strip().replace("\n", " ")
+                        if lc_text and lc_text != text:
+                            lines.append(f"  - last_confirmed (v{int(lc.get('version') or 0)}): {lc_text}")
+        if index_claims:
+            ids = ", ".join(str(c.get("claim_id")) for c in index_claims[:80])
+            lines.extend([
+                "",
+                f"## More Claims (total {len(index_claims)}; call list_claims(offset, limit) for details)",
+                ids,
+            ])
+        lines.extend(["", "## Unprocessed Changes"])
+        if not changes:
+            lines.append("*(none)*")
+        else:
+            for ch in changes:
+                if isinstance(ch, Mapping):
+                    lines.append(cls._format_change_md(ch))
+        return "\n".join(lines)
+
     def _system_prompt(self, scope: str, changes: list[dict[str, Any]],
                        claims: list[dict[str, Any]],
                        index_claims: Optional[list[dict[str, Any]]] = None) -> str:
@@ -1353,19 +1454,23 @@ class DreamingEngine:
             '{"intents": [...]} with zero or more intents.\n'
             f"Scope: {scope!r}. Managed files: {', '.join(schema)}. Allowed sections per file: "
             f"{json.dumps({f: list(FILE_SECTIONS[f]) for f in files})}.\n"
-            "ADD must include a valid 'section' enum value. Every modification of an existing "
+            "Front memory admission standard:\n"
+            "- Managed Markdown files are concise, durable front memory injected into future "
+            "sessions — NOT a log of every event. Specific task details stay in event recall.\n"
+            "- Most routine events need no change: return {\"intents\": []} unless an event "
+            "corrects/updates/retires an existing claim or establishes a reusable, cross-task "
+            "project rule, pitfall, stable fact, or explicit user preference.\n"
+            "- Do NOT ADD one-off subtask results, per-task numbers, drafts, or subtask-level "
+            "open tails. Prefer updating an existing claim over adding a near-duplicate.\n"
+            "Mechanics:\n"
+            "- ADD must include a valid 'section' enum value. Every modification of an existing "
             "claim must include its exact current 'base_version' and at least one event_id "
             "from this scope as evidence. Never invent event ids or claim ids. RETIRE is a "
             "proposed deletion and will not delete immediately. Human-confirmed preferences "
             "may only be overwritten automatically when new evidence contains an explicit "
             "user correction or a first-person long-term preference; otherwise propose a "
             "refinement.\n"
-            f"Intent examples: {json.dumps(examples, ensure_ascii=False)}\n"
-            f"Active/candidate claims: {json.dumps(claims, ensure_ascii=False)}\n"
-            + (f"Claim index (ids only; call list_claims(offset, limit) for full entries; "
-               f"total {len(index_claims)}): {json.dumps([str(c.get('claim_id')) for c in index_claims[:80]], ensure_ascii=False)}\n"
-               if index_claims else "")
-            + f"Unprocessed changes: {json.dumps(changes, ensure_ascii=False, default=str)}"
+            f"Intent examples: {json.dumps(examples, ensure_ascii=False)}"
         )
 
     # ------------------------------------------------------------ parse/apply
@@ -1911,7 +2016,8 @@ class DreamingEngine:
                          "content": self._system_prompt(scope, subset, full_claims,
                                                         index_claims=index_claims)},
                         {"role": "user",
-                         "content": "Process the unprocessed changes now. Return JSON intents."},
+                         "content": self._render_incremental_user(
+                             scope, subset, full_claims, index_claims=index_claims)},
                     ]
                     return msgs, full_claims
 
@@ -2599,17 +2705,26 @@ class DreamingEngine:
                 raise DreamingLLMError("dreaming model is not configured")
             prior = self._claim_conversation(claim)
             history = _conversation_history_text(prior)
-            payload = {
-                "claim": {
-                    "id": claim["id"], "scope": claim["scope"],
-                    "file": claim["file"], "section": claim["section"],
-                    "text": claim["text"], "status": claim["status"],
-                    "version": int(claim["version"]),
-                },
-                "evidence": self._claim_evidence_summary(claim),
-                "conversation": history,
-                "feedback": question,
-            }
+            ev_lines: list[str] = []
+            for ev in self._claim_evidence_summary(claim):
+                if isinstance(ev, Mapping):
+                    date_s = self._fmt_date(ev.get("ts"))
+                    prefix = f"[{date_s}] " if date_s else ""
+                    eid = ev.get("event_id", ev.get("id"))
+                    id_s = f"#{int(eid)} " if eid is not None else ""
+                    kind = f"({ev.get('kind')}) " if ev.get("kind") else ""
+                    ev_lines.append(f"- {prefix}{id_s}{kind}{str(ev.get('text') or '').strip()}")
+            user_lines = [
+                "## Claim to Revise",
+                f"- ID: {claim['id']} (v{int(claim['version'])}, {claim['status']})",
+                f"- Target: {claim['scope']} / {claim['file']} / {claim['section']}",
+                f"- Current text: {claim['text']}",
+            ]
+            if ev_lines:
+                user_lines.extend(["", "## Cited Evidence", *ev_lines])
+            if history:
+                user_lines.extend(["", "## Prior Discussion", history])
+            user_lines.extend(["", "## User Feedback", question])
             system = (
                 "You revise exactly one pending memory claim for eventmem Dreaming. "
                 "Use the conversation history and cited evidence; never invent facts or "
@@ -2619,7 +2734,7 @@ class DreamingEngine:
             )
             messages = [
                 {"role": "system", "content": system},
-                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+                {"role": "user", "content": "\n".join(user_lines)},
             ]
             message = self.client.complete(messages)
             if not isinstance(message, Mapping):

@@ -1,6 +1,7 @@
 """Deep Dreaming (v0.7.0 M2): two-stage, range-based, reviewable dreaming."""
 from __future__ import annotations
 
+import datetime
 import difflib
 import hashlib
 import inspect
@@ -73,6 +74,142 @@ def _now(value: Optional[float] = None) -> float:
 def _est_tokens(text: Any) -> int:
     raw = text if isinstance(text, str) else json.dumps(text, ensure_ascii=False, default=str)
     return max(1, int(len(raw) / 2.5 + 0.999))
+
+
+def _fmt_date(ts: Any) -> str:
+    if ts is None or isinstance(ts, bool):
+        return ""
+    try:
+        val = float(ts)
+    except (TypeError, ValueError):
+        return ""
+    if val <= 0:
+        return ""
+    try:
+        return datetime.datetime.fromtimestamp(val).strftime("%Y-%m-%d")
+    except (OSError, OverflowError, ValueError):
+        return ""
+
+
+def _fmt_scope_lines(scope: Mapping[str, Any], *, include_modifiable: bool = False) -> list[str]:
+    project = str(scope.get("project") or "*")
+    proj_label = "All projects" if project == "*" else project
+    lines = [f"- Project: {proj_label}"]
+    mode = str(scope.get("mode") or "all")
+    after_s = _fmt_date(scope.get("after_ts"))
+    before_s = _fmt_date(scope.get("before_ts"))
+    if after_s or before_s:
+        lines.append(f"- Time range: {after_s or 'start'} to {before_s or 'now'}")
+    elif mode == "since_last":
+        lines.append("- Range: since last run")
+    if include_modifiable:
+        targets = [str(t) for t in (scope.get("modifiable_targets") or []) if str(t).strip()]
+        if targets:
+            lines.append(f"- Modifiable targets: {', '.join(targets)}")
+        else:
+            lines.append("- Modifiable targets: none (read-only)")
+    return lines
+
+
+def _fmt_ids(ids: Any) -> str:
+    items: list[str] = []
+    for x in ids or []:
+        try:
+            items.append(f"#{int(x)}")
+        except (TypeError, ValueError):
+            continue
+    return ", ".join(items)
+
+
+def _fmt_event_md(ev: Mapping[str, Any], *, include_project: bool = False) -> str:
+    eid = ev.get("id")
+    parts: list[str] = []
+    date_s = _fmt_date(ev.get("ts"))
+    if date_s:
+        parts.append(f"[{date_s}]")
+    if eid is not None:
+        parts.append(f"#{int(eid)}")
+    kind = str(ev.get("kind") or "").strip()
+    if kind:
+        parts.append(f"({kind})")
+    text = str(ev.get("text") or "").strip().replace("\n", " ")
+    if include_project:
+        proj = str(ev.get("project") or ev.get("project_name") or "").strip()
+        if proj and proj != "*":
+            parts.append(f"[{proj}]")
+    vp = str(ev.get("viewpoint") or "").strip()
+    if vp and vp != "unknown":
+        parts.append(f"[by:{vp}]")
+    if ev.get("valid") is False:
+        parts.append("[invalid]")
+    line = "- " + " ".join(parts)
+    if text:
+        line += f" {text}"
+    rels = ev.get("relations") or []
+    rel_tags: list[str] = []
+    seen_tags: set[str] = set()
+    for r in rels:
+        if not isinstance(r, Mapping):
+            continue
+        rel_name = str(r.get("rel") or "").strip()
+        rid = r.get("event_id")
+        direction = str(r.get("dir") or "")
+        if not rel_name or rid is None:
+            continue
+        tag = f"←{rel_name} #{int(rid)}" if direction == "in" else f"{rel_name}→#{int(rid)}"
+        if tag not in seen_tags:
+            seen_tags.add(tag)
+            rel_tags.append(tag)
+    if rel_tags:
+        line += f" [{', '.join(rel_tags)}]"
+    return line
+
+
+def _fmt_finding_md(finding: Mapping[str, Any], *, fallback_id: str = "") -> str:
+    fid = str(finding.get("id") or fallback_id or "").strip()
+    kind = str(finding.get("kind") or "").strip()
+    conf = finding.get("confidence")
+    ids_s = _fmt_ids(finding.get("event_ids"))
+    tags: list[str] = []
+    if fid:
+        tags.append(fid)
+    if kind:
+        tags.append(kind)
+    if isinstance(conf, (int, float)) and not isinstance(conf, bool):
+        tags.append(f"conf={conf:.2f}")
+    if ids_s:
+        tags.append(ids_s)
+    stmt = str(finding.get("statement") or "").strip().replace("\n", " ")
+    prefix = f"[{' | '.join(tags)}] " if tags else ""
+    return f"- {prefix}{stmt}"
+
+
+def _fmt_claim_md(claim: Mapping[str, Any]) -> str:
+    cid = str(claim.get("claim_id") or claim.get("id") or "").strip()
+    ver = claim.get("version")
+    status = str(claim.get("status") or "").strip()
+    ev_s = _fmt_ids(claim.get("evidence"))
+    meta: list[str] = []
+    if cid:
+        meta.append(cid)
+    if ver is not None:
+        meta.append(f"v{int(ver)}")
+    if status:
+        meta.append(status)
+    if ev_s:
+        meta.append(f"ev: {ev_s}")
+    if claim.get("modifiable") is False:
+        meta.append("read-only")
+    text = str(claim.get("text") or "").strip().replace("\n", " ")
+    line = f"- [{' | '.join(meta)}] {text}"
+    lc = claim.get("last_confirmed")
+    if isinstance(lc, Mapping):
+        lc_text = str(lc.get("text") or "").strip().replace("\n", " ")
+        if lc_text and lc_text != text:
+            lc_ver = lc.get("version")
+            lc_label = f"v{int(lc_ver)}" if lc_ver is not None else "baseline"
+            line += f"\n  - last_confirmed ({lc_label}): {lc_text}"
+    return line
 
 
 def _bounded_tool_content(result: Any) -> str:
@@ -165,25 +302,50 @@ def _normalize_text(file: str, new_text: str) -> str:
 
 
 STAGE_A_SYSTEM = """You are the blind discovery stage of EventMem Deep Dreaming.
-Read ONLY the raw events supplied in this request and any results returned by the read-only memory tools.
-You must NOT assume, request, or rely on existing Markdown summaries, existing claims, prior Dreaming runs, or previous conclusions; none of them are provided here. Keep an independent mind.
-Return a single JSON object (no prose, no Markdown fence) with this shape:
+Read ONLY the raw chronological events supplied in this request and any read-only memory tool results.
+Do NOT assume or rely on existing Markdown summaries, existing claims, or prior runs; none are provided here.
+
+Purpose & memory division of labor:
+- EventMem already keeps every raw event for on-demand search/recall. Single-task history, per-item numbers, intermediate drafts, and subtask troubleshooting stay in the event stream.
+- Extract ONLY durable, cross-task, project-level insights that are easy to miss when buried across events:
+  1. Recurring workflows, conventions, and design/writing standards.
+  2. Reusable environment/tooling pitfalls and fixes.
+  3. Stable project-wide facts or schedules shared across tasks.
+  4. Explicit user preferences, corrections, or contradictions where a newer decision supersedes an older one.
+
+Exclusions:
+- Do NOT summarize one-off subtask outcomes, per-experiment/per-task figures, verification counts, or draft revisions.
+- Read events in chronological order: later finalization, delivery, or closure events supersede earlier "to check / pending" notes on the same subtask.
+- Do NOT report subtask-level loose ends as open_questions; leave open_questions as [] unless there is a genuine project-wide ambiguity affecting future work.
+- Returning an empty findings list is better than padding with routine task logs.
+
+Return a single JSON object (no prose, no Markdown fence):
 {
   "findings": [
-    {"statement": "concise evidence-based finding", "event_ids": [1, 2], "kind": "preference|fact|decision|constraint|pattern|contradiction", "confidence": 0.0}
+    {"statement": "concise evidence-based project-level insight", "event_ids": [1, 2], "kind": "preference|fact|decision|constraint|pattern|contradiction", "confidence": 0.0}
   ],
-  "key_points": ["short traceable point for later cross-batch synthesis"],
-  "open_questions": ["question worth checking against current memory"]
+  "key_points": ["short traceable point for cross-batch synthesis, or omit routine detail"],
+  "open_questions": []
 }
 Rules:
-- Every finding MUST include at least one valid event_id from the supplied events or tool results. Never invent or cite an out-of-scope event_id.
-- Cite concrete event IDs for every claim; prefer multiple pieces of evidence when available.
-- If a batch shows only weak or no signal, return an empty findings list rather than guessing.
-- If the scope is incomplete/batched, keep key_points traceable with event IDs so later batches can be reconciled.
+- Every finding MUST cite at least one valid event_id from the supplied events or tool results. Never invent or cite out-of-scope IDs.
+- Prefer multiple supporting events when a pattern spans tasks.
 """
 
 STAGE_B_SYSTEM = """You are the validation and proposal stage of EventMem Deep Dreaming.
-You receive Stage A findings, the current managed documents, existing claim metadata (including pending items and the last confirmed baseline), and their evidence. You may use read-only memory tools to verify evidence.
+You receive Stage A project-level findings and the current managed front memory (with claim IDs, versions, statuses, and cited evidence). You may call read-only memory tools to verify evidence.
+
+Front memory admission standard (be conservative and high-precision):
+- `context.md`, `summary.md`, and `user-preferences.md` are concise front memory injected into future sessions — NOT a summary of every event. Specific task records remain in EventMem for on-demand recall.
+- Every proposal MUST do one of two things:
+  1. Update, correct, deduplicate, merge, or retire an existing claim that is outdated, inaccurate, too narrow, conflicting, or superseded (`MODIFY` / `DELETE` / `MERGE`).
+  2. `ADD` a genuinely missing project-wide blind spot: a durable workflow, convention, tooling pitfall, or stable cross-task fact that would cause repeated mistakes or omissions if absent.
+- Hard exclusions for `ADD`:
+  - Do NOT add one-off subtask outcomes, per-experiment/per-task metrics, table/cell counts, or draft histories.
+  - Do NOT add subtask-level unresolved questions into `open`. `open` is strictly for active project-wide blockers (never subtask tails or already-delivered/superseded work).
+  - Do NOT duplicate an existing claim in another section; prefer `MODIFY` on the existing claim instead.
+- Match the language and concise style of the existing document. Prefer sections `context`, `facts`, `decisions`, `constraints`, `workflow`, or `other` for `context.md`.
+
 Return a single JSON object (no prose, no Markdown fence):
 {
   "verifications": [
@@ -208,20 +370,21 @@ Return a single JSON object (no prose, no Markdown fence):
   ]
 }
 Strict rules:
-- A verification ONLY clears a pending claim whose text needs NO change at all. Require the exact claim_id and base_version shown in the context. Never verify a non-pending claim.
-- ANY text change, even one word or whitespace, or a deletion, MUST be a proposal; never verify and propose the same claim_id in one response.
-- Respect modifiable targets in the context. Claims marked modifiable=false are read-only: never verify or propose against them. Never modify another project unless its target is explicitly modifiable.
+- A verification ONLY clears a `pending` claim whose text needs NO change at all. Require the exact `claim_id` and `base_version` shown. Never verify a non-pending claim.
+- ANY text change, even one word or whitespace, or a deletion, MUST be a proposal; never verify and propose the same `claim_id` in one response.
+- Respect `modifiable` / `read-only` labels. Read-only claims cannot be verified or proposed against. Never modify another project unless explicitly modifiable.
 - All event IDs must be real IDs from the selected scope/tool results; never forge or cite out-of-scope IDs.
-- For a newly added list item use operation ADD and a valid section enum. For modifying/deleting an existing claim, use its claim_id.
-- Deletion (DELETE), merging (MERGE), splitting (SPLIT) and uncertain hypotheses (UNCERTAIN) require human review. MERGE must list the other source claim_ids in merge_claim_ids; SPLIT must list atomic statements in parts; UNCERTAIN may set claim_id null for a new candidate hypothesis.
-- For a human_confirmed user-preferences.md entry, a proposal is allowed only when the new evidence contains an explicit user correction. Pure cross-project inference must not silently overwrite it.
-- Any user-preferences.md change is reviewed by a human; set requires_human_review=true.
-- Older evidence/conflicting projects must not be promoted into a global preference unless explicitly supported by the evidence and allowed by modifiable targets.
+- For a new list item use operation `ADD` and a valid section enum. For modifying/deleting an existing claim, use its `claim_id`.
+- `DELETE`, `MERGE`, `SPLIT`, and `UNCERTAIN` require human review. `MERGE` lists the other source claim_ids in `merge_claim_ids`; `SPLIT` lists atomic statements in `parts`; `UNCERTAIN` may set `claim_id` to null.
+- For a `human_confirmed` `user-preferences.md` entry, a proposal is allowed only when new evidence contains an explicit user correction. Pure cross-project inference must not overwrite it.
+- Any `user-preferences.md` change requires human review (`requires_human_review=true`).
+- Older evidence or conflicting projects must not be promoted into a global preference unless explicitly supported and allowed.
 - Return empty arrays when nothing needs verification or change. Valid JSON only.
 """
 
 FOLLOWUP_SYSTEM = """You are the isolated follow-up workspace of an existing EventMem Deep Dreaming run.
-You see the same scope, Stage A findings, current documents, claims, and previous proposals as that run. The user asks a follow-up question. Use read-only memory tools if needed.
+You see the same scope, Stage A findings, claims, and previous proposals as that run. The user asks a follow-up question. Use read-only memory tools if needed.
+Apply the same conservative front-memory standard: keep single-task history and subtask tails in event recall, and only propose durable project-level updates or corrections.
 Return a single JSON object with keys "proposals" (same schema as Deep Dreaming proposals) and optionally "answer" (short explanation for the user). Never write documents, never modify files, and never include anything outside the run's permission/scope.
 Old proposal revisions are invalid; you may propose a new revision for any still-open item. All event IDs must be real and within the same selected scope; respect modifiable targets. Return valid JSON only.
 """
@@ -593,17 +756,17 @@ class DeepDreamingEngine:
                 if allowed_ids is not None and int(edge["src"]) not in allowed_ids:
                     continue
                 relations.append({
-                    "rel": edge.get("rel"), "event_id": int(edge["src"]),
-                    "ts": edge.get("src_ts"),
-                    "text": str(edge.get("src_text") or "")[:80],
+                    "dir": "in",
+                    "rel": edge.get("rel"),
+                    "event_id": int(edge["src"]),
                 })
             for edge in self.store.edges_from(eid)[:4]:
                 if allowed_ids is not None and int(edge["dst"]) not in allowed_ids:
                     continue
                 relations.append({
-                    "rel": edge.get("rel"), "event_id": int(edge["dst"]),
-                    "ts": edge.get("dst_ts"),
-                    "text": str(edge.get("dst_text") or "")[:80],
+                    "dir": "out",
+                    "rel": edge.get("rel"),
+                    "event_id": int(edge["dst"]),
                 })
         except Exception:  # noqa: BLE001 - relations are optional context
             relations = []
@@ -620,8 +783,7 @@ class DeepDreamingEngine:
 
     def _render_event_line(self, ev: Mapping[str, Any],
                            allowed_ids: Optional[set[int]] = None) -> str:
-        return json.dumps(self._event_payload(ev, allowed_ids), ensure_ascii=False,
-                          separators=(",", ":"), default=str)
+        return _fmt_event_md(self._event_payload(ev, allowed_ids))
 
     def _stage_a_payload(self, scope: Mapping[str, Any], events: list[dict[str, Any]],
                          allowed_ids: set[int], index: int, total: int) -> dict[str, Any]:
@@ -633,11 +795,44 @@ class DeepDreamingEngine:
         }
 
     @staticmethod
-    def _stage_a_base_messages(scope: Mapping[str, Any], payload: Mapping[str, Any]) -> list[dict[str, Any]]:
-        wrapper = "Read this event batch independently. Return the JSON findings object.\n"
+    def _render_stage_a_user(scope: Mapping[str, Any], payload: Mapping[str, Any],
+                             prior: Optional[Mapping[str, Any]] = None) -> str:
+        batch = payload.get("batch") or {}
+        events = batch.get("events") or []
+        include_proj = bool(scope.get("project") == "*" or scope.get("cross_project_read"))
+        lines: list[str] = [
+            "Read this event batch chronologically and independently. Return the JSON findings object.",
+            "",
+            "## Scope",
+            *_fmt_scope_lines(scope),
+            f"- Batch: {int(batch.get('index') or 1)}/{int(batch.get('total') or 1)} ({len(events)} events)",
+        ]
+        custom = str(payload.get("custom_prompt") or "").strip()
+        if custom:
+            lines.extend(["", "## Custom Instructions", custom])
+        if prior and any(prior.values()):
+            lines.extend([
+                "",
+                "## Prior Batch Notes (reference only; re-check event IDs in this batch)",
+            ])
+            for f in prior.get("findings") or []:
+                if isinstance(f, Mapping):
+                    lines.append(_fmt_finding_md(f))
+            for kp in prior.get("key_points") or []:
+                lines.append(f"- Key point: {str(kp).strip()}")
+            for oq in prior.get("open_questions") or []:
+                lines.append(f"- Open question: {str(oq).strip()}")
+        lines.extend(["", "## Events"])
+        for ev in events:
+            if isinstance(ev, Mapping):
+                lines.append(_fmt_event_md(ev, include_project=include_proj))
+        return "\n".join(lines)
+
+    @classmethod
+    def _stage_a_base_messages(cls, scope: Mapping[str, Any], payload: Mapping[str, Any]) -> list[dict[str, Any]]:
         return [
             {"role": "system", "content": STAGE_A_SYSTEM},
-            {"role": "user", "content": wrapper + json.dumps(payload, ensure_ascii=False)},
+            {"role": "user", "content": cls._render_stage_a_user(scope, payload)},
         ]
 
     @staticmethod
@@ -1920,11 +2115,7 @@ class DeepDreamingEngine:
             return base_messages
         limit = int(scope["context_tokens"])
         while any(prior.values()):
-            payload_with_prior = dict(payload)
-            payload_with_prior["prior_batches"] = prior
-            user = ("Read this event batch independently. Prior batches are provided only as "
-                    "traceable notes; re-check concrete event IDs in this batch. Return the JSON "
-                    "findings object.\n" + json.dumps(payload_with_prior, ensure_ascii=False))
+            user = self._render_stage_a_user(scope, payload, prior=prior)
             messages = [{"role": "system", "content": STAGE_A_SYSTEM},
                         {"role": "user", "content": user}]
             total = (_est_tokens(messages) + _est_tokens(_STAGE_A_TOOLS)
@@ -1979,14 +2170,77 @@ class DeepDreamingEngine:
     def _stage_b_messages(self, scope: Mapping[str, Any], context: Mapping[str, Any],
                           claims: list[dict[str, Any]],
                           findings: Optional[list[dict[str, Any]]] = None) -> list[dict[str, Any]]:
-        batch_context = dict(context)
-        batch_context["claims"] = list(claims)
-        batch_context["documents"] = self._stage_b_documents(context, claims)
-        batch_context["findings"] = list(findings or [])
+        findings_list = list(findings or [])
+        docs = self._stage_b_documents(context, claims)
+        include_proj = bool(scope.get("project") == "*" or scope.get("cross_project_read"))
+        lines: list[str] = [
+            "Validate pending claims and propose only high-value front-memory updates. Return JSON only.",
+            "",
+            "## Scope",
+            *_fmt_scope_lines(scope, include_modifiable=True),
+        ]
+        custom = str(context.get("custom_prompt") or "").strip()
+        if custom:
+            lines.extend(["", "## Custom Instructions", custom])
+        if findings_list:
+            lines.extend(["", f"## Stage A Findings ({len(findings_list)})"])
+            for idx, finding in enumerate(findings_list):
+                if isinstance(finding, Mapping):
+                    lines.append(_fmt_finding_md(finding, fallback_id=f"f{idx}"))
+        open_qs = [str(q).strip() for q in (context.get("open_questions") or []) if str(q).strip()]
+        if open_qs:
+            lines.extend(["", "## Stage A Open Questions"])
+            for q in open_qs:
+                lines.append(f"- {q}")
+
+        lines.extend(["", "## Current Front Memory & Claims"])
+        claims_by_doc: dict[str, list[dict[str, Any]]] = {}
+        for c in claims:
+            if not isinstance(c, Mapping):
+                continue
+            key = f"{c.get('scope')}|{c.get('file')}"
+            claims_by_doc.setdefault(key, []).append(dict(c))
+        doc_keys = list(dict.fromkeys(list(docs.keys()) + list(claims_by_doc.keys())))
+        if not doc_keys:
+            lines.append("*(none)*")
+        for key in doc_keys:
+            doc_scope, file_name = key.split("|", 1) if "|" in key else (str(scope.get("project") or "*"), key)
+            access = "modifiable" if self._can_modify(scope, doc_scope, file_name) else "read-only"
+            scope_label = "global" if doc_scope == "*" else doc_scope
+            lines.extend(["", f"### {scope_label} / {file_name} ({access})"])
+            doc_claims = claims_by_doc.get(key) or []
+            if doc_claims:
+                if file_name == SUMMARY_FILE:
+                    for c in doc_claims:
+                        lines.append(_fmt_claim_md(c))
+                else:
+                    by_sec: dict[str, list[dict[str, Any]]] = {}
+                    for c in doc_claims:
+                        sec = str(c.get("section") or DEFAULT_SECTION.get(file_name, "context"))
+                        by_sec.setdefault(sec, []).append(c)
+                    for sec, sec_claims in by_sec.items():
+                        lines.append(f"#### {sec}")
+                        for c in sec_claims:
+                            lines.append(_fmt_claim_md(c))
+            else:
+                raw_doc = str(docs.get(key) or "").strip()
+                lines.append(raw_doc if raw_doc else "*(empty)*")
+
+        ev_map: dict[int, dict[str, Any]] = {}
+        for c in claims:
+            if not isinstance(c, Mapping):
+                continue
+            for ev in c.get("evidence_events") or []:
+                if isinstance(ev, Mapping) and ev.get("id") is not None:
+                    ev_map[int(ev["id"])] = dict(ev)
+        if ev_map:
+            lines.extend(["", "## Cited Claim Evidence"])
+            for ev in sorted(ev_map.values(), key=lambda e: (float(e.get("ts") or 0.0), int(e["id"]))):
+                lines.append(_fmt_event_md(ev, include_project=include_proj))
+
         return [
             {"role": "system", "content": STAGE_B_SYSTEM},
-            {"role": "user", "content": "Validate pending claims and propose any text changes. Return JSON only.\n"
-             + json.dumps(batch_context, ensure_ascii=False)},
+            {"role": "user", "content": "\n".join(lines)},
         ]
 
     def _plan_stage_b_batches(self, scope: Mapping[str, Any],
@@ -2039,8 +2293,23 @@ class DeepDreamingEngine:
             else:
                 assigned[target].append(finding)
         if orphans:
-            chunks.append([])
-            assigned.append(orphans)
+            if not chunks:
+                chunks.append([])
+                assigned.append(orphans)
+            else:
+                remaining: list[dict[str, Any]] = []
+                for orphan in orphans:
+                    placed = False
+                    for idx in range(len(chunks)):
+                        if fits(chunks[idx], assigned[idx] + [orphan]):
+                            assigned[idx].append(orphan)
+                            placed = True
+                            break
+                    if not placed:
+                        remaining.append(orphan)
+                if remaining:
+                    chunks.append([])
+                    assigned.append(remaining)
 
         batches: list[dict[str, Any]] = []
         queue: list[tuple[list[dict[str, Any]], list[dict[str, Any]]]] = [
@@ -2284,14 +2553,32 @@ class DeepDreamingEngine:
                         "open_questions": list(b.get("open_questions") or []),
                     } for b in (detail.get("batch_findings") or [])]
                     limit = int(scope["context_tokens"])
-                    synth_payload = json.dumps({
-                        "scope": self._public_scope(scope),
-                        "batches": synth_batches,
-                        "custom_prompt": scope.get("custom_prompt") or "",
-                    }, ensure_ascii=False)
+                    synth_lines: list[str] = [
+                        "Reconcile these batch findings into the final Stage A JSON object. Preserve concrete event_ids and drop single-task trivia.",
+                        "",
+                        "## Scope",
+                        *_fmt_scope_lines(scope),
+                    ]
+                    custom = str(scope.get("custom_prompt") or "").strip()
+                    if custom:
+                        synth_lines.extend(["", "## Custom Instructions", custom])
+                    for sb in synth_batches:
+                        bidx = int(sb.get("batch_index") or 0) + 1
+                        synth_lines.extend(["", f"### Batch {bidx}"])
+                        sb_findings = sb.get("findings") or []
+                        if sb_findings:
+                            for f in sb_findings:
+                                if isinstance(f, Mapping):
+                                    synth_lines.append(_fmt_finding_md(f))
+                        else:
+                            synth_lines.append("*(no findings)*")
+                        for kp in sb.get("key_points") or []:
+                            synth_lines.append(f"- Key point: {str(kp).strip()}")
+                        for oq in sb.get("open_questions") or []:
+                            synth_lines.append(f"- Open question: {str(oq).strip()}")
                     messages = [
                         {"role": "system", "content": STAGE_A_SYSTEM},
-                        {"role": "user", "content": "Reconcile these batch findings into the final Stage A JSON object. Preserve concrete event_ids and key traceability.\n" + synth_payload},
+                        {"role": "user", "content": "\n".join(synth_lines)},
                     ]
                     total = (_est_tokens(messages) + _est_tokens(_STAGE_A_TOOLS)
                              + int(scope["max_output_tokens"]))
@@ -2691,15 +2978,9 @@ class DeepDreamingEngine:
             return out
 
         compact: dict[str, Any] = {
-            "scope": context.get("scope"),
-            "followup_question": question,
             "prior_proposals": list(prior_open)[-8:],
             "findings": ranked_findings,
             "open_questions": list(context.get("open_questions") or [])[:10],
-            "custom_prompt": context.get("custom_prompt") or "",
-            "documents": {},
-            "documents_note": "Documents were omitted to stay within budget; use read_project/list_claims/read_evidence.",
-            "claims_total": len(claims),
             "claims_index": [
                 {"claim_id": c.get("claim_id"), "file": c.get("file"),
                  "section": c.get("section"), "status": c.get("status")}
@@ -2707,12 +2988,57 @@ class DeepDreamingEngine:
             ],
             "claims": [compact_claim(c) for c in ranked_claims],
         }
+        include_proj = bool(scope.get("project") == "*" or scope.get("cross_project_read"))
         limit = int(scope["context_tokens"])
         while True:
+            flines: list[str] = [
+                "Answer the follow-up using the isolated run workspace and return JSON proposals. Use read-only tools for more detail if needed.",
+                "",
+                "## Scope",
+                *_fmt_scope_lines(scope, include_modifiable=True),
+                "",
+                "## Follow-up Question",
+                question,
+            ]
+            custom = str(context.get("custom_prompt") or "").strip()
+            if custom:
+                flines.extend(["", "## Custom Instructions", custom])
+            if compact["prior_proposals"]:
+                flines.extend(["", "## Open Proposals"])
+                for p in compact["prior_proposals"]:
+                    cid = str(p.get("claim_id") or "")
+                    op = str(p.get("operation") or "")
+                    target = f"{p.get('file')}/{p.get('section')}"
+                    text = str(p.get("new_text") or "").strip().replace("\n", " ")
+                    reason = str(p.get("reason") or "").strip().replace("\n", " ")
+                    flines.append(f"- [{cid} | {op} | {target}] {text}" + (f" (reason: {reason})" if reason else ""))
+            if compact["findings"]:
+                flines.extend(["", "## Stage A Findings"])
+                for f in compact["findings"]:
+                    if isinstance(f, Mapping):
+                        flines.append(_fmt_finding_md(f))
+            if compact["open_questions"]:
+                flines.extend(["", "## Stage A Open Questions"])
+                for oq in compact["open_questions"]:
+                    flines.append(f"- {str(oq).strip()}")
+            flines.extend([
+                "",
+                f"## Claims ({len(compact['claims'])}/{len(claims)} shown; use read_project/list_claims/read_evidence for more)",
+            ])
+            for c in compact["claims"]:
+                flines.append(f"- {c.get('file')}/{c.get('section')} " + _fmt_claim_md(c)[2:])
+                for ev in c.get("evidence_events") or []:
+                    if isinstance(ev, Mapping):
+                        flines.append("  " + _fmt_event_md(ev, include_project=include_proj))
+            if compact["claims_index"]:
+                idx_s = ", ".join(
+                    f"{x.get('claim_id')}({x.get('file')}/{x.get('section')},{x.get('status')})"
+                    for x in compact["claims_index"]
+                )
+                flines.extend(["", "## Claims Index", idx_s])
             messages = [
                 {"role": "system", "content": FOLLOWUP_SYSTEM},
-                {"role": "user", "content": "Answer the follow-up using the isolated run workspace and return JSON proposals. Use read-only tools for more detail if needed.\n"
-                 + json.dumps(compact, ensure_ascii=False)},
+                {"role": "user", "content": "\n".join(flines)},
             ]
             if self._request_tokens(messages, _READ_TOOLS,
                                     int(scope["max_output_tokens"])) <= limit:
