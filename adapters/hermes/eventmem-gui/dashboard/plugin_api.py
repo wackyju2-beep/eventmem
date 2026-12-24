@@ -83,7 +83,8 @@ def forward(method: str, path: str, *, query: str = "", body: Optional[bytes] = 
     Deliberately free of FastAPI so the proxy can be tested against a plain HTTP server,
     and so a bare interpreter can import this module without the dashboard's dependencies.
     """
-    url = f"{base or daemon_url()}/{path.lstrip('/')}"
+    quoted = urllib.parse.quote(path.lstrip("/"), safe="/")
+    url = f"{base or daemon_url()}/{quoted}"
     if query:
         url += "?" + query.lstrip("?")
     headers = {"User-Agent": "eventmem-dashboard-proxy/1"}

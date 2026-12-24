@@ -199,10 +199,10 @@ async function handleRequest(msg) {
     const sessionId = resolveSessionId(params) || resolveSessionId(args) || FALLBACK_SESSION
     const meta = params._meta && typeof params._meta === 'object' ? params._meta : {}
     const rootMeta = String(meta['antigravity.google/root_conversation_id'] || meta.rootConversationId || '').trim()
-    const convMeta = String(meta.conversation_id || meta.conversationId || '').trim()
+    const convMeta = String(meta['antigravity.google/conversation_id'] || meta.conversation_id || meta.conversationId || '').trim()
     const isSubagent = Boolean(rootMeta && convMeta && rootMeta !== convMeta)
     try {
-      const outcome = await tool.execute(args, { sessionId, isSubagent })
+      const outcome = await tool.execute(args, { sessionId, isSubagent, recallSessionId: isSubagent ? convMeta : sessionId })
       sendResult(msg.id, {
         content: [
           {

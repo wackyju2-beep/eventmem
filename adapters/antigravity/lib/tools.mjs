@@ -280,10 +280,13 @@ export function createTools(deps) {
           }
         }
         // Persist immediately after each successful write so hooks see partial writes too.
-        store.update(rawSession, (s) => {
-          s.wrote = true
-          s.pendingReminder = false
-        })
+        // Subagents must not suppress the parent conversation's reminders/extraction.
+        if (!context.isSubagent) {
+          store.update(rawSession, (s) => {
+            s.wrote = true
+            s.pendingReminder = false
+          })
+        }
         if (item.project && store.get(rawSession).project !== item.project) {
           await sticky.save(rawSession, item.project)
         }
@@ -347,11 +350,12 @@ export function createTools(deps) {
       if (!query) return { error: t.errQueryEmpty }
       const rawSession = String(context.sessionId || '').trim()
       if (!rawSession) return { error: 'eventmem requires an Antigravity session id' }
-      const state = store.get(rawSession)
+      const recallSession = String(context.recallSessionId || rawSession).trim()
+      const state = store.get(recallSession)
       const budget = asInt(args.budget_tokens)
       const body = {
         query,
-        session: tag(rawSession),
+        session: tag(recallSession),
         reset: args.reset === true || state.resetPrefetch === true,
       }
       if (budget !== null) body.budget_tokens = Math.max(100, Math.min(budget, 4000))
@@ -362,7 +366,7 @@ export function createTools(deps) {
       if (args.include_stale !== undefined && args.include_stale !== null) body.include_stale = args.include_stale
       try {
         const data = await net.post('/api/mem/recall', body, { timeoutMs: cfg.recallTimeoutMs })
-        store.update(rawSession, (s) => { s.resetPrefetch = false })
+        store.update(recallSession, (s) => { s.resetPrefetch = false })
         return data
       } catch (error) {
         return { error: t.unavailable(error && error.message ? error.message : String(error)) }

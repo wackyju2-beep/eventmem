@@ -2810,86 +2810,87 @@ class DeepDreamingEngine:
                 validated = self._validate_stage_b(b_data, scope, allowed_ids, baseline, revision, now)
                 # Re-check baseline immediately before committing metadata.
                 applied_verifications: list[dict[str, Any]] = []
-                for verification in validated["verifications"]:
-                    cid = verification["claim_id"]
-                    claim = self.store.dream_claim_get(cid)
-                    if claim is None:
-                        continue
-                    if verification.get("status") != "confirmed":
-                        applied_verifications.append({**verification, "applied": False})
-                        continue
-                    file_key = f"{verification['scope']}|{verification['file']}"
-                    try:
-                        raw_now = self.base._read_raw(verification["scope"], verification["file"])
-                    except Exception:  # noqa: BLE001
-                        raw_now = None
-                    if (claim["status"] != "pending" or int(claim["version"]) != int(verification["base_version"])
-                            or raw_now is None or _sha(raw_now) != baseline["files"].get(file_key)
-                            or baseline["claims"].get(cid, {}).get("evidence_fp")
-                            != _evidence_fp(self._current_claim_evidence(scope, claim))
-                            or baseline["claims"].get(cid, {}).get("evidence_content_fp")
-                            != self._evidence_content_fp(
-                                self._current_claim_evidence(scope, claim))
-                            or self.store.dream_claim_get(cid) is None):
-                        validated["conflicts"].append({
-                            "claim_id": cid, "base_version": int(verification["base_version"]),
-                            "current_version": int(claim["version"]),
-                            "latest_diff": self._latest_diff("", str(claim.get("text") or "")),
-                            "reason": "claim or document changed before commit",
-                        })
-                        continue
-                    new_version = int(claim["version"]) + 1
-                    self.store.dream_claim_update(
-                        cid, status="deep_verified", version=new_version,
-                        confirmed_ts=now, updated_ts=now, last_run_id=run_id)
-                    old_version = int(claim["version"])
-                    relations = self.base._version_evidence_relations(cid, old_version)
-                    for eid in verification.get("event_ids") or []:
-                        relations.setdefault(int(eid), "support")
-                    self.store.dream_version_add(
-                        cid, new_version, str(claim["text"]), "deep_verified",
-                        created_ts=now, run_id=run_id,
-                        reason=str(verification.get("reason") or ""),
-                        base_version=old_version,
-                        evidence=sorted(relations),
-                    )
-                    self.store.dream_evidence_sync(cid, new_version, relations)
-                    self.store.dream_change_add(
-                        idempotency_key=f"deep-verify:{run_id}:{cid}:{verification['base_version']}:{revision}",
-                        claim_id=cid, run_id=run_id, operation="deep_verify", status="applied",
-                        target_version=int(verification["base_version"]),
-                        evidence_ids=verification.get("event_ids") or [],
-                        reason=str(verification.get("reason") or ""),
-                        payload={"run_id": run_id, "revision": revision,
-                                 "scope": verification["scope"], "file": verification["file"]},
-                        created_ts=now,
-                    )
-                    applied_verifications.append({**verification, "status": "applied"})
-                self._ensure_candidate_claims(validated["proposals"], scope, now, run_id)
-                existing_closed = [p for p in (detail.get("proposals") or [])
-                                   if p.get("status") != "open"]
-                detail["proposals"] = existing_closed + validated["proposals"]
-                detail["verifications"] = applied_verifications
-                detail["verification_conflicts"] = validated["conflicts"]
-                detail["conflicts"] = list(validated["conflicts"])
-                detail["suppressed"] = validated["suppressed"]
-                detail["candidates"] = [
-                    p["claim_id"] for p in validated.get("candidates") or []
-                    if p.get("claim_id")]
-                detail["verification_results"] = [
-                    {
-                        "claim_id": v.get("claim_id"), "status": v.get("status"),
-                        "reason": v.get("reason"), "base_version": v.get("base_version"),
-                    }
-                    for v in applied_verifications if v.get("status") != "applied"
-                ]
-                detail["stage_b_done"] = True
-                detail["stage"] = "done"
-                done_ts = _now(now)
-                detail["finished_ts"] = done_ts
-                detail["model_calls_total"] = base_models + runtime["models"]
-                detail["tool_calls_total"] = base_tools + runtime["tools"]
-                self._save_checkpoint(run_id, detail, runtime, status="ok", finished_ts=done_ts)
+                with self.store.dream_transaction():
+                    for verification in validated["verifications"]:
+                        cid = verification["claim_id"]
+                        claim = self.store.dream_claim_get(cid)
+                        if claim is None:
+                            continue
+                        if verification.get("status") != "confirmed":
+                            applied_verifications.append({**verification, "applied": False})
+                            continue
+                        file_key = f"{verification['scope']}|{verification['file']}"
+                        try:
+                            raw_now = self.base._read_raw(verification["scope"], verification["file"])
+                        except Exception:  # noqa: BLE001
+                            raw_now = None
+                        if (claim["status"] != "pending" or int(claim["version"]) != int(verification["base_version"])
+                                or raw_now is None or _sha(raw_now) != baseline["files"].get(file_key)
+                                or baseline["claims"].get(cid, {}).get("evidence_fp")
+                                != _evidence_fp(self._current_claim_evidence(scope, claim))
+                                or baseline["claims"].get(cid, {}).get("evidence_content_fp")
+                                != self._evidence_content_fp(
+                                    self._current_claim_evidence(scope, claim))
+                                or self.store.dream_claim_get(cid) is None):
+                            validated["conflicts"].append({
+                                "claim_id": cid, "base_version": int(verification["base_version"]),
+                                "current_version": int(claim["version"]),
+                                "latest_diff": self._latest_diff("", str(claim.get("text") or "")),
+                                "reason": "claim or document changed before commit",
+                            })
+                            continue
+                        new_version = int(claim["version"]) + 1
+                        self.store.dream_claim_update(
+                            cid, status="deep_verified", version=new_version,
+                            confirmed_ts=now, updated_ts=now, last_run_id=run_id)
+                        old_version = int(claim["version"])
+                        relations = self.base._version_evidence_relations(cid, old_version)
+                        for eid in verification.get("event_ids") or []:
+                            relations.setdefault(int(eid), "support")
+                        self.store.dream_version_add(
+                            cid, new_version, str(claim["text"]), "deep_verified",
+                            created_ts=now, run_id=run_id,
+                            reason=str(verification.get("reason") or ""),
+                            base_version=old_version,
+                            evidence=_relations_evidence(relations),
+                        )
+                        self.store.dream_evidence_sync(cid, new_version, relations)
+                        self.store.dream_change_add(
+                            idempotency_key=f"deep-verify:{run_id}:{cid}:{verification['base_version']}:{revision}",
+                            claim_id=cid, run_id=run_id, operation="deep_verify", status="applied",
+                            target_version=int(verification["base_version"]),
+                            evidence_ids=verification.get("event_ids") or [],
+                            reason=str(verification.get("reason") or ""),
+                            payload={"run_id": run_id, "revision": revision,
+                                     "scope": verification["scope"], "file": verification["file"]},
+                            created_ts=now,
+                        )
+                        applied_verifications.append({**verification, "status": "applied"})
+                    self._ensure_candidate_claims(validated["proposals"], scope, now, run_id)
+                    existing_closed = [p for p in (detail.get("proposals") or [])
+                                       if p.get("status") != "open"]
+                    detail["proposals"] = existing_closed + validated["proposals"]
+                    detail["verifications"] = applied_verifications
+                    detail["verification_conflicts"] = validated["conflicts"]
+                    detail["conflicts"] = list(validated["conflicts"])
+                    detail["suppressed"] = validated["suppressed"]
+                    detail["candidates"] = [
+                        p["claim_id"] for p in validated.get("candidates") or []
+                        if p.get("claim_id")]
+                    detail["verification_results"] = [
+                        {
+                            "claim_id": v.get("claim_id"), "status": v.get("status"),
+                            "reason": v.get("reason"), "base_version": v.get("base_version"),
+                        }
+                        for v in applied_verifications if v.get("status") != "applied"
+                    ]
+                    detail["stage_b_done"] = True
+                    detail["stage"] = "done"
+                    done_ts = _now(now)
+                    detail["finished_ts"] = done_ts
+                    detail["model_calls_total"] = base_models + runtime["models"]
+                    detail["tool_calls_total"] = base_tools + runtime["tools"]
+                    self._save_checkpoint(run_id, detail, runtime, status="ok", finished_ts=done_ts)
             return self.store.dream_run_get(run_id)
         except _Cancelled:
             detail["cancelled"] = True
@@ -3757,11 +3758,13 @@ class DeepDreamingEngine:
                                 "confirmed_ts": now, "detached_ts": None,
                                 "last_run_id": run_id, "source": "deep_proposal",
                             }})
+                            prop_relations = {int(eid): "support" for eid in support}
+                            prop_relations.update({int(eid): "oppose" for eid in oppose})
                             ops.append({"op": "version_add", "args": {
                                 "claim_id": cid, "version": 1, "text": new_text,
                                 "status": "human_confirmed", "created_ts": now,
                                 "run_id": run_id, "reason": reason, "base_version": None,
-                                "evidence": support + oppose}})
+                                "evidence": _relations_evidence(prop_relations)}})
                             add_evidence(cid, 1, support, "support")
                             add_evidence(cid, 1, oppose, "oppose")
                         else:
@@ -3772,13 +3775,14 @@ class DeepDreamingEngine:
                                 "status": "human_confirmed", "version": new_version,
                                 "updated_ts": now, "confirmed_ts": now, "last_run_id": run_id,
                             }})
+                            relations = {int(eid): "support" for eid in support}
+                            relations.update({int(eid): "oppose" for eid in oppose})
                             ops.append({"op": "version_add", "args": {
                                 "claim_id": cid, "version": new_version, "text": new_text,
                                 "status": "human_confirmed", "created_ts": now,
                                 "run_id": run_id, "reason": reason,
-                                "base_version": old_version, "evidence": support + oppose}})
-                            relations = {int(eid): "support" for eid in support}
-                            relations.update({int(eid): "oppose" for eid in oppose})
+                                "base_version": old_version,
+                                "evidence": _relations_evidence(relations)}})
                             ops.append({"op": "evidence_sync", "claim_id": cid,
                                         "version": new_version, "relations": relations})
                     else:
@@ -3787,6 +3791,8 @@ class DeepDreamingEngine:
                         new_version = old_version + 1
                         new_text = (decision["text"] if decision["action"] == "edit"
                                     else str(proposal["new_text"]))
+                        prop_relations = {int(eid): "support" for eid in support}
+                        prop_relations.update({int(eid): "oppose" for eid in oppose})
                         if new_text == "":
                             ops.append({"op": "claim_update", "claim_id": cid, "fields": {
                                 "text": "", "text_sha": _sha(""), "status": "detached",
@@ -3797,7 +3803,8 @@ class DeepDreamingEngine:
                                 "claim_id": cid, "version": new_version, "text": "",
                                 "status": "detached", "created_ts": now,
                                 "run_id": run_id, "reason": reason,
-                                "base_version": old_version, "evidence": support + oppose}})
+                                "base_version": old_version,
+                                "evidence": _relations_evidence(prop_relations)}})
                         else:
                             ops.append({"op": "claim_update", "claim_id": cid, "fields": {
                                 "text": new_text, "text_sha": _sha(new_text),
@@ -3808,9 +3815,10 @@ class DeepDreamingEngine:
                                 "claim_id": cid, "version": new_version, "text": new_text,
                                 "status": "human_confirmed", "created_ts": now,
                                 "run_id": run_id, "reason": reason,
-                                "base_version": old_version, "evidence": support + oppose}})
-                            add_evidence(cid, new_version, support, "support")
-                            add_evidence(cid, new_version, oppose, "oppose")
+                                "base_version": old_version,
+                                "evidence": _relations_evidence(prop_relations)}})
+                            ops.append({"op": "evidence_sync", "claim_id": cid,
+                                        "version": new_version, "relations": prop_relations})
                         if proposal.get("proposal_type") == "merge" and decision["action"] == "accept":
                             for mid in proposal.get("merge_claim_ids") or []:
                                 mid = str(mid)
@@ -4021,7 +4029,7 @@ class DeepDreamingEngine:
                         claim = self.store.dream_claim_get(cid)
                         if claim is None:
                             continue
-                        old_version = int(claim.get("version") or 0)
+                        old_version = int(rolled_versions.get(cid, claim.get("version") or 0))
                         new_version = old_version + 1
                         text = str(before.get("text") or "")
                         status = str(before.get("status") or "pending")
@@ -4052,9 +4060,8 @@ class DeepDreamingEngine:
                             "base_version": old_version,
                             "evidence": _relations_evidence(relations),
                         }})
-                        if relations:
-                            ops.append({"op": "evidence_sync", "claim_id": cid,
-                                        "version": new_version, "relations": relations})
+                        ops.append({"op": "evidence_sync", "claim_id": cid,
+                                    "version": new_version, "relations": relations})
                         rolled_versions[cid] = new_version
                         if cid not in rolled_claims:
                             rolled_claims.append(cid)
@@ -4065,7 +4072,15 @@ class DeepDreamingEngine:
                     ops.append({"op": "change_resolve", "change_id": int(snap["id"]),
                                 "status": "rolled_back", "ts": now})
 
-                proposal_map = {str(p.get("claim_id")): p for p in (detail.get("proposals") or [])}
+                proposal_map: dict[str, dict[str, Any]] = {}
+                for p in (detail.get("proposals") or []):
+                    pcid = str(p.get("claim_id"))
+                    existing_p = proposal_map.get(pcid)
+                    if existing_p is None or (
+                        str(existing_p.get("status") or "") != "applied"
+                        and str(p.get("status") or "") == "applied"
+                    ):
+                        proposal_map[pcid] = p
                 for cid in rolled_proposals:
                     proposal = proposal_map.get(cid)
                     if proposal is None:

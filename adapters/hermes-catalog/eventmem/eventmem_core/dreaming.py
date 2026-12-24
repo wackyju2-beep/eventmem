@@ -1924,7 +1924,7 @@ class DreamingEngine:
                     for eid in plan["evidence"]:
                         if self.store.dream_evidence_add(
                             cid, claim["version"], eid, run_id=run_id, ts=now,
-                            relation="challenge",
+                            relation="challenge", upsert=True,
                         ):
                             added += 1
                     current = self.store.dream_claim_get(cid)
@@ -1993,15 +1993,14 @@ class DreamingEngine:
                     cid, text=plan["text"], text_sha=_sha(plan["text"]), status="pending",
                     version=new_version, updated_ts=now, last_run_id=run_id,
                 )
+                update_relations = {int(e): "support" for e in plan["evidence"]}
                 self.store.dream_version_add(
                     cid, new_version, plan["text"], "pending", created_ts=now,
                     run_id=run_id, reason=plan["reason"],
                     base_version=int(claim["version"]),
-                    evidence=_relations_evidence({int(e): "support" for e in plan["evidence"]}),
+                    evidence=_relations_evidence(update_relations),
                 )
-                for eid in plan["evidence"]:
-                    self.store.dream_evidence_add(
-                        cid, new_version, eid, run_id=run_id, ts=now)
+                self.store.dream_evidence_sync(cid, new_version, update_relations)
                 results.append({"operation": plan["op"], "claim_id": cid,
                                 "status": "pending", "version": new_version})
                 applied += 1
@@ -2879,13 +2878,23 @@ class DreamingEngine:
             scope = claim["scope"]
             with self._locked_front():
                 raw = self._read_raw(scope, claim["file"])
-                if claim["status"] in ("detached", "candidate") or (
-                    claim["file"] != SUMMARY_FILE and f"- {claim['text']}" not in raw
-                ):
-                    new_raw = _add_item_line(raw, claim["file"], claim["section"], restored_text)
+                if claim["file"] == SUMMARY_FILE:
+                    if not _summary_text(raw):
+                        new_raw = _add_item_line(raw, claim["file"], claim["section"], restored_text)
+                    else:
+                        new_raw = _replace_item_line(raw, claim["file"], claim["section"],
+                                                     _summary_text(raw), restored_text)
                 else:
-                    new_raw = _replace_item_line(raw, claim["file"], claim["section"],
-                                                 claim["text"], restored_text)
+                    section_has_claim = any(
+                        str(it.get("section") or "") == str(claim["section"])
+                        and str(it.get("text") or "") == str(claim["text"])
+                        for it in _parse_items(raw, claim["file"])
+                    )
+                    if claim["status"] in ("detached", "candidate", "rejected") or not section_has_claim:
+                        new_raw = _add_item_line(raw, claim["file"], claim["section"], restored_text)
+                    else:
+                        new_raw = _replace_item_line(raw, claim["file"], claim["section"],
+                                                     claim["text"], restored_text)
                 self._validate_raw(scope, claim["file"], new_raw)
                 new_version = max(int(v["version"]) for v in versions) + 1
                 discarded_ids = self._current_evidence_ids(claim)

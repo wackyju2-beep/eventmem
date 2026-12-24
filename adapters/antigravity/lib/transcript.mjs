@@ -117,14 +117,26 @@ export function extractLastTurn(transcriptPath, fallbackUserInput = '') {
   const question = squash(unwrapUserRequest(rawQuestion || fallbackUserInput), 2000)
   const answerParts = []
   const start = lastUserPos >= 0 ? lastUserPos + 1 : 0
+  let fullContentMap = null
   for (let i = start; i < entries.length; i += 1) {
     const entry = entries[i]
     if (String(entry.type || '') !== 'PLANNER_RESPONSE') continue
     let content = typeof entry.content === 'string' ? entry.content : ''
     const truncated = Array.isArray(entry.truncated_fields) && entry.truncated_fields.includes('content')
     if (truncated) {
-      const full = readFullEntryContent(transcriptPath, parseStepIndex(entry))
-      if (full !== null) content = full
+      if (fullContentMap === null) {
+        fullContentMap = new Map()
+        const fullPath = join(dirname(transcriptPath), 'transcript_full.jsonl')
+        if (fullPath !== transcriptPath && existsSync(fullPath)) {
+          for (const fullEntry of readJsonl(fullPath)) {
+            if (typeof fullEntry.content === 'string') {
+              fullContentMap.set(parseStepIndex(fullEntry), fullEntry.content)
+            }
+          }
+        }
+      }
+      const full = fullContentMap.get(parseStepIndex(entry))
+      if (typeof full === 'string') content = full
     }
     if (content && content.trim()) answerParts.push(content.trim())
   }

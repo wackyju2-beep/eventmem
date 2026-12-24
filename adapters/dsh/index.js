@@ -261,8 +261,8 @@ export function apply(ctx, rawConfig) {
     notify,
     onConnected: (health) => {
       if (!active) return
-      if (Number(health.schema) !== 12) {
-        warn(`daemon reports schema ${String(health.schema)}, expected 12 (old daemon code?)`)
+      if (!Number.isFinite(Number(health.schema)) || Number(health.schema) < 12) {
+        warn(`daemon reports schema ${String(health.schema)}, expected >= 12 (old daemon code?)`)
       }
       if (health.auth === 'token' && !net.token) {
         warn('daemon requires an API token but none is configured; set tokenFile in the adapter configuration')

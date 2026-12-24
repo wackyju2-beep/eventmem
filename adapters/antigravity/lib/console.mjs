@@ -10,7 +10,7 @@
  * answered directly by the adapter just like `adapters/dsh/lib/console.js`.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -269,7 +269,14 @@ function handleSetupSave(net, cfg, body) {
   const merged = { ...existing, ...next }
   try {
     mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(target, JSON.stringify(merged, null, 2) + '\n', 'utf8')
+    const tmp = `${target}.${process.pid}.tmp`
+    try {
+      writeFileSync(tmp, JSON.stringify(merged, null, 2) + '\n', 'utf8')
+      renameSync(tmp, target)
+    } catch (err) {
+      try { unlinkSync(tmp) } catch { /* best-effort */ }
+      throw err
+    }
   } catch (error) {
     return { status: 500, ok: false, body: { ok: false, error: error && error.message ? error.message : String(error) } }
   }
@@ -371,7 +378,14 @@ function handleUiStorage(cfg, body) {
   }
   try {
     mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(target, JSON.stringify(next, null, 2) + '\n', 'utf8')
+    const tmp = `${target}.${process.pid}.tmp`
+    try {
+      writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n', 'utf8')
+      renameSync(tmp, target)
+    } catch (err) {
+      try { unlinkSync(tmp) } catch { /* best-effort */ }
+      throw err
+    }
   } catch (error) {
     return { status: 500, ok: false, body: { ok: false, error: error && error.message ? error.message : String(error) } }
   }

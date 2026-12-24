@@ -28,7 +28,6 @@ export function makeSticky({ net, cfg, store, tag, warn }) {
         if (after.projectDirty) return after.project
       }
       if (state.projectLoaded) return state.project
-      store.update(raw, (s) => { s.projectLoaded = true })
       try {
         const data = await net.post(
           '/api/mem/session/project',
@@ -36,16 +35,12 @@ export function makeSticky({ net, cfg, store, tag, warn }) {
           { timeoutMs: cfg.timeoutMs },
         )
         const name = String((data && data.project) || '').trim()
-        if (name) {
-          store.update(raw, (s) => {
-            s.project = name
-            s.projectLoaded = true
-          })
-          return name
-        }
-        return store.get(raw).project
+        store.update(raw, (s) => {
+          if (name) s.project = name
+          s.projectLoaded = true
+        })
+        return name || store.get(raw).project
       } catch (error) {
-        store.update(raw, (s) => { s.projectLoaded = false })
         warn(`session project read failed (${reason(error)})`)
         return store.get(raw).project
       }

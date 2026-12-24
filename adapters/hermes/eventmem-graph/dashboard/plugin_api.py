@@ -49,7 +49,17 @@ def _encoder() -> Any:
             if _ENCODER is None:
                 from eventmem_core.embed import Encoder
 
-                _ENCODER = Encoder()
+                policy = None
+                try:
+                    from eventmem_core.service_settings import SettingsFile
+                    from eventmem_core.settings import CoreSettings
+
+                    settings_path = _db_path().parent / "settings.yaml"
+                    if settings_path.exists():
+                        policy = SettingsFile(settings_path, CoreSettings()).load().embedding
+                except Exception:  # noqa: BLE001 - fall back to default embedding policy
+                    policy = None
+                _ENCODER = Encoder(policy) if policy is not None else Encoder()
     return _ENCODER
 
 _DDL = """
@@ -398,10 +408,16 @@ def _reembed(conn: sqlite3.Connection, eid: int) -> tuple[str, int, str]:
     ``(state, dim, note)`` where state is ``updated`` / ``skipped``; a missing encoder skips
     the vector only — the text edit always lands.
     """
-    row = conn.execute(
-        "SELECT e.kind AS kind, e.text AS text, p.name AS project FROM events e "
-        "LEFT JOIN projects p ON p.id = e.project_id WHERE e.id = ?", (int(eid),)
-    ).fetchone()
+    try:
+        row = conn.execute(
+            "SELECT e.kind AS kind, e.text AS text, e.user_cue AS user_cue, p.name AS project FROM events e "
+            "LEFT JOIN projects p ON p.id = e.project_id WHERE e.id = ?", (int(eid),)
+        ).fetchone()
+    except sqlite3.OperationalError:
+        row = conn.execute(
+            "SELECT e.kind AS kind, e.text AS text, NULL AS user_cue, p.name AS project FROM events e "
+            "LEFT JOIN projects p ON p.id = e.project_id WHERE e.id = ?", (int(eid),)
+        ).fetchone()
     if row is None:
         return "skipped", 0, "事件不存在"
     try:
@@ -413,7 +429,11 @@ def _reembed(conn: sqlite3.Connection, eid: int) -> tuple[str, int, str]:
         reason = getattr(encoder, "reason", None)
         detail = reason() if callable(reason) else "encoder unavailable"
         return "skipped", 0, f"Embedding 编码器不可用：{detail}"
-    payload = "[%s] %s %s" % (row["project"] or "未归类", row["kind"], row["text"])
+    cue = str(row["user_cue"] or "").strip()
+    if cue:
+        payload = "[%s] %s %s %s" % (row["project"] or "未归类", row["kind"], cue, row["text"])
+    else:
+        payload = "[%s] %s %s" % (row["project"] or "未归类", row["kind"], row["text"])
     vec = encoder.encode(payload)
     blob = _vec_blob(vec)
     if not blob:

@@ -490,7 +490,7 @@ class FrontMemory:
         self._validate_user(content)
         text = self._clean(content)
         root = self._root(create=True)
-        with self._user_write_lock(root):
+        with _root_lock(root), self._user_write_lock(root):
             path = self._user_path()
             self._read_raw_strict(path)
             self._write(path, text + "\n")
@@ -551,7 +551,7 @@ class FrontMemory:
         if not isinstance(text, str) or not isinstance(expected, str):
             raise ValueError("text and expected must be strings")
         root = self._root(create=True)
-        with self._user_write_lock(root):
+        with _root_lock(root), self._user_write_lock(root):
             path = self._user_path()
             current = self._read_raw_strict(path)
             if expected != current:

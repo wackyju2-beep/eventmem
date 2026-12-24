@@ -146,15 +146,18 @@ python3 adapters/hermes/run.py models reembed
 |---|---|---|
 | `user_preferences_chars` | `3000` | `user-preferences.md` 的写入和注入上限（字符） |
 | `budget_tokens` | `600` | 动态事件命中段的注入预算（估算 token） |
-| `skeleton_budget` | `850` | 项目事件骨架的独立注入预算（估算 token，每会话每项目一次） |
+| `skeleton_budget` | `850` | 已废弃（no-op，项目骨架已由 `summary.md` + `context.md` 取代） |
 | `project_context_chars` | `4000` | 项目基本信息 `context.md` 的注入上限（字符，只控制注入，不限制原文编辑） |
-| `skeleton_max` | `5` | 骨架最多几条（最早决定/最新决定/结果/变更/教训） |
+| `skeleton_max` | `5` | 已废弃（no-op，为兼容旧配置保留） |
 | `top_k` | `20` | 融合前每一路取多少 |
 | `max_items` | `12` | 一块最多渲染几条正文 |
-| `min_score` | `0.35` | 向量命中的余弦下限 |
+| `min_score` | `0.62` | 向量命中的余弦下限 |
+| `top1_margin` | `0.05` | 相对 Top-1 截断窗口（`sim >= max(min_score, top1 - top1_margin)`）；`0` 关闭，时间查询自动关闭 |
 | `rrf_k` | `60` | RRF 的 k |
 | `rrf_vec_weight` | `1.0` | RRF 向量路权重（0–1） |
-| `rrf_fts_weight` | `0.30` | RRF 字面 FTS 路权重（0–1）；调低可减少精确词面对语义召回的压制 |
+| `rrf_fts_weight` | `0.0` | RRF 字面 FTS 路权重（0–1）；默认纯向量，编码器不可用时自动退回纯 FTS |
+| `recency_rank_half_life` | `80.0` | 项目内事件序号衰减半衰期（仅作用于 决定/教训 以外的事件；`0` 关闭） |
+| `recency_rank_floor` | `0.70` | 项目内事件序号衰减下限（`(0, 1]`；`1.0` 关闭） |
 | `chain_max_depth` | `1` | 命中后沿 改变/否定 链展开几跳 |
 | `repeat_max` | `8` | 同会话重复条目最多合成几个 `#id` 指针 |
 | `neighbour_rels` | `["改变","否定","因为"]` | `mem_neighbors` 默认跟哪几种关系 |

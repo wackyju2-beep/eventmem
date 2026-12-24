@@ -14,7 +14,7 @@
 
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -399,12 +399,23 @@ export function createProvider(overrides = {}, deps = {}) {
     const jobsDir = join(cfg.stateDir || '.', 'jobs')
     mkdirSync(jobsDir, { recursive: true })
     const jobFile = join(jobsDir, `extract-${Date.now()}-${randomBytes(4).toString('hex')}.json`)
-    writeFileSync(jobFile, JSON.stringify({ overrides, job }), 'utf8')
+    const safeJob = {
+      ...job,
+      question: redact(String(job?.question || '')),
+      answer: redact(String(job?.answer || '')),
+    }
+    writeFileSync(jobFile, JSON.stringify({ overrides, job: safeJob }), { encoding: 'utf8', mode: 0o600 })
     const child = spawner(process.execPath, [EXTRACT_WORKER, jobFile], {
       detached: true,
       stdio: 'ignore',
+      windowsHide: true,
       env: { ...process.env, EVENTMEM_ANTIGRAVITY_INTERNAL: '1' },
     })
+    if (child && typeof child.on === 'function') {
+      child.on('error', () => {
+        try { unlinkSync(jobFile) } catch { /* best-effort */ }
+      })
+    }
     if (child && typeof child.unref === 'function') child.unref()
   }
 

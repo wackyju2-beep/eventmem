@@ -874,6 +874,8 @@ def _apply_dreaming(current: DreamingPolicy, values: Mapping[str, Any], emit) ->
     def _collect(prefix: str, key: str, value: Any, target: dict[str, Any],
                  cls: type) -> None:
         leaf = key[len(prefix):]
+        if leaf.startswith("has_"):
+            return
         field_types = _field_types(cls)
         if leaf not in field_types:
             emit(f"未知配置项 dreaming.{key}（已忽略）")
@@ -1034,6 +1036,8 @@ def apply(base: CoreSettings, mapping: Mapping[str, Any], *, warn=None,
                     nested_changes.setdefault("llm", {})[leaf] = coerce(llm_types[leaf], value)
                 except (TypeError, ValueError) as exc:
                     emit(f"{name}.{key}={value!r} 无法解析（{exc}）；用默认值")
+                continue
+            if key.startswith("has_"):
                 continue
             if key not in types:
                 emit(f"未知配置项 {name}.{key}（已忽略）")

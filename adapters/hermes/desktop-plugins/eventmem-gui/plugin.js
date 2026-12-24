@@ -1805,7 +1805,7 @@ const eventmemTheme = (() => {
         const base = view.data || {}
         const patch = detailPatch ? (detailPatch.claim ? detailPatch : { claim:detailPatch }) : null
         const data = patch ? { ...base, ...patch, claim:{ ...(base.claim || {}), ...patch.claim } } : base
-        const claim = data.claim || data
+        const claim = view.data ? (data.claim || data) : null
         const claimConversation = Array.isArray(data.conversation) ? data.conversation
           : (Array.isArray(claim?.conversation) ? claim.conversation : null)
         const lastRunId = claim?.last_run_id ?? claim?.run_id ?? data?.last_run_id ?? data?.run_id
@@ -1957,10 +1957,12 @@ const eventmemTheme = (() => {
             const data = await api(`dream/runs/${runId}`)
             if (!live.current) return
             setRun(data); setError('')
+            clearTimeout(timer.current)
             if (['running', 'paused'].includes(data.status)) timer.current = setTimeout(load, 1200)
           } catch (e) {
             if (!live.current) return
             setError(String(e.message || e))
+            clearTimeout(timer.current)
             timer.current = setTimeout(load, 3000)
           }
         }, [api, runId])
@@ -2927,7 +2929,7 @@ const eventmemTheme = (() => {
             } catch (e) {
               if (live) {
                 setEstimate(null)
-                setUnavailableApi(dreamUnavailable({ error:e }))
+                setUnavailableApi(dreamUnavailable({ error:e, status:actionStatus(e) }))
                 setError(dreamErrorText(e, t))
               }
             }

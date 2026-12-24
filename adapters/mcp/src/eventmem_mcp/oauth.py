@@ -638,10 +638,14 @@ class OAuthProvider:
             return False
         _, body, supplied = parts
         signing_input = f"{_ACCESS_PREFIX}{body}"
+        try:
+            signing_bytes = signing_input.encode("ascii")
+        except UnicodeEncodeError:
+            return False
         expected = _b64e(
             hmac.new(
                 self.config.signing_key.encode("utf-8"),
-                signing_input.encode("ascii"),
+                signing_bytes,
                 hashlib.sha256,
             ).digest()
         )

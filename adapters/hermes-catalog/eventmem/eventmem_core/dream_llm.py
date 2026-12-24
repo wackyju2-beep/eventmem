@@ -556,21 +556,25 @@ class OpenAIResponsesClient(_BaseClient):
                     if isinstance(args, (Mapping, list)):
                         args = json.dumps(args, ensure_ascii=False)
                     calls.append({
-                        "id": str(item.get("call_id") or item.get("id") or ""),
+                        "id": str(item.get("call_id") or item.get("id") or f"call_{len(calls) + 1}"),
                         "type": "function",
                         "function": {"name": str(item.get("name") or ""),
                                      "arguments": str(args if args is not None else "")},
                     })
                     continue
                 if kind in ("output_text", "text") and isinstance(item.get("text"), str):
-                    texts.append(item["text"])
+                    if item["text"]:
+                        texts.append(item["text"])
                     continue
                 if kind == "message" or "content" in item:
                     content = item.get("content")
                     if isinstance(content, str):
-                        texts.append(content)
+                        if content:
+                            texts.append(content)
                     elif isinstance(content, list):
-                        texts.append(_block_text(content))
+                        part = _block_text(content)
+                        if part:
+                            texts.append(part)
         if not calls and not texts:
             fallback = data.get("output_text")
             if isinstance(fallback, str) and fallback:

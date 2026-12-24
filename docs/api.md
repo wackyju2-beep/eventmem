@@ -34,7 +34,7 @@ SQLite/WAL 不能放网络盘，文件锁在网络文件系统上不可靠，会
 ## 身份：`GET /api/health`
 
 ```json
-{"status": "ok", "service": "eventmem-daemon", "api": 1, "schema": 12,
+{"status": "ok", "service": "eventmem-daemon", "api": 1, "schema": 17,
  "instance_id": "…", "db_id": "0123456789abcdef", "uptime": 42.0,
  "auth": "none", "capabilities": {"embedding": false, "decision": true},
  "pid": 1234, "db": "…/events.db", "packs_dir": "…", "backends": ["local-judge"],
@@ -67,7 +67,7 @@ SQLite/WAL 不能放网络盘，文件锁在网络文件系统上不可靠，会
 ### `POST /api/mem/events` — 写一条事件
 
 ```json
-{"kind": "结果", "text": "……", "project": "小主机", "session": "dsh:…",
+{"kind": "结果", "text": "……", "user_cue": "用户本轮诉求（可选）", "project": "小主机", "session": "dsh:…",
  "agent": "dsh", "extra_projects": ["eventmem"], "path": "/abs/file",
  "artifact": "原始输出", "artifact_kind": "日志"}
 ```
@@ -235,7 +235,7 @@ POST 提交 `{ "text": "完整新原文", "expected": "此前读取的完整原�
 
 ### `POST /api/mem/graph/event` — 改一条
 
-`{"id": 12, "text": "新正文", "kind": "结果", "project": "小主机"}`，三个字段**出现即改**
+`{"id": 12, "text": "新正文", "user_cue": "可选用户提问摘要", "kind": "结果", "project": "小主机"}`，四个字段**出现即改**
 （`project: null` = 未归类）。正文 ≤500 字，`kind` 必须在五种里，项目必须已存在（不会被凭空创建）。
 返回：
 
@@ -280,7 +280,7 @@ Dreaming 使用独立的模型配置（`dreaming.llm`，可选 `dreaming.provide
 - `POST /api/dream/models`：拉取所选端点的可用模型 ID。Body 可以是
   `{"provider_id": "..."}`（复用已保存端点与密钥），也可以是表单草稿
   `{"protocol", "base_url", "path", "api_key", "api_key_env", "timeout", "temperature", "extra_body"}`；返回
-  `{"ok": true, "models": ["..."], "protocol": "...", "endpoint": "..."}`。由服务端请求远端
+  `{"ok": true, "models": ["..."], "protocol": "...", "provider_id": "...", "count": 1}`。由服务端请求远端
   `/v1/models`（Anthropic 同样支持 `/v1/models`）；凭据只在服务端使用，响应不含密钥。草稿也接受
   `clear_api_key: true` 以显式丢弃已保存的密钥。
 - `POST /api/dream/probe`：轻量连通性测试。Body 同上并接受 `model` 与 `reasoning_effort`；

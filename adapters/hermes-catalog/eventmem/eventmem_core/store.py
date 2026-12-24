@@ -2123,14 +2123,25 @@ class Store:
         return [dict(r) for r in rows]
 
     def dream_evidence_add(self, claim_id: str, claim_version: int, event_id: int, *,
-                           run_id: Optional[int], ts: float, relation: str = "support") -> bool:
-        """Add an independent evidence link; duplicate ``(claim_id, event_id)`` is ignored."""
+                           run_id: Optional[int], ts: float, relation: str = "support",
+                           upsert: bool = False) -> bool:
+        """Add an independent evidence link; duplicate ``(claim_id, event_id)`` is ignored unless ``upsert=True``."""
         with self._lock:
-            cur = self._db.execute(
-                "INSERT OR IGNORE INTO dream_evidence(claim_id, claim_version, event_id, run_id, ts, relation) "
-                "VALUES(?,?,?,?,?,?)",
-                (str(claim_id), int(claim_version), int(event_id), run_id, float(ts), relation),
-            )
+            if upsert:
+                cur = self._db.execute(
+                    "INSERT INTO dream_evidence(claim_id, claim_version, event_id, run_id, ts, relation) "
+                    "VALUES(?,?,?,?,?,?) "
+                    "ON CONFLICT(claim_id, event_id) DO UPDATE SET "
+                    "claim_version = excluded.claim_version, run_id = excluded.run_id, "
+                    "ts = excluded.ts, relation = excluded.relation",
+                    (str(claim_id), int(claim_version), int(event_id), run_id, float(ts), relation),
+                )
+            else:
+                cur = self._db.execute(
+                    "INSERT OR IGNORE INTO dream_evidence(claim_id, claim_version, event_id, run_id, ts, relation) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (str(claim_id), int(claim_version), int(event_id), run_id, float(ts), relation),
+                )
             self._commit()
         return cur.rowcount > 0
 

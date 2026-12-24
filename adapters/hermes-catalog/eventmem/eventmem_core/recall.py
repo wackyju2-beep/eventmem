@@ -399,6 +399,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         hits = _apply_recency_decay(
             store, hits, events, vec_scores=vec_scores,
             half_life=pol.recency_rank_half_life, floor=pol.recency_rank_floor,
+            hybrid=(qvec is not None and pol.rrf_fts_weight > 0 and pol.rrf_vec_weight > 0),
         )
 
     # 闭区间过滤在候选阶段生效：先按时间筛，再谈排序/预算。
@@ -728,6 +729,7 @@ def _apply_recency_decay(
     vec_scores: "dict[int, float] | None" = None,
     half_life: float = RECENCY_RANK_HALF_LIFE,
     floor: float = RECENCY_RANK_FLOOR,
+    hybrid: bool = False,
 ) -> list[tuple[int, float]]:
     """Softly rerank non-decision/non-lesson hits by project-local event rank."""
     if not hits or half_life <= 0 or floor >= 1.0:
@@ -741,7 +743,7 @@ def _apply_recency_decay(
     ranks = _event_recency_ranks(store, eligible)
     if not ranks:
         return hits
-    use_cos = bool(vec_scores) and all(eid in vec_scores for eid, _score in hits)
+    use_cos = (not hybrid) and bool(vec_scores) and all(eid in vec_scores for eid, _score in hits)
     scored: list[tuple[float, int, int]] = []
     for idx, (eid, _score) in enumerate(hits):
         base = float(vec_scores[eid]) if use_cos else 1.0 / math.sqrt(idx + 1.0)

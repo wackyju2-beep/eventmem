@@ -4058,18 +4058,18 @@ async function saveDreamProvider() {
 
 async function deleteDreamProvider() {
   dreamSetProviderError("");
-  const draft = dreamSyncProviderDraftFromForm();
-  if (!draft.id) {
+  const draftId = String(dreamProviderDraft?.id || "").trim();
+  if (!draftId) {
     dreamSetProviderError(t("请先选择要删除的端点", "Select an endpoint to delete"));
     return;
   }
   const providers = dreamEndpoints();
-  const target = providers.find((p) => String(p.id) === String(draft.id));
+  const target = providers.find((p) => String(p.id) === draftId);
   if (!target) {
     dreamSetProviderError(t("端点不存在或已被删除", "Endpoint not found or already deleted"));
     return;
   }
-  const next = providers.filter((p) => String(p.id) !== String(draft.id)).map((p) => dreamProviderPayload(p));
+  const next = providers.filter((p) => String(p.id) !== draftId).map((p) => dreamProviderPayload(p));
   try {
     const saved = await api("/api/config", { dreaming: { providers: next } });
     lastConfigData = saved;

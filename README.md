@@ -25,7 +25,7 @@ When recall finds the old decision and has that link, it can mark the decision a
 
 **Work moves between hosts.** DSH can record a deployment result under a project, and Hermes can recall it in a separate session, or vice versa. Both use the same eventmem database, not the same conversation history. Recall depends on what was recorded and on the query.
 
-## Console: three workspaces
+## Console: four workspaces
 
 Open **Memory console** (记忆后台) from the DSH sidebar or the Hermes desktop status bar. The host console supports English and Simplified Chinese, though the Hermes Star chart still has Chinese controls. Appearance can follow the host's light/dark mode or use a fixed **Light** (paper) or **Dark** (obsidian) palette, without inheriting the host's accent colors.
 
@@ -101,7 +101,7 @@ em_home="${HERMES_HOME:-$HOME/.hermes}"
   --hermes-home "$em_home" --db "$em_home/eventmem/events.db" --host 127.0.0.1 --port 9123
 ```
 
-In another terminal, run `curl -fsS http://127.0.0.1:9123/api/health`. The daemon's own `/` serves a smaller operations UI; use the desktop status bar's **Memory console** for the three workspaces. The [Hermes catalog edition](adapters/hermes-catalog/eventmem/README.md) is an alternative **provider-only** install, not the full daemon or console.
+In another terminal, run `curl -fsS http://127.0.0.1:9123/api/health`. The daemon's own `/` serves a smaller operations UI; use the desktop status bar's **Memory console** for the four workspaces. The [Hermes catalog edition](adapters/hermes-catalog/eventmem/README.md) is an alternative **provider-only** install, not the full daemon or console. Antigravity users can install [`adapters/antigravity/`](adapters/antigravity/README.md).
 
 The Hermes provider runs the standard launcher on demand: one health probe at session start, a detached standard launch (with `--idle-timeout 600`) only when that probe finds the configured loopback endpoint connection-unavailable, a health check every few minutes while connected, and no respawn after an explicit stop. In a tunneled setup where the daemon lives on another machine (see [Share over SSH](#share-over-ssh)), set `EVENTMEM_NO_LOCAL_LAUNCH=1` in the Hermes environment so the provider never spawns a competing local daemon against the forwarded port; a missing launcher otherwise fails silently.
 

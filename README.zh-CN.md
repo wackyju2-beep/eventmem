@@ -25,7 +25,7 @@
 
 **工作会在宿主间交接。** DSH 把一次部署结果记进项目，Hermes 可以在另一个会话里召回它，反过来也一样。两端共享的是同一份 eventmem 数据库，不是对话历史。能否召回取决于实际写入的内容和查询。
 
-## 记忆后台：三个工作空间
+## 记忆后台：四个工作空间
 
 从 DSH 侧栏或 Hermes 桌面版状态栏打开**记忆后台**。宿主控制台支持简体中文和英文，但 Hermes 的星图内仍有中文控件。外观可跟随宿主深浅色模式，也可固定为**浅色**（Paper）或**暗黑**（Obsidian），不继承宿主的强调色。
 
@@ -101,7 +101,7 @@ em_home="${HERMES_HOME:-$HOME/.hermes}"
   --hermes-home "$em_home" --db "$em_home/eventmem/events.db" --host 127.0.0.1 --port 9123
 ```
 
-在另一个终端运行 `curl -fsS http://127.0.0.1:9123/api/health` 自检。daemon 的 `/` 是简化的运维网页；要用三个工作空间，请从桌面状态栏打开**记忆后台**。[Hermes 目录版](adapters/hermes-catalog/eventmem/README.md)是另一个安装选项，**只提供记忆 provider**，不包含完整的 daemon 或控制台。
+在另一个终端运行 `curl -fsS http://127.0.0.1:9123/api/health` 自检。daemon 的 `/` 是简化的运维网页；要用四个工作空间，请从桌面状态栏打开**记忆后台**。[Hermes 目录版](adapters/hermes-catalog/eventmem/README.md)是另一个安装选项，**只提供记忆 provider**，不包含完整的 daemon 或控制台。Antigravity 宿主可使用 [`adapters/antigravity/`](adapters/antigravity/README.md)。
 
 Hermes provider 会按需拉起标准启动器：会话开始时只探测一次，仅当配置的回环端点返回连接不可用时才以分离进程启动（带 `--idle-timeout 600`）；连接期间每隔几分钟探测一次，显式停止后不再拉起。若 daemon 在另一台机器上、通过隧道访问（见[通过 SSH 跨机共享](#通过-ssh-跨机共享)），请在 Hermes 环境里设置 `EVENTMEM_NO_LOCAL_LAUNCH=1`，让 provider 不再对着转发端口启动本地 daemon；找不到启动器时本身保持静默。
 

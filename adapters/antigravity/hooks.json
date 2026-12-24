@@ -16,7 +16,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "write_file|edit_file|run_command",
+        "matcher": "write_file|edit_file|run_command|write_to_file|replace_file_content|multi_replace_file_content|multi_edit|apply_patch|delete_file|move_file|bash|shell|pwsh|powershell",
         "hooks": [
           {
             "type": "command",

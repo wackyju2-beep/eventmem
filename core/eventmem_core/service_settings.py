@@ -58,6 +58,10 @@ class SettingsFile:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".yaml.tmp")
         tmp.write_text(yaml.safe_dump(merged, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
         tmp.replace(path)
         return self._db_override(effective)
 
@@ -110,11 +114,21 @@ def _carry_provider_keys(merged: dict, current: CoreSettings) -> None:
 def _strip_clear_flags(merged: dict) -> None:
     """Remove the write-only ``clear_api_key`` control from persisted YAML."""
     def strip(items: list) -> list:
-        return [{k: v for k, v in item.items() if k != "clear_api_key"}
-                if isinstance(item, dict) else item for item in items]
+        out: list = []
+        for item in items:
+            if isinstance(item, dict):
+                cleared = bool(item.get("clear_api_key"))
+                cleaned = {k: v for k, v in item.items()
+                           if k != "clear_api_key" and not (cleared and k == "api_key")}
+                out.append(cleaned)
+            else:
+                out.append(item)
+        return out
 
     dreaming = merged.get("dreaming")
     if isinstance(dreaming, dict):
+        if "providers" in dreaming and "profiles" in dreaming:
+            dreaming.pop("profiles", None)
         for name in ("providers", "profiles"):
             if isinstance(dreaming.get(name), list):
                 dreaming[name] = strip(dreaming[name])

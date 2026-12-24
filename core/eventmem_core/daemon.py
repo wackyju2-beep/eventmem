@@ -359,6 +359,7 @@ class Daemon:
         self._dream_start_lock = threading.Lock()
         self._dream_thread: Optional[threading.Thread] = None
         self._recall_states: collections.OrderedDict = collections.OrderedDict()
+        self._recall_state_locks: dict[str, threading.Lock] = {}
         self._preview_tokens: set[str] = set()
         self._backfill_plans: dict[str, Any] = {}
         self._backfill: dict[str, Any] = {'state': 'idle', 'pairs': 0, 'edges': 0,
@@ -439,6 +440,8 @@ class Daemon:
             if (self.idle_timeout <= 0 or self._stop.is_set()
                     or self._restart_requested.is_set() or self._shutdown_requested.is_set()
                     or self._active_requests or self._pass_lock.locked()
+                    or self._dream_lock.locked()
+                    or (self._dream_thread is not None and self._dream_thread.is_alive())
                     or self._job["state"] == "running"
                     or time.monotonic() - self._last_activity < self.idle_timeout):
                 return False
@@ -1532,7 +1535,10 @@ class Daemon:
                 self._embed_warn_key = None
             with self._mem_lock:
                 if self._mem_obj is not None:
+                    from .front_memory import FrontMemory
                     self._mem_obj.settings = self.settings
+                    self._mem_obj.front = FrontMemory(
+                        self.settings.front_memory_root, self.settings.recall)
                     self._mem_obj.reset_encoder()
         except (PackError, ValueError) as exc:
             return 400, {"error": str(exc)}
@@ -2216,18 +2222,27 @@ class Daemon:
         mem = self.mem()
         session = str(payload.get("session") or "").strip()
         state = None
+        state_lock = None
         if session:
             with self._mem_lock:
+                locks = getattr(self, "_recall_state_locks", None)
+                if locks is None:
+                    locks = {}
+                    self._recall_state_locks = locks
                 if payload.get("reset"):
                     self._recall_states.pop(session, None)
+                    locks.pop(session, None)
                 state = self._recall_states.get(session)
                 if state is None:
                     state = mem.new_recall_state()
                     self._recall_states[session] = state
+                    locks[session] = threading.Lock()
                     while len(self._recall_states) > RECALL_STATES:
-                        self._recall_states.popitem(last=False)
+                        evicted, _ = self._recall_states.popitem(last=False)
+                        locks.pop(evicted, None)
                 else:
                     self._recall_states.move_to_end(session)
+                state_lock = locks.setdefault(session, threading.Lock())
         budget = payload.get("budget_tokens")
         policy = self.settings.recall
         include_stale = payload.get("include_stale")
@@ -2242,21 +2257,24 @@ class Daemon:
         except ValueError as exc:
             return 400, {"error": str(exc)}
         qvec = mem.query_vector(query)
-        try:
-            block = mem.recall(query, state=state, qvec=qvec,
-                               budget_tokens=max(100, int(budget)) if budget is not None else None,
-                               policy=policy,
-                               after=payload.get("after"), before=payload.get("before"),
-                               around=payload.get("around"), window_days=window_days,
-                               include_stale=include_stale) or ""
-        except ValueError as exc:
-            return 400, {"error": str(exc)}
-        # 项目候选与召回块分开回：宿主自己决定拼成一段还是两段（Hermes 是拼在块尾）。
-        selected: list[str] = []
-        hint = mem.project_hint(query, qvec=qvec, selected=selected, policy=policy, state=state) or ""
-        bound = mem.session_project(session)
-        project = bound or (selected[0] if selected else "")
-        front = mem.front_project_context(project, suggested=not bound, policy=policy, state=state)
+        import contextlib
+        guard = state_lock if state_lock is not None else contextlib.nullcontext()
+        with guard:
+            try:
+                block = mem.recall(query, state=state, qvec=qvec,
+                                   budget_tokens=max(100, int(budget)) if budget is not None else None,
+                                   policy=policy,
+                                   after=payload.get("after"), before=payload.get("before"),
+                                   around=payload.get("around"), window_days=window_days,
+                                   include_stale=include_stale) or ""
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
+            # 项目候选与召回块分开回：宿主自己决定拼成一段还是两段（Hermes 是拼在块尾）。
+            selected: list[str] = []
+            hint = mem.project_hint(query, qvec=qvec, selected=selected, policy=policy, state=state) or ""
+            bound = mem.session_project(session)
+            project = bound or (selected[0] if selected else "")
+            front = mem.front_project_context(project, suggested=not bound, policy=policy, state=state)
         return 200, {"block": block, "hint": hint, "count": _rendered_count(block),
                      "stateless": not bool(session), "project_context": front,
                      "context_project": project or "", "context_bound": bool(bound)}
@@ -2990,7 +3008,7 @@ def serve(daemon: Daemon, *, host: str = "127.0.0.1", port: int = API_PORT,
             idle_thread.join()
         server.shutdown()
         server.server_close()  # drain all HTTP requests before closing their shared resources
-        for background in (daemon._job_thread, daemon._backfill_thread):
+        for background in (daemon._job_thread, daemon._backfill_thread, daemon._dream_thread):
             if background is not None:
                 background.join()
         if daemon._wakeup_listener is not None:
