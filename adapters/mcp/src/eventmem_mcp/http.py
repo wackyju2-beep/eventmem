@@ -281,16 +281,16 @@ def build_http_app(
                 await daemon_client.aclose()
 
         app.router.lifespan_context = lifespan
-    app.add_middleware(
-        AuthMiddleware,
-        authenticator=authenticator,
-        www_authenticate=www_authenticate,
-        public_paths=public_paths,
-    )
     if custom_guard:
         app.add_middleware(
             HostOriginGuard,
             allowed_hosts=settings.allowed_hosts,
             allowed_origins=settings.allowed_origins,
         )
+    app.add_middleware(
+        AuthMiddleware,
+        authenticator=authenticator,
+        www_authenticate=www_authenticate,
+        public_paths=public_paths,
+    )
     return app

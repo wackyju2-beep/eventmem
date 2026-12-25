@@ -331,6 +331,32 @@ _ALLOWED_DREAM_API_KEY_ENVS = frozenset({
     "LLM_API_KEY",
 })
 
+_BLOCKED_DREAM_ENV_PREFIXES = (
+    "EVENTMEM_", "AWS_", "AZURE_", "GCP_", "GITHUB_", "GH_", "GITLAB_",
+    "NPM_", "PYPI_", "DOCKER_", "KUBE", "SSH_", "DATABASE_", "DB_",
+    "PG", "MYSQL_", "REDIS_", "STRIPE_", "TWILIO_", "SLACK_", "DISCORD_",
+    "TELEGRAM_", "GOOGLE_APPLICATION_CREDENTIALS",
+)
+
+_BLOCKED_DREAM_ENV_TOKENS = (
+    "SECRET", "PASSWORD", "PASSWD", "PRIVATE", "TOKEN",
+    "COOKIE", "SESSION", "CREDENTIAL", "AUTH",
+)
+
+
+def _is_blocked_dream_api_key_env(name: str) -> bool:
+    upper = str(name or "").strip().upper()
+    if not upper:
+        return False
+    if upper.startswith("EVENTMEM_"):
+        return True
+    if upper in _ALLOWED_DREAM_API_KEY_ENVS:
+        return False
+    if upper.startswith(_BLOCKED_DREAM_ENV_PREFIXES):
+        return True
+    return any(tok in upper for tok in _BLOCKED_DREAM_ENV_TOKENS)
+
+
 _BLOCKED_METADATA_HOSTS = frozenset({
     "metadata.google.internal",
     "metadata.goog",
@@ -795,8 +821,8 @@ class Daemon:
             if upper_env.startswith("EVENTMEM_"):
                 raise ValueError("api_key_env cannot reference EVENTMEM_* variables")
             keep_existing_env = (not origin_changed and bool(base_env) and api_key_env == base_env)
-            if not keep_existing_env and upper_env not in _ALLOWED_DREAM_API_KEY_ENVS:
-                raise ValueError("api_key_env is not in the allowed provider key allowlist")
+            if not keep_existing_env and _is_blocked_dream_api_key_env(upper_env):
+                raise ValueError("api_key_env references a blocked credential variable")
         # The provider form never echoes stored secrets. Switching the env var (or
         # clearing it) intentionally drops the stored literal unless a new key was
         # typed, so a probe/list call can never keep using the old credential.
