@@ -229,6 +229,21 @@ class BackfillAPI(unittest.TestCase):
         code, payload = self.d.clear_edges()
         self.assertEqual(code, 200)
         self.assertTrue(payload['ok'])
+        self.assertFalse(payload['queued'])
+        self.assertFalse(self.d._forced_run.is_set())
+        self.assertFalse(self.d._pass_lock.locked())
+
+    def test_v071_clear_edges_rerun_wakes_worker(self):
+        self.d._forced_run.clear()
+        self.d._event_wake.clear()
+        self.d._wake.clear()
+        code, payload = self.d.clear_edges(rerun=True)
+        self.assertEqual(code, 200)
+        self.assertTrue(payload['ok'])
+        self.assertTrue(payload['queued'])
+        self.assertTrue(self.d._forced_run.is_set())
+        self.assertTrue(self.d._event_wake.is_set())
+        self.assertTrue(self.d._wake.is_set())
         self.assertFalse(self.d._pass_lock.locked())
 
 if __name__ == '__main__':

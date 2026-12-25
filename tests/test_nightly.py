@@ -1148,6 +1148,32 @@ def test_v071_high3_nan_vectors_do_not_score_one():
     assert nightly_mod._cos((math.inf, 1.0), (1.0, 0.0)) == 0.0
 
 
+def test_v071_describe_includes_user_cue() -> None:
+    desc = nightly_mod._describe({
+        "ts": T,
+        "project": "eventmem",
+        "kind": "结果",
+        "user_cue": "  精准更新 README  ",
+        "text": "同步完成",
+    })
+    check("with user_cue", "结果 问：精准更新 README｜同步完成" in desc, repr(desc))
+    desc_empty = nightly_mod._describe({
+        "ts": T,
+        "project": "eventmem",
+        "kind": "结果",
+        "user_cue": "   ",
+        "text": "同步完成",
+    })
+    check("blank user_cue omitted", "结果：同步完成" in desc_empty and "问：" not in desc_empty, repr(desc_empty))
+    desc_missing = nightly_mod._describe({
+        "ts": T,
+        "project": "eventmem",
+        "kind": "结果",
+        "text": "同步完成",
+    })
+    check("missing user_cue omitted", "结果：同步完成" in desc_missing and "问：" not in desc_missing, repr(desc_missing))
+
+
 TESTS = [
     ("jev unavailable", test_jev_unavailable_short_circuits),
     ("q1 two questions", test_q1_asks_two_questions_and_writes_change),
@@ -1195,6 +1221,7 @@ TESTS = [
     ("stop before first pair", test_a_stop_before_the_first_pair_asks_nothing),
     ("stop after one pair", test_a_stop_after_one_pair_keeps_that_pair),
     ("nan vectors rejected", test_v071_high3_nan_vectors_do_not_score_one),
+    ("describe user_cue", test_v071_describe_includes_user_cue),
 ]
 
 

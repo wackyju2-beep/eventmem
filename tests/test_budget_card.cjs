@@ -37,6 +37,7 @@ test('all four budget edits post exact keys and survive a fresh settings load', 
   try {
     await act(async () => root.render(React.createElement(ConsoleSpaces, { api, t:x => x, host:'test', mode:'paper', health:{ instance_id:'isolated' }, status:{}, renderGraph:() => null, renderControl:() => null, cycleTheme:()=>{}, restart:()=>{}, notify:msg=>messages.push(msg), configVersion:0 })))
     await click(tab('settings'))
+    await click(tab('schedule'))
     assert.deepEqual(getValues(), current)
     for (const [key, value] of Object.entries(target)) await act(async () => {
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(field(key), String(value))
@@ -48,7 +49,7 @@ test('all four budget edits post exact keys and survive a fresh settings load', 
     assert.deepEqual(calls, [{ recall:target }])
     assert.deepEqual(getValues(), target)
     assert.ok(messages.includes('已保存'))
-    await click(tab('archive')); await click(tab('settings'))
+    await click(tab('archive')); await click(tab('settings')); await click(tab('schedule'))
     assert.deepEqual(getValues(), target, 'new component reads persisted effective values rather than local draft')
     assert.equal(calls.length, 1)
   } finally { await act(async () => root.unmount()); dom.window.close() }

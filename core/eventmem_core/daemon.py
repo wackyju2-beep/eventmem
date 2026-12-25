@@ -1326,37 +1326,46 @@ class Daemon:
         except Exception as exc:  # noqa: BLE001 - the page must render even if the db is busy
             return {**empty, "error": str(exc)}
 
-    def clear_edges(self) -> tuple[int, dict[str, Any]]:
+    def clear_edges(self, *, rerun: bool = False) -> tuple[int, dict[str, Any]]:
         """Wipe the edge graph **and** the pair ledger, then reset the cursor.
 
         Deleting ``edges`` alone would rebuild nothing: the nightly pass skips any pair it
         has already evaluated, and that ledger is ``pair_evals``.  Manual deletions
         (``edge_deletions``) stay — those are the operator's decisions, not model output.
+        When ``rerun=True``, also wake the background loop immediately without blocking.
         """
         if not self._pass_lock.acquire(blocking=False):
             return 409, {"error": "本轮还在跑，先 POST /api/stop 再清空"}
         try:
             path = self.settings.db_path
             if not path or not os.path.exists(path):
-                return 200, {"ok": True, "edges": 0, "pairs": 0, "cursor": 0}
-            try:
-                conn = sqlite3.connect(path, timeout=10.0)
+                edges = pairs = 0
+            else:
                 try:
-                    conn.execute("PRAGMA busy_timeout=5000")
-                    edges = int(conn.execute("DELETE FROM edges").rowcount or 0)
-                    pairs = int(conn.execute("DELETE FROM pair_evals").rowcount or 0)
-                    conn.execute(
-                        "INSERT INTO meta(key, value) VALUES('nightly_since_ts', '0') "
-                        "ON CONFLICT(key) DO UPDATE SET value = '0'")
-                    conn.commit()
-                finally:
-                    conn.close()
-            except sqlite3.Error as exc:
-                return 503, {"error": f"清空失败：{exc}"}
-            _log.info("eventmem daemon: cleared %d edges + %d pair evals; cursor reset", edges, pairs)
-            return 200, {"ok": True, "edges": edges, "pairs": pairs, "cursor": 0}
+                    conn = sqlite3.connect(path, timeout=10.0)
+                    try:
+                        conn.execute("PRAGMA busy_timeout=5000")
+                        edges = int(conn.execute("DELETE FROM edges").rowcount or 0)
+                        pairs = int(conn.execute("DELETE FROM pair_evals").rowcount or 0)
+                        conn.execute(
+                            "INSERT INTO meta(key, value) VALUES('nightly_since_ts', '0') "
+                            "ON CONFLICT(key) DO UPDATE SET value = '0'")
+                        conn.commit()
+                    finally:
+                        conn.close()
+                except sqlite3.Error as exc:
+                    return 503, {"error": f"清空失败：{exc}"}
+                _log.info("eventmem daemon: cleared %d edges + %d pair evals; cursor reset", edges, pairs)
         finally:
             self._pass_lock.release()
+        if rerun:
+            self._down.clear()
+            self._forced_run.set()
+            self._event_wake.set()
+            self._wake.set()
+            if self._paused:
+                self.set_paused(False)
+        return 200, {"ok": True, "edges": edges, "pairs": pairs, "cursor": 0, "queued": bool(rerun)}
 
     def clear_notices(self) -> tuple[int, dict[str, Any]]:
         """Clear the extraction-failure notices (the operator fixed the model)."""
@@ -2646,7 +2655,8 @@ class Daemon:
         if method == "POST" and tail == ["notices", "clear"]:
             return self.clear_notices()
         if method == "POST" and tail == ["edges", "clear"]:
-            return self.clear_edges()
+            rerun = bool(isinstance(body, dict) and body.get("rerun"))
+            return self.clear_edges(rerun=rerun)
         if method == "GET" and tail == ["logs"]:
             return 200, {"logs": list(self.logs)}
         if method == "GET" and tail == ["config"]:

@@ -702,6 +702,9 @@ const eventmemTheme = (() => {
     .ems-dream-settings-card {margin-top:10px; background:var(--em-panel); transition:border-color 180ms,box-shadow 180ms}
     .ems-dream-settings-card[data-focused] {border-color:color-mix(in srgb,var(--em-accent) 55%,var(--em-border)); box-shadow:0 0 0 3px color-mix(in srgb,var(--em-accent) 14%,transparent)}
     .ems-dream-settings-card > .ems-error {margin:8px 0}
+    .ems-module-unconfigured {filter:saturate(.2); opacity:.68; border-style:dashed !important; transition:opacity 160ms,filter 160ms}
+    .ems-module-unconfigured:hover,.ems-module-unconfigured:focus-within {opacity:.92; filter:saturate(.6)}
+    .ems-models-switch {margin-bottom:10px}
     .ems-provider-manager {display:grid; gap:10px; min-width:0}
     .ems-provider-form {display:grid; gap:10px; min-width:0; border:1px solid var(--em-border); border-radius:13px; padding:11px; background:var(--em-surface)}
     .ems-model-head {display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap}
@@ -898,6 +901,14 @@ const eventmemTheme = (() => {
       '当前后台服务尚未启用梦境接口，请重启或更新后台服务。':'The background service does not expose Dreaming yet. Restart or update it and try again.',
       '梦境数据加载失败':'Could not load Dreaming data', '后台梦境接口未启用':'Dreaming service unavailable',
       开始深度整理:'Start deep organize', 整理设置:'Organize settings', 运行与配置:'Run & settings', 实时日志:'Live logs', 服务与调度:'Service & schedule',
+      调度与策略:'Schedule & policy', 维护与重建:'Maintenance & rebuild', 外观:'Appearance', 高级调优:'Advanced tuning',
+      Embedding:'Embedding', 重算全部向量:'Re-embed all vectors', '清空连边并立即重跑':'Clear edges & re-run now',
+      '已启动向量重算（后台运行）':'Re-embed job started in background', '更多自定义主题色配置将在后续版本开放。':'More custom accent and theme color options will be added in a future release.',
+      '更换模型后可重算全部向量或清空连边并立即重跑；不影响已保存的事件与档案。':'After changing models, re-embed all vectors or clear edges and immediately re-run; saved events and archive entries stay intact.',
+      '用当前 Embedding 模型重新编码全部事件向量（后台运行）。':'Re-encode all event vectors using the current Embedding model (runs in the background).',
+      '清空全部边和已判对，游标归零，并立即启动一轮重判。':'Clear all edges and judged pairs, reset the cursor, and start a fresh pass immediately.',
+      '主题配色':'Theme palette', '已清空连边并立即触发重判':'Cleared edges and queued an immediate re-run',
+      '确认重算全部事件向量？':'Re-embed all event vectors?', '确认清空全部边和判过的对并立即重判？删除后不可恢复。':'Clear all edges and judged pairs and immediately re-run? This cannot be undone.',
       模型与后端:'Models & backends', 关系判边:'Edge judgments', 本地运行时与模型管理:'Local runtime & models', 当前生效链路:'Active chain',
       暂无节点:'No nodes', 未选择:'None', 运行时就绪:'Runtime ready', 运行时未就绪:'Runtime not ready', 运行时与模型文件:'Runtime and model files',
       历史重算:'Recalculate history', '最近几轮':'Recent passes', 服务连接:'Service connection', 自动调度:'Auto schedule',
@@ -3058,25 +3069,37 @@ const eventmemTheme = (() => {
             button(t('保存预算'), { className:'ems-button strong', disabled:busy || !dirty || !config.data || config.data.writable === false, onClick:save })))
       }
       function SettingsSpace({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, openFirst, requestView, focusDreaming, mode, setTheme, openGuide }) {
-        const [sub, setSub] = useState('control')
+        const [sub, setSub] = useState('models')
+        const [modelTab, setModelTab] = useState('embed')
         const [drawer, setDrawer] = useState(openFirst || null)
-        useEffect(() => { if (requestView) { setSub('control'); setDrawer(requestView.id ? requestView : null) } }, [requestView])
-        useEffect(() => { if (focusDreaming) setSub('control') }, [focusDreaming])
+        useEffect(() => {
+          if (!requestView) return
+          setSub(requestView.id === 'schedule' ? 'schedule' : 'models')
+          if (requestView.id === 'models') setModelTab('embed')
+          else if (requestView.id === 'backends' || String(requestView.id || '').startsWith('pack:')) setModelTab('decision')
+          setDrawer(requestView.id ? requestView : null)
+        }, [requestView])
+        useEffect(() => { if (focusDreaming) { setSub('models'); setModelTab('dreaming') } }, [focusDreaming])
         return h('div', { className:`ems-engine ems-settings${sub === 'logs' ? ' logs' : ''}` },
           h('div', { className:'ems-settings-bar' },
             h('div', { className:'ems-settings-tools' },
-              h(Segments, { entries:[['host',t('跟随宿主')],['paper',t('浅色')],['obsidian',t('暗黑')]], value:mode, change:setTheme, label:t('主题') }),
               button(t('指南'), { className:'ems-button ems-guide-button', 'data-ems-onboarding-open':true, onClick:openGuide })),
-            h('div', { className:'ems-engine-switch' }, h(Segments, { entries:[['control',t('运行与配置')],['logs',t('实时日志')]], value:sub, change:setSub, label:t('设置') }))),
-          sub === 'logs' ? h(Logs, { api, locale, t }) : h(SettingsControls, { api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer, focusDreaming }))
+            h('div', { className:'ems-engine-switch' }, h(Segments, {
+              entries:[['models',t('模型与后端')],['schedule',t('调度与策略')],['maintenance',t('维护与重建')],['appearance',t('外观')],['logs',t('实时日志')]],
+              value:sub, change:setSub, label:t('设置') }))),
+          sub === 'logs' ? h(Logs, { api, locale, t })
+            : h(SettingsControls, { api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer, focusDreaming, sub, modelTab, setModelTab, mode, setTheme }))
       }
-      function SettingsControls({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer, focusDreaming }) {
+      function SettingsControls({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer, focusDreaming, sub, modelTab, setModelTab, mode, setTheme }) {
         const stats = useResource(api, 'stats', version, 5000)
         const hardware = useResource(api, 'models', version)
+        const cfg = useResource(api, 'config', version)
         const [busy, setBusy] = useState(false)
         const [pauseLocal, setPauseLocal] = useState(null)
         const [actionError, setActionError] = useState('')
         const [providerDialog, setProviderDialog] = useState(null)
+        const [clearConfirm, setClearConfirm] = useState(false)
+        const [reembedConfirm, setReembedConfirm] = useState(false)
         const dreamRef = useRef(null)
         const packs = status?.backends || []
         const runs = status?.runs || []
@@ -3088,6 +3111,13 @@ const eventmemTheme = (() => {
         const failures = stats.data?.failures
         const paused = pauseLocal ?? Boolean(status?.paused)
         const modelCount = (hardware.data?.models || []).length
+        const embedReady = Boolean(hardware.data?.embedding?.ready || hardware.data?.embedding?.model)
+        const decisionConfigured = Boolean(active || packs.some(pack => pack.in_chain) || cfg.data?.effective?.decision?.url)
+        const dreamCfg = cfg.data?.effective?.dreaming
+        const dreamConfigured = Boolean(dreamCfg && (
+          (Array.isArray(dreamCfg.providers) && dreamCfg.providers.some(p => p?.id === dreamCfg.active_provider_id && String(p.base_url || '').trim()) && String(dreamCfg.active_model || dreamCfg.llm?.model || '').trim())
+          || (String(dreamCfg.llm?.base_url || '').trim() && String(dreamCfg.llm?.model || '').trim())
+        ))
         useEffect(() => { setPauseLocal(null) }, [status?.paused])
         useEffect(() => {
           if (!focusDreaming) return undefined
@@ -3099,9 +3129,9 @@ const eventmemTheme = (() => {
           }, 80)
           return () => clearTimeout(timer)
         }, [focusDreaming])
-        const act = async (name, text) => {
+        const act = async (name, text, payload = {}) => {
           setBusy(true); setActionError('')
-          try { await api(name, {}); notify(t(text)); stats.reload() }
+          try { await api(name, payload); notify(t(text)); stats.reload() }
           catch (error) { setActionError(String(error.message || error)) }
           finally { setBusy(false) }
         }
@@ -3127,8 +3157,27 @@ const eventmemTheme = (() => {
         }
         const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, onClick:() => setDrawer({ id, title, ...extra }), ...rimHandlers },
           Rim(), h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
-        return h(React.Fragment, null, h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-engine-grid' },
-          h(Card, { title:t('服务与调度'), nth:0, className:'ems-service ems-full',
+        const modelsCard = h(Card, { title:t('模型与后端'), nth:0, className:'ems-models ems-hardware ems-full', tour:'models-runtime',
+          action:h('div', { className:'ems-models-switch' }, h(Segments, {
+            entries:[['embed',t('Embedding')],['decision',t('关系判边')],['dreaming',t('梦境整理')]],
+            value:modelTab, change:setModelTab, label:t('模型与后端') })) },
+          h(ErrorLine, { view:hardware, t }),
+          modelTab === 'embed' ? h('section', { className:`ems-subcard${!embedReady ? ' ems-module-unconfigured' : ''}`, 'data-model-section':'embed', 'data-unconfigured':!embedReady || undefined },
+            h('button', { type:'button', className:'ems-runtime-entry', onClick:() => setDrawer({ id:'models', title:t('本地运行时与模型管理') }) },
+              h('span', { className:'ems-runtime-entry-main' }, h('strong', null, t('本地运行时与模型管理')), dim(t('本机运行时与已下载模型'))),
+              h('span', { className:'ems-runtime-entry-meta' }, statusDot(Boolean(hardware.data?.llama?.build || hardware.data?.embedding?.ready)), dim(`GGUF ${modelCount}`, { className:'ems-dim ems-mono' })))) : null,
+          modelTab === 'decision' ? h('section', { className:`ems-subcard ems-route${!decisionConfigured ? ' ems-module-unconfigured' : ''}`, 'data-model-section':'decision', 'data-unconfigured':!decisionConfigured || undefined },
+            h('div', { className:'ems-subcard-head' },
+              h('div', null, h('h3', null, t('关系判边'))),
+              h('div', { className:'ems-chain-state' }, statusDot(Boolean(active)), h('span', null, t('当前生效链路')),
+                h('code', null, active || t('未选择')), active ? dim(t(live ? '当前轮' : '上次使用')) : null)),
+            h('div', { className:'ems-node-grid' },
+              brick('backends', 'CHAIN', t('后端链路'), `${packs.filter(pack => pack.in_chain).length} / ${packs.length}`, false),
+              ...packs.map(pack => brick(`pack:${pack.name}`, 'NODE', pack.name, [pack.protocol, pack.model].filter(Boolean).join(' · ') || pack.kind, pack.name === live?.backend || pack.running === true, { pack })))) : null,
+          modelTab === 'dreaming' ? h('div', { ref:dreamRef, className:!dreamConfigured ? 'ems-module-unconfigured' : undefined, 'data-model-section':'dreaming', 'data-unconfigured':!dreamConfigured || undefined },
+            h(DreamSettings, { api, t, notify, version, onOpenProviders:(providers, onSaved) => setProviderDialog({ providers, onSaved }) })) : null)
+        const scheduleCards = [
+          h(Card, { key:'service', title:t('服务与调度'), nth:0, className:'ems-service ems-full',
             action:h('div', { className:'ems-chips' },
               button(t('立即处理'), { disabled:busy || !health, onClick:runNow }),
               button(t('配置与历史重算'), { onClick:() => setDrawer({ id:'schedule', title:t('配置与历史重算') }) })) },
@@ -3155,26 +3204,43 @@ const eventmemTheme = (() => {
                 statusDot(!run.skipped), h('time', null, guardDate(run.ts, locale)), dim(run.skipped || t('完成')),
                 h('span', { className:'ems-pass-pairs' }, `${number(run.pairs, locale)} ${t('对')}`), h('span', { 'aria-hidden':true }, '→'),
                 h('span', { className:'ems-pass-edges' }, `${number(run.edges, locale)} ${t('边')}`), h('code', null, run.backend || '—'))))) : dim(t('暂无运行记录'))),
-          h(Card, { title:t('模型与后端'), nth:1, className:'ems-models ems-hardware ems-full', tour:'models-runtime' },
-            h(ErrorLine, { view:hardware, t }),
-            h('section', { className:'ems-subcard ems-route' },
-              h('div', { className:'ems-subcard-head' },
-                h('div', null, h('h3', null, t('关系判边'))),
-                h('div', { className:'ems-chain-state' }, statusDot(Boolean(active)), h('span', null, t('当前生效链路')),
-                  h('code', null, active || t('未选择')), active ? dim(t(live ? '当前轮' : '上次使用')) : null)),
-              h('div', { className:'ems-node-grid' },
-                brick('backends', 'CHAIN', t('后端链路'), `${packs.filter(pack => pack.in_chain).length} / ${packs.length}`, false),
-                ...packs.map(pack => brick(`pack:${pack.name}`, 'NODE', pack.name, [pack.protocol, pack.model].filter(Boolean).join(' · ') || pack.kind, pack.name === live?.backend || pack.running === true, { pack }))),
-              h('button', { type:'button', className:'ems-runtime-entry', onClick:() => setDrawer({ id:'models', title:t('本地运行时与模型管理') }) },
-                h('span', { className:'ems-runtime-entry-main' }, h('strong', null, t('本地运行时与模型管理')), dim(t('本机运行时与已下载模型'))),
-                h('span', { className:'ems-runtime-entry-meta' }, statusDot(Boolean(hardware.data?.llama?.build || hardware.data?.embedding?.ready)), dim(`GGUF ${modelCount}`, { className:'ems-dim ems-mono' })))),
-            h('div', { ref:dreamRef }, h(DreamSettings, { api, t, notify, version, onOpenProviders:(providers, onSaved) => setProviderDialog({ providers, onSaved }) }))),
-          h(BudgetCard, { api, t, locale, version, notify }),
-          failures?.count ? h(Card, { title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:3, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
-            dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null)),
+          h(BudgetCard, { key:'budget', api, t, locale, version, notify }),
+        ]
+        const maintenanceCards = [
+          h(Card, { key:'maintenance', title:t('维护与重建'), nth:0, className:'ems-full' },
+            actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
+            dim(t('更换模型后可重算全部向量或清空连边并立即重跑；不影响已保存的事件与档案。')),
+            h('div', { className:'ems-inline-actions', style:{ marginTop:'10px' } },
+              button(t('重算全部向量'), { className:'ems-button strong', disabled:busy || !health, onClick:() => setReembedConfirm(true) }),
+              button(t('清空连边并立即重跑'), { disabled:busy || !health, onClick:() => setClearConfirm(true) })),
+            reembedConfirm ? h('div', { className:'ems-error', style:{ marginTop:'8px' } },
+              t('确认重算全部事件向量？'),
+              button(t('返回'), { onClick:() => setReembedConfirm(false) }),
+              button(t('重算全部向量'), { disabled:busy, onClick:async () => { await act('embed/reembed', '已启动向量重算（后台运行）'); setReembedConfirm(false) } })) : null,
+            clearConfirm ? h('div', { className:'ems-error', style:{ marginTop:'8px' } },
+              t('确认清空全部边和判过的对并立即重判？删除后不可恢复。'),
+              button(t('返回'), { onClick:() => setClearConfirm(false) }),
+              button(t('清空连边并立即重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '已清空连边并立即触发重判', { rerun:true }); setClearConfirm(false) } })) : null,
+            h('details', { className:'ems-advanced', style:{ marginTop:'12px' } },
+              h('summary', null, t('高级调优')),
+              h('div', { className:'ems-inline-actions', style:{ marginTop:'8px' } },
+                button(t('配置与历史重算'), { onClick:() => setDrawer({ id:'schedule', title:t('配置与历史重算') }) })))),
+          failures?.count ? h(Card, { key:'failures', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:1, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
+            dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null,
+        ]
+        const appearanceCard = h(Card, { title:t('外观'), nth:0, className:'ems-full' },
+          h('div', { className:'ems-field' },
+            h('span', { className:'ems-field-label' }, t('主题配色')),
+            h(Segments, { entries:[['host',t('跟随宿主')],['paper',t('浅色')],['obsidian',t('暗黑')]], value:mode, change:setTheme, label:t('主题') }),
+            dim(t('更多自定义主题色配置将在后续版本开放。'))))
+        return h(React.Fragment, null, h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-engine-grid' },
+          sub === 'models' ? modelsCard
+            : sub === 'schedule' ? scheduleCards
+            : sub === 'maintenance' ? maintenanceCards
+            : appearanceCard)),
           drawer ? h(Dialog, { title:drawer.title, wide:true, closeLabel:t('关闭'), close: () => { setDrawer(null); hardware.reload(); stats.reload() } },
-            renderControl(drawer), drawer.id === 'schedule' ? h('div', { className:'ems-history' }, h('div', null, button(t('清空连边并重跑'), { 'aria-expanded':drawer.confirm || false, disabled:busy || !health, onClick:() => setDrawer({ ...drawer, confirm:true }) })),
-              drawer.confirm ? h('div', { className:'ems-error' }, t('确认清空全部边和判过的对？删除后不可恢复。'), button(t('返回'), { onClick:() => setDrawer({ ...drawer, confirm:false }) }), button(t('清空连边并重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '连边数据已清空，游标已归零。'); setDrawer({ ...drawer, confirm:false }) } })) : null) : null) : null,
+            renderControl(drawer), drawer.id === 'schedule' ? h('div', { className:'ems-history' }, h('div', null, button(t('清空连边并立即重跑'), { 'aria-expanded':drawer.confirm || false, disabled:busy || !health, onClick:() => setDrawer({ ...drawer, confirm:true }) })),
+              drawer.confirm ? h('div', { className:'ems-error' }, t('确认清空全部边和判过的对并立即重判？删除后不可恢复。'), button(t('返回'), { onClick:() => setDrawer({ ...drawer, confirm:false }) }), button(t('清空连边并立即重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '已清空连边并立即触发重判', { rerun:true }); setDrawer({ ...drawer, confirm:false }) } })) : null) : null) : null,
           providerDialog ? h(ProviderManager, { api, t, notify, providers:providerDialog.providers, onSaved:providerDialog.onSaved, close:() => setProviderDialog(null) }) : null)
       }
 

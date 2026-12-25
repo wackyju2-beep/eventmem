@@ -1105,6 +1105,9 @@ def _describe(ev) -> str:
     kind = _field(ev, "kind") or ""
     project = _field(ev, "project") or "未归类"
     text = _field(ev, "text") or ""
+    cue = (_field(ev, "user_cue") or "").strip()
+    if cue:
+        return "[%s] [%s] %s 问：%s｜%s" % (stamp, project, kind, cue, text)
     return "[%s] [%s] %s：%s" % (stamp, project, kind, text)
 
 

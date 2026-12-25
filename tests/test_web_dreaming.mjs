@@ -587,15 +587,14 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   assert.match(heroHtml, /id="dream-open-btn"/);
   assert.match(heroHtml, /id="dream-run-panel"/);
   assert.match(HTML, /id="tab-settings"[\s\S]*?id="engine-dreaming-card"[\s\S]*?id="dreaming-advanced"[\s\S]*?id="dreaming-max-model-calls"[\s\S]*?id="memory-budget-card"/);
-  // Memory-maintenance card owns failed-turn notices and edge/decision reset, not the Archive tab.
-  const maintenanceHtml = HTML.slice(HTML.indexOf('id="settings-maintenance-card"'), HTML.indexOf('id="settings-logs-pane"'));
-  for (const id of ['notice-card', 'notice-count', 'notices', 'notice-clear', 'edges-clear', 'edges-msg']) {
+  // Memory-maintenance card owns failed-turn notices, re-embed, and edge/decision reset, not the Archive tab.
+  const maintenanceHtml = HTML.slice(HTML.indexOf('id="settings-maintenance-card"'), HTML.indexOf('id="settings-appearance-pane"'));
+  for (const id of ['notice-card', 'notice-count', 'notices', 'notice-clear', 'reembed-start', 'edges-clear', 'edges-msg']) {
     assert.ok(maintenanceHtml.includes(`id="${id}"`), `memory-maintenance card must contain #${id}`);
   }
-  assert.ok(HTML.indexOf('id="settings-service-card"') < HTML.indexOf('id="settings-advanced"'));
-  assert.ok(HTML.indexOf('id="memory-budget-card"') < HTML.indexOf('id="settings-advanced"'));
-  assert.ok(HTML.indexOf('id="settings-advanced"') < HTML.indexOf('id="settings-maintenance-card"'));
-  assert.match(HTML, /<details class="advanced" id="settings-advanced"[^>]*>[\s\S]*?id="settings-maintenance-card"[\s\S]*?id="sched-save"[\s\S]*?<\/details>/);
+  assert.ok(HTML.indexOf('id="settings-tab-appearance"') < HTML.indexOf('id="settings-tab-logs"'));
+  assert.ok(HTML.indexOf('id="settings-maintenance-card"') < HTML.indexOf('id="settings-advanced"'));
+  assert.match(HTML, /<details class="advanced" id="settings-advanced"[^>]*>[\s\S]*?id="sched-save"[\s\S]*?<\/details>/);
   assert.doesNotMatch(HTML, /<details[^>]*id="settings-advanced"[^>]*open/);
   const archiveTabHtml = HTML.match(/<section id="tab-archive"[^>]*>[\s\S]*?<\/section>/)?.[0] || '';
   assert.ok(archiveTabHtml.includes('id="archive-pulse-card"'), 'Archive keeps its pulse card');
@@ -656,7 +655,7 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   assert.equal(app.el('#dreaming-deep-model').closest('details'), null);
   assert.equal(app.el('#dreaming-model-select').closest('details'), null);
   assert.equal(app.el('#dreaming-effort').closest('details'), null);
-  assert.equal(app.el('#dreaming-provider-advanced-hint').hidden, false);
+  assert.equal(app.el('#dreaming-provider-advanced-hint').hidden, true);
   assert.equal(app.el('#dream-providers-modal').hidden, true);
   assert.equal(app.el('#dreaming-enabled').type, 'checkbox');
   assert.equal(app.el('#dreaming-enabled').classList.contains('ems-check'), false);
@@ -1693,23 +1692,24 @@ test('Settings -> maintenance hosts notices and edge clearing controls moved out
     assert.ok(settings.querySelector(`#${id}`), `settings hosts #${id}`);
     assert.equal(archive.querySelector(`#${id}`), null, `archive no longer hosts #${id}`);
   }
-  assert.match(app.el('#settings-maintenance-card').textContent, /记忆维护/);
+  assert.match(app.el('#settings-maintenance-card').textContent, /维护与重建/);
+  assert.match(app.el('#settings-maintenance-card').textContent, /重算全部向量/);
   assert.match(app.el('#settings-maintenance-card').textContent, /回合记忆抽取失败/);
-  assert.match(app.el('#settings-maintenance-card').textContent, /清空连边并重跑/);
+  assert.match(app.el('#settings-maintenance-card').textContent, /清空连边并立即重跑/);
   // Failure notice is visible and lists the failed round.
   assert.equal(app.el('#notice-card').style.display, '');
   assert.match(app.el('#notice-count').textContent, /（2 次）/);
   assert.match(app.el('#notices').textContent, /输出无法解析/);
   assert.match(app.el('#notices').textContent, /bad json/);
 
-  // Clear edges posts to the same endpoint and reports inline.
+  // Clear edges posts rerun:true to the same endpoint and reports inline.
   app.window.confirm = () => true;
   app.el('#edges-clear').click();
   await app.tick(120);
   const edgesCall = lastCall(app, 'POST', '/api/edges/clear');
   assert.ok(edgesCall);
-  assert.deepEqual(edgesCall.body, {});
-  assert.equal(app.el('#edges-msg').textContent, '已清空 5 条边、9 对判定记录；游标归零，下一轮从头重判');
+  assert.deepEqual(edgesCall.body, { rerun: true });
+  assert.match(app.el('#edges-msg').textContent, /已清空 5 条边、9 对判定记录；游标归零/);
   assert.equal(app.el('#edges-clear').disabled, false);
 
   // Clear notices posts and refreshes the hidden failure card.

@@ -592,7 +592,7 @@ test('Tab trap, Escape focus restore, all dismissal paths, and Step 4 opens Sett
   await step4.tick(20);
   step4.el('[data-ems-onboarding-step="4"]').click();
   assert.equal(step4.el('#tab-settings').classList.contains('on'), true);
-  assert.equal(step4.el('#models-panel-details').open, false);
+  assert.ok(step4.el('[data-tour="settings-models"]'), 'Step 4 spotlights models card');
   step4.el('[data-ems-onboarding-action="settings"]').click();
   assert.equal(step4.isOpen(), false);
   assert.equal(step4.window.localStorage.getItem(KEY), 'done');
@@ -604,13 +604,14 @@ test('Tab trap, Escape focus restore, all dismissal paths, and Step 4 opens Sett
   assert.ok(step4.el('#memory-budget-card'), 'Settings hosts memory budget');
   // Live logs live under Settings sub-tabs, not a top-level tab
   assert.ok(step4.el('#settings-tab-logs'));
+  assert.ok(step4.el('#settings-tab-appearance'));
   assert.equal(step4.el('#settings-logs-pane').hidden, true);
   step4.el('#settings-tab-logs').click();
   assert.equal(step4.el('#settings-logs-pane').hidden, false);
-  assert.equal(step4.el('#settings-runtime-pane').hidden, true);
-  step4.el('#settings-tab-runtime').click();
+  assert.equal(step4.el('#settings-models-pane').hidden, true);
+  step4.el('#settings-tab-models').click();
   assert.equal(step4.el('#settings-logs-pane').hidden, true);
-  assert.equal(step4.el('#settings-runtime-pane').hidden, false);
+  assert.equal(step4.el('#settings-models-pane').hidden, false);
 });
 
 test('English localization: 4 bilingual steps, settings sub-tabs, mirror choices, button labels, and no disallowed names or China mirror hints', async (t) => {

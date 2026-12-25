@@ -871,6 +871,47 @@ details.models-panel-details[open] > .models-panel-inner,
 .glide-pill.flat::before { display: none; }
 .glide-pill.on { opacity: 1; }
 
+:root[data-em-theme="light"] {
+  --bg: #fafafa;
+  --panel: #ffffff;
+  --panel-2: #f4f4f5;
+  --elevated: #ffffff;
+  --line: rgba(9, 9, 11, 0.1);
+  --line-strong: rgba(9, 9, 11, 0.18);
+  --text: #18181b;
+  --muted: #52525b;
+  --accent: #3b82f6;
+  --ok: #16a34a;
+  --warn: #d97706;
+  --err: #dc2626;
+  --overlay: rgba(24, 24, 27, 0.32);
+  --grain: 0.012;
+  --rim: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow: 0 1px 2px rgba(9, 9, 11, 0.06), 0 8px 24px rgba(9, 9, 11, 0.06);
+  --shadow-raised: 0 2px 6px rgba(9, 9, 11, 0.08), 0 18px 48px rgba(9, 9, 11, 0.12);
+}
+
+.module-unconfigured {
+  filter: saturate(0.2);
+  opacity: 0.68;
+  transition: opacity 160ms var(--fluid), filter 160ms var(--fluid);
+}
+.module-unconfigured:hover,
+.module-unconfigured:focus-within {
+  opacity: 0.92;
+  filter: saturate(0.6);
+}
+.ems-subcard.module-unconfigured,
+.models-panel-details.module-unconfigured {
+  border-style: dashed;
+}
+.settings-models-subtabs button.module-unconfigured {
+  opacity: 0.55;
+}
+.settings-models-subtabs button.module-unconfigured.on {
+  opacity: 0.85;
+}
+
 /* Staggered entrance of cards and list rows when a tab becomes active. */
 
 /* Archive -> Star Chart lens push. */

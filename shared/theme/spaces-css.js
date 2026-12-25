@@ -447,6 +447,9 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-dream-settings-card {margin-top:10px; background:var(--em-panel); transition:border-color 180ms,box-shadow 180ms}
 .ems-dream-settings-card[data-focused] {border-color:color-mix(in srgb,var(--em-accent) 55%,var(--em-border)); box-shadow:0 0 0 3px color-mix(in srgb,var(--em-accent) 14%,transparent)}
 .ems-dream-settings-card > .ems-error {margin:8px 0}
+.ems-module-unconfigured {filter:saturate(.2); opacity:.68; border-style:dashed !important; transition:opacity 160ms,filter 160ms}
+.ems-module-unconfigured:hover,.ems-module-unconfigured:focus-within {opacity:.92; filter:saturate(.6)}
+.ems-models-switch {margin-bottom:10px}
 .ems-provider-manager {display:grid; gap:10px; min-width:0}
 .ems-provider-form {display:grid; gap:10px; min-width:0; border:1px solid var(--em-border); border-radius:13px; padding:11px; background:var(--em-surface)}
 .ems-model-head {display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap}

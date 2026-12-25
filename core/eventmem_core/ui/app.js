@@ -360,6 +360,24 @@ const UI_EN = {
     "Enter the API path, timeout and temperature directly; use extra_body only to pass through extra JSON parameters (blank means {}).",
   "额外请求参数 extra_body（可选 JSON）": "Extra request parameters extra_body (optional JSON)",
   "高级调优与维护": "Advanced tuning & maintenance",
+  "调度与策略": "Schedule & policy",
+  "维护与重建": "Maintenance & rebuild",
+  "外观": "Appearance",
+  "高级调优": "Advanced tuning",
+  "Embedding": "Embedding",
+  "重算全部向量": "Re-embed all vectors",
+  "清空连边并立即重跑": "Clear edges & re-run now",
+  "更换模型后可重算全部向量或清空连边并立即重跑；不影响已保存的事件与档案。":
+    "After changing models, re-embed all vectors or clear edges and immediately re-run; saved events and archive entries stay intact.",
+  "用当前 Embedding 模型重新编码全部事件向量（后台运行，不影响服务）。":
+    "Re-encode all event vectors using the current Embedding model (runs in the background).",
+  "清空全部边和已判对，游标归零，并立即启动一轮重判。":
+    "Clear all edges and judged pairs, reset the cursor, and start a fresh pass immediately.",
+  "主题配色": "Theme palette",
+  "暗黑（Obsidian）": "Dark (Obsidian)",
+  "浅色（Paper）": "Light (Paper)",
+  "更多自定义主题色配置将在后续版本开放。":
+    "More custom accent and theme color options will be added in a future release.",
   "自动整理的结果会先直接生效，不满意可随时在「待审核」里驳回撤回或让模型重改；深度整理会先生成提案，由你确认后再写入。":
     "Auto-organized changes take effect immediately. If you are not happy with them, reject them in Review to withdraw them or ask the model to revise; Deep Dreaming creates proposals that are written only after you confirm.",
   "支持确认、驳回；点「详情」可查看版本、修改或恢复条目。点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。":
@@ -430,7 +448,8 @@ async function api(path, body, retried = false) {
 
 const TABS = ["archive", "graph", "dreaming", "settings"];
 let activeTab = "archive";
-let settingsSubTab = "runtime";
+let settingsSubTab = "models";
+let modelsSubTab = "embed";
 const LEGACY_TAB_ALIASES = {
   overview: "archive",
   dream: "dreaming",
@@ -477,18 +496,35 @@ function setModelsPanelOpen(open, { scroll = false, focus = false } = {}) {
   }
 }
 
+function applyModelsSubtab(name) {
+  modelsSubTab = ["embed", "decision", "dreaming"].includes(name) ? name : "embed";
+  for (const key of ["embed", "decision", "dreaming"]) {
+    const pane = $(`models-pane-${key}`);
+    if (pane) pane.hidden = modelsSubTab !== key;
+  }
+  document.querySelectorAll("[data-models-tab]").forEach((b) => {
+    const on = b.dataset.modelsTab === modelsSubTab;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+}
+
 function applySettingsSubtab(name) {
-  settingsSubTab = name === "logs" ? "logs" : "runtime";
-  const runtimePane = $("settings-runtime-pane");
-  const logsPane = $("settings-logs-pane");
-  if (runtimePane) runtimePane.hidden = settingsSubTab !== "runtime";
-  if (logsPane) logsPane.hidden = settingsSubTab !== "logs";
+  const normalized = name === "runtime" ? "models" : name;
+  settingsSubTab = ["models", "schedule", "maintenance", "appearance", "logs"].includes(normalized)
+    ? normalized
+    : "models";
+  for (const key of ["models", "schedule", "maintenance", "appearance", "logs"]) {
+    const pane = $(`settings-${key}-pane`);
+    if (pane) pane.hidden = settingsSubTab !== key;
+  }
   document.querySelectorAll("[data-settings-tab]").forEach((b) => {
     const on = b.dataset.settingsTab === settingsSubTab;
     b.classList.toggle("on", on);
     b.setAttribute("aria-selected", on ? "true" : "false");
   });
   if (settingsSubTab === "logs") refreshLogs().catch((e) => toast(e.message, "err"));
+  if (settingsSubTab === "maintenance" && activeTab === "settings") refreshBackfillStatus();
 }
 
 let lensTimer = 0;
@@ -529,9 +565,15 @@ function showTab(name, opts = {}) {
       .forEach((el, i) => el.style.setProperty("--ems-n", String(i)));
   }
   if (target === "settings") {
-    applySettingsSubtab(requested === "logs" ? "logs" : "runtime");
+    const sub = requested === "logs" ? "logs"
+      : requested === "schedule" ? "schedule"
+      : requested === "backends" ? "models"
+      : "models";
+    applySettingsSubtab(sub);
+    if (requested === "backends") applyModelsSubtab("decision");
+    else if (isModelsAlias) applyModelsSubtab("embed");
   }
-  if (!(target === "settings" && settingsSubTab === "runtime")) {
+  if (!(target === "settings" && (settingsSubTab === "maintenance" || settingsSubTab === "schedule"))) {
     backfillGeneration++;
     clearTimeout(backfillTimer);
     backfillTimer = null;
@@ -575,12 +617,29 @@ document.querySelectorAll("nav button").forEach((b) => {
 document.querySelectorAll("[data-settings-tab]").forEach((b) => {
   b.onclick = () => {
     applySettingsSubtab(b.dataset.settingsTab);
-    if (b.dataset.settingsTab === "runtime" && activeTab === "settings") {
+    if ((b.dataset.settingsTab === "maintenance" || b.dataset.settingsTab === "schedule") && activeTab === "settings") {
       refreshSchedule().catch((e) => toast(e.message, "err"));
-      refreshBackfillStatus();
+      if (b.dataset.settingsTab === "maintenance") refreshBackfillStatus();
     }
   };
 });
+document.querySelectorAll("[data-models-tab]").forEach((b) => {
+  b.onclick = () => applyModelsSubtab(b.dataset.modelsTab);
+});
+
+const UI_THEME_KEY = "eventmem.ui.theme";
+function applyUiTheme(theme) {
+  const next = theme === "paper" ? "paper" : "obsidian";
+  document.documentElement.setAttribute("data-em-theme", next === "paper" ? "light" : "dark");
+  document.querySelectorAll("[data-ui-theme]").forEach((b) => {
+    b.classList.toggle("on", b.dataset.uiTheme === next);
+  });
+  try { localStorage.setItem(UI_THEME_KEY, next); } catch { /* ignore */ }
+}
+document.querySelectorAll("[data-ui-theme]").forEach((b) => {
+  b.onclick = () => applyUiTheme(b.dataset.uiTheme);
+});
+try { applyUiTheme(localStorage.getItem(UI_THEME_KEY) || "obsidian"); } catch { applyUiTheme("obsidian"); }
 
 if ($("models-panel-details")) {
   $("models-panel-details").addEventListener("toggle", () => {
@@ -966,16 +1025,73 @@ $("notice-clear").onclick = async () => {
   }
 };
 
+let reembedTimer = null;
+function setReembedProgress(job) {
+  const wrap = $("reembed-progress-wrap");
+  const bar = $("reembed-progress-bar");
+  const msg = $("reembed-msg");
+  if (!msg) return;
+  const done = Number(job?.done || 0);
+  const total = Number(job?.total || 0);
+  if (wrap && bar) {
+    wrap.style.display = job?.state === "running" ? "" : "none";
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    bar.style.width = `${pct}%`;
+  }
+  if (job?.state === "running") {
+    msg.textContent = isEn() ? `Re-embedding ${done}/${total || "?"}…` : `正在重算向量 ${done}/${total || "?"}…`;
+  } else if (job?.state === "error") {
+    msg.textContent = job.error || t("重算失败", "Re-embed failed");
+  } else if (job?.state === "done") {
+    const count = job?.result?.embedded ?? done;
+    msg.textContent = isEn() ? `Re-embedded ${count} events.` : `已完成，共重算 ${count} 条事件向量。`;
+  }
+}
+async function pollReembedJob() {
+  clearTimeout(reembedTimer);
+  reembedTimer = null;
+  try {
+    const j = await api("/api/job");
+    setReembedProgress(j);
+    if (j?.state === "running") {
+      reembedTimer = setTimeout(pollReembedJob, 1500);
+    } else {
+      if ($("reembed-start")) $("reembed-start").disabled = false;
+      refreshModels().catch(() => {});
+      refreshOverview().catch(() => {});
+    }
+  } catch {
+    if ($("reembed-start")) $("reembed-start").disabled = false;
+  }
+}
+if ($("reembed-start")) {
+  $("reembed-start").onclick = async () => {
+    if (!window.confirm(t("用当前 Embedding 模型重算全部事件向量？后台执行，期间搜索仍可用。", "Re-embed all event vectors with the current Embedding model? Runs in the background."))) return;
+    const btn = $("reembed-start");
+    btn.disabled = true;
+    if ($("reembed-msg")) $("reembed-msg").textContent = t("启动中…", "Starting…");
+    try {
+      const j = await api("/api/embed/reembed", {});
+      setReembedProgress(j);
+      pollReembedJob();
+    } catch (e) {
+      btn.disabled = false;
+      if ($("reembed-msg")) $("reembed-msg").textContent = "";
+      toast(e.message, "err");
+    }
+  };
+}
+
 $("edges-clear").onclick = async () => {
-  if (!window.confirm(t("删掉全部边和已判过的对，并让下一轮从头重判？这一步不可撤销。", "Delete all edges and judged-pair records and re-judge from scratch? This cannot be undone."))) return;
+  if (!window.confirm(t("删掉全部边和已判过的对，并立即从头重判？这一步不可撤销。", "Delete all edges and judged-pair records and immediately re-judge from scratch? This cannot be undone."))) return;
   const btn = $("edges-clear");
   btn.disabled = true;
   $("edges-msg").textContent = t("清空中…", "Clearing…");
   try {
-    const r = await api("/api/edges/clear", {});
+    const r = await api("/api/edges/clear", { rerun: true });
     $("edges-msg").textContent = isEn()
-      ? `Cleared ${r.edges} edges and ${r.pairs} pair records; cursor reset.`
-      : `已清空 ${r.edges} 条边、${r.pairs} 对判定记录；游标归零，下一轮从头重判`;
+      ? `Cleared ${r.edges} edges and ${r.pairs} pair records; cursor reset${r.queued ? " and rerun started." : "."}`
+      : `已清空 ${r.edges} 条边、${r.pairs} 对判定记录；游标归零${r.queued ? "，已立即触发重判" : ""}`;
     refresh("archive");
     refreshOverview().catch(() => {});
   } catch (e) {
@@ -3563,6 +3679,8 @@ function renderDreamingConfig(cfg) {
     (active.provider ? String(active.provider.base_url || "").trim() : String(llm.base_url || "").trim())
     && active.model
   );
+  if ($("engine-dreaming-card")) $("engine-dreaming-card").classList.toggle("module-unconfigured", !configured);
+  if ($("models-tab-dreaming")) $("models-tab-dreaming").classList.toggle("module-unconfigured", !configured);
   const badge = $("engine-dreaming-badge");
   if (badge) {
     badge.textContent = d.enabled ? (configured ? t("已启用", "Enabled") : t("缺模型配置", "LLM missing"))
@@ -4167,6 +4285,8 @@ if ($("dream-incremental-btn")) $("dream-incremental-btn").onclick = () => runDr
 if ($("dream-settings-btn")) {
   $("dream-settings-btn").onclick = () => {
     showTab("settings");
+    applySettingsSubtab("models");
+    applyModelsSubtab("dreaming");
     const card = $("engine-dreaming-card");
     if (card && typeof card.scrollIntoView === "function") {
       setTimeout(() => { try { card.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { card.scrollIntoView(); } }, 60);
@@ -5459,6 +5579,12 @@ function renderEngineCard(m, cfg, stData) {
   if ($("engine-models-card")) {
     $("engine-models-card").classList.toggle("setup-urgent", needsSetup);
   }
+  const embedUnconfigured = embReady !== true && !emb?.model;
+  const decisionUnconfigured = !configured && !(stData?.backends || []).length;
+  if ($("models-pane-embed")) $("models-pane-embed").classList.toggle("module-unconfigured", embedUnconfigured);
+  if ($("models-tab-embed")) $("models-tab-embed").classList.toggle("module-unconfigured", embedUnconfigured);
+  if ($("engine-decision-group")) $("engine-decision-group").classList.toggle("module-unconfigured", decisionUnconfigured);
+  if ($("models-tab-decision")) $("models-tab-decision").classList.toggle("module-unconfigured", decisionUnconfigured);
   if ($("engine-embed-status") && $("engine-embed-detail")) {
     $("engine-embed-status").textContent = embReady === true
       ? t("已就绪", "Ready")
@@ -6029,7 +6155,7 @@ async function refreshBackfillStatus() {
 }
 
 function scheduleVisible() {
-  return activeTab === "settings" && settingsSubTab === "runtime";
+  return activeTab === "settings" && (settingsSubTab === "maintenance" || settingsSubTab === "schedule");
 }
 
 const candidateEdges = (edges) => Object.fromEntries(Object.entries(edges).filter(([key]) => !SCHEDULE_ACCEPT.some(([name]) => name === key) && !["poll_seconds", "schedule", "schedule_at", "schedule_weekday"].includes(key)));

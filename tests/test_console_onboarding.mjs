@@ -403,9 +403,11 @@ for (const host of ['dsh', 'hermes']) {
         ui.fixtureState.statusData = statusData
         await ui.remount()
         await ui.click('.ems-command [data-segment="settings"]')
+        await ui.click('[data-space="settings"] [data-segment="schedule"]')
       }
       await ui.mount()
       await ui.click('.ems-command [data-segment="settings"]')
+      await ui.click('[data-space="settings"] [data-segment="schedule"]')
       const expected10 = lang === 'en' ? 'On-demand (sleeps after 10 min idle)' : '按需运行（空闲 10 分钟后自动休眠）'
       await ui.waitFor(() => ui.find('[data-lifecycle]')?.textContent === expected10, '10 min lifecycle renders')
 
