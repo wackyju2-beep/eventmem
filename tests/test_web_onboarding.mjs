@@ -596,7 +596,7 @@ test('English localization: 8 bilingual steps, settings sub-tabs, mirror choices
   assert.deepEqual(mirrorOpts, ['Hugging Face (Default)', 'Custom mirror URL']);
   assert.doesNotMatch(app.el('#qs-mirror-custom').placeholder, /hf-mirror/i);
 
-  assert.equal(app.el('#qs-btn-decision').textContent.trim(), 'Install Local Judge Model');
+  assert.equal(app.el('#qs-btn-decision').textContent.trim(), 'Install Lev (Q4_K_M) Judge Model');
   assert.match(app.el('#tab-settings').textContent, /Enable automatically/);
   assert.ok(app.el('#geek-advanced'), 'advanced options preserved');
   assert.ok(app.el('#tpl-kind option[value="lmstudio"]'), 'external templates preserved');
@@ -614,7 +614,7 @@ test('English localization: 8 bilingual steps, settings sub-tabs, mirror choices
   const zhMirrors = zhApp.all('#qs-mirror option').map((o) => o.textContent.trim());
   assert.equal(zhMirrors.length, 3, 'Chinese mode should have 3 mirror choices');
   assert.ok(zhMirrors.some((m) => m.includes('hf-mirror.com')));
-  assert.equal(zhApp.el('#qs-btn-decision').textContent.trim(), '一键安装本地判别模型');
+  assert.equal(zhApp.el('#qs-btn-decision').textContent.trim(), '一键安装 Lev (Q4_K_M) 判别模型');
   assert.equal(zhApp.el('#qs-btn-embedding').textContent.trim(), '一键安装 Qwen3-0.6B Embedding');
 });
 

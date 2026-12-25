@@ -123,7 +123,7 @@ module.exports = `
 .ems-space-page.ems-atlas[data-transition='lens'][data-motion='enter'] {animation:ems-lens-in 280ms var(--ems-fluid) both}
 @keyframes ems-lens-out {from {opacity:1; transform:scale(1)} to {opacity:0; transform:scale(1.035)}}
 @keyframes ems-lens-in {from {opacity:0; transform:scale(.955)} to {opacity:1; transform:scale(1)}}
-.ems-scroll {flex:1; min-height:0; overflow-x:hidden; overflow-y:auto; padding:4px 4px 9px; scrollbar-color:var(--em-border-hover) transparent}
+.ems-scroll {flex:1; min-height:0; overflow-x:hidden; overflow-y:auto; scrollbar-gutter:stable; padding:4px 4px 9px; scrollbar-color:var(--em-border-hover) transparent}
 .ems-atlas {flex:1; min-height:0; display:flex; flex-direction:column; min-width:0}
 .ems-atlas > * {flex:1; min-height:0}
 .ems-bento {width:min(100%,1330px); margin-inline:auto; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:var(--ems-gap)}
@@ -373,10 +373,11 @@ module.exports = `
 .ems-drawer .emc-section,.ems-drawer .emg-card {min-width:0}
 .ems-drawer .emc-grid,.ems-drawer .emg-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
 .ems-workspace .emc-modal-backdrop,.ems-workspace .emg-modal-backdrop {z-index:11}
-.ems-select {position:relative; display:inline-block; color-scheme:inherit}
+.ems-select {position:relative; display:inline-block; justify-self:start; width:fit-content; max-width:100%; color-scheme:inherit}
 .ems-select:has(.ems-select-list) {z-index:5}
 .ems-select > button {min-width:90px; justify-content:space-between}
-.ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:8px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit; isolation:isolate}
+@keyframes ems-pop-in {from {opacity:0; transform:translateY(-4px) scale(.98)} to {opacity:1; transform:translateY(0) scale(1)}}
+.ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:8px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit; isolation:isolate; transform-origin:top left; animation:ems-pop-in 150ms cubic-bezier(.22,1,.36,1)}
 .ems-select-pill {position:absolute; left:0; top:0; z-index:0; width:0; height:0; pointer-events:none; border:1px solid color-mix(in srgb,var(--em-border-hover) 70%,transparent); border-radius:8px; background:color-mix(in srgb,var(--em-primary-bg) 8%,transparent); box-shadow:inset 0 1px 0 color-mix(in srgb,var(--em-text-primary) 8%,transparent); opacity:0; transform:translate3d(0,0,0)}
 .ems-select-pill[data-on] {opacity:1; transition:transform 300ms var(--ems-spring), width 300ms var(--ems-spring), height 300ms var(--ems-spring), opacity 140ms var(--ems-fluid)}
 .ems-select-list > button {position:relative; z-index:1; border-radius:8px; justify-content:start; white-space:normal; text-align:left; border-color:transparent; background:transparent; transition:color 150ms}
@@ -510,7 +511,7 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-node-main {appearance:none; border:0; background:none; color:inherit; text-align:left; flex:1 1 auto; min-width:0; display:grid; gap:2px; padding:2px 0; cursor:pointer}
 .ems-node-title {display:flex; align-items:center; gap:7px; min-width:0}
 .ems-node-title strong {font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-.ems-node-badge {display:inline-flex; align-items:center; padding:1px 7px; border-radius:999px; border:1px solid var(--em-border); background:var(--em-surface); font:600 10px/1.3 var(--em-mono); color:var(--em-text-secondary); flex:none}
+.ems-node-badge {display:inline-flex; align-items:center; gap:5px; padding:1px 7px; border-radius:999px; border:1px solid var(--em-border); background:var(--em-surface); font:600 10px/1.3 var(--em-mono); color:var(--em-text-secondary); flex:none}
 .ems-node-badge.strong {border-color:color-mix(in srgb,var(--em-accent) 45%,var(--em-border)); color:var(--em-accent); background:color-mix(in srgb,var(--em-accent) 12%,transparent)}
 .ems-node-slide {display:flex; align-items:center; gap:6px; flex:none; max-width:0; opacity:0; overflow:hidden; transform:translateX(12px); pointer-events:none; transition:max-width 180ms ease,opacity 160ms ease,transform 180ms ease}
 .ems-node-row:hover .ems-node-slide,.ems-node-row:focus-within .ems-node-slide {max-width:220px; opacity:1; transform:translateX(0); pointer-events:auto}
@@ -526,7 +527,7 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-input::placeholder {color:var(--em-text-weak)}
 .ems-input:focus {outline:none; border-color:var(--em-border-hover); box-shadow:0 0 0 2px color-mix(in srgb,var(--em-accent) 18%,transparent)}
 .ems-textarea {resize:vertical; min-height:72px; line-height:1.55}
-.ems-check {display:flex; align-items:center; gap:8px; min-width:0; font-weight:600; cursor:pointer}
+.ems-check {display:flex; align-items:center; gap:8px; min-width:0; width:fit-content; max-width:100%; font-weight:600; cursor:pointer}
 .ems-check-wide {grid-column:1/-1}
 .ems-check-input {width:16px; height:16px; margin:0; accent-color:var(--em-primary-bg); cursor:pointer}
 .ems-form-note {margin-top:6px}
@@ -534,11 +535,25 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-advanced {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; padding:9px 11px; background:var(--em-panel)}
 .ems-advanced summary {cursor:pointer; font-weight:600; font-size:12px}
 .ems-advanced[open] summary {margin-bottom:9px}
+@supports (interpolate-size: allow-keywords) {
+  .ems-advanced {interpolate-size:allow-keywords}
+  .ems-advanced::details-content {height:0; opacity:0; overflow:clip; transition:height 220ms cubic-bezier(.22,1,.36,1), opacity 180ms ease, content-visibility 220ms allow-discrete}
+  .ems-advanced[open]::details-content {height:auto; opacity:1}
+}
+.ems-collapsible {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; background:var(--em-panel); overflow:hidden; transition:border-color 150ms}
+.ems-collapsible:hover {border-color:var(--em-border-hover)}
+.ems-collapsible-trigger {appearance:none; border:0; background:none; color:inherit; width:100%; display:flex; align-items:center; gap:7px; padding:9px 11px; cursor:pointer; font:600 12px/1.4 var(--em-sans,inherit); text-align:left}
+.ems-collapsible-trigger:hover {background:color-mix(in srgb,var(--em-text-primary) 4%,transparent)}
+.ems-collapsible-caret {display:inline-flex; align-items:center; justify-content:center; width:12px; font-size:10px; color:var(--em-text-secondary); flex:none; transition:transform 220ms cubic-bezier(.22,1,.36,1)}
+.ems-collapsible[data-open='true'] > .ems-collapsible-trigger > .ems-collapsible-caret {transform:rotate(90deg)}
+.ems-collapsible-title {flex:1 1 auto; min-width:0; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap}
+.ems-collapsible-panel {display:grid; grid-template-rows:0fr; opacity:0; transition:grid-template-rows 240ms cubic-bezier(.22,1,.36,1), opacity 180ms ease}
+.ems-collapsible[data-open='true'] > .ems-collapsible-panel {grid-template-rows:1fr; opacity:1}
+.ems-collapsible-inner {min-height:0; overflow:hidden}
+.ems-collapsible-content {padding:0 11px 11px}
+.ems-collapsible[data-open='true'][data-settled='true'],
+.ems-collapsible[data-open='true'][data-settled='true'] > .ems-collapsible-panel > .ems-collapsible-inner {overflow:visible}
 .ems-local-decision {margin-top:12px}
-.ems-local-decision-summary {display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; list-style:none}
-.ems-local-decision-summary::-webkit-details-marker {display:none}
-.ems-local-decision-summary::before {content:'▸'; font-size:11px; color:var(--em-text-secondary); margin-right:6px; transition:transform 150ms}
-.ems-local-decision[open] > .ems-local-decision-summary::before {transform:rotate(90deg)}
 .ems-local-decision-body {display:grid; gap:6px; min-width:0}
 .ems-install-btn:disabled {opacity:.45; filter:saturate(.2); cursor:not-allowed; pointer-events:none}
 .ems-install-progress {margin-top:10px; display:grid; gap:6px}
@@ -570,7 +585,7 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-service-main {display:grid; gap:9px; min-width:0}
 .ems-service-side {display:grid; gap:8px; min-width:0}
 .ems-service-grid .ems-engine-state {margin-bottom:0}
-.ems-switch-row {display:flex; align-items:center; gap:9px; flex-wrap:wrap; padding:8px 10px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-surface); font-weight:600}
+.ems-switch-row {display:flex; align-items:center; gap:9px; flex-wrap:wrap; width:100%; padding:8px 10px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-surface); font-weight:600}
 .ems-switch-row .ems-dim {font-weight:400}
 .ems-pass-compact {margin-top:11px; padding-top:9px; border-top:1px solid var(--em-border)}
 .ems-pass-compact ol {list-style:none; padding:0; margin:0; display:grid; gap:4px}

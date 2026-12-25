@@ -25,6 +25,7 @@
 [hidden] { display: none !important; }
 
 body {
+  scrollbar-gutter: stable;
   margin: 0;
   background: var(--bg);
   color: var(--text);
@@ -341,9 +342,18 @@ code { font-family: var(--mono); font-size: 12px; background: var(--panel-2); pa
 .seg-switch button { background: none; border: 0; color: var(--muted); border-radius: 6px; padding: 4px 10px; font-size: 12.5px; cursor: pointer; }
 .seg-switch button.on { background: #1d3a63; color: #cfe2ff; }
 details.advanced > summary,
-details.models-panel-details > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; user-select: none; font-weight: 600; }
+details.models-panel-details > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; user-select: none; font-weight: 600; transition: color 150ms ease; }
 details.advanced[open] > summary,
 details.models-panel-details[open] > summary { margin-bottom: 12px; color: var(--text); }
+@supports (interpolate-size: allow-keywords) {
+  details.advanced,
+  details.models-panel-details { interpolate-size: allow-keywords; }
+  details.advanced::details-content,
+  details.models-panel-details::details-content { height: 0; opacity: 0; overflow: clip; transition: height 240ms var(--fluid), opacity 180ms ease, content-visibility 240ms allow-discrete; }
+  details.advanced[open]::details-content,
+  details.models-panel-details[open]::details-content { height: auto; opacity: 1; }
+}
+#qs-mirror, #qs-mirror-embed { max-width: 320px; width: 100%; }
 .models-panel-inner { display: none; }
 details.models-panel-details[open] > .models-panel-inner,
 .models-panel-inner.on { display: block; }

@@ -347,7 +347,7 @@ for (const host of ['dsh', 'hermes']) {
     await ui.waitFor(() => ui.find('[data-decision-local]'), 'Edge judgments shows collapsible local judge model section')
     const localText = ui.find('[data-decision-local]').textContent
     assert.match(localText, /Local judge model & runtime/)
-    assert.match(localText, /Install Local Judge Model/)
+    assert.match(localText, /Install Lev \(Q4_K_M\) Judge Model/)
     assert.doesNotMatch(localText, /Recommended Bundle/i)
   })
 }

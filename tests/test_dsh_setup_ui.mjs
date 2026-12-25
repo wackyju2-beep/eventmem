@@ -664,7 +664,7 @@ test('DSH Models & runtime drawer in zh supports mirror selector, quick install 
     assert.ok(decLocal, 'collapsible local judge section renders under Edge judgments')
     assert.ok(harness.textOf(decLocal).includes('本地判别模型与运行时'))
     const decBtn = harness.findAll(decLocal, (n) => n.type === 'button' && n.props['data-install-mode'] === 'decision')[0]
-    assert.equal(harness.textOf(decBtn), '一键安装本地判别模型')
+    assert.equal(harness.textOf(decBtn), '一键安装 Lev (Q4_K_M) 判别模型')
     await decBtn.props.onClick()
     await settle(30)
     const decPost = calls.filter((c) => c.route === 'install' && c.method === 'POST').at(-1)
@@ -721,7 +721,7 @@ test('DSH Models & runtime drawer in en enforces mirror/button labels, no blackl
     assert.ok(decLocal, 'local judge section renders under Edge judgments in en')
     const decText = harness.textOf(decLocal)
     assert.ok(decText.includes('Local judge model & runtime'))
-    assert.ok(decText.includes('Install Local Judge Model'))
+    assert.ok(decText.includes('Install Lev (Q4_K_M) Judge Model'))
     assert.ok(decText.includes('lev-Q4_K_M.gguf'))
     assert.equal(decText.toLowerCase().includes('recommended bundle'), false)
     const lowerEnText = decText.toLowerCase()

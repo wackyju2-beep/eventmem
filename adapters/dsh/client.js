@@ -378,7 +378,7 @@ const eventmemTheme = (() => {
     .ems-space-page.ems-atlas[data-transition='lens'][data-motion='enter'] {animation:ems-lens-in 280ms var(--ems-fluid) both}
     @keyframes ems-lens-out {from {opacity:1; transform:scale(1)} to {opacity:0; transform:scale(1.035)}}
     @keyframes ems-lens-in {from {opacity:0; transform:scale(.955)} to {opacity:1; transform:scale(1)}}
-    .ems-scroll {flex:1; min-height:0; overflow-x:hidden; overflow-y:auto; padding:4px 4px 9px; scrollbar-color:var(--em-border-hover) transparent}
+    .ems-scroll {flex:1; min-height:0; overflow-x:hidden; overflow-y:auto; scrollbar-gutter:stable; padding:4px 4px 9px; scrollbar-color:var(--em-border-hover) transparent}
     .ems-atlas {flex:1; min-height:0; display:flex; flex-direction:column; min-width:0}
     .ems-atlas > * {flex:1; min-height:0}
     .ems-bento {width:min(100%,1330px); margin-inline:auto; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:var(--ems-gap)}
@@ -628,10 +628,11 @@ const eventmemTheme = (() => {
     .ems-drawer .emc-section,.ems-drawer .emg-card {min-width:0}
     .ems-drawer .emc-grid,.ems-drawer .emg-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
     .ems-workspace .emc-modal-backdrop,.ems-workspace .emg-modal-backdrop {z-index:11}
-    .ems-select {position:relative; display:inline-block; color-scheme:inherit}
+    .ems-select {position:relative; display:inline-block; justify-self:start; width:fit-content; max-width:100%; color-scheme:inherit}
     .ems-select:has(.ems-select-list) {z-index:5}
     .ems-select > button {min-width:90px; justify-content:space-between}
-    .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:8px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit; isolation:isolate}
+    @keyframes ems-pop-in {from {opacity:0; transform:translateY(-4px) scale(.98)} to {opacity:1; transform:translateY(0) scale(1)}}
+    .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:8px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit; isolation:isolate; transform-origin:top left; animation:ems-pop-in 150ms cubic-bezier(.22,1,.36,1)}
     .ems-select-pill {position:absolute; left:0; top:0; z-index:0; width:0; height:0; pointer-events:none; border:1px solid color-mix(in srgb,var(--em-border-hover) 70%,transparent); border-radius:8px; background:color-mix(in srgb,var(--em-primary-bg) 8%,transparent); box-shadow:inset 0 1px 0 color-mix(in srgb,var(--em-text-primary) 8%,transparent); opacity:0; transform:translate3d(0,0,0)}
     .ems-select-pill[data-on] {opacity:1; transition:transform 300ms var(--ems-spring), width 300ms var(--ems-spring), height 300ms var(--ems-spring), opacity 140ms var(--ems-fluid)}
     .ems-select-list > button {position:relative; z-index:1; border-radius:8px; justify-content:start; white-space:normal; text-align:left; border-color:transparent; background:transparent; transition:color 150ms}
@@ -765,7 +766,7 @@ const eventmemTheme = (() => {
     .ems-node-main {appearance:none; border:0; background:none; color:inherit; text-align:left; flex:1 1 auto; min-width:0; display:grid; gap:2px; padding:2px 0; cursor:pointer}
     .ems-node-title {display:flex; align-items:center; gap:7px; min-width:0}
     .ems-node-title strong {font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-    .ems-node-badge {display:inline-flex; align-items:center; padding:1px 7px; border-radius:999px; border:1px solid var(--em-border); background:var(--em-surface); font:600 10px/1.3 var(--em-mono); color:var(--em-text-secondary); flex:none}
+    .ems-node-badge {display:inline-flex; align-items:center; gap:5px; padding:1px 7px; border-radius:999px; border:1px solid var(--em-border); background:var(--em-surface); font:600 10px/1.3 var(--em-mono); color:var(--em-text-secondary); flex:none}
     .ems-node-badge.strong {border-color:color-mix(in srgb,var(--em-accent) 45%,var(--em-border)); color:var(--em-accent); background:color-mix(in srgb,var(--em-accent) 12%,transparent)}
     .ems-node-slide {display:flex; align-items:center; gap:6px; flex:none; max-width:0; opacity:0; overflow:hidden; transform:translateX(12px); pointer-events:none; transition:max-width 180ms ease,opacity 160ms ease,transform 180ms ease}
     .ems-node-row:hover .ems-node-slide,.ems-node-row:focus-within .ems-node-slide {max-width:220px; opacity:1; transform:translateX(0); pointer-events:auto}
@@ -781,7 +782,7 @@ const eventmemTheme = (() => {
     .ems-input::placeholder {color:var(--em-text-weak)}
     .ems-input:focus {outline:none; border-color:var(--em-border-hover); box-shadow:0 0 0 2px color-mix(in srgb,var(--em-accent) 18%,transparent)}
     .ems-textarea {resize:vertical; min-height:72px; line-height:1.55}
-    .ems-check {display:flex; align-items:center; gap:8px; min-width:0; font-weight:600; cursor:pointer}
+    .ems-check {display:flex; align-items:center; gap:8px; min-width:0; width:fit-content; max-width:100%; font-weight:600; cursor:pointer}
     .ems-check-wide {grid-column:1/-1}
     .ems-check-input {width:16px; height:16px; margin:0; accent-color:var(--em-primary-bg); cursor:pointer}
     .ems-form-note {margin-top:6px}
@@ -789,11 +790,25 @@ const eventmemTheme = (() => {
     .ems-advanced {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; padding:9px 11px; background:var(--em-panel)}
     .ems-advanced summary {cursor:pointer; font-weight:600; font-size:12px}
     .ems-advanced[open] summary {margin-bottom:9px}
+    @supports (interpolate-size: allow-keywords) {
+      .ems-advanced {interpolate-size:allow-keywords}
+      .ems-advanced::details-content {height:0; opacity:0; overflow:clip; transition:height 220ms cubic-bezier(.22,1,.36,1), opacity 180ms ease, content-visibility 220ms allow-discrete}
+      .ems-advanced[open]::details-content {height:auto; opacity:1}
+    }
+    .ems-collapsible {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; background:var(--em-panel); overflow:hidden; transition:border-color 150ms}
+    .ems-collapsible:hover {border-color:var(--em-border-hover)}
+    .ems-collapsible-trigger {appearance:none; border:0; background:none; color:inherit; width:100%; display:flex; align-items:center; gap:7px; padding:9px 11px; cursor:pointer; font:600 12px/1.4 var(--em-sans,inherit); text-align:left}
+    .ems-collapsible-trigger:hover {background:color-mix(in srgb,var(--em-text-primary) 4%,transparent)}
+    .ems-collapsible-caret {display:inline-flex; align-items:center; justify-content:center; width:12px; font-size:10px; color:var(--em-text-secondary); flex:none; transition:transform 220ms cubic-bezier(.22,1,.36,1)}
+    .ems-collapsible[data-open='true'] > .ems-collapsible-trigger > .ems-collapsible-caret {transform:rotate(90deg)}
+    .ems-collapsible-title {flex:1 1 auto; min-width:0; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap}
+    .ems-collapsible-panel {display:grid; grid-template-rows:0fr; opacity:0; transition:grid-template-rows 240ms cubic-bezier(.22,1,.36,1), opacity 180ms ease}
+    .ems-collapsible[data-open='true'] > .ems-collapsible-panel {grid-template-rows:1fr; opacity:1}
+    .ems-collapsible-inner {min-height:0; overflow:hidden}
+    .ems-collapsible-content {padding:0 11px 11px}
+    .ems-collapsible[data-open='true'][data-settled='true'],
+    .ems-collapsible[data-open='true'][data-settled='true'] > .ems-collapsible-panel > .ems-collapsible-inner {overflow:visible}
     .ems-local-decision {margin-top:12px}
-    .ems-local-decision-summary {display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; list-style:none}
-    .ems-local-decision-summary::-webkit-details-marker {display:none}
-    .ems-local-decision-summary::before {content:'▸'; font-size:11px; color:var(--em-text-secondary); margin-right:6px; transition:transform 150ms}
-    .ems-local-decision[open] > .ems-local-decision-summary::before {transform:rotate(90deg)}
     .ems-local-decision-body {display:grid; gap:6px; min-width:0}
     .ems-install-btn:disabled {opacity:.45; filter:saturate(.2); cursor:not-allowed; pointer-events:none}
     .ems-install-progress {margin-top:10px; display:grid; gap:6px}
@@ -825,7 +840,7 @@ const eventmemTheme = (() => {
     .ems-service-main {display:grid; gap:9px; min-width:0}
     .ems-service-side {display:grid; gap:8px; min-width:0}
     .ems-service-grid .ems-engine-state {margin-bottom:0}
-    .ems-switch-row {display:flex; align-items:center; gap:9px; flex-wrap:wrap; padding:8px 10px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-surface); font-weight:600}
+    .ems-switch-row {display:flex; align-items:center; gap:9px; flex-wrap:wrap; width:100%; padding:8px 10px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-surface); font-weight:600}
     .ems-switch-row .ems-dim {font-weight:400}
     .ems-pass-compact {margin-top:11px; padding-top:9px; border-top:1px solid var(--em-border)}
     .ems-pass-compact ol {list-style:none; padding:0; margin:0; display:grid; gap:4px}
@@ -1064,6 +1079,8 @@ const eventmemTheme = (() => {
       '自定义地址':'Custom URL',
       '步骤':'Step',
       '本地语义搜索模型（约 0.6 GB，可直接运行于 CPU）。':'Local semantic search model (~0.6 GB, runs on CPU).',
+      '自动按硬件安装 llama.cpp 与 {model}（{size}），装完加入判边链路。':'Installs llama.cpp and {model} ({size}) for your hardware, then adds it to the chain.',
+      '一键安装 {model} 判别模型':'Install {model} Judge Model',
       '自动按硬件安装 llama.cpp 与默认判别模型，装完加入判边链路。':'Installs llama.cpp and the default judge model for your hardware, then adds it to the chain.',
       暂无节点:'No nodes', 未选择:'None', 运行时就绪:'Runtime ready', 运行时未就绪:'Runtime not ready', 运行时与模型文件:'Runtime and model files',
       历史重算:'Recalculate history', '最近几轮':'Recent passes', 服务连接:'Service connection', 自动调度:'Auto schedule',
@@ -3189,10 +3206,10 @@ const eventmemTheme = (() => {
         return h(Dialog, { title:t('开始深度整理'), wide:true, closeLabel:t('关闭'), close, busy }, () =>
           h(React.Fragment, null,
             h('div', { className:'ems-form-grid ems-dream-fields' },
-              h('label', { className:'ems-field' }, h('span', null, t('分析项目')),
+              h('div', { className:'ems-field' }, h('span', null, t('分析项目')),
                 h(Select, { label:t('分析项目'), value:form.project, onChange:value => field('project', value), options:[
                   { value:'*', label:t('全部项目') }, ...projects.map(name => ({ value:name, label:name }))] })),
-              h('label', { className:'ems-field' }, h('span', null, t('分析范围')),
+              h('div', { className:'ems-field' }, h('span', null, t('分析范围')),
                 h(Select, { label:t('分析范围'), value:form.mode, onChange:value => field('mode', value), options:[
                   { value:'all', label:t('全部历史') },
                   { value:'since_last', label:t('最近成功之后'), disabled:estimate?.has_previous === false },
@@ -3466,7 +3483,7 @@ const eventmemTheme = (() => {
           return startInstall(body, '安装任务已开始')
         }
         const renderMirrorControls = () => h('div', { className:'ems-form-grid', style:{ marginTop:'8px' } },
-          h('label', { className:'ems-field' },
+          h('div', { className:'ems-field' },
             h('span', null, t('下载源')),
             h(Select, { label:t('下载源'), value:activeMirrorId, onChange:setMirrorId, options:mirrorOptions })),
           activeMirrorId === '__custom__' ? h('label', { className:'ems-field' },
@@ -3630,6 +3647,16 @@ const eventmemTheme = (() => {
                 },
               })))
         }
+        const decPreset = (() => {
+          const dec = presets?.decision
+          if (Array.isArray(dec) && dec.length) return dec.find(item => item?.name === 'lev') || dec[0]
+          if (dec && typeof dec === 'object') return dec.lev || Object.values(dec)[0] || null
+          return null
+        })()
+        const decModelLabel = `${decPreset?.label || 'Lev'} (${decPreset?.quant || 'Q4_K_M'})`
+        const decModelSize = decPreset?.size || (locale === 'en' ? '~3.03 GB' : '约 3.03 GB')
+        const decInstallBtnText = t('一键安装 {model} 判别模型').replace('{model}', decModelLabel)
+        const decInstallNote = t('自动按硬件安装 llama.cpp 与 {model}（{size}），装完加入判边链路。').replace('{model}', decModelLabel).replace('{size}', decModelSize)
         const embInfo = hardware.data?.embedding || {}
         const llamaInfo = hardware.data?.llama || {}
         const localModels = Array.isArray(hardware.data?.models) ? hardware.data.models : []
@@ -3684,13 +3711,12 @@ const eventmemTheme = (() => {
               disabledPacks.length ? h(React.Fragment, null,
                 h('div', { className:'ems-node-divider' }, h('span', null, t('已禁用'))),
                 ...disabledPacks.map((pack, idx) => renderPackRow(pack, idx, false))) : null),
-            h('details', { className:'ems-advanced ems-local-decision', 'data-decision-local':'' },
-              h('summary', { className:'ems-local-decision-summary' },
-                h('span', null, t('本地判别模型与运行时')),
-                h('span', { className:'ems-inline-actions' },
-                  h('span', { className:`ems-node-badge${llamaInfo.build ? ' strong' : ''}` },
-                    statusDot(Boolean(llamaInfo.build)), ' ', llamaInfo.build ? `llama.cpp ${llamaInfo.build}` : t('运行时未安装')),
-                  h('span', { className:'ems-node-badge' }, `${localModels.length} GGUF`))),
+            h(Collapsible, { className:'ems-local-decision', 'data-decision-local':'', title:h(React.Fragment, null,
+              h('span', null, t('本地判别模型与运行时')),
+              h('span', { className:'ems-inline-actions' },
+                h('span', { className:`ems-node-badge${llamaInfo.build ? ' strong' : ''}` },
+                  statusDot(Boolean(llamaInfo.build)), llamaInfo.build ? `llama.cpp ${llamaInfo.build}` : t('运行时未安装')),
+                h('span', { className:'ems-node-badge' }, `${localModels.length} GGUF`))) },
               h('div', { className:'ems-local-decision-body' },
                 dim(llamaInfo.build
                   ? `llama.cpp ${llamaInfo.build}${llamaInfo.asset ? ` · ${llamaInfo.asset}` : ''}${llamaInfo.binary ? ` · ${llamaInfo.binary}` : ''}`
@@ -3709,18 +3735,17 @@ const eventmemTheme = (() => {
                     }))
                   : dim(t('尚未安装本地判别模型')),
                 renderMirrorControls(),
-                dim(t('自动按硬件安装 llama.cpp 与默认判别模型，装完加入判边链路。'), { className:'ems-dim ems-form-note' }),
+                dim(decInstallNote, { className:'ems-dim ems-form-note' }),
                 hardware.data && !canQuickSetup ? dim(t('当前记忆服务版本较旧，请升级后使用一键安装。'), { className:'ems-dim ems-form-note' }) : null,
                 h('div', { className:'ems-inline-actions', style:{ marginTop:'10px' } },
-                  button(jobRunning ? t('安装中…') : t('一键安装本地判别模型'), {
+                  button(jobRunning ? t('安装中…') : decInstallBtnText, {
                     className:'ems-button strong ems-install-btn',
                     'data-install-mode':'decision',
                     disabled:busy || jobRunning || !canQuickSetup,
                     onClick:installDecision,
                   })),
                 renderJobProgress('decision'),
-                h('details', { className:'ems-advanced', style:{ marginTop:'10px' } },
-                  h('summary', null, t('高级选项')),
+                h(Collapsible, { style:{ marginTop:'10px' }, title:t('高级选项') },
                   h('div', { className:'ems-form-grid' },
                     h('label', { className:'ems-field' },
                       h('span', null, t('后端名')),
@@ -3804,9 +3829,8 @@ const eventmemTheme = (() => {
               t('确认清空全部边和判过的对并立即重判？删除后不可恢复。'),
               button(t('返回'), { onClick:() => setClearConfirm(false) }),
               button(t('清空连边并立即重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '已清空连边并立即触发重判', { rerun:true }); setClearConfirm(false) } })) : null,
-            h('details', { className:'ems-advanced', style:{ marginTop:'12px' } },
-              h('summary', null, t('高级调优')),
-              h('div', { className:'ems-inline-actions', style:{ marginTop:'8px' } },
+            h(Collapsible, { style:{ marginTop:'12px' }, title:t('高级调优') },
+              h('div', { className:'ems-inline-actions', style:{ marginTop:'4px' } },
                 button(t('配置与历史重算'), { onClick:() => setDrawer({ id:'schedule', title:t('配置与历史重算') }) })))),
           failures?.count ? h(Card, { key:'failures', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:1, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
             dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null,
@@ -4506,6 +4530,38 @@ const eventmemTheme = (() => {
           open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label },
             h('i', { ref:pill, className:'ems-select-pill', 'aria-hidden':true }),
             options.map(option => button(option.label, { key:option.value, 'aria-pressed':option.value === value, disabled:option.disabled, onMouseEnter:event => place(event.currentTarget), onFocus:event => place(event.currentTarget), onClick:() => { onChange(option.value); close() } }))) : null)
+      }
+      function Collapsible({ title, defaultOpen = false, className = '', style, children, ...props }) {
+        const [open, setOpen] = useState(Boolean(defaultOpen))
+        const [settled, setSettled] = useState(Boolean(defaultOpen))
+        useEffect(() => {
+          if (!open) { setSettled(false); return undefined }
+          const timer = setTimeout(() => setSettled(true), 260)
+          return () => clearTimeout(timer)
+        }, [open])
+        return h('div', {
+          className:`ems-collapsible${className ? ` ${className}` : ''}`,
+          'data-open':open ? 'true' : 'false',
+          'data-settled':settled ? 'true' : undefined,
+          style,
+          ...props,
+        },
+          h('button', {
+            type:'button',
+            className:'ems-collapsible-trigger',
+            'aria-expanded':open,
+            onClick:() => setOpen(prev => !prev),
+          },
+            h('span', { className:'ems-collapsible-caret', 'aria-hidden':true }, '▸'),
+            h('span', { className:'ems-collapsible-title' }, title)),
+          h('div', {
+            className:'ems-collapsible-panel',
+            onTransitionEnd:event => {
+              if (event.target === event.currentTarget && open && event.propertyName === 'grid-template-rows') setSettled(true)
+            },
+          },
+            h('div', { className:'ems-collapsible-inner' },
+              h('div', { className:'ems-collapsible-content' }, children))))
       }
       return { ConsoleSpaces, Dialog, Select }
     }
@@ -9557,7 +9613,9 @@ window.__ModuleLoader__.load({
     }
 
     function Field({ label, className, children }) {
-      return h('label', { className: 'emc-field' + (className ? ' ' + className : '') }, h('span', null, label), children)
+      const list = Array.isArray(children) ? children.flat(Infinity) : [children]
+      const hasSelect = list.some(child => child && child.type === Select)
+      return h(hasSelect ? 'div' : 'label', { className: 'emc-field' + (className ? ' ' + className : '') }, h('span', null, label), children)
     }
 
     function Card({ title, actions, eyebrow, children }) {

@@ -218,6 +218,7 @@ const UI_EN = {
   "请升级后台服务以启用一键安装。": "Upgrade the background service to enable one-click installation.",
   "一键安装 Qwen3-0.6B Embedding": "Install Qwen3-0.6B Embedding",
   "已安装 Qwen3-0.6B Embedding": "Qwen3-0.6B Embedding installed",
+  "一键安装 Lev (Q4_K_M) 判别模型": "Install Lev (Q4_K_M) Judge Model",
   "一键安装本地判别模型": "Install Local Judge Model",
   "本地判别模型与运行时": "Local judge model & runtime",
   "已装本地判别模型": "Installed local judge models",
@@ -5953,17 +5954,20 @@ function renderQuickSetup(m, cfg, stData) {
   const legacyEmbed = $("qs-legacy-embed");
   if (legacyEmbed) legacyEmbed.hidden = Boolean(m?.presets?.embedding);
   const decPreset = firstPreset(m?.presets?.decision, "lev");
+  const decModelLabel = `${decPreset?.label || "Lev"} (${decPreset?.quant || "Q4_K_M"})`;
+  const decModelSize = decPreset?.size || (isEn() ? "~3.03 GB" : "约 3.03 GB");
 
   if ($("qs-note-decision")) {
-    $("qs-note-decision").textContent = t(
-      "自动按硬件安装 llama.cpp 与默认判别模型，装完加入判边链路。",
-      "Installs llama.cpp and the default judge model for your hardware, then adds it to the chain."
-    );
+    $("qs-note-decision").textContent = isEn()
+      ? `Installs llama.cpp and ${decModelLabel} (${decModelSize}) for your hardware, then adds it to the chain.`
+      : `自动按硬件安装 llama.cpp 与 ${decModelLabel}（${decModelSize}），装完加入判边链路。`;
   }
   const canQuick = Boolean(m?.presets?.embedding);
   const btnDecision = $("qs-btn-decision");
   if (btnDecision) {
-    btnDecision.textContent = t("一键安装本地判别模型", "Install Local Judge Model");
+    btnDecision.textContent = isEn()
+      ? `Install ${decModelLabel} Judge Model`
+      : `一键安装 ${decModelLabel} 判别模型`;
     btnDecision.disabled = !canQuick;
   }
   const btnEmbed = $("qs-btn-embedding");

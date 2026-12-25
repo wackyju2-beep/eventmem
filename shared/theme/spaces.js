@@ -210,6 +210,8 @@ const EN = {
   '自定义地址':'Custom URL',
   '步骤':'Step',
   '本地语义搜索模型（约 0.6 GB，可直接运行于 CPU）。':'Local semantic search model (~0.6 GB, runs on CPU).',
+  '自动按硬件安装 llama.cpp 与 {model}（{size}），装完加入判边链路。':'Installs llama.cpp and {model} ({size}) for your hardware, then adds it to the chain.',
+  '一键安装 {model} 判别模型':'Install {model} Judge Model',
   '自动按硬件安装 llama.cpp 与默认判别模型，装完加入判边链路。':'Installs llama.cpp and the default judge model for your hardware, then adds it to the chain.',
   暂无节点:'No nodes', 未选择:'None', 运行时就绪:'Runtime ready', 运行时未就绪:'Runtime not ready', 运行时与模型文件:'Runtime and model files',
   历史重算:'Recalculate history', '最近几轮':'Recent passes', 服务连接:'Service connection', 自动调度:'Auto schedule',
@@ -2335,10 +2337,10 @@ function createSpaces(React) {
     return h(Dialog, { title:t('开始深度整理'), wide:true, closeLabel:t('关闭'), close, busy }, () =>
       h(React.Fragment, null,
         h('div', { className:'ems-form-grid ems-dream-fields' },
-          h('label', { className:'ems-field' }, h('span', null, t('分析项目')),
+          h('div', { className:'ems-field' }, h('span', null, t('分析项目')),
             h(Select, { label:t('分析项目'), value:form.project, onChange:value => field('project', value), options:[
               { value:'*', label:t('全部项目') }, ...projects.map(name => ({ value:name, label:name }))] })),
-          h('label', { className:'ems-field' }, h('span', null, t('分析范围')),
+          h('div', { className:'ems-field' }, h('span', null, t('分析范围')),
             h(Select, { label:t('分析范围'), value:form.mode, onChange:value => field('mode', value), options:[
               { value:'all', label:t('全部历史') },
               { value:'since_last', label:t('最近成功之后'), disabled:estimate?.has_previous === false },
@@ -2612,7 +2614,7 @@ function createSpaces(React) {
       return startInstall(body, '安装任务已开始')
     }
     const renderMirrorControls = () => h('div', { className:'ems-form-grid', style:{ marginTop:'8px' } },
-      h('label', { className:'ems-field' },
+      h('div', { className:'ems-field' },
         h('span', null, t('下载源')),
         h(Select, { label:t('下载源'), value:activeMirrorId, onChange:setMirrorId, options:mirrorOptions })),
       activeMirrorId === '__custom__' ? h('label', { className:'ems-field' },
@@ -2776,6 +2778,16 @@ function createSpaces(React) {
             },
           })))
     }
+    const decPreset = (() => {
+      const dec = presets?.decision
+      if (Array.isArray(dec) && dec.length) return dec.find(item => item?.name === 'lev') || dec[0]
+      if (dec && typeof dec === 'object') return dec.lev || Object.values(dec)[0] || null
+      return null
+    })()
+    const decModelLabel = `${decPreset?.label || 'Lev'} (${decPreset?.quant || 'Q4_K_M'})`
+    const decModelSize = decPreset?.size || (locale === 'en' ? '~3.03 GB' : '约 3.03 GB')
+    const decInstallBtnText = t('一键安装 {model} 判别模型').replace('{model}', decModelLabel)
+    const decInstallNote = t('自动按硬件安装 llama.cpp 与 {model}（{size}），装完加入判边链路。').replace('{model}', decModelLabel).replace('{size}', decModelSize)
     const embInfo = hardware.data?.embedding || {}
     const llamaInfo = hardware.data?.llama || {}
     const localModels = Array.isArray(hardware.data?.models) ? hardware.data.models : []
@@ -2830,13 +2842,12 @@ function createSpaces(React) {
           disabledPacks.length ? h(React.Fragment, null,
             h('div', { className:'ems-node-divider' }, h('span', null, t('已禁用'))),
             ...disabledPacks.map((pack, idx) => renderPackRow(pack, idx, false))) : null),
-        h('details', { className:'ems-advanced ems-local-decision', 'data-decision-local':'' },
-          h('summary', { className:'ems-local-decision-summary' },
-            h('span', null, t('本地判别模型与运行时')),
-            h('span', { className:'ems-inline-actions' },
-              h('span', { className:`ems-node-badge${llamaInfo.build ? ' strong' : ''}` },
-                statusDot(Boolean(llamaInfo.build)), ' ', llamaInfo.build ? `llama.cpp ${llamaInfo.build}` : t('运行时未安装')),
-              h('span', { className:'ems-node-badge' }, `${localModels.length} GGUF`))),
+        h(Collapsible, { className:'ems-local-decision', 'data-decision-local':'', title:h(React.Fragment, null,
+          h('span', null, t('本地判别模型与运行时')),
+          h('span', { className:'ems-inline-actions' },
+            h('span', { className:`ems-node-badge${llamaInfo.build ? ' strong' : ''}` },
+              statusDot(Boolean(llamaInfo.build)), llamaInfo.build ? `llama.cpp ${llamaInfo.build}` : t('运行时未安装')),
+            h('span', { className:'ems-node-badge' }, `${localModels.length} GGUF`))) },
           h('div', { className:'ems-local-decision-body' },
             dim(llamaInfo.build
               ? `llama.cpp ${llamaInfo.build}${llamaInfo.asset ? ` · ${llamaInfo.asset}` : ''}${llamaInfo.binary ? ` · ${llamaInfo.binary}` : ''}`
@@ -2855,18 +2866,17 @@ function createSpaces(React) {
                 }))
               : dim(t('尚未安装本地判别模型')),
             renderMirrorControls(),
-            dim(t('自动按硬件安装 llama.cpp 与默认判别模型，装完加入判边链路。'), { className:'ems-dim ems-form-note' }),
+            dim(decInstallNote, { className:'ems-dim ems-form-note' }),
             hardware.data && !canQuickSetup ? dim(t('当前记忆服务版本较旧，请升级后使用一键安装。'), { className:'ems-dim ems-form-note' }) : null,
             h('div', { className:'ems-inline-actions', style:{ marginTop:'10px' } },
-              button(jobRunning ? t('安装中…') : t('一键安装本地判别模型'), {
+              button(jobRunning ? t('安装中…') : decInstallBtnText, {
                 className:'ems-button strong ems-install-btn',
                 'data-install-mode':'decision',
                 disabled:busy || jobRunning || !canQuickSetup,
                 onClick:installDecision,
               })),
             renderJobProgress('decision'),
-            h('details', { className:'ems-advanced', style:{ marginTop:'10px' } },
-              h('summary', null, t('高级选项')),
+            h(Collapsible, { style:{ marginTop:'10px' }, title:t('高级选项') },
               h('div', { className:'ems-form-grid' },
                 h('label', { className:'ems-field' },
                   h('span', null, t('后端名')),
@@ -2950,9 +2960,8 @@ function createSpaces(React) {
           t('确认清空全部边和判过的对并立即重判？删除后不可恢复。'),
           button(t('返回'), { onClick:() => setClearConfirm(false) }),
           button(t('清空连边并立即重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '已清空连边并立即触发重判', { rerun:true }); setClearConfirm(false) } })) : null,
-        h('details', { className:'ems-advanced', style:{ marginTop:'12px' } },
-          h('summary', null, t('高级调优')),
-          h('div', { className:'ems-inline-actions', style:{ marginTop:'8px' } },
+        h(Collapsible, { style:{ marginTop:'12px' }, title:t('高级调优') },
+          h('div', { className:'ems-inline-actions', style:{ marginTop:'4px' } },
             button(t('配置与历史重算'), { onClick:() => setDrawer({ id:'schedule', title:t('配置与历史重算') }) })))),
       failures?.count ? h(Card, { key:'failures', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:1, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
         dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null,
@@ -3652,6 +3661,38 @@ function createSpaces(React) {
       open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label },
         h('i', { ref:pill, className:'ems-select-pill', 'aria-hidden':true }),
         options.map(option => button(option.label, { key:option.value, 'aria-pressed':option.value === value, disabled:option.disabled, onMouseEnter:event => place(event.currentTarget), onFocus:event => place(event.currentTarget), onClick:() => { onChange(option.value); close() } }))) : null)
+  }
+  function Collapsible({ title, defaultOpen = false, className = '', style, children, ...props }) {
+    const [open, setOpen] = useState(Boolean(defaultOpen))
+    const [settled, setSettled] = useState(Boolean(defaultOpen))
+    useEffect(() => {
+      if (!open) { setSettled(false); return undefined }
+      const timer = setTimeout(() => setSettled(true), 260)
+      return () => clearTimeout(timer)
+    }, [open])
+    return h('div', {
+      className:`ems-collapsible${className ? ` ${className}` : ''}`,
+      'data-open':open ? 'true' : 'false',
+      'data-settled':settled ? 'true' : undefined,
+      style,
+      ...props,
+    },
+      h('button', {
+        type:'button',
+        className:'ems-collapsible-trigger',
+        'aria-expanded':open,
+        onClick:() => setOpen(prev => !prev),
+      },
+        h('span', { className:'ems-collapsible-caret', 'aria-hidden':true }, '▸'),
+        h('span', { className:'ems-collapsible-title' }, title)),
+      h('div', {
+        className:'ems-collapsible-panel',
+        onTransitionEnd:event => {
+          if (event.target === event.currentTarget && open && event.propertyName === 'grid-template-rows') setSettled(true)
+        },
+      },
+        h('div', { className:'ems-collapsible-inner' },
+          h('div', { className:'ems-collapsible-content' }, children))))
   }
   return { ConsoleSpaces, Dialog, Select }
 }
