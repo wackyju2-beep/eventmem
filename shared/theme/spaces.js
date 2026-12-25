@@ -90,7 +90,7 @@ const EN = {
   '星图暂未显示；连接服务或等图表载入后即可探索。':'If the chart is not visible yet, check the service connection or wait for it to load.',
   '安装或更换本地模型':'Install or change local models',
   '刚装好时可以按关键词搜索。装好本地模型后，搜索能理解意思，记忆之间也能自动连起来。':'You can already search by keyword. Local models let search understand meaning and automatically link related memories.',
-  '在模型面板选择一键安装推荐组合':'Open “Models & runtime” and click “Install Recommended Bundle” to get semantic search and automatic memory linking ready out of the box. Power users can also connect LM Studio, local servers, or remote APIs in “Backend chain”.',
+  '在模型面板选择一键安装推荐组合':'Open “Models & backends” to install Qwen3-0.6B Embedding or the local judge model independently. Power users can also connect LM Studio, local servers, or remote APIs in “Edge judgments”.',
   '准备就绪':'You’re ready to go',
   '随时可以到「设置」里点「指南」再看一遍。现在要先配置模型，还是先随便逛逛？':'Open “Guide” in Settings any time to see this again. Set up your models now or take a look around first.',
   '立即打开模型配置':'Open model setup now', '先自己逛逛':'Explore on my own', '先连接记忆服务':'Connect the memory service',
@@ -167,6 +167,50 @@ const EN = {
   '主题配色':'Theme palette', '已清空连边并立即触发重判':'Cleared edges and queued an immediate re-run',
   '确认重算全部事件向量？':'Re-embed all event vectors?', '确认清空全部边和判过的对并立即重判？删除后不可恢复。':'Clear all edges and judged pairs and immediately re-run? This cannot be undone.',
   模型与后端:'Models & backends', 关系判边:'Edge judgments', 本地运行时与模型管理:'Local runtime & models', 当前生效链路:'Active chain',
+  '一键安装 Qwen3-0.6B Embedding':'Install Qwen3-0.6B Embedding',
+  '已安装 Qwen3-0.6B Embedding':'Qwen3-0.6B Embedding installed',
+  '一键安装本地判别模型':'Install Local Judge Model',
+  '本地判别模型与运行时':'Local judge model & runtime',
+  '已装本地判别模型':'Installed local judge models',
+  '尚未安装本地判别模型':'No local judge models installed yet',
+  '下载源':'Download source',
+  '自定义镜像地址':'Custom mirror URL',
+  '仅下载/更新 llama.cpp':'Download / update llama.cpp only',
+  '安装模型并生成配置':'Install model & create config',
+  '安装中…':'Installing…',
+  '语义搜索已就绪':'Semantic search ready',
+  '语义搜索未就绪':'Semantic search not ready',
+  '运行时未安装':'Runtime not installed',
+  '尚未安装 llama.cpp':'llama.cpp is not installed yet',
+  '已就绪':'Ready',
+  '未就绪':'Not ready',
+  '后端名':'Backend name',
+  '量化':'Quantization',
+  '自定义 llama.cpp 下载地址（留空则按硬件自动匹配）':'Custom llama.cpp URL (leave blank to auto-match hardware)',
+  '装完自动启用':'Activate automatically after install',
+  '跳过 llama.cpp（我已经有）':'Skip llama.cpp (already installed)',
+  '覆盖已有配置':'Overwrite existing config',
+  '请输入自定义镜像 URL':'Enter a custom mirror URL',
+  '当前记忆服务版本较旧，请升级后使用一键安装。':'This memory service is too old for one-click installation. Upgrade it to enable installs.',
+  '已开始安装 Qwen3-0.6B Embedding（约 0.6 GB）':'Started installing Qwen3-0.6B Embedding (~0.6 GB)',
+  '已开始安装本地判别模型':'Started installing local judge model',
+  '开始下载 llama.cpp':'Downloading llama.cpp',
+  '安装任务已开始':'Install job started',
+  '安装完成':'Installation complete',
+  '安装失败':'Install failed',
+  '语义搜索模型':'Search model',
+  '本地模型运行程序':'Local model runner',
+  '本地整理模型':'Local judge model',
+  '空闲':'Idle',
+  '进行中':'Running',
+  '完成':'Done',
+  '准备中':'Preparing',
+  'Hugging Face（官方）':'Hugging Face (Official)',
+  '国内镜像（hf-mirror.com）':'HF-Mirror (China)',
+  '自定义地址':'Custom URL',
+  '步骤':'Step',
+  '本地语义搜索模型（约 0.6 GB，可直接运行于 CPU）。':'Local semantic search model (~0.6 GB, runs on CPU).',
+  '自动按硬件安装 llama.cpp 与默认判别模型，装完加入判边链路。':'Installs llama.cpp and the default judge model for your hardware, then adds it to the chain.',
   暂无节点:'No nodes', 未选择:'None', 运行时就绪:'Runtime ready', 运行时未就绪:'Runtime not ready', 运行时与模型文件:'Runtime and model files',
   历史重算:'Recalculate history', '最近几轮':'Recent passes', 服务连接:'Service connection', 自动调度:'Auto schedule',
   已暂停自动调度:'Auto schedule paused', 已开启自动调度:'Auto schedule on', 已开始处理:'Started', 已有任务在运行:'A run is already in progress',
@@ -2441,8 +2485,161 @@ function createSpaces(React) {
     const [dragOver, setDragOver] = useState(null)
     const dreamRef = useRef(null)
     const nodeGlide = useGlide()
-    const embedGlide = useGlide()
     const fmtGb = bytes => bytes ? `${(Number(bytes) / 1e9).toFixed(2)} GB` : ''
+    const fmtMb = bytes => `${(Number(bytes || 0) / 1_000_000).toFixed(1)} MB`
+    const [job, setJob] = useState(null)
+    const [mirrorId, setMirrorId] = useState('official')
+    const [customMirror, setCustomMirror] = useState('')
+    const [instName, setInstName] = useState('lev')
+    const [instRepo, setInstRepo] = useState('ggml-org/lev-GGUF')
+    const [instQuant, setInstQuant] = useState('Q4_K_M')
+    const [instLlamaUrl, setInstLlamaUrl] = useState('')
+    const [instAutoActivate, setInstAutoActivate] = useState(true)
+    const [instSkipLlama, setInstSkipLlama] = useState(false)
+    const [instForce, setInstForce] = useState(false)
+    const instSeeded = useRef(false)
+    const jobRunning = job?.state === 'running'
+    const lastJobState = useRef('')
+    const presets = hardware.data?.presets
+    const canQuickSetup = Boolean(presets?.embedding)
+    const mirrorPresets = Array.isArray(presets?.mirrors) && presets.mirrors.length ? presets.mirrors : [
+      { id:'official', label:'Hugging Face（官方）', endpoint:'' },
+      { id:'hf-mirror', label:'国内镜像（hf-mirror.com）', endpoint:'https://hf-mirror.com' },
+    ]
+    const mirrorOptions = [
+      ...mirrorPresets.map(m => ({ value:m.id, label:t(m.label || m.id) })),
+      { value:'__custom__', label:t('自定义地址') },
+    ]
+    const activeMirrorId = mirrorOptions.some(opt => opt.value === mirrorId) ? mirrorId : mirrorOptions[0].value
+    const mirrorEndpoint = activeMirrorId === '__custom__'
+      ? customMirror.trim()
+      : (mirrorPresets.find(m => m.id === activeMirrorId)?.endpoint || '')
+    useEffect(() => {
+      if (instSeeded.current || !Array.isArray(presets?.decision) || !presets.decision.length) return
+      const first = presets.decision.find(item => item?.name === 'lev') || presets.decision[0]
+      if (first) {
+        instSeeded.current = true
+        if (first.repo) setInstRepo(first.repo)
+        if (first.quant) setInstQuant(first.quant)
+      }
+    }, [presets])
+    useEffect(() => {
+      let live = true
+      api('job').then(data => {
+        if (!live || !data?.job) return
+        lastJobState.current = data.job.state || ''
+        setJob(data.job)
+      }).catch(() => {})
+      return () => { live = false }
+    }, [api, version])
+    useEffect(() => {
+      if (!jobRunning) return undefined
+      let live = true
+      const timer = setTimeout(async () => {
+        try {
+          const data = await api('job')
+          if (!live || !data?.job) return
+          const next = data.job
+          const prev = lastJobState.current
+          lastJobState.current = next.state || ''
+          setJob(next)
+          if (prev === 'running' && next.state !== 'running') {
+            if (next.state === 'done') notify(t('安装完成'))
+            else if (next.state === 'error') notify(`${t('安装失败')}：${next.error || ''}`, 'err')
+            hardware.reload(); cfg.reload(); stats.reload()
+          }
+        } catch {
+          if (live) setJob(prev => prev ? { ...prev, state:'idle' } : null)
+        }
+      }, 1000)
+      return () => { live = false; clearTimeout(timer) }
+    }, [api, job, jobRunning])
+    const startInstall = async (body, notice) => {
+      if (activeMirrorId === '__custom__' && !mirrorEndpoint) {
+        setActionError(t('请输入自定义镜像 URL'))
+        notify(t('请输入自定义镜像 URL'), 'err')
+        return
+      }
+      setBusy(true); setActionError('')
+      try {
+        const accepted = await api('install', body)
+        lastJobState.current = 'running'
+        notify(t(notice || '安装任务已开始'))
+        if (accepted?.job) setJob(accepted.job)
+        else {
+          const data = await api('job')
+          if (data?.job) setJob(data.job)
+        }
+      } catch (error) {
+        const msg = String(error.message || error)
+        setActionError(msg)
+        notify(msg, 'err')
+      } finally {
+        setBusy(false)
+      }
+    }
+    const installEmbedding = () => {
+      if (!canQuickSetup || embedReady) return
+      const body = { mode:'embedding_only', auto_activate:false }
+      if (mirrorEndpoint) body.endpoint = mirrorEndpoint
+      return startInstall(body, '已开始安装 Qwen3-0.6B Embedding（约 0.6 GB）')
+    }
+    const installDecision = () => {
+      if (!canQuickSetup) return
+      const body = { mode:'decision', auto_activate:true }
+      if (mirrorEndpoint) body.endpoint = mirrorEndpoint
+      if (instLlamaUrl.trim()) body.llama_url = instLlamaUrl.trim()
+      return startInstall(body, '已开始安装本地判别模型')
+    }
+    const installRuntime = () => {
+      const body = { mode:'runtime_only', runtime_only:true }
+      if (mirrorEndpoint) body.endpoint = mirrorEndpoint
+      if (instLlamaUrl.trim()) body.llama_url = instLlamaUrl.trim()
+      return startInstall(body, '开始下载 llama.cpp')
+    }
+    const installCustomDecision = () => {
+      const body = {
+        mode:'decision',
+        name:instName.trim() || 'lev',
+        repo:instRepo.trim(),
+        quant:instQuant.trim(),
+        skip_llama:instSkipLlama,
+        auto_activate:instAutoActivate,
+        force:instForce,
+      }
+      if (mirrorEndpoint) body.endpoint = mirrorEndpoint
+      if (instLlamaUrl.trim()) body.llama_url = instLlamaUrl.trim()
+      return startInstall(body, '安装任务已开始')
+    }
+    const renderMirrorControls = () => h('div', { className:'ems-form-grid', style:{ marginTop:'8px' } },
+      h('label', { className:'ems-field' },
+        h('span', null, t('下载源')),
+        h(Select, { label:t('下载源'), value:activeMirrorId, onChange:setMirrorId, options:mirrorOptions })),
+      activeMirrorId === '__custom__' ? h('label', { className:'ems-field' },
+        h('span', null, t('自定义镜像地址')),
+        h('input', { className:'ems-input', placeholder:'https://hf-mirror.com', value:customMirror, onChange:e => setCustomMirror(e.target.value) })) : null)
+    const renderJobProgress = key => {
+      if (!job || (job.state === 'idle' && !job.phase && !(job.steps_total > 0))) return null
+      const jobLabel = t({ idle:'空闲', running:'进行中', done:'完成', error:'失败' }[job.state] || job.state)
+      const phase = (job.state === 'running' || job.state === 'error') ? job.phase : ''
+      const phaseLabel = phase ? t({ embedding:'语义搜索模型', 'llama.cpp':'本地模型运行程序', decision:'本地整理模型' }[phase] || phase) : ''
+      const pct = job.total
+        ? Math.min(100, Math.round((Number(job.done || 0) / Number(job.total)) * 100))
+        : job.state === 'done' ? 100
+        : job.state === 'running' && job.steps_total > 0 && job.step
+          ? Math.min(95, Math.round(((job.step - 1) / job.steps_total) * 100))
+          : 0
+      const stepText = job.steps_total > 0 ? `${t('步骤')} ${job.step || 1}/${job.steps_total}` : ''
+      const fileLabel = job.label && job.label !== job.phase ? job.label : ''
+      return h('div', { className:'ems-install-progress', 'data-job-progress':key },
+        h('div', { className:'ems-inline-actions' },
+          stepText ? h('span', { className:'ems-node-badge strong' }, stepText) : null,
+          dim(`${jobLabel}${phaseLabel ? ` · ${phaseLabel}` : ''}${job.error ? ` · ${job.error}` : ''}`),
+          fileLabel ? h('code', { className:'ems-node-badge' }, fileLabel) : null,
+          dim(job.total ? `${fmtMb(job.done)} / ${fmtMb(job.total)} (${pct}%)` : (job.done ? fmtMb(job.done) : (job.elapsed ? `${job.elapsed}s` : '')))),
+        h('div', { className:'ems-install-bar', role:'progressbar', 'aria-valuemin':0, 'aria-valuemax':100, 'aria-valuenow':pct },
+          h('i', { style:{ width:`${pct}%` } })))
+    }
     const packs = status?.backends || []
     const runs = status?.runs || []
     const live = status?.live, schedule = status?.schedule
@@ -2453,7 +2650,8 @@ function createSpaces(React) {
     const failures = stats.data?.failures
     const paused = pauseLocal ?? Boolean(status?.paused)
     const modelCount = (hardware.data?.models || []).length
-    const embedReady = Boolean(hardware.data?.embedding?.ready || hardware.data?.embedding?.model)
+    const embedReady = Boolean(hardware.data?.embedding?.ready)
+    const embedConfigured = Boolean(embedReady || hardware.data?.embedding?.model)
     const serverChain = Array.isArray(cfg.data?.effective?.decision?.backends)
       ? cfg.data.effective.decision.backends
       : packs.filter(pack => pack.in_chain).map(pack => pack.name)
@@ -2578,38 +2776,45 @@ function createSpaces(React) {
             },
           })))
     }
+    const embInfo = hardware.data?.embedding || {}
+    const llamaInfo = hardware.data?.llama || {}
+    const localModels = Array.isArray(hardware.data?.models) ? hardware.data.models : []
+    const embedTitle = embInfo.backend === 'openai' && embInfo.model
+      ? embInfo.model
+      : 'Qwen3-0.6B Embedding (ONNX int8)'
     const modelsCard = h(Card, { title:t('模型与后端'), nth:0, className:'ems-models ems-hardware ems-full', tour:'models-runtime',
       action:h('div', { className:'ems-models-switch' }, h(Segments, {
         entries:[['embed',t('Embedding')],['decision',t('关系判边')],['dreaming',t('梦境整理')]],
         value:modelTab, change:setModelTab, label:t('模型与后端') })) },
       h(ErrorLine, { view:hardware, t }),
-      modelTab === 'embed' ? h('section', { className:`ems-subcard${!embedReady ? ' ems-module-unconfigured' : ''}`, 'data-model-section':'embed', 'data-unconfigured':!embedReady || undefined },
+      actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
+      modelTab === 'embed' ? h('section', { className:`ems-subcard ems-embed-card${!embedConfigured ? ' ems-module-unconfigured' : ''}`, 'data-model-section':'embed', 'data-unconfigured':!embedConfigured || undefined },
         h('div', { className:'ems-subcard-head' },
           h('div', null,
             h('h3', null, 'Embedding'),
-            dim(hardware.data?.embedding?.ready ? (hardware.data.embedding.dir || t('语义搜索已就绪')) : (hardware.data?.embedding?.reason || t('语义搜索未就绪')))),
+            dim(embInfo.ready ? (embInfo.dir || embInfo.model || t('语义搜索已就绪')) : (embInfo.reason || t('语义搜索未就绪')))),
           h('div', { className:'ems-subcard-head-right' },
-            h('div', { className:'ems-chain-state' },
-              statusDot(Boolean(hardware.data?.llama?.build || embedReady)),
-              h('code', null, hardware.data?.llama?.build ? `llama.cpp ${hardware.data.llama.build}` : t('运行时未安装'))),
-            button(t('本地运行时与模型管理'), { className:'ems-button ems-runtime-entry', onClick:() => setDrawer({ id:'models', title:t('本地运行时与模型管理') }) }))),
-        h('div', { className:'ems-node-stack', 'data-embed-list':'', ...embedGlide.container },
-          embedGlide.pill,
-          (hardware.data?.models || []).length
-            ? hardware.data.models.map(model => {
-                const name = model.file || model.name || ''
-                const isEmbed = embedReady && /embed|qwen3/i.test(name)
-                return h('div', { key:`${model.repo || ''}:${name}`, className:'ems-node-row', 'data-embed-row':name },
-                  h('button', { type:'button', className:'ems-node-main', onClick:() => setDrawer({ id:'models', title:t('本地运行时与模型管理'), model }) },
-                    h('span', { className:'ems-node-title' },
-                      statusDot(isEmbed),
-                      h('strong', null, name),
-                      model.size ? h('span', { className:'ems-node-badge' }, fmtGb(model.size)) : null),
-                    dim(model.repo || model.path || 'GGUF')),
-                  h('div', { className:'ems-node-slide' },
-                    button(t('管理'), { className:'ems-button', onClick:event => { event.stopPropagation(); setDrawer({ id:'models', title:t('本地运行时与模型管理'), model }) } })))
-              })
-            : dim(t('尚未安装本地 GGUF 模型，请点击右上角按钮安装。')))) : null,
+            h('span', { className:`ems-node-badge${embedReady ? ' strong' : ''}` },
+              statusDot(embedReady), ' ', t(embedReady ? '已就绪' : '未就绪')))),
+        h('div', { className:'ems-node-row', 'data-embed-model':embInfo.backend === 'openai' ? (embInfo.model || 'openai') : 'qwen3-0.6b' },
+          h('div', { className:'ems-node-main', style:{ cursor:'default' } },
+            h('span', { className:'ems-node-title' },
+              statusDot(embedReady),
+              h('strong', null, embedTitle),
+              h('span', { className:`ems-node-badge${embedReady ? ' strong' : ''}` }, t(embedReady ? '已就绪' : '未就绪'))),
+            dim(embInfo.ready
+              ? (embInfo.dir || embInfo.model || t('语义搜索已就绪'))
+              : (embInfo.reason || t('本地语义搜索模型（约 0.6 GB，可直接运行于 CPU）。'))))),
+        renderMirrorControls(),
+        hardware.data && !canQuickSetup ? dim(t('当前记忆服务版本较旧，请升级后使用一键安装。'), { className:'ems-dim ems-form-note' }) : null,
+        h('div', { className:'ems-inline-actions', style:{ marginTop:'10px' } },
+          button(embedReady ? t('已安装 Qwen3-0.6B Embedding') : (jobRunning ? t('安装中…') : t('一键安装 Qwen3-0.6B Embedding')), {
+            className:'ems-button strong ems-install-btn',
+            'data-install-mode':'embedding_only',
+            disabled:busy || jobRunning || !canQuickSetup || embedReady,
+            onClick:installEmbedding,
+          })),
+        renderJobProgress('embed')) : null,
       modelTab === 'decision' ? h('section', { className:`ems-subcard ems-route${!decisionConfigured ? ' ems-module-unconfigured' : ''}`, 'data-model-section':'decision', 'data-unconfigured':!decisionConfigured || undefined },
         h('div', { className:'ems-subcard-head' },
           h('div', null, h('h3', null, t('关系判边')), dim(t('拖动调整优先级，靠上优先'))),
@@ -2617,7 +2822,6 @@ function createSpaces(React) {
             h('div', { className:'ems-chain-state' }, statusDot(Boolean(active)), h('span', null, t('当前生效链路')),
               h('code', null, active || t('未选择')), active ? dim(t(live ? '当前轮' : '上次使用')) : null),
             button(`+ ${t('新建后端')}`, { className:'ems-button', 'data-new-backend':'', onClick:() => setDrawer({ id:'backends', mode:'create', title:t('新建后端') }) }))),
-        actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
         h('div', { className:'ems-node-stack', 'data-decision-list':'', ...nodeGlide.container },
           nodeGlide.pill,
           enabledPacks.length
@@ -2625,7 +2829,80 @@ function createSpaces(React) {
             : dim(t('当前未启用任何后端节点，将使用默认单端点配置。')),
           disabledPacks.length ? h(React.Fragment, null,
             h('div', { className:'ems-node-divider' }, h('span', null, t('已禁用'))),
-            ...disabledPacks.map((pack, idx) => renderPackRow(pack, idx, false))) : null)) : null,
+            ...disabledPacks.map((pack, idx) => renderPackRow(pack, idx, false))) : null),
+        h('details', { className:'ems-advanced ems-local-decision', 'data-decision-local':'' },
+          h('summary', { className:'ems-local-decision-summary' },
+            h('span', null, t('本地判别模型与运行时')),
+            h('span', { className:'ems-inline-actions' },
+              h('span', { className:`ems-node-badge${llamaInfo.build ? ' strong' : ''}` },
+                statusDot(Boolean(llamaInfo.build)), ' ', llamaInfo.build ? `llama.cpp ${llamaInfo.build}` : t('运行时未安装')),
+              h('span', { className:'ems-node-badge' }, `${localModels.length} GGUF`))),
+          h('div', { className:'ems-local-decision-body' },
+            dim(llamaInfo.build
+              ? `llama.cpp ${llamaInfo.build}${llamaInfo.asset ? ` · ${llamaInfo.asset}` : ''}${llamaInfo.binary ? ` · ${llamaInfo.binary}` : ''}`
+              : t('尚未安装 llama.cpp')),
+            h('div', { className:'ems-field-label', style:{ marginTop:'8px' } }, t('已装本地判别模型')),
+            localModels.length
+              ? h('div', { className:'ems-node-stack', 'data-decision-models':'' }, localModels.map(model => {
+                  const name = model.file || model.name || ''
+                  return h('div', { key:`${model.repo || ''}:${name}`, className:'ems-node-row', 'data-gguf-row':name },
+                    h('div', { className:'ems-node-main', style:{ cursor:'default' } },
+                      h('span', { className:'ems-node-title' },
+                        statusDot(true),
+                        h('strong', null, name),
+                        model.size ? h('span', { className:'ems-node-badge' }, fmtGb(model.size)) : null),
+                      dim(model.repo || model.path || 'GGUF')))
+                }))
+              : dim(t('尚未安装本地判别模型')),
+            renderMirrorControls(),
+            dim(t('自动按硬件安装 llama.cpp 与默认判别模型，装完加入判边链路。'), { className:'ems-dim ems-form-note' }),
+            hardware.data && !canQuickSetup ? dim(t('当前记忆服务版本较旧，请升级后使用一键安装。'), { className:'ems-dim ems-form-note' }) : null,
+            h('div', { className:'ems-inline-actions', style:{ marginTop:'10px' } },
+              button(jobRunning ? t('安装中…') : t('一键安装本地判别模型'), {
+                className:'ems-button strong ems-install-btn',
+                'data-install-mode':'decision',
+                disabled:busy || jobRunning || !canQuickSetup,
+                onClick:installDecision,
+              })),
+            renderJobProgress('decision'),
+            h('details', { className:'ems-advanced', style:{ marginTop:'10px' } },
+              h('summary', null, t('高级选项')),
+              h('div', { className:'ems-form-grid' },
+                h('label', { className:'ems-field' },
+                  h('span', null, t('后端名')),
+                  h('input', { className:'ems-input', value:instName, onChange:e => setInstName(e.target.value) })),
+                h('label', { className:'ems-field' },
+                  h('span', null, 'Hugging Face repo'),
+                  h('input', { className:'ems-input', value:instRepo, onChange:e => setInstRepo(e.target.value) })),
+                h('label', { className:'ems-field' },
+                  h('span', null, t('量化')),
+                  h('input', { className:'ems-input', value:instQuant, onChange:e => setInstQuant(e.target.value) })),
+                h('label', { className:'ems-field ems-field-wide' },
+                  h('span', null, t('自定义 llama.cpp 下载地址（留空则按硬件自动匹配）')),
+                  h('input', { className:'ems-input', placeholder:'https://github.com/ggml-org/llama.cpp/releases/download/...', value:instLlamaUrl, onChange:e => setInstLlamaUrl(e.target.value) }))),
+              h('div', { className:'ems-inline-actions', style:{ marginTop:'8px' } },
+                h('label', { className:'ems-check' },
+                  h('input', { type:'checkbox', className:'ems-check-input', checked:instAutoActivate, onChange:e => setInstAutoActivate(e.target.checked) }),
+                  h('span', null, t('装完自动启用'))),
+                h('label', { className:'ems-check' },
+                  h('input', { type:'checkbox', className:'ems-check-input', checked:instSkipLlama, onChange:e => setInstSkipLlama(e.target.checked) }),
+                  h('span', null, t('跳过 llama.cpp（我已经有）'))),
+                h('label', { className:'ems-check' },
+                  h('input', { type:'checkbox', className:'ems-check-input', checked:instForce, onChange:e => setInstForce(e.target.checked) }),
+                  h('span', null, t('覆盖已有配置')))),
+              h('div', { className:'ems-inline-actions', style:{ marginTop:'10px' } },
+                button(t('仅下载/更新 llama.cpp'), {
+                  className:'ems-button',
+                  'data-install-mode':'runtime_only',
+                  disabled:busy || jobRunning,
+                  onClick:installRuntime,
+                }),
+                button(t('安装模型并生成配置'), {
+                  className:'ems-button strong',
+                  'data-install-mode':'decision-custom',
+                  disabled:busy || jobRunning,
+                  onClick:installCustomDecision,
+                })))))) : null,
       modelTab === 'dreaming' ? h('div', { ref:dreamRef, className:!dreamConfigured ? 'ems-module-unconfigured' : undefined, 'data-model-section':'dreaming', 'data-unconfigured':!dreamConfigured || undefined },
         h(DreamSettings, { api, t, notify, version, onOpenProviders:(providers, onSaved) => setProviderDialog({ providers, onSaved }) })) : null)
     const scheduleCards = [
@@ -3250,7 +3527,7 @@ function createSpaces(React) {
     const configureFromGuide = () => {
       closeGuide()
       choose('settings', false)
-      setRequested(onboardingReady ? { id:'models', title:t('本地运行时与模型管理') } : { id:'connection', title:t('服务连接') })
+      setRequested(onboardingReady ? null : { id:'connection', title:t('服务连接') })
     }
     const openDreamSettings = () => {
       choose('settings', false)

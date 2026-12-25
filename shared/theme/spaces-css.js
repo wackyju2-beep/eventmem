@@ -534,6 +534,16 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-advanced {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; padding:9px 11px; background:var(--em-panel)}
 .ems-advanced summary {cursor:pointer; font-weight:600; font-size:12px}
 .ems-advanced[open] summary {margin-bottom:9px}
+.ems-local-decision {margin-top:12px}
+.ems-local-decision-summary {display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; list-style:none}
+.ems-local-decision-summary::-webkit-details-marker {display:none}
+.ems-local-decision-summary::before {content:'▸'; font-size:11px; color:var(--em-text-secondary); margin-right:6px; transition:transform 150ms}
+.ems-local-decision[open] > .ems-local-decision-summary::before {transform:rotate(90deg)}
+.ems-local-decision-body {display:grid; gap:6px; min-width:0}
+.ems-install-btn:disabled {opacity:.45; filter:saturate(.2); cursor:not-allowed; pointer-events:none}
+.ems-install-progress {margin-top:10px; display:grid; gap:6px}
+.ems-install-bar {height:6px; border-radius:999px; background:var(--em-inset); border:1px solid var(--em-border); overflow:hidden}
+.ems-install-bar > i {display:block; height:100%; border-radius:999px; background:var(--em-accent); transition:width 220ms ease}
 .ems-dream-settings-card {margin-top:10px; background:var(--em-panel); transition:border-color 180ms,box-shadow 180ms}
 .ems-dream-settings-card[data-focused] {border-color:color-mix(in srgb,var(--em-accent) 55%,var(--em-border)); box-shadow:0 0 0 3px color-mix(in srgb,var(--em-accent) 14%,transparent)}
 .ems-dream-settings-card > .ems-error {margin:8px 0}

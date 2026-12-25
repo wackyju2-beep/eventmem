@@ -282,120 +282,52 @@
             <h3 class="ems-section-title" style="margin:0">Embedding</h3>
             <span class="pill" id="engine-embed-status">—</span>
             <span class="sub" id="engine-embed-detail">—</span>
-            <span class="pill" id="engine-runtime-status">—</span>
             <div class="spacer"></div>
-            <button type="button" class="btn" id="embed-manage-toggle" data-i18n="+ 下载 / 管理模型">+ 下载 / 管理模型</button>
           </div>
-          <div id="embed-model-list" class="ems-node-stack" data-embed-list></div>
+
+          <div id="embed-model-info" class="ems-node-stack" data-embed-model="qwen3-0.6b">
+            <div class="ems-node-row">
+              <div class="ems-node-main" style="cursor:default">
+                <span class="ems-node-title">
+                  <strong id="embed-model-title">Qwen3-0.6B Embedding (ONNX int8)</strong>
+                  <span class="pill" id="embed-model-pill">—</span>
+                </span>
+                <span class="ems-node-meta" id="embed-model-meta">—</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="row" style="align-items:flex-end;margin-top:10px;flex-wrap:wrap;gap:8px">
+            <div style="min-width:240px;flex:1">
+              <label class="ems-label" for="qs-mirror-embed" style="margin-top:0" data-i18n="下载来源">下载来源</label>
+              <select id="qs-mirror-embed" class="ems-input">
+                <option value="official">Hugging Face 官方 (https://huggingface.co)</option>
+                <option value="hf-mirror">HF-Mirror 国内镜像 (https://hf-mirror.com)</option>
+                <option value="__custom__">自定义镜像 URL</option>
+              </select>
+            </div>
+            <div id="qs-mirror-embed-custom-wrap" style="min-width:240px;flex:1.2;display:none">
+              <label class="ems-label" for="qs-mirror-embed-custom" style="margin-top:0" data-i18n="自定义镜像地址">自定义镜像地址</label>
+              <input id="qs-mirror-embed-custom" class="ems-input" placeholder="https://...">
+            </div>
+          </div>
+
+          <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px">
+            <span id="qs-legacy-embed" class="sub" hidden data-i18n="请升级后台服务以启用一键安装。">请升级后台服务以启用一键安装。</span>
+            <button class="btn primary ems-install-btn" id="qs-btn-embedding" disabled data-install-mode="embedding_only" data-i18n="一键安装 Qwen3-0.6B Embedding">一键安装 Qwen3-0.6B Embedding</button>
+          </div>
+
+          <div style="margin-top:10px" id="job-panel-embed" role="region" aria-label="Embedding 安装进度" aria-live="polite" hidden>
+            <div class="row">
+              <span class="pill" id="job-step-embed" style="display:none"></span>
+              <span class="sub" id="job-phase-embed">空闲</span>
+              <code id="job-file-embed" style="display:none"></code>
+              <div class="spacer"></div>
+              <span class="sub" id="job-num-embed"></span>
+            </div>
+            <div class="bar" style="margin-top:6px" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="job-progressbar-embed"><i id="job-bar-embed" style="width:0%"></i></div>
+          </div>
         </div>
-        <details class="card models-panel-details ems-subcard" id="models-panel-details" style="background:var(--panel-2);margin-top:10px">
-          <summary id="models-panel-summary" data-i18n="下载与运行时管理">下载与运行时管理</summary>
-          <div id="models-panel-inner" class="models-panel-inner on">
-            <div class="card" id="quick-setup-card" style="margin-bottom:14px">
-              <div class="row" style="margin-bottom:10px">
-                <h2 style="margin:0" data-i18n="模型快速配置">模型快速配置</h2>
-                <span class="pill" id="qs-badge">检查中…</span>
-                <div class="spacer"></div>
-              </div>
-
-              <div class="setup-status">
-                <div class="setup-box">
-                  <div class="row">
-                    <strong data-i18n="Qwen3-0.6B ONNX 语义搜索模型">Qwen3-0.6B ONNX 语义搜索模型</strong>
-                    <span class="pill" id="qs-embed-status">—</span>
-                  </div>
-                  <div class="setup-detail" id="qs-embed-detail">—</div>
-                </div>
-                <div class="setup-box">
-                  <div class="row">
-                    <strong data-i18n="记忆连边（关系判断）">记忆连边（关系判断）</strong>
-                    <span class="pill" id="qs-decision-status">—</span>
-                  </div>
-                  <div class="setup-detail" id="qs-decision-detail">—</div>
-                </div>
-              </div>
-
-              <div class="row" style="align-items:flex-end">
-                <div style="min-width:240px;flex:1">
-                  <label class="ems-label" for="qs-mirror" style="margin-top:0" data-i18n="下载来源">下载来源</label>
-                  <select id="qs-mirror" class="ems-input">
-                    <option value="official">Hugging Face 官方 (https://huggingface.co)</option>
-                    <option value="hf-mirror">HF-Mirror 国内镜像 (https://hf-mirror.com)</option>
-                    <option value="__custom__">自定义镜像 URL</option>
-                  </select>
-                </div>
-                <div id="qs-mirror-custom-wrap" style="min-width:240px;flex:1.2;display:none">
-                  <label class="ems-label" for="qs-mirror-custom" style="margin-top:0" data-i18n="自定义镜像地址">自定义镜像地址</label>
-                  <input id="qs-mirror-custom" class="ems-input" placeholder="https://...">
-                </div>
-              </div>
-
-              <div class="setup-notes" id="qs-explain">
-                <div data-i18n="安装方案说明：">安装方案说明：</div>
-                <ul>
-                  <li id="qs-note-bundle"><b>一键安装推荐组合</b>（约 3.6 GB）：语义搜索 + 记忆连边，装完直接生效，无需重启。</li>
-                  <li id="qs-note-search"><b>只装语义搜索模型</b>（约 0.6 GB）：仅装 Qwen3-0.6B 向量模型，适合低配置设备或搭配外部判断服务。</li>
-                </ul>
-              </div>
-
-              <div class="row" style="margin-top:12px">
-                <span id="qs-legacy" class="sub" hidden data-i18n="请升级后台服务以启用一键安装。">请升级后台服务以启用一键安装。</span>
-                <button class="btn primary" id="qs-btn-recommended" disabled data-i18n="一键安装推荐组合">一键安装推荐组合</button>
-                <button class="btn" id="qs-btn-embedding" disabled data-i18n="只装语义搜索模型">只装语义搜索模型</button>
-              </div>
-
-              <div style="margin-top:12px" id="job-panel" role="region" aria-label="模型下载与安装进度" aria-live="polite">
-                <div class="row">
-                  <span class="pill" id="job-step" style="display:none"></span>
-                  <span class="sub" id="job-phase">空闲</span>
-                  <code id="job-file" style="display:none"></code>
-                  <div class="spacer"></div>
-                  <span class="sub" id="job-num"></span>
-                </div>
-                <div class="bar" style="margin-top:6px" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="job-progressbar"><i id="job-bar" style="width:0%"></i></div>
-              </div>
-            </div>
-
-            <div class="grid c2">
-              <div class="card">
-                <h2 data-i18n="运行时">运行时</h2>
-                <div id="llama-line" class="meta">—</div>
-                <div class="hint" id="llama-hint">按本机硬件自动选包，路径记在本地运行时配置中。</div>
-                <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
-                  <span class="sub" id="engine-runtime-detail">—</span>
-                </div>
-              </div>
-              <div class="card">
-                <h2 data-i18n="已装模型">已装模型</h2>
-                <div id="embed-line" class="sub" style="margin-bottom:8px"></div>
-                <table id="model-table"><tbody></tbody></table>
-              </div>
-            </div>
-
-            <div class="card" style="margin-top:14px">
-              <details class="advanced" id="geek-advanced">
-                <summary data-i18n="极客 / 高级选项（自定义仓库与量化、运行时地址、独立安装）">极客 / 高级选项（自定义仓库与量化、运行时地址、独立安装）</summary>
-                <div class="row">
-                  <div class="grow"><label class="ems-label" data-i18n="后端名">后端名</label><input id="inst-name" class="ems-input" value="lev"></div>
-                  <div class="grow"><label class="ems-label">Hugging Face repo</label><input id="inst-repo" class="ems-input" value="ggml-org/lev-GGUF"></div>
-                  <div style="min-width:120px"><label class="ems-label" data-i18n="量化">量化</label><input id="inst-quant" class="ems-input" value="Q4_K_M"></div>
-                </div>
-                <div style="margin-top:8px">
-                  <label class="ems-label" for="inst-llama-url" data-i18n="自定义 llama.cpp 下载地址（留空则按硬件自动匹配）">自定义 llama.cpp 下载地址（留空则按硬件自动匹配）</label>
-                  <input id="inst-llama-url" class="ems-input" placeholder="https://github.com/ggml-org/llama.cpp/releases/download/...">
-                </div>
-                <div class="row" style="margin-top:10px">
-                  <label class="row ems-check" style="margin:0;gap:6px"><input type="checkbox" id="inst-auto-activate" class="ems-check-input" checked style="width:auto"> <span data-i18n="装完自动启用">装完自动启用</span></label>
-                  <label class="row ems-check" style="margin:0;gap:6px"><input type="checkbox" id="inst-skip" class="ems-check-input" style="width:auto"> <span data-i18n="跳过 llama.cpp（我已经有）">跳过 llama.cpp（我已经有）</span></label>
-                  <label class="row ems-check" style="margin:0;gap:6px"><input type="checkbox" id="inst-force" class="ems-check-input" style="width:auto"> <span data-i18n="覆盖已有配置">覆盖已有配置</span></label>
-                  <div class="spacer"></div>
-                  <button class="btn" id="install-llama" data-i18n="仅下载/更新 llama.cpp">仅下载/更新 llama.cpp</button>
-                  <button class="btn primary" id="inst-go" data-i18n="安装模型并生成配置">安装模型并生成配置</button>
-                </div>
-              </details>
-            </div>
-          </div>
-        </details>
       </div>
 
       <!-- 1b. 关系判边 -->
@@ -411,6 +343,87 @@
 
           <div class="hint" style="margin:0 0 8px" data-i18n="拖动调整优先级，靠上优先；空链路将使用默认单端点配置。">拖动调整优先级，靠上优先；空链路将使用默认单端点配置。</div>
           <div id="pack-list" class="ems-node-stack" data-decision-list></div>
+
+          <details class="card models-panel-details ems-subcard" id="models-panel-details" style="background:var(--panel-2);margin-top:12px" data-decision-local>
+            <summary id="models-panel-summary" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <span data-i18n="本地判别模型与运行时">本地判别模型与运行时</span>
+              <span class="row" style="gap:6px">
+                <span class="pill" id="engine-runtime-status">—</span>
+                <span class="pill" id="engine-gguf-count">0 GGUF</span>
+              </span>
+            </summary>
+            <div id="models-panel-inner" class="models-panel-inner on" style="margin-top:10px">
+              <div class="grid c2">
+                <div class="card">
+                  <h2 data-i18n="运行时">运行时</h2>
+                  <div id="llama-line" class="meta">—</div>
+                  <div class="hint" id="llama-hint">按本机硬件自动选包，路径记在本地运行时配置中。</div>
+                  <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+                    <span class="sub" id="engine-runtime-detail">—</span>
+                  </div>
+                </div>
+                <div class="card">
+                  <h2 data-i18n="已装本地判别模型">已装本地判别模型</h2>
+                  <table id="model-table"><tbody></tbody></table>
+                </div>
+              </div>
+
+              <div class="card" id="quick-setup-card" style="margin-top:12px">
+                <div class="row" style="align-items:flex-end;flex-wrap:wrap;gap:8px">
+                  <div style="min-width:240px;flex:1">
+                    <label class="ems-label" for="qs-mirror" style="margin-top:0" data-i18n="下载来源">下载来源</label>
+                    <select id="qs-mirror" class="ems-input">
+                      <option value="official">Hugging Face 官方 (https://huggingface.co)</option>
+                      <option value="hf-mirror">HF-Mirror 国内镜像 (https://hf-mirror.com)</option>
+                      <option value="__custom__">自定义镜像 URL</option>
+                    </select>
+                  </div>
+                  <div id="qs-mirror-custom-wrap" style="min-width:240px;flex:1.2;display:none">
+                    <label class="ems-label" for="qs-mirror-custom" style="margin-top:0" data-i18n="自定义镜像地址">自定义镜像地址</label>
+                    <input id="qs-mirror-custom" class="ems-input" placeholder="https://...">
+                  </div>
+                </div>
+                <div class="hint" id="qs-note-decision" style="margin-top:8px">自动按硬件安装 llama.cpp 与默认判别模型，装完加入判边链路。</div>
+                <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px">
+                  <span id="qs-legacy" class="sub" hidden data-i18n="请升级后台服务以启用一键安装。">请升级后台服务以启用一键安装。</span>
+                  <button class="btn primary ems-install-btn" id="qs-btn-decision" disabled data-install-mode="decision" data-i18n="一键安装本地判别模型">一键安装本地判别模型</button>
+                </div>
+                <div style="margin-top:10px" id="job-panel" role="region" aria-label="判别模型下载与安装进度" aria-live="polite">
+                  <div class="row">
+                    <span class="pill" id="job-step" style="display:none"></span>
+                    <span class="sub" id="job-phase">空闲</span>
+                    <code id="job-file" style="display:none"></code>
+                    <div class="spacer"></div>
+                    <span class="sub" id="job-num"></span>
+                  </div>
+                  <div class="bar" style="margin-top:6px" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="job-progressbar"><i id="job-bar" style="width:0%"></i></div>
+                </div>
+              </div>
+
+              <div class="card" style="margin-top:12px">
+                <details class="advanced" id="geek-advanced">
+                  <summary data-i18n="极客 / 高级选项（自定义仓库与量化、运行时地址、独立安装）">极客 / 高级选项（自定义仓库与量化、运行时地址、独立安装）</summary>
+                  <div class="row">
+                    <div class="grow"><label class="ems-label" data-i18n="后端名">后端名</label><input id="inst-name" class="ems-input" value="lev"></div>
+                    <div class="grow"><label class="ems-label">Hugging Face repo</label><input id="inst-repo" class="ems-input" value="ggml-org/lev-GGUF"></div>
+                    <div style="min-width:120px"><label class="ems-label" data-i18n="量化">量化</label><input id="inst-quant" class="ems-input" value="Q4_K_M"></div>
+                  </div>
+                  <div style="margin-top:8px">
+                    <label class="ems-label" for="inst-llama-url" data-i18n="自定义 llama.cpp 下载地址（留空则按硬件自动匹配）">自定义 llama.cpp 下载地址（留空则按硬件自动匹配）</label>
+                    <input id="inst-llama-url" class="ems-input" placeholder="https://github.com/ggml-org/llama.cpp/releases/download/...">
+                  </div>
+                  <div class="row" style="margin-top:10px">
+                    <label class="row ems-check" style="margin:0;gap:6px"><input type="checkbox" id="inst-auto-activate" class="ems-check-input" checked style="width:auto"> <span data-i18n="装完自动启用">装完自动启用</span></label>
+                    <label class="row ems-check" style="margin:0;gap:6px"><input type="checkbox" id="inst-skip" class="ems-check-input" style="width:auto"> <span data-i18n="跳过 llama.cpp（我已经有）">跳过 llama.cpp（我已经有）</span></label>
+                    <label class="row ems-check" style="margin:0;gap:6px"><input type="checkbox" id="inst-force" class="ems-check-input" style="width:auto"> <span data-i18n="覆盖已有配置">覆盖已有配置</span></label>
+                    <div class="spacer"></div>
+                    <button class="btn" id="install-llama" data-i18n="仅下载/更新 llama.cpp">仅下载/更新 llama.cpp</button>
+                    <button class="btn primary" id="inst-go" data-i18n="安装模型并生成配置">安装模型并生成配置</button>
+                  </div>
+                </details>
+              </div>
+            </div>
+          </details>
 
           <details class="advanced" id="backends-new-details" style="margin-top:10px">
             <summary data-i18n="新建后端">新建后端</summary>

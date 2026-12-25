@@ -216,7 +216,11 @@ const UI_EN = {
   "自定义镜像地址": "Custom mirror URL",
   "安装方案说明：": "Installation options:",
   "请升级后台服务以启用一键安装。": "Upgrade the background service to enable one-click installation.",
-  "一键安装推荐组合": "Install Recommended Bundle",
+  "一键安装 Qwen3-0.6B Embedding": "Install Qwen3-0.6B Embedding",
+  "已安装 Qwen3-0.6B Embedding": "Qwen3-0.6B Embedding installed",
+  "一键安装本地判别模型": "Install Local Judge Model",
+  "本地判别模型与运行时": "Local judge model & runtime",
+  "已装本地判别模型": "Installed local judge models",
   "只装语义搜索模型": "Install Search Model Only",
   "运行时": "Runtime",
   "已装模型": "Installed models",
@@ -507,8 +511,8 @@ function setModelsPanelOpen(open, { scroll = false, focus = false } = {}) {
       try { details.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch { details.scrollIntoView(); }
     }
     if (focus) {
-      const target = ($("qs-btn-recommended") && !$("qs-btn-recommended").disabled)
-        ? $("qs-btn-recommended")
+      const target = ($("qs-btn-decision") && !$("qs-btn-decision").disabled)
+        ? $("qs-btn-decision")
         : ($("qs-mirror") || $("models-panel-summary") || details);
       if (target && typeof target.focus === "function") target.focus();
     }
@@ -670,14 +674,6 @@ if ($("engine-open-models-btn")) {
   $("engine-open-models-btn").onclick = () => {
     const next = !isModelsPanelOpen();
     setModelsPanelOpen(next, { scroll: next, focus: next });
-  };
-}
-if ($("embed-manage-toggle")) {
-  $("embed-manage-toggle").onclick = () => {
-    const details = $("models-panel-details");
-    if (!details) return;
-    details.open = true;
-    try { details.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { if (details.scrollIntoView) details.scrollIntoView(); }
   };
 }
 if ($("backends-new-toggle")) {
@@ -5745,35 +5741,73 @@ function syncMirrors(apiMirrors) {
     official: { label: t("Hugging Face（官方）", "Hugging Face (Default)"), endpoint: apiMirrors?.huggingface?.endpoint || apiMirrors?.official?.endpoint || OFFICIAL_SOURCE },
   };
   if (!isEn()) mirrorCatalog["hf-mirror"] = { label: "国内镜像（hf-mirror.com）", endpoint: apiMirrors?.["hf-mirror"]?.endpoint || DOMESTIC_SOURCE };
-  select.replaceChildren(...Object.entries(mirrorCatalog).map(([id, source]) => new Option(source.label, id)),
-    new Option(t("自定义地址", "Custom mirror URL"), "__custom__"));
-  select.value = previous === "__custom__" || mirrorCatalog[previous] ? previous : "official";
-  $("qs-mirror-custom").placeholder = "https://mirror.example.com";
+  for (const id of ["qs-mirror", "qs-mirror-embed"]) {
+    const el = $(id);
+    if (!el) continue;
+    const prev = el.value || previous || "official";
+    el.replaceChildren(...Object.entries(mirrorCatalog).map(([key, source]) => new Option(source.label, key)),
+      new Option(t("自定义地址", "Custom mirror URL"), "__custom__"));
+    el.value = prev === "__custom__" || mirrorCatalog[prev] ? prev : "official";
+  }
+  if ($("qs-mirror-custom")) $("qs-mirror-custom").placeholder = "https://mirror.example.com";
+  if ($("qs-mirror-embed-custom")) $("qs-mirror-embed-custom").placeholder = "https://mirror.example.com";
   updateMirrorInput();
 }
 
 function updateMirrorInput() {
-  const sel = $("qs-mirror");
-  const wrap = $("qs-mirror-custom-wrap");
-  if (!sel || !wrap) return;
-  wrap.style.display = sel.value === "__custom__" ? "" : "none";
+  for (const [selId, wrapId] of [["qs-mirror", "qs-mirror-custom-wrap"], ["qs-mirror-embed", "qs-mirror-embed-custom-wrap"]]) {
+    const sel = $(selId);
+    const wrap = $(wrapId);
+    if (!sel || !wrap) continue;
+    wrap.style.display = sel.value === "__custom__" ? "" : "none";
+  }
+}
+
+function syncMirrorPair(sourceId) {
+  const src = $(sourceId);
+  if (!src) return;
+  const otherId = sourceId === "qs-mirror" ? "qs-mirror-embed" : "qs-mirror";
+  const other = $(otherId);
+  if (other && other.value !== src.value) other.value = src.value;
+  updateMirrorInput();
 }
 
 if ($("qs-mirror")) {
-  $("qs-mirror").onchange = updateMirrorInput;
+  $("qs-mirror").onchange = () => syncMirrorPair("qs-mirror");
+}
+if ($("qs-mirror-embed")) {
+  $("qs-mirror-embed").onchange = () => syncMirrorPair("qs-mirror-embed");
+}
+if ($("qs-mirror-custom")) {
+  $("qs-mirror-custom").oninput = () => {
+    if ($("qs-mirror-embed-custom")) $("qs-mirror-embed-custom").value = $("qs-mirror-custom").value;
+  };
+}
+if ($("qs-mirror-embed-custom")) {
+  $("qs-mirror-embed-custom").oninput = () => {
+    if ($("qs-mirror-custom")) $("qs-mirror-custom").value = $("qs-mirror-embed-custom").value;
+  };
 }
 
-function selectedMirrorEndpoint() {
-  const sel = $("qs-mirror");
+function selectedMirrorEndpoint(selId = "qs-mirror") {
+  const sel = $(selId) || $("qs-mirror") || $("qs-mirror-embed");
   if (!sel) return "";
-  if (sel.value === "__custom__") return ($("qs-mirror-custom")?.value || "").trim();
+  if (sel.value === "__custom__") {
+    const customId = sel.id === "qs-mirror-embed" ? "qs-mirror-embed-custom" : "qs-mirror-custom";
+    return ($(customId)?.value || $("qs-mirror-custom")?.value || $("qs-mirror-embed-custom")?.value || "").trim();
+  }
   return (mirrorCatalog[sel.value]?.endpoint || "").trim();
 }
 
 function setInstallButtonsDisabled(disabled) {
-  for (const id of ["qs-btn-recommended", "qs-btn-embedding", "inst-go", "install-llama"]) {
+  const canQuick = Boolean(lastModelsData?.presets?.embedding);
+  const embInstalled = Boolean(lastModelsData?.embedding?.ready);
+  for (const id of ["qs-btn-decision", "qs-btn-embedding", "inst-go", "install-llama"]) {
     const el = $(id);
-    if (el) el.disabled = Boolean(disabled) || (id.startsWith("qs-") && !lastModelsData?.presets?.embedding);
+    if (!el) continue;
+    el.disabled = Boolean(disabled)
+      || (id.startsWith("qs-") && !canQuick)
+      || (id === "qs-btn-embedding" && embInstalled);
   }
 }
 
@@ -5818,18 +5852,37 @@ function renderEngineCard(m, cfg, stData) {
       : configured ? t("使用已设定的服务地址。", "Using the configured service address.")
         : t("装好本地模型或接入服务后，可自动关联记忆。", "Install a local model or connect a service to link related memories automatically.");
   }
-  if ($("engine-runtime-status") && $("engine-runtime-detail")) {
+  if ($("engine-runtime-status")) {
     const hasRuntime = Boolean(llama.build);
-    $("engine-runtime-status").textContent = hasRuntime ? t("已安装", "Installed") : t("未安装", "Not installed");
+    $("engine-runtime-status").textContent = hasRuntime ? `llama.cpp ${llama.build}` : t("运行时未安装", "Runtime not installed");
     $("engine-runtime-status").className = "pill " + (hasRuntime ? "ok" : "");
-    $("engine-runtime-detail").textContent = hasRuntime
+  }
+  if ($("engine-runtime-detail")) {
+    $("engine-runtime-detail").textContent = llama.build
       ? `llama.cpp ${llama.build}`
-      : t("可通过一键安装推荐组合自动配置", "Installed automatically with Recommended Bundle");
+      : t("可点击下方一键安装本地判别模型自动配置", "Installed automatically by Install Local Judge Model below");
+  }
+  if ($("engine-gguf-count")) {
+    $("engine-gguf-count").textContent = `${(m?.models || []).length} GGUF`;
+  }
+  if ($("embed-model-title")) {
+    $("embed-model-title").textContent = emb?.backend === "openai" && emb?.model
+      ? emb.model
+      : "Qwen3-0.6B Embedding (ONNX int8)";
+  }
+  if ($("embed-model-pill")) {
+    $("embed-model-pill").textContent = embReady === true ? t("已就绪", "Ready") : t("未就绪", "Not ready");
+    $("embed-model-pill").className = "pill " + (embReady === true ? "ok" : embReady === false ? "bad" : "");
+  }
+  if ($("embed-model-meta")) {
+    $("embed-model-meta").textContent = embReady === true
+      ? (emb?.dir || emb?.model || t("语义搜索已就绪", "Semantic search ready"))
+      : (emb?.reason || t("本地语义搜索模型（约 0.6 GB，可直接运行于 CPU）。", "Local semantic search model (~0.6 GB, runs on CPU)."));
   }
   if ($("engine-summary-note")) {
     $("engine-summary-note").textContent = isEn()
-      ? "Keyword search works by default. Install the Recommended Bundle to enable semantic search and memory edges without restarting, or connect LM Studio, a local service, or a remote API in Backends."
-      : "默认已支持关键词检索；点击「一键安装推荐组合」即可开启语义搜索与记忆连边（无需重启），也可在「后端」页接入 LM Studio、本地服务或远程 API。";
+      ? "Keyword search works by default. Install Qwen3-0.6B Embedding for semantic search, or install the local judge model in Edge judgments (or connect LM Studio / remote APIs)."
+      : "默认已支持关键词检索；可在 Embedding 页安装 Qwen3-0.6B Embedding 开启语义搜索，在「关系判边」页安装本地判别模型或接入 LM Studio / 远程 API。";
   }
 }
 
@@ -5897,21 +5950,29 @@ function renderQuickSetup(m, cfg, stData) {
 
   const legacy = $("qs-legacy");
   if (legacy) legacy.hidden = Boolean(m?.presets?.embedding);
+  const legacyEmbed = $("qs-legacy-embed");
+  if (legacyEmbed) legacyEmbed.hidden = Boolean(m?.presets?.embedding);
   const decPreset = firstPreset(m?.presets?.decision, "lev");
 
-  if ($("qs-note-bundle")) {
-    $("qs-note-bundle").innerHTML = isEn()
-      ? `<b>Install Recommended Bundle</b> (~3.6 GB): Semantic search + memory edges, active immediately with no restart.`
-      : `<b>一键安装推荐组合</b>（约 3.6 GB）：语义搜索 + 记忆连边，装完直接生效，无需重启。`;
+  if ($("qs-note-decision")) {
+    $("qs-note-decision").textContent = t(
+      "自动按硬件安装 llama.cpp 与默认判别模型，装完加入判边链路。",
+      "Installs llama.cpp and the default judge model for your hardware, then adds it to the chain."
+    );
   }
-  if ($("qs-note-search")) {
-    $("qs-note-search").innerHTML = isEn()
-      ? `<b>Install Search Model Only</b> (~0.6 GB): Only improves memory search. A good fit for a light laptop or a computer without a dedicated graphics card.`
-      : `<b>只装语义搜索模型</b>（约 0.6 GB）：只增强记忆搜索，适合轻薄本或没有独立显卡的电脑。`;
+  const canQuick = Boolean(m?.presets?.embedding);
+  const btnDecision = $("qs-btn-decision");
+  if (btnDecision) {
+    btnDecision.textContent = t("一键安装本地判别模型", "Install Local Judge Model");
+    btnDecision.disabled = !canQuick;
   }
-
-  if ($("qs-btn-recommended")) $("qs-btn-recommended").textContent = t("一键安装推荐组合", "Install Recommended Bundle");
-  if ($("qs-btn-embedding")) $("qs-btn-embedding").textContent = t("只装语义搜索模型", "Install Search Model Only");
+  const btnEmbed = $("qs-btn-embedding");
+  if (btnEmbed) {
+    btnEmbed.textContent = embReady === true
+      ? t("已安装 Qwen3-0.6B Embedding", "Qwen3-0.6B Embedding installed")
+      : t("一键安装 Qwen3-0.6B Embedding", "Install Qwen3-0.6B Embedding");
+    btnEmbed.disabled = !canQuick || embReady === true;
+  }
 
   if (!geekSeeded && decPreset) {
     geekSeeded = true;
@@ -5956,58 +6017,12 @@ async function refreshModels() {
   const llama = m.llama || {};
   $("llama-line").innerHTML = llama.build
     ? `llama.cpp <b>${esc(llama.build)}</b> · ${esc(llama.asset || "")}<br>${esc(llama.binary || "")}`
-    : `<span class="sub">${esc(t("还没装 llama.cpp（可用一键安装推荐组合或下方高级选项按硬件自动选包）", "llama.cpp not installed yet (installed automatically with Recommended Bundle or below)"))}</span>`;
-
-  if ($("embed-line")) {
-    const emb = m.embedding;
-    $("embed-line").textContent = emb
-      ? (emb.ready
-          ? `${t("语义搜索模型已就绪", "Semantic search model ready")}：${emb.dir || ""}`
-          : `${t("语义搜索模型未就绪", "Semantic search model not ready")}：${emb.reason || t("未安装", "Not installed")}`)
-      : "";
-  }
+    : `<span class="sub">${esc(t("还没装 llama.cpp（可点击下方一键安装本地判别模型或高级选项按硬件自动选包）", "llama.cpp not installed yet (use Install Local Judge Model below or advanced options)"))}</span>`;
 
   $("model-table").querySelector("tbody").innerHTML = (m.models || []).length
     ? m.models.map((x) => `<tr><td>${esc(x.repo)}/${esc(x.file)}</td>
         <td class="num">${gb(x.size)}</td></tr>`).join("")
     : `<tr><td class="sub">${esc(t("没有已安装的本地判断模型", "No local judge models installed"))}</td></tr>`;
-
-  const embedList = $("embed-model-list");
-  if (embedList) {
-    const models = m.models || [];
-    if (!models.length) {
-      embedList.innerHTML = `<div class="hint" style="margin:2px 0 4px">${esc(t("尚未安装本地 GGUF 模型，请点击右上角按钮安装。", "No local GGUF models installed yet. Click the button above to install."))}</div>`;
-    } else {
-      embedList.innerHTML = "";
-      for (const x of models) {
-        const name = x.file || x.name || "";
-        const row = document.createElement("div");
-        row.className = "ems-node-row";
-        row.dataset.embedRow = name;
-        row.innerHTML = `
-          <button type="button" class="ems-node-main" data-act="open-embed">
-            <span class="ems-node-title">
-              <strong>${esc(name)}</strong>
-              ${x.size ? `<span class="ems-node-badge">${esc(gb(x.size))}</span>` : ""}
-            </span>
-            <span class="ems-node-meta">${esc(x.repo || "GGUF")}</span>
-          </button>
-          <div class="ems-node-slide">
-            <button type="button" class="btn" data-act="manage-embed">${esc(t("管理", "Manage"))}</button>
-          </div>`;
-        const openDetails = (e) => {
-          if (e && e.stopPropagation) e.stopPropagation();
-          const details = $("models-panel-details");
-          if (!details) return;
-          details.open = true;
-          try { details.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { if (details.scrollIntoView) details.scrollIntoView(); }
-        };
-        row.querySelector('[data-act="open-embed"]').onclick = openDetails;
-        row.querySelector('[data-act="manage-embed"]').onclick = openDetails;
-        embedList.appendChild(row);
-      }
-    }
-  }
 
   renderJob(j.job);
   if (j.job?.state === "running") startJobPoll();
@@ -6059,6 +6074,23 @@ function renderJob(job) {
       : job.elapsed
         ? job.elapsed + "s"
         : "";
+  const embedPanel = $("job-panel-embed");
+  if (embedPanel) {
+    const showEmbed = job.state !== "idle" || Boolean(job.phase) || job.steps_total > 0;
+    embedPanel.hidden = !showEmbed;
+    if ($("job-step-embed")) {
+      $("job-step-embed").style.display = stepEl ? stepEl.style.display : "none";
+      $("job-step-embed").textContent = stepEl ? stepEl.textContent : "";
+    }
+    if ($("job-phase-embed")) $("job-phase-embed").textContent = $("job-phase").textContent;
+    if ($("job-file-embed") && fileEl) {
+      $("job-file-embed").style.display = fileEl.style.display;
+      $("job-file-embed").textContent = fileEl.textContent;
+    }
+    if ($("job-bar-embed")) $("job-bar-embed").style.width = pct + "%";
+    if ($("job-progressbar-embed")) $("job-progressbar-embed").setAttribute("aria-valuenow", String(pct));
+    if ($("job-num-embed")) $("job-num-embed").textContent = $("job-num").textContent;
+  }
   setInstallButtonsDisabled(job.state === "running");
 }
 
@@ -6116,25 +6148,25 @@ async function runInstall(payload, startMsg, fallbackActivateName = "") {
   } catch (e) { toast(e.message, "err"); }
 }
 
-if ($("qs-btn-recommended")) {
-  $("qs-btn-recommended").onclick = () => {
-    const endpoint = selectedMirrorEndpoint();
+if ($("qs-btn-decision")) {
+  $("qs-btn-decision").onclick = () => {
+    const endpoint = selectedMirrorEndpoint("qs-mirror");
     if (!lastModelsData?.presets?.embedding) return;
-    const body = { mode: "recommended", auto_activate: true };
+    const body = { mode: "decision", auto_activate: true };
     if (endpoint) body.endpoint = endpoint;
     const llamaUrl = $("inst-llama-url")?.value.trim();
     if (llamaUrl) body.llama_url = llamaUrl;
-    runInstall(body, t("开始一键安装推荐组合（约 3.6 GB）", "Starting Recommended Bundle install (~3.6 GB)"));
+    runInstall(body, t("开始安装本地判别模型", "Starting local judge model install"));
   };
 }
 
 if ($("qs-btn-embedding")) {
   $("qs-btn-embedding").onclick = () => {
-    const endpoint = selectedMirrorEndpoint();
-    if (!lastModelsData?.presets?.embedding) return;
+    const endpoint = selectedMirrorEndpoint("qs-mirror-embed");
+    if (!lastModelsData?.presets?.embedding || lastModelsData?.embedding?.ready) return;
     const body = { mode: "embedding_only", auto_activate: false };
     if (endpoint) body.endpoint = endpoint;
-    runInstall(body, t("开始安装语义搜索模型（约 0.6 GB）", "Starting Search Model Only install (~0.6 GB)"));
+    runInstall(body, t("开始安装 Qwen3-0.6B Embedding（约 0.6 GB）", "Starting Qwen3-0.6B Embedding install (~0.6 GB)"));
   };
 }
 
@@ -7453,7 +7485,7 @@ window.addEventListener("resize", () => { positionNavPill(false); });
   const place = (el) => {
     if (!el || el === current) return;
     const row = el.closest(selector);
-    if (!row || !row.closest(".archive-list, #dream-claims-list, .project-grid, #pack-list, #embed-model-list, #dreaming-model-list")) { hidden(); return; }
+    if (!row || !row.closest(".archive-list, #dream-claims-list, .project-grid, #pack-list, #dreaming-model-list")) { hidden(); return; }
     const r = row.getBoundingClientRect ? row.getBoundingClientRect() : null;
     if (!r || !r.width || !r.height) return;
     current = row;

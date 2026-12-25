@@ -577,21 +577,26 @@ test('English localization: 8 bilingual steps, settings sub-tabs, mirror choices
   assert.match(app.el('[data-ems-onboarding-action="settings"]').textContent, /Configure models/);
   assert.match(app.el('[data-ems-onboarding-action="finish"]').textContent, /Get started/);
 
-  // Open Settings, then the local runtime & model panel: verify mirror options, labels, and disallowed strings
+  // Open Settings, then verify Embedding & Decision local model panels are separated
   app.el('[data-ems-onboarding-action="settings"]').click();
   await app.tick(25);
   app.window.showTab('models');
   await app.tick(25);
+
+  const embedPane = app.el('#models-pane-embed');
+  assert.ok(embedPane, 'Embedding pane exists');
+  assert.doesNotMatch(embedPane.textContent, /llama\.cpp/i, 'Embedding pane must not mention llama.cpp');
+  assert.doesNotMatch(embedPane.textContent, /GGUF/i, 'Embedding pane must not list GGUF models');
+  assert.equal(app.el('#qs-btn-recommended'), null, 'Recommended bundle button removed');
+  assert.equal(app.el('#qs-btn-embedding').textContent.trim(), 'Install Qwen3-0.6B Embedding');
+  assert.equal(app.el('#qs-btn-embedding').disabled, false);
 
   assert.equal(app.el('#models-panel-details').open, true);
   const mirrorOpts = app.all('#qs-mirror option').map((o) => o.textContent.trim());
   assert.deepEqual(mirrorOpts, ['Hugging Face (Default)', 'Custom mirror URL']);
   assert.doesNotMatch(app.el('#qs-mirror-custom').placeholder, /hf-mirror/i);
 
-  assert.equal(app.el('#qs-btn-recommended').textContent.trim(), 'Install Recommended Bundle');
-  assert.equal(app.el('#qs-btn-embedding').textContent.trim(), 'Install Search Model Only');
-  assert.match(app.el('#qs-explain').textContent, /~3\.6 GB/);
-  assert.match(app.el('#qs-explain').textContent, /~0\.6 GB/);
+  assert.equal(app.el('#qs-btn-decision').textContent.trim(), 'Install Local Judge Model');
   assert.match(app.el('#tab-settings').textContent, /Enable automatically/);
   assert.ok(app.el('#geek-advanced'), 'advanced options preserved');
   assert.ok(app.el('#tpl-kind option[value="lmstudio"]'), 'external templates preserved');
@@ -601,7 +606,7 @@ test('English localization: 8 bilingual steps, settings sub-tabs, mirror choices
     assert.doesNotMatch(visibleSettingsText, pat, `Settings UI EN must not contain ${pat}`);
   }
 
-  // Verify Chinese mode restores 3 mirror choices and Chinese bundle labels
+  // Verify Chinese mode restores 3 mirror choices and Chinese independent install labels
   const zhApp = mountApp({ lang: 'zh', seen: true });
   t.after(() => zhApp.close());
   zhApp.window.showTab('models');
@@ -609,8 +614,8 @@ test('English localization: 8 bilingual steps, settings sub-tabs, mirror choices
   const zhMirrors = zhApp.all('#qs-mirror option').map((o) => o.textContent.trim());
   assert.equal(zhMirrors.length, 3, 'Chinese mode should have 3 mirror choices');
   assert.ok(zhMirrors.some((m) => m.includes('hf-mirror.com')));
-  assert.equal(zhApp.el('#qs-btn-recommended').textContent.trim(), '一键安装推荐组合');
-  assert.equal(zhApp.el('#qs-btn-embedding').textContent.trim(), '只装语义搜索模型');
+  assert.equal(zhApp.el('#qs-btn-decision').textContent.trim(), '一键安装本地判别模型');
+  assert.equal(zhApp.el('#qs-btn-embedding').textContent.trim(), '一键安装 Qwen3-0.6B Embedding');
 });
 
 test('Archive tab performs authenticated add/delete preferences, session activity, project edit, explore-in-chart, and hosts no Dreaming UI', async (t) => {

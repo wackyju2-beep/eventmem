@@ -587,26 +587,22 @@ test('DSH Models & runtime drawer in zh supports mirror selector, quick install 
 
     const engineTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'settings')[0]
     engineTab.props.onClick()
-    await settle(20)
-    const modelsBrick = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props.className || '').includes('ems-runtime-entry') && harness.textOf(n).includes('本地运行时与模型管理'))[0]
-    assert.ok(modelsBrick, 'Models & runtime brick renders in zh')
-    modelsBrick.props.onClick()
     await settle(40)
 
     let tree = harness.getTree()
-    const quickCard = harness.findAll(tree, (n) => n.props && n.props['data-models-quick'] === 'true')[0]
-    assert.ok(quickCard, 'Quick Setup card renders in Models drawer')
-    const quickText = harness.textOf(quickCard)
-    assert.ok(quickText.includes('Qwen3-0.6B'), 'shows Qwen3-0.6B search status')
-    assert.ok(quickText.includes('已配置（远程）'), 'differentiates active remote organizer')
-    assert.ok(quickText.includes('约 3.6 GB') && quickText.includes('无需重启'), 'shows ~3.6 GB and no-restart copy')
-    assert.ok(quickText.includes('约 0.6 GB') && quickText.includes('轻薄本'), 'shows ~0.6 GB and lower-spec copy')
+    const embedSection = harness.findAll(tree, (n) => n.props && n.props['data-model-section'] === 'embed')[0]
+    assert.ok(embedSection, 'inline Embedding section renders in zh')
+    const embedText = harness.textOf(embedSection)
+    assert.ok(embedText.includes('Qwen3-0.6B Embedding'), 'shows Qwen3-0.6B Embedding label')
+    assert.equal(embedText.includes('推荐组合'), false, 'no recommended bundle copy in Embedding tab')
+    assert.equal(embedText.includes('llama.cpp'), false, 'no llama.cpp in Embedding tab')
+    assert.equal(embedText.includes('GGUF'), false, 'no GGUF models in Embedding tab')
     for (const bad of BLACKLISTED_SHARED) {
-      assert.equal(quickText.includes(bad), false, `zh model copy must not display ${bad}`)
+      assert.equal(embedText.includes(bad), false, `zh embedding copy must not display ${bad}`)
     }
 
-    // Mirror selector in zh has HF official, domestic hf-mirror, and custom.
-    const mirrorToggle = harness.findAll(quickCard, (n) => n.type === 'button' && String(n.props['aria-label'] || '').startsWith('下载源:'))[0]
+    // Mirror selector in zh Embedding tab has HF official, domestic hf-mirror, and custom.
+    const mirrorToggle = harness.findAll(embedSection, (n) => n.type === 'button' && String(n.props['aria-label'] || '').startsWith('下载源:'))[0]
     assert.ok(mirrorToggle, 'mirror selector toggle renders')
     mirrorToggle.props.onClick()
     await settle(10)
@@ -617,35 +613,34 @@ test('DSH Models & runtime drawer in zh supports mirror selector, quick install 
     assert.ok(mirrorLabels.some((lbl) => lbl.includes('国内镜像（hf-mirror.com）')))
     assert.ok(mirrorLabels.includes('自定义地址'))
 
-    // Pick domestic hf-mirror and trigger recommended install.
+    // Pick domestic hf-mirror and trigger Qwen3-0.6B Embedding install.
     const hfMirrorOpt = harness.findAll(mirrorList, (n) => n.type === 'button' && harness.textOf(n).includes('国内镜像（hf-mirror.com）'))[0]
     hfMirrorOpt.props.onClick()
     await settle(10)
 
-    const recBtn = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-install-mode'] === 'recommended')[0]
-    assert.equal(harness.textOf(recBtn), '一键安装推荐组合')
     const embBtn = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-install-mode'] === 'embedding_only')[0]
-    assert.equal(harness.textOf(embBtn), '只装语义搜索模型')
-    await recBtn.props.onClick()
+    assert.equal(harness.textOf(embBtn), '一键安装 Qwen3-0.6B Embedding')
+    assert.equal(embBtn.props.disabled, false)
+    await embBtn.props.onClick()
     await settle(30)
 
-    const recPost = calls.filter((c) => c.route === 'install' && c.method === 'POST').at(-1)
-    assert.deepEqual(recPost.body, {
-      mode: 'recommended',
-      auto_activate: true,
+    const embPost = calls.filter((c) => c.route === 'install' && c.method === 'POST').at(-1)
+    assert.deepEqual(embPost.body, {
+      mode: 'embedding_only',
+      auto_activate: false,
       endpoint: 'https://hf-mirror.com',
     })
 
     // Verify progress step, file, and download totals render while running.
     tree = harness.getTree()
-    const progressEl = harness.findAll(tree, (n) => n.props && n.props['data-job-progress'] === 'models')[0]
+    const progressEl = harness.findAll(tree, (n) => n.props && n.props['data-job-progress'] === 'embed')[0]
     assert.ok(progressEl, 'progress panel renders while running')
     const progressText = harness.textOf(progressEl)
     assert.ok(progressText.includes('步骤 2/3'), 'renders step progress')
     assert.ok(progressText.includes('llama-bin.zip'), 'renders active file label')
     assert.ok(progressText.includes('50.0 MB / 100.0 MB (50%)'), 'renders download MB totals and percent')
 
-    // Complete job and verify models/config/health/status refresh and local readiness switches to local.
+    // Complete job: Embedding button must become disabled with "已安装 Qwen3-0.6B Embedding".
     const callsBeforeDone = calls.length
     embReady = true
     activeChain = ['lev']
@@ -656,31 +651,27 @@ test('DSH Models & runtime drawer in zh supports mirror selector, quick install 
     const afterRoutes = calls.slice(callsBeforeDone).map((c) => c.route)
     assert.ok(afterRoutes.includes('models'), 'refreshes models on completion')
     assert.ok(afterRoutes.includes('config'), 'refreshes config on completion')
-    assert.ok(afterRoutes.includes('health'), 'refreshes health on completion')
-    assert.ok(afterRoutes.includes('status'), 'refreshes status on completion')
-    assert.ok(harness.textOf(harness.getTree()).includes('已配置（本地）'), 'organizer readiness updates to active local')
+    assert.ok(afterRoutes.includes('stats'), 'refreshes stats on completion')
+    const embBtnDone = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-install-mode'] === 'embedding_only')[0]
+    assert.equal(embBtnDone.props.disabled, true, 'installed Qwen3-0.6B Embedding button is greyed out')
+    assert.equal(harness.textOf(embBtnDone), '已安装 Qwen3-0.6B Embedding')
 
-    // Custom mirror URL + search-only install request body.
-    const mirrorToggle2 = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props['aria-label'] || '').startsWith('下载源:'))[0]
-    mirrorToggle2.props.onClick()
-    await settle(10)
-    const mirrorList2 = harness.findAll(harness.getTree(), (n) => n.props && n.props['aria-label'] === '下载源' && n.props.role === 'group')[0]
-    const customOpt = harness.findAll(mirrorList2, (n) => n.type === 'button' && harness.textOf(n) === '自定义地址')[0]
-    customOpt.props.onClick()
-    await settle(10)
-    const customInput = harness.findAll(harness.getTree(), (n) => n.type === 'input' && n.props['data-mirror-custom'] === 'models')[0]
-    assert.ok(customInput, 'custom mirror input renders when Custom mirror URL is selected')
-    customInput.props.onChange({ target: { value: 'https://mirror.example.org' } })
-    await settle(10)
-
-    const embBtn2 = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-install-mode'] === 'embedding_only')[0]
-    await embBtn2.props.onClick()
+    // Switch to Edge judgments tab and trigger independent local judge model install.
+    const decisionTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'decision')[0]
+    decisionTab.props.onClick()
+    await settle(20)
+    const decLocal = harness.findAll(harness.getTree(), (n) => n.props && n.props['data-decision-local'] !== undefined)[0]
+    assert.ok(decLocal, 'collapsible local judge section renders under Edge judgments')
+    assert.ok(harness.textOf(decLocal).includes('本地判别模型与运行时'))
+    const decBtn = harness.findAll(decLocal, (n) => n.type === 'button' && n.props['data-install-mode'] === 'decision')[0]
+    assert.equal(harness.textOf(decBtn), '一键安装本地判别模型')
+    await decBtn.props.onClick()
     await settle(30)
-    const embPost = calls.filter((c) => c.route === 'install' && c.method === 'POST').at(-1)
-    assert.deepEqual(embPost.body, {
-      mode: 'embedding_only',
-      auto_activate: false,
-      endpoint: 'https://mirror.example.org',
+    const decPost = calls.filter((c) => c.route === 'install' && c.method === 'POST').at(-1)
+    assert.deepEqual(decPost.body, {
+      mode: 'decision',
+      auto_activate: true,
+      endpoint: 'https://hf-mirror.com',
     })
   } finally {
     harness.unmount()
@@ -709,111 +700,43 @@ test('DSH Models & runtime drawer in en enforces mirror/button labels, no blackl
 
     const engineTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'settings')[0]
     engineTab.props.onClick()
-    await settle(20)
-    const modelsBrick = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props.className || '').includes('ems-runtime-entry') && harness.textOf(n).includes('Local runtime & models'))[0]
-    assert.ok(modelsBrick, 'Models & runtime brick renders in en')
-    modelsBrick.props.onClick()
     await settle(40)
 
-    const drawer = harness.findAll(harness.getTree(), (n) => n.props && n.props.role === 'dialog')[0]
-    assert.ok(drawer, 'Models & runtime drawer opens in en')
-    const drawerText = harness.textOf(drawer)
-    assert.ok(drawerText.includes('Install Recommended Bundle'))
-    assert.ok(drawerText.includes('Install Search Model Only'))
-    assert.ok(drawerText.includes('Enable automatically'))
-    assert.ok(drawerText.includes('Configured (local)'))
-    assert.ok(drawerText.includes('~3.6 GB') && drawerText.toLowerCase().includes('no restart'))
-    assert.ok(drawerText.includes('~0.6 GB') && drawerText.includes('light laptop'))
+    // Embedding tab: ready -> disabled & labeled 'Qwen3-0.6B Embedding installed'; no llama.cpp / GGUF / bundle.
+    const embedSection = harness.findAll(harness.getTree(), (n) => n.props && n.props['data-model-section'] === 'embed')[0]
+    assert.ok(embedSection, 'inline Embedding section renders in en')
+    const embedBtn = harness.findAll(embedSection, (n) => n.type === 'button' && n.props['data-install-mode'] === 'embedding_only')[0]
+    assert.equal(embedBtn.props.disabled, true, 'installed Embedding button is disabled')
+    assert.equal(harness.textOf(embedBtn), 'Qwen3-0.6B Embedding installed')
+    const embedText = harness.textOf(embedSection).toLowerCase()
+    assert.equal(embedText.includes('llama.cpp'), false)
+    assert.equal(embedText.includes('gguf'), false)
+    assert.equal(embedText.includes('recommended bundle'), false)
 
-    // Check English mirror options are ONLY exact 'Hugging Face (Default)' and 'Custom mirror URL'.
-    const mirrorToggle = harness.findAll(drawer, (n) => n.type === 'button' && String(n.props['aria-label'] || '').startsWith('Download source:'))[0]
-    assert.ok(mirrorToggle)
-    mirrorToggle.props.onClick()
-    await settle(10)
-    const mirrorList = harness.findAll(harness.getTree(), (n) => n.props && n.props['aria-label'] === 'Download source' && n.props.role === 'group')[0]
-    const mirrorLabels = harness.findAll(mirrorList, (n) => n.type === 'button').map((b) => harness.textOf(b))
-    assert.deepEqual(mirrorLabels, ['Hugging Face (Default)', 'Custom mirror URL'])
-
-    // Verify no blacklisted strings anywhere in rendered English drawer text (including custom mirror placeholder).
-    const customOpt = harness.findAll(mirrorList, (n) => n.type === 'button' && harness.textOf(n) === 'Custom mirror URL')[0]
-    customOpt.props.onClick()
-    await settle(10)
-    const customInput = harness.findAll(harness.getTree(), (n) => n.type === 'input' && n.props['data-mirror-custom'] === 'models')[0]
-    assert.equal(String(customInput.props.placeholder || '').toLowerCase().includes('hf-mirror'), false, 'en placeholder must not mention hf-mirror')
-
-    const officialToggle = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props['aria-label'] || '').startsWith('Download source:'))[0]
-    officialToggle.props.onClick()
-    await settle(10)
-    const mirrorListReset = harness.findAll(harness.getTree(), (n) => n.props && n.props['aria-label'] === 'Download source' && n.props.role === 'group')[0]
-    harness.findAll(mirrorListReset, (n) => n.type === 'button' && harness.textOf(n) === 'Hugging Face (Default)')[0].props.onClick()
-    await settle(10)
-
-    const fullEnText = harness.textOf(harness.findAll(harness.getTree(), (n) => n.props && n.props.role === 'dialog')[0])
-    const lowerEnText = fullEnText.toLowerCase()
+    // Edge judgments tab: collapsible local judge model & runtime section.
+    const decisionTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'decision')[0]
+    decisionTab.props.onClick()
+    await settle(30)
+    const decLocal = harness.findAll(harness.getTree(), (n) => n.props && n.props['data-decision-local'] !== undefined)[0]
+    assert.ok(decLocal, 'local judge section renders under Edge judgments in en')
+    const decText = harness.textOf(decLocal)
+    assert.ok(decText.includes('Local judge model & runtime'))
+    assert.ok(decText.includes('Install Local Judge Model'))
+    assert.ok(decText.includes('lev-Q4_K_M.gguf'))
+    assert.equal(decText.toLowerCase().includes('recommended bundle'), false)
+    const lowerEnText = decText.toLowerCase()
     for (const bad of [...BLACKLISTED_SHARED, ...BLACKLISTED_EN_ONLY]) {
-      assert.equal(lowerEnText.includes(bad), false, `en model drawer must not display ${bad}`)
+      assert.equal(lowerEnText.includes(bad), false, `en local judge section must not display ${bad}`)
     }
-
-    // Advanced options: Enable automatically checked by default, custom repo/quant/llama URL & runtime_only update.
-    const advAuto = harness.findAll(harness.getTree(), (n) => n.type === 'input' && n.props['data-adv-field'] === 'auto_activate')[0]
-    assert.equal(advAuto.props.checked, true, 'Enable automatically is checked by default')
-    const advName = harness.findAll(harness.getTree(), (n) => n.type === 'input' && n.props['data-adv-field'] === 'name')[0]
-    const advRepo = harness.findAll(harness.getTree(), (n) => n.type === 'input' && n.props['data-adv-field'] === 'repo')[0]
-    const advQuant = harness.findAll(harness.getTree(), (n) => n.type === 'input' && n.props['data-adv-field'] === 'quant')[0]
-    const advLlamaUrl = harness.findAll(harness.getTree(), (n) => n.type === 'input' && n.props['data-adv-field'] === 'llama_url')[0]
-    const advSkip = harness.findAll(harness.getTree(), (n) => n.type === 'input' && n.props['data-adv-field'] === 'skip_llama')[0]
-    const advForce = harness.findAll(harness.getTree(), (n) => n.type === 'input' && n.props['data-adv-field'] === 'force')[0]
-
-    advName.props.onChange({ target: { value: 'custom-lev' } })
-    advRepo.props.onChange({ target: { value: 'owner/custom-GGUF' } })
-    advQuant.props.onChange({ target: { value: 'Q8_0' } })
-    advLlamaUrl.props.onChange({ target: { value: 'https://dl.example.com/llama.zip' } })
-    advSkip.props.onChange({ target: { checked: true } })
-    advForce.props.onChange({ target: { checked: true } })
-    await settle(10)
-
-    const runtimeBtn = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-install-mode'] === 'runtime_only')[0]
+    const runtimeBtn = harness.findAll(decLocal, (n) => n.type === 'button' && n.props['data-install-mode'] === 'runtime_only')[0]
+    assert.ok(runtimeBtn, 'runtime_only button present in advanced options')
     await runtimeBtn.props.onClick()
     await settle(20)
     const runtimePost = calls.filter((c) => c.route === 'install' && c.method === 'POST').at(-1)
     assert.deepEqual(runtimePost.body, {
       mode: 'runtime_only',
       runtime_only: true,
-      endpoint: 'https://huggingface.co',
-      llama_url: 'https://dl.example.com/llama.zip',
     })
-
-    const decisionBtn = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-install-mode'] === 'decision')[0]
-    await decisionBtn.props.onClick()
-    await settle(20)
-    const decisionPost = calls.filter((c) => c.route === 'install' && c.method === 'POST').at(-1)
-    assert.deepEqual(decisionPost.body, {
-      mode: 'decision',
-      name: 'custom-lev',
-      repo: 'owner/custom-GGUF',
-      quant: 'Q8_0',
-      skip_llama: true,
-      auto_activate: true,
-      force: true,
-      endpoint: 'https://huggingface.co',
-      llama_url: 'https://dl.example.com/llama.zip',
-    })
-
-    // Older daemon safety guard: without presets, quick buttons are disabled and show upgrade warning.
-    includePresets = false
-    const closeBtn = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['aria-label'] === 'Close')[0]
-    closeBtn.props.onClick()
-    await settle(20)
-    const modelsBrick2 = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props.className || '').includes('ems-runtime-entry') && harness.textOf(n).includes('Local runtime & models'))[0]
-    modelsBrick2.props.onClick()
-    await settle(30)
-
-    const guard = harness.findAll(harness.getTree(), (n) => n.props && n.props['data-legacy-guard'] === 'models')[0]
-    assert.ok(guard, 'renders older daemon safety guard notice when presets are absent')
-    const recDisabled = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-install-mode'] === 'recommended')[0]
-    const embDisabled = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-install-mode'] === 'embedding_only')[0]
-    assert.equal(recDisabled.props.disabled, true)
-    assert.equal(embDisabled.props.disabled, true)
   } finally {
     harness.unmount()
   }
@@ -836,29 +759,6 @@ test('DSH model and backend drawers share live external templates and preserve t
     const engineTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'settings')[0]
     engineTab.props.onClick()
     await settle(20)
-    const modelBrick = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props.className || '').includes('ems-runtime-entry') && harness.textOf(n).includes('Local runtime & models'))[0]
-    assert.ok(modelBrick)
-    modelBrick.props.onClick()
-    await settle(40)
-    const createExtBtn = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-create-external'] === 'models')[0]
-    assert.ok(createExtBtn, 'the actual Models drawer contains the external service form')
-    await createExtBtn.props.onClick()
-    await settle(20)
-    const lmsPost = calls.filter((c) => c.route === 'packs' && c.method === 'POST').at(-1)
-    assert.deepEqual(lmsPost.body, {
-      name: 'lmstudio',
-      template: 'lmstudio',
-      base_url: 'http://127.0.0.1:1234',
-      model: 'lev',
-      api_key_env: '',
-      auto_activate: true,
-    })
-
-    // Return to Engine and confirm the same form remains available in Backend chain.
-    const closeDrawer = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['aria-label'] === 'Close' && harness.textOf(n) === '×')[0]
-    assert.ok(closeDrawer)
-    closeDrawer.props.onClick()
-    await settle(200)
     const decisionTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'decision')[0]
     assert.ok(decisionTab, 'Relation judging subtab is rendered')
     decisionTab.props.onClick()
