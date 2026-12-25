@@ -251,8 +251,8 @@ def load_oauth_config(path: str | os.PathLike[str]) -> OAuthConfig:
             public_url=str(data.get("public_url") or ""),
             password=password,
             allowed_redirect_uris=tuple(redirects),
-            access_ttl=int(data.get("access_ttl") or _ACCESS_TTL),
-            refresh_ttl=int(data.get("refresh_ttl") or _REFRESH_TTL),
+            access_ttl=int(_ACCESS_TTL if data.get("access_ttl") is None else data["access_ttl"]),
+            refresh_ttl=int(_REFRESH_TTL if data.get("refresh_ttl") is None else data["refresh_ttl"]),
         )
     except (KeyError, TypeError, ValueError) as exc:
         if isinstance(exc, ConfigError):

@@ -353,7 +353,7 @@ CREATE TRIGGER IF NOT EXISTS dream_events_ai AFTER INSERT ON events BEGIN
          json_object('kind', new.kind, 'text', new.text, 'viewpoint', new.viewpoint, 'user_cue', new.user_cue));
 END;
 
-CREATE TRIGGER IF NOT EXISTS dream_events_au AFTER UPDATE OF text, kind, project_id, viewpoint ON events BEGIN
+CREATE TRIGGER IF NOT EXISTS dream_events_au AFTER UPDATE OF text, kind, project_id, viewpoint, user_cue ON events BEGIN
   INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload)
   VALUES(COALESCE(new.edited_ts, CAST(strftime('%s','now') AS REAL)), 'event_edit', new.id, new.project_id,
          json_object('kind', new.kind, 'text', new.text, 'viewpoint', new.viewpoint, 'user_cue', new.user_cue));
@@ -645,13 +645,14 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         "dream_edges_ai", "dream_edges_au", "dream_edges_ad",
     )
     existing_triggers = {
-        str(r[0]) for r in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+        str(r[0]): str(r[1] or "") for r in conn.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'trigger'"
         ).fetchall()
     }
     need_dream_triggers = (
         stored_version < SCHEMA_VERSION
         or any(name not in existing_triggers for name in dream_trigger_names)
+        or "user_cue" not in existing_triggers.get("dream_events_au", "").split("ON events", 1)[0]
     )
     if need_dream_triggers:
         stmts = [s.strip() for s in DREAM_TRIGGERS.split("END;") if s.strip()]

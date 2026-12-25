@@ -2502,6 +2502,8 @@ function createSpaces(React) {
     const instSeeded = useRef(false)
     const jobRunning = job?.state === 'running'
     const lastJobState = useRef('')
+    const pollFailures = useRef(0)
+    const [pollTick, setPollTick] = useState(0)
     const presets = hardware.data?.presets
     const canQuickSetup = Boolean(presets?.embedding)
     const mirrorPresets = Array.isArray(presets?.mirrors) && presets.mirrors.length ? presets.mirrors : [
@@ -2537,10 +2539,12 @@ function createSpaces(React) {
     useEffect(() => {
       if (!jobRunning) return undefined
       let live = true
+      const delay = pollFailures.current > 0 ? Math.min(1000 * 2 ** pollFailures.current, 8000) : 1000
       const timer = setTimeout(async () => {
         try {
           const data = await api('job')
           if (!live || !data?.job) return
+          pollFailures.current = 0
           const next = data.job
           const prev = lastJobState.current
           lastJobState.current = next.state || ''
@@ -2551,11 +2555,18 @@ function createSpaces(React) {
             hardware.reload(); cfg.reload(); stats.reload()
           }
         } catch {
-          if (live) setJob(prev => prev ? { ...prev, state:'idle' } : null)
+          if (!live) return
+          pollFailures.current += 1
+          if (pollFailures.current >= 5) {
+            pollFailures.current = 0
+            setJob(prev => prev ? { ...prev, state:'idle' } : null)
+          } else {
+            setPollTick(n => n + 1)
+          }
         }
-      }, 1000)
+      }, delay)
       return () => { live = false; clearTimeout(timer) }
-    }, [api, job, jobRunning])
+    }, [api, job, jobRunning, pollTick])
     const startInstall = async (body, notice) => {
       if (activeMirrorId === '__custom__' && !mirrorEndpoint) {
         setActionError(t('请输入自定义镜像 URL'))
@@ -2565,6 +2576,7 @@ function createSpaces(React) {
       setBusy(true); setActionError('')
       try {
         const accepted = await api('install', body)
+        pollFailures.current = 0
         lastJobState.current = 'running'
         notify(t(notice || '安装任务已开始'))
         if (accepted?.job) setJob(accepted.job)
@@ -2581,7 +2593,7 @@ function createSpaces(React) {
       }
     }
     const installEmbedding = () => {
-      if (!canQuickSetup || embedReady) return
+      if (!canQuickSetup || localEmbedReady) return
       const body = { mode:'embedding_only', auto_activate:false }
       if (mirrorEndpoint) body.endpoint = mirrorEndpoint
       return startInstall(body, '已开始安装 Qwen3-0.6B Embedding（约 0.6 GB）')
@@ -2653,6 +2665,8 @@ function createSpaces(React) {
     const paused = pauseLocal ?? Boolean(status?.paused)
     const modelCount = (hardware.data?.models || []).length
     const embedReady = Boolean(hardware.data?.embedding?.ready)
+    const isOpenAiEmbed = hardware.data?.embedding?.backend === 'openai'
+    const localEmbedReady = !isOpenAiEmbed && embedReady
     const embedConfigured = Boolean(embedReady || hardware.data?.embedding?.model)
     const serverChain = Array.isArray(cfg.data?.effective?.decision?.backends)
       ? cfg.data.effective.decision.backends
@@ -2750,7 +2764,7 @@ function createSpaces(React) {
           event.preventDefault()
           if (dragOver !== pack.name) setDragOver(pack.name)
         } : undefined,
-        onDragLeave:enabled ? () => { if (dragOver === pack.name) setDragOver(null) } : undefined,
+        onDragLeave:enabled ? event => { if (event.currentTarget.contains(event.relatedTarget)) return; if (dragOver === pack.name) setDragOver(null) } : undefined,
         onDrop:enabled ? event => {
           event.preventDefault()
           const source = dragName || (() => { try { return event.dataTransfer.getData('text/plain') } catch { return '' } })()
@@ -2820,10 +2834,10 @@ function createSpaces(React) {
         renderMirrorControls(),
         hardware.data && !canQuickSetup ? dim(t('当前记忆服务版本较旧，请升级后使用一键安装。'), { className:'ems-dim ems-form-note' }) : null,
         h('div', { className:'ems-inline-actions', style:{ marginTop:'10px' } },
-          button(embedReady ? t('已安装 Qwen3-0.6B Embedding') : (jobRunning ? t('安装中…') : t('一键安装 Qwen3-0.6B Embedding')), {
+          button(localEmbedReady ? t('已安装 Qwen3-0.6B Embedding') : (jobRunning ? t('安装中…') : t('一键安装 Qwen3-0.6B Embedding')), {
             className:'ems-button strong ems-install-btn',
             'data-install-mode':'embedding_only',
-            disabled:busy || jobRunning || !canQuickSetup || embedReady,
+            disabled:busy || jobRunning || !canQuickSetup || localEmbedReady,
             onClick:installEmbedding,
           })),
         renderJobProgress('embed')) : null,

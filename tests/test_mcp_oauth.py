@@ -799,6 +799,15 @@ class OAuthFlowTests(unittest.TestCase):
                 200,
             )
 
+    def test_oauth_config_zero_ttl_raises_instead_of_defaulting(self):
+        from eventmem_mcp.oauth import load_oauth_config
+        data = json.loads(self.config_path.read_text(encoding="utf-8"))
+        data["access_ttl"] = 0
+        bad_path = self.config_path.with_name("bad-zero-ttl.json")
+        bad_path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(ConfigError):
+            load_oauth_config(bad_path)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

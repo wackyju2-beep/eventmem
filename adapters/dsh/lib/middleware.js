@@ -21,8 +21,8 @@ const MUTATING_COMMAND = new RegExp([
   // filesystem
   '\\b(rm|rmdir|del|erase|mv|move|cp|copy|mkdir|touch|chmod|chown|ln|tee|truncate|dd)\\b',
   '\\bsed\\s+-i', '\\bperl\\s+-pi',
-  // redirects / in-place writes
-  '(^|[^>])>{1,2}\\s*[^&\\s]', '\\|\\s*tee\\b',
+  // redirects / in-place writes (avoid matching 2>&1 or =>)
+  '(^|[^>&=])>{1,2}\\s*[^&\\s]', '\\|\\s*tee\\b',
   // version control and package managers
   '\\bgit\\s+(commit|add|push|reset|checkout|switch|merge|rebase|stash|tag|clean)\\b',
   '\\b(npm|pnpm|yarn)\\s+(i|install|add|remove|uninstall|update|up)\\b',

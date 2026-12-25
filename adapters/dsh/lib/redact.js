@@ -16,13 +16,13 @@ const RULES = [
   [/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, 'github_pat_***'],
   [/\bAKIA[0-9A-Z]{16}\b/g, 'AKIA***'],
   [/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, 'xox***'],
+  // Bearer credentials (before generic authorization rule so the scheme is not eaten first).
+  [/\b(Bearer)\s+[A-Za-z0-9._~+/=-]{10,}/gi, '$1 ***'],
   // "name: value" / "name=value" for credential-shaped names.
   [
     /\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization)\b(\s*[:=]\s*)(["']?)[^\s"',;]{6,}\3/gi,
     '$1$2$3***$3',
   ],
-  // Bearer credentials.
-  [/\b(Bearer)\s+[A-Za-z0-9._~+/=-]{10,}/gi, '$1 ***'],
   // URL credentials: scheme://user:pass@host
   [/\b(https?:\/\/)[^\s/:@]+:[^\s/@]+@/gi, '$1***@'],
 ]

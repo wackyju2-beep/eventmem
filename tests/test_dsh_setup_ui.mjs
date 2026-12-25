@@ -813,3 +813,31 @@ test('DSH model and backend drawers share live external templates and preserve t
     harness.unmount()
   }
 })
+
+test('OpenAI embedding does not claim Qwen3-0.6B Embedding is installed or lock install button', async () => {
+  const { fetchHandler } = makeConnectedFetch({
+    modelsPayload: {
+      llama: {},
+      models: [],
+      embedding: { ready: true, backend: 'openai', model: 'text-embedding-3-small' },
+      presets: DEFAULT_PRESETS,
+    },
+    configPayload: { effective: { decision: { backends: [] } } },
+    statusPayload: { ok: true, backends: [], runs: [] },
+    packsPayload: { dir: '/tmp/packs', packs: [], problems: [] },
+  })
+  const { harness, ConsoleComponent, tr } = loadClientPlugin({ lang: 'zh', fetchHandler })
+  try {
+    harness.mount(ConsoleComponent, { tr })
+    await settle(40)
+    const settingsTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'settings')[0]
+    settingsTab.props.onClick()
+    await settle(20)
+    const installBtn = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-install-mode'] === 'embedding_only')[0]
+    assert.ok(installBtn, 'embedding install button is rendered')
+    assert.equal(installBtn.props.disabled, false, 'OpenAI embedding must not disable local Qwen3 install button')
+    assert.equal(harness.textOf(installBtn).includes('已安装 Qwen3-0.6B Embedding'), false)
+  } finally {
+    harness.unmount()
+  }
+})

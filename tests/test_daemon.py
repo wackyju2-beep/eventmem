@@ -269,6 +269,11 @@ def test_token_protects_every_api_route_but_health():
             for path in ("/api/status", "/api/stats", "/api/config", "/api/logs",
                          "/api/mem/projects"):
                 check_eq(api.request(path)[0], 401, f"{path} without token")
+            for encoded in ("/%61pi/shutdown", "/a%70i/edges/clear"):
+                check_eq(api.request(encoded, method="POST", body={})[0], 401,
+                         f"{encoded} must not bypass token auth")
+            check_eq(daemon.route("POST", ["api", "shutdown"], {}, authorized=False)[0],
+                     401, "Daemon.route enforces authorized directly")
             check_eq(api.request("/api/status", headers={"Authorization": "Bearer wrong"})[0],
                      401, "wrong token")
             check_eq(api.request("/api/status", headers=auth)[0], 200, "right token")

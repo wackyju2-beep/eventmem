@@ -2436,8 +2436,11 @@ class Daemon:
         has_project = "project" in payload
         has_user_cue = "user_cue" in payload
         user_cue_val = payload.get("user_cue")
-        if has_user_cue and user_cue_val is not None and not isinstance(user_cue_val, str):
-            return 400, {"error": "user_cue 必须是字符串或 null"}
+        if has_user_cue and user_cue_val is not None:
+            if not isinstance(user_cue_val, str):
+                return 400, {"error": "user_cue 必须是字符串或 null"}
+            if len(user_cue_val) > MAX_GRAPH_TEXT:
+                return 400, {"error": f"user_cue 最多 {MAX_GRAPH_TEXT} 字"}
         if text is None and kind is None and not has_project and not has_user_cue:
             return 400, {"error": "text、kind、project、user_cue 至少要改一个"}
         if text is not None:
@@ -2622,6 +2625,8 @@ class Daemon:
         if not parts or parts[0] != "api":
             return 404, {"error": "not found"}
         tail = parts[1:]
+        if not authorized and not (method == "GET" and tail == ["health"]):
+            return 401, {"error": "missing or invalid API token"}
 
         if tail[:1] == ["mem"]:
             return self.data_plane(method, tail[1:], body)
@@ -2886,10 +2891,11 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send_json(403, {"error": "forbidden Host header"})
         split_url = urlsplit(self.path)
         path = split_url.path
-        if method == "GET" and not path.startswith("/api/"):
+        parts = [unquote(part) for part in path.split("/") if part]
+        is_api = parts[:1] == ["api"]
+        if method == "GET" and not is_api:
             return self._serve_static(path)
 
-        parts = [unquote(part) for part in path.split("/") if part]
         is_restart = method == "POST" and parts == ["api", "restart"]
         is_shutdown = method == "POST" and parts == ["api", "shutdown"]
         # A browser on another site must not be able to drive a loopback service through a
@@ -2900,8 +2906,8 @@ class _Handler(BaseHTTPRequestHandler):
         authorized = self._authorized()
         # Health is the only unauthenticated route, and an unauthenticated caller gets the
         # identity fields only (no db path, pid, or pack names).
-        if (path.startswith("/api/") and not (method == "GET" and path == "/api/health")
-                and not authorized):
+        is_health = method == "GET" and parts == ["api", "health"]
+        if is_api and not is_health and not authorized:
             self._drain_body()
             return self._send_json(401, {"error": "missing or invalid API token"})
         try:

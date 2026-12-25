@@ -616,8 +616,7 @@ class EventMem:
                 return bool(self.dreaming_engine().forget_event(int(event_id)))
             except ImportError:
                 pass
-        forget(int(event_id))
-        return True
+        return bool(forget(int(event_id)))
 
     # -- turn-end extraction failures ---------------------------------------
 

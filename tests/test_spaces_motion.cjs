@@ -72,7 +72,6 @@ test('segment sliders expose a roving tab stop and move with the arrow keys', as
 
     // The Settings slider is a second instance with its own roving stop.
     await click(tab('settings'))
-    assert.ok(document.querySelector('[data-space="settings"] .ems-settings-tools .ems-segments'), 'theme toggle lives in Settings')
     const settingsGroup = document.querySelector('[data-space="settings"] .ems-engine-switch .ems-segments')
     assert.ok(settingsGroup, 'the settings space carries its own segment slider')
     const settingsTabs = [...settingsGroup.querySelectorAll('[data-segment]')]
@@ -81,6 +80,8 @@ test('segment sliders expose a roving tab stop and move with the arrow keys', as
     await key(settingsGroup, 'ArrowLeft')
     const moved = [...settingsGroup.querySelectorAll('[data-segment]')].find(button => button.tabIndex === 0)
     assert.equal(settingsTabs[(at - 1 + settingsTabs.length) % settingsTabs.length].dataset.segment, moved.dataset.segment)
+    await click(settingsGroup.querySelector('[data-segment="appearance"]'))
+    assert.ok(document.querySelector('[data-space="settings"] [aria-label="主题"]'), 'theme toggle lives in Settings > Appearance')
 
     await click(tab('archive'))
     const home = await key(group, 'Home')

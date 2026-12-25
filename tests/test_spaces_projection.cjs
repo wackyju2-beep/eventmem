@@ -242,6 +242,7 @@ test('draft and busy drawers stay outside animated surfaces and retain the modal
     const engine = page('settings')
     await end(scroll, 'ems-space-out')
     assert.equal(page('archive'), null, 'archive unmounts after its animated surface finishes')
+    await click(engine.querySelector('.ems-engine-switch [data-segment="schedule"]'))
     await click(engine.querySelector('.ems-brick'))
     const engineVeil = engine.querySelector('.ems-veil')
     assert.ok(engineVeil)

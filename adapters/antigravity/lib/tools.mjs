@@ -286,13 +286,13 @@ export function createTools(deps) {
             s.wrote = true
             s.pendingReminder = false
           })
-        }
-        if (item.project && store.get(rawSession).project !== item.project) {
-          await sticky.save(rawSession, item.project)
+          if (item.project && store.get(rawSession).project !== item.project) {
+            await sticky.save(rawSession, item.project)
+          }
         }
       }
 
-      if (priorSticky && prepared.length > 0 && prepared.every((item) => item.explicitUnfiled)) {
+      if (!context.isSubagent && priorSticky && prepared.length > 0 && prepared.every((item) => item.explicitUnfiled)) {
         await sticky.save(rawSession, '')
       }
 

@@ -960,7 +960,15 @@ await test('v0.7.1 Medium-15: isStateChanging strips /dev/null and fd-dup redire
   assert.equal(isStateChanging('bash', { command: 'ls /foo 2>/dev/null' }), false)
   assert.equal(isStateChanging('bash', { command: 'command -v git 2>/dev/null' }), false)
   assert.equal(isStateChanging('bash', { command: 'echo hi 2>&1' }), false)
+  assert.equal(isStateChanging('bash', { command: 'node -e "const f = x => x + 1"' }), false)
   assert.equal(isStateChanging('bash', { command: 'echo hi > out.txt' }), true)
+})
+
+await test('v0.7.1 High-2: redact masks Bearer tokens before generic authorization rule', async () => {
+  const { redact } = await import('../adapters/dsh/lib/redact.js')
+  const out = redact('Authorization: Bearer sk_live_1234567890abcdef')
+  assert.equal(out.includes('sk_live_1234567890abcdef'), false, `token leaked: ${out}`)
+  assert.equal(out.includes('1234567890abcdef'), false, `token suffix leaked: ${out}`)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

@@ -1289,6 +1289,30 @@ await test('v0.7.1 Medium-11/12/13: subagent proj_add, transcript_full filter, s
   assert.equal(subOut.session_project, undefined)
   assert.equal(await stickyStore.get('parent-s'), 'ParentProj')
 
+  // v0.7.1 Medium-3: subagent calling evt_add must not overwrite or clear parent sticky project
+  const evtTools = createTools({
+    cfg: { timeoutMs: 2000 },
+    net: {
+      get: async () => ({ projects: [{ id: 1, name: 'ParentProj' }, { id: 2, name: 'OtherProj' }] }),
+      post: async () => ({ id: 99, ts: 1700000000 }),
+    },
+    projects: {
+      async list() { return [{ id: 1, name: 'ParentProj' }, { id: 2, name: 'OtherProj' }] },
+      invalidate() {},
+    },
+    sticky: stickyStore,
+    store: {
+      get() { return { project: 'ParentProj' } },
+      update() { throw new Error('subagent must not mutate parent store') },
+    },
+    t: strings('zh'),
+  })
+  const evtAdd = evtTools.byName.get('evt_add')
+  await evtAdd.execute({ events: [{ kind: '结果', text: 'subagent note', project: 'OtherProj' }] }, { sessionId: 'parent-s', isSubagent: true })
+  assert.equal(await stickyStore.get('parent-s'), 'ParentProj')
+  await evtAdd.execute({ events: [{ kind: '结果', text: 'subagent unfiled', project: 'unfiled' }] }, { sessionId: 'parent-s', isSubagent: true })
+  assert.equal(await stickyStore.get('parent-s'), 'ParentProj')
+
   // Medium-12: transcript_full.jsonl only fills PLANNER_RESPONSE entries with step_index >= 0
   const trDir = join(dir, 'tr')
   mkdirSync(trDir, { recursive: true })

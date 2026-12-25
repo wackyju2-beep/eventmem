@@ -5100,14 +5100,14 @@ function selectGraphEdge(edge) {
       <span class="pill">${esc(byText)}</span>
     </div>
     <div>
-      <label class="ems-label">#${edge.src} (${esc(t("后一条", "Source"))})</label>
-      <button type="button" class="graph-edge-item" data-jump-node="${edge.src}">
+      <label class="ems-label">#${esc(edge.src)} (${esc(t("后一条", "Source"))})</label>
+      <button type="button" class="graph-edge-item" data-jump-node="${esc(edge.src)}">
         <span>${esc(srcNode?.text || "")}</span>
       </button>
     </div>
     <div>
-      <label class="ems-label">#${edge.dst} (${esc(t("前一条", "Target"))})</label>
-      <button type="button" class="graph-edge-item" data-jump-node="${edge.dst}">
+      <label class="ems-label">#${esc(edge.dst)} (${esc(t("前一条", "Target"))})</label>
+      <button type="button" class="graph-edge-item" data-jump-node="${esc(edge.dst)}">
         <span>${esc(dstNode?.text || "")}</span>
       </button>
     </div>
@@ -5425,15 +5425,20 @@ function renderChain() {
   renderPacks();
 }
 
+let chainSaveSeq = 0;
+
 async function saveChainAuto(nextChain) {
+  const seq = ++chainSaveSeq;
   const prev = chainDraft.slice();
   chainDraft = nextChain.slice();
   renderPacks();
   try {
     await api("/api/config", { decision: { backends: chainDraft } });
+    if (seq !== chainSaveSeq) return;
     toast(t("链路顺序已保存（下一次 pass 生效）", "Chain order saved (applies on next pass)"), "ok");
     refreshBackends();
   } catch (e) {
+    if (seq !== chainSaveSeq) return;
     chainDraft = prev;
     renderPacks();
     toast(e.message, "err");
@@ -5541,7 +5546,10 @@ function renderPacks(dir) {
         e.preventDefault();
         row.classList.add("drag-over");
       };
-      row.ondragleave = () => row.classList.remove("drag-over");
+      row.ondragleave = (e) => {
+        if (row.contains(e.relatedTarget)) return;
+        row.classList.remove("drag-over");
+      };
       row.ondrop = (e) => {
         e.preventDefault();
         row.classList.remove("drag-over");
@@ -5970,12 +5978,14 @@ function renderQuickSetup(m, cfg, stData) {
       : `一键安装 ${decModelLabel} 判别模型`;
     btnDecision.disabled = !canQuick;
   }
+  const isOpenAiEmbed = m?.embedding?.backend === "openai";
+  const localEmbReady = !isOpenAiEmbed && embReady === true;
   const btnEmbed = $("qs-btn-embedding");
   if (btnEmbed) {
-    btnEmbed.textContent = embReady === true
+    btnEmbed.textContent = localEmbReady
       ? t("已安装 Qwen3-0.6B Embedding", "Qwen3-0.6B Embedding installed")
       : t("一键安装 Qwen3-0.6B Embedding", "Install Qwen3-0.6B Embedding");
-    btnEmbed.disabled = !canQuick || embReady === true;
+    btnEmbed.disabled = !canQuick || localEmbReady;
   }
 
   if (!geekSeeded && decPreset) {

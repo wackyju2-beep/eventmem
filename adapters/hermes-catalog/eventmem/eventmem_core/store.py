@@ -1844,7 +1844,7 @@ class Store:
 
     # ------------------------------------------------------------------- forget
 
-    def forget(self, eid: int) -> None:
+    def forget(self, eid: int) -> bool:
         """物理删除一条事件：事件、进出的边、event_projects、独占 artifact、墓碑。
 
         Tombstone stores only ``(id, sha256(text), ts)`` — never the text, so the same sentence
@@ -1855,7 +1855,7 @@ class Store:
         with self._lock:
             row = self._db.execute("SELECT text, art_id FROM events WHERE id = ?", (eid,)).fetchone()
             if row is None:
-                return  # already gone — forget is idempotent
+                return False  # already gone — forget is idempotent
             sha = _sha256(row["text"])
             art_id = row["art_id"]
 
@@ -1864,7 +1864,29 @@ class Store:
             self._db.execute("DELETE FROM edge_deletions WHERE src = ? OR dst = ?", (eid, eid))
             self._db.execute("DELETE FROM atom_pos WHERE id = ?", (eid,))
             self._db.execute("DELETE FROM event_projects WHERE event_id = ?", (eid,))
+            self._db.execute("DELETE FROM dream_evidence WHERE event_id = ?", (eid,))
             self._db.execute("DELETE FROM events WHERE id = ?", (eid,))  # FTS trigger fires here
+            log_rows = self._db.execute(
+                "SELECT seq, payload FROM dream_change_log WHERE event_id = ?", (eid,)
+            ).fetchall()
+            for log_row in log_rows:
+                raw = log_row["payload"]
+                try:
+                    payload = json.loads(raw) if raw else None
+                except (TypeError, ValueError):
+                    payload = None
+                if isinstance(payload, dict):
+                    payload.pop("text", None)
+                    payload.pop("user_cue", None)
+                    payload["forgotten"] = True
+                    new_raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+                else:
+                    new_raw = '{"forgotten": true}'
+                if new_raw != raw:
+                    self._db.execute(
+                        "UPDATE dream_change_log SET payload = ? WHERE seq = ?",
+                        (new_raw, int(log_row["seq"])),
+                    )
             if art_id is not None:
                 left = self._db.execute(
                     "SELECT count(*) FROM events WHERE art_id = ?", (art_id,)
@@ -1882,6 +1904,7 @@ class Store:
                     self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                 except sqlite3.Error:
                     pass
+            return True
 
     def is_tombstoned(self, eid: int) -> bool:
         with self._lock:

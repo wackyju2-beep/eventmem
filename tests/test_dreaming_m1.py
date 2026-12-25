@@ -807,6 +807,64 @@ class DreamingM1Tests(unittest.TestCase):
         bad_res = mem.dreaming_engine(client=bad).run_scope("alpha", "manual", now=1700000300.0)
         self.assertNotEqual(bad_res["status"], "ok")
 
+    def test_forget_with_front_disabled_scrubs_changelog_and_evidence(self):
+        mem, _ = self.make_mem(DreamingPolicy(enabled=False))
+        mem.add_project("alpha")
+        secret_text = "UNIQUE_FORGET_SECRET_TEXT_991"
+        secret_cue = "UNIQUE_FORGET_USER_CUE_991"
+        eid = mem.add_event("决定", secret_text, project="alpha", user_cue=secret_cue)
+        mem.store._db.execute(
+            "INSERT INTO dream_evidence(claim_id, claim_version, event_id, run_id, ts, relation) "
+            "VALUES('c_orphan', 1, ?, NULL, 1700000000.0, 'support')",
+            (eid,),
+        )
+        mem.store._db.commit()
+        self.assertFalse(mem.forget(eid + 9999))
+        self.assertTrue(mem.forget(eid))
+        self.assertFalse(mem.forget(eid))
+        ev_left = mem.store._db.execute(
+            "SELECT count(*) FROM dream_evidence WHERE event_id = ?", (eid,)
+        ).fetchone()[0]
+        self.assertEqual(ev_left, 0)
+        logs = mem.store._db.execute(
+            "SELECT payload FROM dream_change_log WHERE event_id = ?", (eid,)
+        ).fetchall()
+        self.assertTrue(logs)
+        for row in logs:
+            self.assertNotIn(secret_text, str(row[0]))
+            self.assertNotIn(secret_cue, str(row[0]))
+
+    def test_dream_events_au_fires_on_user_cue_and_refreshes_old_v17_db(self):
+        mem, _ = self.make_mem(DreamingPolicy(enabled=False))
+        mem.add_project("alpha")
+        eid = mem.add_event("决定", "initial text", project="alpha", user_cue="cue-1")
+        before = mem.store._db.execute(
+            "SELECT count(*) FROM dream_change_log WHERE event_id = ? AND kind = 'event_edit'",
+            (eid,),
+        ).fetchone()[0]
+        mem.store.update_event(eid, user_cue="cue-2")
+        after = mem.store._db.execute(
+            "SELECT count(*) FROM dream_change_log WHERE event_id = ? AND kind = 'event_edit'",
+            (eid,),
+        ).fetchone()[0]
+        self.assertEqual(after, before + 1)
+
+        # Simulate an older v17 database whose dream_events_au lacked user_cue in UPDATE OF
+        from eventmem_core.schema import ensure_schema
+        with sqlite3.connect(mem.store.db_path) as conn:
+            conn.execute("DROP TRIGGER IF EXISTS dream_events_au")
+            conn.execute(
+                "CREATE TRIGGER dream_events_au AFTER UPDATE OF text, kind, project_id, viewpoint ON events BEGIN "
+                "INSERT INTO dream_change_log(ts, kind, event_id, project_id, payload) "
+                "VALUES(0, 'event_edit', new.id, new.project_id, '{}'); END;"
+            )
+            conn.commit()
+            ensure_schema(conn)
+            sql = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'dream_events_au'"
+            ).fetchone()[0]
+            self.assertIn("user_cue", sql.split("ON events", 1)[0])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

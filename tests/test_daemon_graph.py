@@ -501,6 +501,11 @@ def test_v071_medium3_4_5_routes_and_validation():
                 check_eq(code, 503, "GET /api/restart returns 503 while draining")
             finally:
                 daemon._restart_requested.clear()
+
+            # v0.7.1 Low-1: user_cue length validated against MAX_GRAPH_TEXT
+            code, _ = srv.request("/api/mem/graph/event", method="POST",
+                                  body={"id": a, "user_cue": "x" * (daemon_mod.MAX_GRAPH_TEXT + 1)})
+            check_eq(code, 400, "overlong user_cue rejected")
     finally:
         finish(daemon, db)
 
