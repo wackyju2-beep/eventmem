@@ -225,6 +225,7 @@ class EventMem:
             self._encoder = None
         self._encoder_dead = False
         self._vec_dim_warned = False
+        self._vec_sig_warned = False
         R.clear_vector_caches()
 
     def vector_compat(self, *, write_meta: bool = False) -> dict[str, Any]:

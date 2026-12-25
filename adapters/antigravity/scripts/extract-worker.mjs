@@ -31,7 +31,11 @@ async function main() {
   }, HARD_TIMEOUT_MS)
   if (typeof timer.unref === 'function') timer.unref()
   try {
-    const provider = createProvider(parsed.overrides || {})
+    let envOverrides = null
+    if (process.env.EVENTMEM_EXTRACT_OVERRIDES) {
+      try { envOverrides = JSON.parse(process.env.EVENTMEM_EXTRACT_OVERRIDES) } catch { envOverrides = null }
+    }
+    const provider = createProvider(envOverrides || parsed.overrides || {})
     await provider.runTurnEndExtraction(parsed.job)
   } finally {
     clearTimeout(timer)

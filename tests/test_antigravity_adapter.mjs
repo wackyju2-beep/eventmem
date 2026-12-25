@@ -1348,6 +1348,52 @@ await test('v0.7.1 Medium-11/12/13: subagent proj_add, transcript_full filter, s
   assert.notEqual(p.store.get('s-rb').lastExtractedStep, 5)
 })
 
+await test('v0.7.1 batch: job file excludes overrides & corrupt state file is not overwritten', async () => {
+  const dir = makeTempDir('ag-v071-batch-')
+  const stateDir = join(dir, 'state')
+  const { SessionStore } = await import('../adapters/antigravity/lib/state.mjs')
+  const store = new SessionStore(stateDir)
+  store.update('s-corrupt', (s) => { s.turnSeq = 7; s.lastExtractedStep = 3 })
+  const filePath = store._fileFor('s-corrupt')
+  writeFileSync(filePath, '{corrupt json', 'utf8')
+  const loadedSame = store.get('s-corrupt')
+  assert.equal(loadedSame.turnSeq, 7)
+  const freshStore = new SessionStore(stateDir)
+  assert.equal(freshStore.get('s-corrupt').turnSeq, 0)
+  freshStore.update('s-corrupt', (s) => { s.wrote = true })
+  assert.equal(readFileSync(filePath, 'utf8'), '{corrupt json')
+
+  let capturedFile = ''
+  let capturedEnv = null
+  const trPath = join(dir, 'tr.jsonl')
+  writeFileSync(trPath, [
+    JSON.stringify({ type: 'USER_INPUT', step_index: 1, content: '<USER_REQUEST>save the decision about sqlite locking</USER_REQUEST>' }),
+    JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: 2, content: 'Confirmed sqlite locking behavior and fixed the race.' }),
+  ].join('\n') + '\n', 'utf8')
+  const p = createProvider(
+    { stateDir, extract: true, extractSync: false, baseUrl: 'http://127.0.0.1:9', token: 'secret-tok', auxApiKey: 'aux-secret' },
+    {
+      spawnImpl: (_cmd, args, opts) => {
+        capturedFile = args[1]
+        capturedEnv = opts.env
+        return { unref() {}, on() {} }
+      },
+    },
+  )
+  await p.handleStop({
+    conversationId: 's-job',
+    rootConversationId: 's-job',
+    transcriptPath: trPath,
+    terminationReason: 'NO_TOOL_CALL',
+  })
+  assert.ok(capturedFile)
+  const diskText = readFileSync(capturedFile, 'utf8')
+  assert.equal(diskText.includes('secret-tok'), false)
+  assert.equal(diskText.includes('aux-secret'), false)
+  assert.ok(capturedEnv && capturedEnv.EVENTMEM_EXTRACT_OVERRIDES)
+  assert.equal(p.store.get('s-job').lastExtractedStep, -1)
+})
+
 // Clean up temp dirs
 for (const dir of tempDirs) {
   try { rmSync(dir, { recursive: true, force: true }) } catch { /* ignore */ }

@@ -23,6 +23,8 @@ Both nested and dotted (``edges.margin``) spellings work; see
 from __future__ import annotations
 
 import logging
+import tempfile
+from urllib.parse import urlsplit
 import os
 from pathlib import Path
 from typing import Any, Optional
@@ -295,9 +297,26 @@ def write_overrides(mapping: dict, home: Optional[str | Path] = None) -> Path:
         raise RuntimeError("写 settings.yaml 需要 PyYAML（pip install pyyaml）")
     text = yaml.safe_dump(dict(mapping), allow_unicode=True, sort_keys=False,
                           default_flow_style=False)
-    temp = path.with_name(path.name + ".tmp")
-    temp.write_text(_HEADER + text, encoding="utf-8")
-    temp.replace(path)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
+            delete=False, mode="w", encoding="utf-8",
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(_HEADER + text)
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
     return path
 
 

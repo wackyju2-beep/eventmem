@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import logging
 import urllib.error
 import urllib.request
 from dataclasses import replace
@@ -26,6 +27,8 @@ from urllib.parse import urlsplit
 
 from .extra_body import safe_extra_body
 from .settings import DREAM_EFFORTS, DreamingLLM, dreaming_path
+
+logger = logging.getLogger(__name__)
 
 
 ANTHROPIC_VERSION = "2023-06-01"
@@ -671,6 +674,12 @@ class AnthropicClient(_BaseClient):
                 if budget >= 1024:
                     effort_budget = budget
                     thinking_enabled = True
+                else:
+                    logger.warning(
+                        "Anthropic extended thinking skipped for effort=%s because max_tokens=%d "
+                        "leaves budget=%d (< 1024)",
+                        effort, max_tokens, budget,
+                    )
             elif effort == "off":
                 pass
             else:

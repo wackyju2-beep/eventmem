@@ -127,7 +127,7 @@ export class Net {
     // Do not race the asynchronous warm-up: every data request must follow a successful
     // identity probe. On failure, a later request probes again so recovery is automatic.
     if (path !== '/api/health' && !this.lastHealth) {
-      const health = await this.health()
+      const health = await this.health({ timeoutMs: options.timeoutMs, signal: options.signal })
       if (!health) throw new MemError(this.identityError || this.lastHealthError || 'daemon health unavailable', {
         kind: this.identityError ? 'identity' : 'unavailable',
       })

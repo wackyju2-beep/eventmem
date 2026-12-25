@@ -1146,6 +1146,18 @@ def test_v071_medium1_dream_forget_scrub_corrupt_json(store):
     assert row["error"] == "evidence forgotten"
 
 
+@case
+def test_v071_batch_recalibrate_repeat_with_null_detail(store: Store) -> None:
+    from eventmem_core.settings import EdgePolicy
+    a = store.add_event("决定", "用 SQLite 本地存储")
+    b = store.add_event("决定", "用 SQLite 本地存储")
+    axis_probs = {"改变": 0.05, "否定": 0.05, "重复": 0.85, "都不是": 0.05}
+    store.add_edge(a, b, "重复", 0.85, decided_by="jev", probs=axis_probs)
+    store.add_pair_eval(a, b, axis_label="重复", detail_label=None, axis_probs=axis_probs, detail_probs=None)
+    policy = EdgePolicy(margin=0.10)
+    res = store.recalibrate(policy)
+    assert res["skipped"] == 0, f"expected repeat pair not skipped, got {res}"
+
 def main() -> int:
     for fn in CASES:
         tmpdir = None

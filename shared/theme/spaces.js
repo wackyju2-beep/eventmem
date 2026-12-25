@@ -1113,7 +1113,7 @@ function createSpaces(React) {
       if (busy) return
       setBusy(true); setActionError('')
       try {
-        await api(`dream/claims/${claimId}/${path}`, body || {})
+        await api(`dream/claims/${encodeURIComponent(claimId)}/${path}`, body || {})
         notify(t(message))
         if (options.closeAfter) { if (onChanged) onChanged(); close(); return }
         view.reload(); if (onChanged) onChanged()
@@ -1128,7 +1128,7 @@ function createSpaces(React) {
       if (!question) { setActionError(t('请填写修改意见。')); return }
       setBusy(true); setActionError(''); setReply('')
       try {
-        const result = await api(`dream/claims/${claimId}/revise`, { version:claim.version, question })
+        const result = await api(`dream/claims/${encodeURIComponent(claimId)}/revise`, { version:claim.version, question })
         if (result?.claim && typeof result.claim === 'object') setDetailPatch(result.claim)
         const run = result?.run && typeof result.run === 'object' ? result.run : null
         const runConversation = Array.isArray(run?.conversation) ? run.conversation
@@ -1137,7 +1137,7 @@ function createSpaces(React) {
         else if (runConversation) setRevisedConversation(runConversation)
         else if (result?.run_id ?? run?.id) {
           try {
-            const fetched = await api(`dream/runs/${result.run_id ?? run.id}`)
+            const fetched = await api(`dream/runs/${encodeURIComponent(result.run_id ?? run.id)}`)
             const messages = Array.isArray(fetched?.conversation) ? fetched.conversation
               : (Array.isArray(fetched?.detail?.conversation) ? fetched.detail.conversation : null)
             if (messages) setRevisedConversation(messages)
@@ -1159,7 +1159,7 @@ function createSpaces(React) {
     }
     const peekEvent = async id => {
       setPeek(null); setPeekError('')
-      try { setPeek(await api(`mem/events/${id}`)) }
+      try { setPeek(await api(`mem/events/${encodeURIComponent(id)}`)) }
       catch (error) { setPeekError(String(error.message || error)) }
     }
     return h(Dialog, { title:t('条目详情'), wide:true, closeLabel:t('关闭'), close, busy }, () =>

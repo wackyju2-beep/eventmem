@@ -723,10 +723,13 @@ class DreamingEngine:
                                     str(item["after"]), str(item["before"]))
                 except Exception:  # noqa: BLE001 - best effort rollback
                     pass
-            self.store.dream_intent_update(
-                intent_id, status="conflict", updated_ts=time.time(),
-                error=f"markdown write failed: {type(exc).__name__}: {exc}",
-            )
+            try:
+                self.store.dream_intent_update(
+                    intent_id, status="conflict", updated_ts=time.time(),
+                    error=f"markdown write failed: {type(exc).__name__}: {exc}",
+                )
+            except Exception:  # noqa: BLE001 - preserve original exception
+                pass
             raise
         try:
             with self.store.dream_transaction():
@@ -742,10 +745,13 @@ class DreamingEngine:
                                     str(item["after"]), str(item["before"]))
                 except Exception:  # noqa: BLE001
                     pass
-            self.store.dream_intent_update(
-                intent_id, status="conflict", updated_ts=time.time(),
-                error=f"metadata commit failed: {type(exc).__name__}: {exc}",
-            )
+            try:
+                self.store.dream_intent_update(
+                    intent_id, status="conflict", updated_ts=time.time(),
+                    error=f"metadata commit failed: {type(exc).__name__}: {exc}",
+                )
+            except Exception:  # noqa: BLE001 - preserve original exception
+                pass
             raise
         return result
 
@@ -1273,7 +1279,8 @@ class DreamingEngine:
                     counter: dict[str, int],
                     event_snapshot: Optional[dict[int, tuple[str, str]]] = None
                     ) -> list[dict[str, Any]]:
-        limit = max(1, int(getattr(self.policy.llm, "max_tool_calls", 30) or 30))
+        raw_limit = getattr(self.policy.llm, "max_tool_calls", 30)
+        limit = 30 if raw_limit is None else max(0, int(raw_limit))
         messages: list[dict[str, Any]] = []
         for call in tool_calls:
             if counter["tools"] >= limit:
@@ -2039,11 +2046,11 @@ class DreamingEngine:
             try:
                 with self._locked_front():
                     self.reconcile(scope, now, run_id)
+                    snapshots = {file: self._read_raw(scope, file) for file in self._files(scope)}
             except Exception as exc:  # noqa: BLE001
                 self._finish_run(run_id, now, "error", cursor, error=f"reconcile failed: {exc}")
                 return {"scope": scope, "run_id": run_id, "status": "error", "error": str(exc)}
             claims = self._scope_claims(scope)
-            snapshots = {file: self._read_raw(scope, file) for file in self._files(scope)}
             event_snapshot: dict[int, tuple[str, str]] = {}
             counter = {"models": 0, "tools": 0}
             state = self.core.new_recall_state()
@@ -2116,8 +2123,14 @@ class DreamingEngine:
                         tool_messages = self._call_tools(
                             tool_calls, scope, state, counter,
                             event_snapshot=event_snapshot)
-                        messages.append({"role": "assistant", "content": message.get("content"),
-                                         "tool_calls": message.get("tool_calls")})
+                        assistant_msg: dict[str, Any] = {
+                            "role": "assistant",
+                            "content": message.get("content"),
+                            "tool_calls": message.get("tool_calls"),
+                        }
+                        if message.get("thinking_blocks"):
+                            assistant_msg["thinking_blocks"] = message.get("thinking_blocks")
+                        messages.append(assistant_msg)
                         messages.extend(tool_messages)
                         conversation.append(_conversation_entry(message))
                         conversation.extend(_conversation_entry(m) for m in tool_messages)
@@ -2197,8 +2210,16 @@ class DreamingEngine:
             return None
         latest = max(float(c["ts"]) for c in changes)
         oldest = min(float(c["ts"]) for c in changes)
-        if any(_has_correction([{"text": (c.get("payload") or {}).get("text", "")}])
-               for c in changes):
+        if any(
+            _has_correction([
+                {
+                    "text": payload.get("text", ""),
+                    "viewpoint": payload.get("viewpoint", ""),
+                }
+            ])
+            for c in changes
+            for payload in (_change_payload(c),)
+        ):
             return {"trigger": "explicit_correction", "changes": len(changes),
                     "cursor": int(progress["cursor"])}
         threshold = max(1, int(self.policy.events_threshold or 30))

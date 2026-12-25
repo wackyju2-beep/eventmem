@@ -614,26 +614,27 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     except sqlite3.Error:
         fts_cols = set()
     if "user_cue" not in fts_cols:
-        conn.executescript(
-            "DROP TRIGGER IF EXISTS events_fts_ai;"
-            "DROP TRIGGER IF EXISTS events_fts_ad;"
-            "DROP TRIGGER IF EXISTS events_fts_au;"
-            "DROP TABLE IF EXISTS events_fts;"
+        for stmt in (
+            "DROP TRIGGER IF EXISTS events_fts_ai",
+            "DROP TRIGGER IF EXISTS events_fts_ad",
+            "DROP TRIGGER IF EXISTS events_fts_au",
+            "DROP TABLE IF EXISTS events_fts",
             "CREATE VIRTUAL TABLE events_fts USING fts5("
             "  text, user_cue, content='events', content_rowid='id', tokenize='trigram'"
-            ");"
+            ")",
             "CREATE TRIGGER events_fts_ai AFTER INSERT ON events BEGIN "
             "  INSERT INTO events_fts(rowid, text, user_cue) VALUES (new.id, new.text, new.user_cue); "
-            "END;"
+            "END",
             "CREATE TRIGGER events_fts_ad AFTER DELETE ON events BEGIN "
             "  INSERT INTO events_fts(events_fts, rowid, text, user_cue) VALUES ('delete', old.id, old.text, old.user_cue); "
-            "END;"
+            "END",
             "CREATE TRIGGER events_fts_au AFTER UPDATE OF text, user_cue ON events BEGIN "
             "  INSERT INTO events_fts(events_fts, rowid, text, user_cue) VALUES ('delete', old.id, old.text, old.user_cue); "
             "  INSERT INTO events_fts(rowid, text, user_cue) VALUES (new.id, new.text, new.user_cue); "
-            "END;"
-            "INSERT INTO events_fts(events_fts) VALUES('rebuild');"
-        )
+            "END",
+            "INSERT INTO events_fts(events_fts) VALUES('rebuild')",
+        ):
+            conn.execute(stmt)
 
     # Dream triggers are part of the migration unit: ``IF NOT EXISTS`` would otherwise
     # keep an older trigger body (e.g. relation writes that only woke the source project).

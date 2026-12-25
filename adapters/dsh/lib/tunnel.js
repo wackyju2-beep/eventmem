@@ -85,6 +85,7 @@ export class TunnelSupervisor {
     if (child === null) return
     try {
       child.removeAllListeners('exit')
+      child.removeAllListeners('error')
       child.kill()
       this.notify('info', `stopped tunnel (ssh pid ${child.pid})`)
     } catch (error) {
@@ -155,6 +156,7 @@ export class TunnelSupervisor {
     })
 
     // Confirm the forwarding shortly after spawn instead of waiting for the next tick.
+    if (this.verifyTimer !== null) clearTimeout(this.verifyTimer)
     this.verifyTimer = setTimeout(() => {
       this.check().catch(() => {})
     }, 2800)

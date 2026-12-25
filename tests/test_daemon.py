@@ -1091,6 +1091,25 @@ def recall_time_arguments_are_validated_with_400():
         remove(db)
 
 
+@case
+def test_v071_batch_dream_ssrf_and_env_allowlist() -> None:
+    from eventmem_core.daemon import _Handler, _reject_metadata_ssrf, _ALLOWED_DREAM_API_KEY_ENVS
+    assert _Handler._host_is_loopback("127.0.0.2")
+    assert _Handler._is_loopback_host("127.0.0.2:9123")
+    assert _Handler._host_is_loopback("::1")
+    assert not _Handler._is_loopback_host("evil.example:9123")
+    for bad in ("http://169.254.169.254/latest/meta-data/", "http://metadata.google.internal/computeMetadata/v1/", "http://0.0.0.0:8080/"):
+        try:
+            _reject_metadata_ssrf(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"expected SSRF guard to block {bad}")
+    _reject_metadata_ssrf("http://127.0.0.1:1234/v1")
+    _reject_metadata_ssrf("http://192.168.1.10:1234/v1")
+    assert "OPENAI_API_KEY" in _ALLOWED_DREAM_API_KEY_ENVS
+    assert "AWS_SECRET_ACCESS_KEY" not in _ALLOWED_DREAM_API_KEY_ENVS
+
 def main() -> int:
     passed = failed = skipped = 0
     for fn in CASES:

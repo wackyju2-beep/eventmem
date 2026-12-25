@@ -1982,7 +1982,7 @@ const eventmemTheme = (() => {
           if (busy) return
           setBusy(true); setActionError('')
           try {
-            await api(`dream/claims/${claimId}/${path}`, body || {})
+            await api(`dream/claims/${encodeURIComponent(claimId)}/${path}`, body || {})
             notify(t(message))
             if (options.closeAfter) { if (onChanged) onChanged(); close(); return }
             view.reload(); if (onChanged) onChanged()
@@ -1997,7 +1997,7 @@ const eventmemTheme = (() => {
           if (!question) { setActionError(t('请填写修改意见。')); return }
           setBusy(true); setActionError(''); setReply('')
           try {
-            const result = await api(`dream/claims/${claimId}/revise`, { version:claim.version, question })
+            const result = await api(`dream/claims/${encodeURIComponent(claimId)}/revise`, { version:claim.version, question })
             if (result?.claim && typeof result.claim === 'object') setDetailPatch(result.claim)
             const run = result?.run && typeof result.run === 'object' ? result.run : null
             const runConversation = Array.isArray(run?.conversation) ? run.conversation
@@ -2006,7 +2006,7 @@ const eventmemTheme = (() => {
             else if (runConversation) setRevisedConversation(runConversation)
             else if (result?.run_id ?? run?.id) {
               try {
-                const fetched = await api(`dream/runs/${result.run_id ?? run.id}`)
+                const fetched = await api(`dream/runs/${encodeURIComponent(result.run_id ?? run.id)}`)
                 const messages = Array.isArray(fetched?.conversation) ? fetched.conversation
                   : (Array.isArray(fetched?.detail?.conversation) ? fetched.detail.conversation : null)
                 if (messages) setRevisedConversation(messages)
@@ -2028,7 +2028,7 @@ const eventmemTheme = (() => {
         }
         const peekEvent = async id => {
           setPeek(null); setPeekError('')
-          try { setPeek(await api(`mem/events/${id}`)) }
+          try { setPeek(await api(`mem/events/${encodeURIComponent(id)}`)) }
           catch (error) { setPeekError(String(error.message || error)) }
         }
         return h(Dialog, { title:t('条目详情'), wide:true, closeLabel:t('关闭'), close, busy }, () =>
@@ -7658,7 +7658,7 @@ const { createGraphPage } = (() => {
         const [busy, setBusy] = useState(false)
         const [err, setErr] = useState('')
         const [note, setNote] = useState('')
-        const run = async (write, done, nextSelection) => {
+        const run = async (write, done, nextSelection, afterSave) => {
           if (busy) return
           setBusy(true)
           setErr('')
@@ -7669,6 +7669,7 @@ const { createGraphPage } = (() => {
             try {
               if (nextSelection) await onSaved?.(nextSelection)
               else await onSaved?.()
+              if (afterSave) afterSave(result)
             } catch (e) {
               setErr(t('写入成功，刷新失败：') + message(e))
             }
@@ -7813,7 +7814,7 @@ const { createGraphPage } = (() => {
             action(t('编辑记忆'), () => setEditing(true)),
             h('div', { ref: deleteRef, className: 'em-ins-delete', onBlur: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setConfirmDelete(false) } },
               confirmDelete ? h(React.Fragment, null,
-                action(t('确认遗忘'), () => run(() => api.deleteEvent(atom.id), () => { onClose(); return '' }), busy, 'danger'),
+                action(t('确认遗忘'), () => run(() => api.deleteEvent(atom.id), () => '', undefined, () => onClose()), busy, 'danger'),
                 action(t('取消'), () => setConfirmDelete(false), busy),
                 h('div', { className: 'em-ins-delete-note' }, t('确认遗忘这条记忆？相关连边和整理证据会一并移除')))
                 : action(t('遗忘此记忆'), () => setConfirmDelete(true), busy, 'subtle-danger'))),

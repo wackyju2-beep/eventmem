@@ -18,6 +18,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
+from .auth import CURRENT_AUTH_SCOPES
 from .config import Settings
 from .daemon import DaemonClient, DaemonError
 
@@ -505,6 +506,9 @@ def register_write_tool(mcp: FastMCP, settings: Settings, client: DaemonClient) 
         if artifact_kind and not artifact:
             raise ToolError("artifact_kind 需要配合 artifact 使用")
 
+        scopes = CURRENT_AUTH_SCOPES.get()
+        if scopes is not None and "eventmem:write" not in scopes:
+            raise ToolError("当前访问令牌缺少写入权限（eventmem:write）。")
         payload: dict[str, Any] = {
             "kind": kind,
             "text": text,

@@ -96,9 +96,14 @@ def forward(method: str, path: str, *, query: str = "", body: Optional[bytes] = 
         headers["Authorization"] = token
     if body is not None and content_type:
         headers["Content-Type"] = content_type
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+            return None
+
     request = urllib.request.Request(url, data=body or None, method=method, headers=headers)
+    opener = urllib.request.build_opener(_NoRedirect())
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with opener.open(request, timeout=timeout) as response:
             return response.status, response.headers.get("Content-Type", ""), response.read()
     except urllib.error.HTTPError as exc:      # 4xx/5xx are answers, not failures
         return exc.code, exc.headers.get("Content-Type", "application/json"), exc.read()
@@ -124,8 +129,45 @@ try:  # the dashboard process has fastapi; tests and a bare CLI import do not ne
 
     router = APIRouter()
 
+    _MAX_PROXY_BODY_BYTES = 16 * 1024 * 1024
+
     async def _handle(request: Request, path: str) -> Response:
-        body = await request.body() if request.method in ("POST", "PUT", "PATCH") else None
+        body: bytes | None = None
+        if request.method in ("POST", "PUT", "PATCH"):
+            raw_len = request.headers.get("content-length")
+            if raw_len is not None and raw_len.strip() != "":
+                try:
+                    declared = int(raw_len.strip())
+                except ValueError:
+                    return Response(
+                        content=json.dumps({"error": "invalid Content-Length"}).encode("utf-8"),
+                        status_code=400,
+                        media_type="application/json; charset=utf-8",
+                    )
+                if declared < 0:
+                    return Response(
+                        content=json.dumps({"error": "invalid Content-Length"}).encode("utf-8"),
+                        status_code=400,
+                        media_type="application/json; charset=utf-8",
+                    )
+                if declared > _MAX_PROXY_BODY_BYTES:
+                    return Response(
+                        content=json.dumps({"error": "request body too large"}).encode("utf-8"),
+                        status_code=413,
+                        media_type="application/json; charset=utf-8",
+                    )
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > _MAX_PROXY_BODY_BYTES:
+                    return Response(
+                        content=json.dumps({"error": "request body too large"}).encode("utf-8"),
+                        status_code=413,
+                        media_type="application/json; charset=utf-8",
+                    )
+                chunks.append(chunk)
+            body = b"".join(chunks)
         status, ctype, data = await run_in_threadpool(
             forward,
             request.method,

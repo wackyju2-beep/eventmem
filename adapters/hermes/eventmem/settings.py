@@ -23,6 +23,8 @@ Both nested and dotted (``edges.margin``) spellings work; see
 from __future__ import annotations
 
 import logging
+import tempfile
+from urllib.parse import urlsplit
 import os
 from pathlib import Path
 from typing import Any, Optional
@@ -289,9 +291,26 @@ def write_overrides(mapping: dict, home: Optional[str | Path] = None) -> Path:
         raise RuntimeError("写 settings.yaml 需要 PyYAML（pip install pyyaml）")
     text = yaml.safe_dump(dict(mapping), allow_unicode=True, sort_keys=False,
                           default_flow_style=False)
-    temp = path.with_name(path.name + ".tmp")
-    temp.write_text(_HEADER + text, encoding="utf-8")
-    temp.replace(path)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
+            delete=False, mode="w", encoding="utf-8",
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(_HEADER + text)
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
     return path
 
 
@@ -366,7 +385,13 @@ def _carry_provider_keys(merged: dict, current: CoreSettings) -> None:
                         and not str(item.get("api_key") or "").strip()):
                     env_given = "api_key_env" in item
                     env = str(item.get("api_key_env") or "").strip() if env_given else None
-                    if env is None or env == provider.api_key_env:
+                    url_given = "base_url" in item and str(item.get("base_url") or "").strip()
+                    origin_changed = False
+                    if url_given and provider.base_url:
+                        old_u = urlsplit(str(provider.base_url).strip())
+                        new_u = urlsplit(str(item.get("base_url") or "").strip())
+                        origin_changed = (old_u.scheme.lower(), old_u.netloc.lower()) != (new_u.scheme.lower(), new_u.netloc.lower())
+                    if not origin_changed and (env is None or env == provider.api_key_env):
                         item = {**item, "api_key": provider.api_key}
                         changed = True
             out.append(item)

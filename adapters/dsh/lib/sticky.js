@@ -36,19 +36,29 @@ export function makeSticky({ net, cfg, book, tag, warn }) {
         if (state.projectDirty) return state.project
       }
       if (state.projectLoaded) return state.project
-      state.projectLoaded = true
-      try {
-        const data = await net.post('/api/mem/session/project',
-          { session: tag(raw) }, { timeoutMs: cfg.timeoutMs, retry: 1 })
-        const name = String((data && data.project) || '').trim()
-        if (name) state.project = name
-        return state.project
-      } catch (error) {
-        // Retry next time: a read is cheap, and this process may still be starting up.
-        state.projectLoaded = false
-        warn(`session project read failed (${reason(error)})`)
-        return state.project
-      }
+      if (state.projectPromise) return state.projectPromise
+      const startEpoch = state.projectEpoch || 0
+      const pending = (async () => {
+        try {
+          const data = await net.post('/api/mem/session/project',
+            { session: tag(raw) }, { timeoutMs: cfg.timeoutMs, retry: 1 })
+          const name = String((data && data.project) || '').trim()
+          if ((state.projectEpoch || 0) === startEpoch) {
+            if (name) state.project = name
+            state.projectLoaded = true
+          }
+          return state.project
+        } catch (error) {
+          // Retry next time: a read is cheap, and this process may still be starting up.
+          if ((state.projectEpoch || 0) === startEpoch) state.projectLoaded = false
+          warn(`session project read failed (${reason(error)})`)
+          return state.project
+        } finally {
+          if (state.projectPromise === pending) state.projectPromise = null
+        }
+      })()
+      state.projectPromise = pending
+      return pending
     },
 
     /**
@@ -61,6 +71,7 @@ export function makeSticky({ net, cfg, book, tag, warn }) {
       if (!raw) return ''
       const state = book.get(raw)
       const value = String(name || '').trim()
+      state.projectEpoch = (state.projectEpoch || 0) + 1
       state.project = value
       state.projectLoaded = true
       try {

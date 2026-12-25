@@ -866,5 +866,19 @@ class DreamingM1Tests(unittest.TestCase):
             self.assertIn("user_cue", sql.split("ON events", 1)[0])
 
 
+    def test_v071_batch_thinking_blocks_and_max_tool_calls_zero(self):
+        from dataclasses import replace
+        from eventmem_core.dreaming import DreamingError
+        mem, settings = self.make_mem(front=True)
+        # M3: max_tool_calls=0 must raise instead of silently becoming 30
+        pol = replace(settings.dreaming, llm=replace(settings.dreaming.llm, max_tool_calls=0))
+        eng = mem.dreaming_engine()
+        eng.policy = pol
+        with self.assertRaises(DreamingError):
+            eng._call_tools(
+                [{"id": "c1", "name": "mem_recall", "arguments": "{}"}],
+                "__user__", mem.new_recall_state(), {"tools": 0},
+            )
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

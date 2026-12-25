@@ -947,7 +947,7 @@ def _dist(answer, labels: tuple[str, ...]) -> dict | None:
         dist[NONE_LABEL] = 0.0
     # 4 标签的 axis 问法把「都不是」当**真标签**发下去（服务端的 allow_none 关掉），
     # 这时候它的概率在 probabilities 里；answer["none"] 只是壳（0.0），别拿它盖掉真值。
-    if isinstance(raw.get(NONE_LABEL), (int, float)):
+    if not isinstance(raw.get(NONE_LABEL), bool) and isinstance(raw.get(NONE_LABEL), (int, float)):
         try:
             dist[NONE_LABEL] = float(raw[NONE_LABEL])
         except (TypeError, ValueError):

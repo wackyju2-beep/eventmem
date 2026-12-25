@@ -15,6 +15,7 @@ authenticate the client (or the end user) themselves.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 import hmac
 import logging
 from typing import Protocol
@@ -26,6 +27,9 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 logger = logging.getLogger("eventmem_mcp.auth")
 
 _WWW_AUTHENTICATE = 'Bearer realm="eventmem-mcp"'
+CURRENT_AUTH_SCOPES: ContextVar[frozenset[str] | None] = ContextVar(
+    "eventmem_mcp_auth_scopes", default=None
+)
 
 
 class Authenticator(Protocol):
@@ -79,7 +83,13 @@ class AuthMiddleware:
             await self.app(scope, receive, send)
             return
         if await self.authenticator.authenticate(scope):
-            await self.app(scope, receive, send)
+            state = scope.get("state")
+            scopes = state.get("auth_scopes") if isinstance(state, dict) else None
+            token = CURRENT_AUTH_SCOPES.set(scopes)
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                CURRENT_AUTH_SCOPES.reset(token)
             return
 
         logger.debug("rejected an HTTP request without a valid bearer token")

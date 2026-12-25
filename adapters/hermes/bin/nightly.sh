@@ -10,7 +10,26 @@
 set -euo pipefail
 
 # Resolve the symlink: the plugin directory under ~/.hermes/plugins is a link.
-REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.." && pwd)"
+resolve_realpath() {
+  local target="$1"
+  if readlink -f "$target" >/dev/null 2>&1; then
+    readlink -f "$target"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$target"
+  else
+    while [ -L "$target" ]; do
+      local dir link
+      dir="$(cd -P "$(dirname "$target")" && pwd)"
+      link="$(readlink "$target")"
+      case "$link" in
+        /*) target="$link" ;;
+        *) target="$dir/$link" ;;
+      esac
+    done
+    printf '%s/%s\n' "$(cd -P "$(dirname "$target")" && pwd)" "$(basename "$target")"
+  fi
+}
+REPO="$(cd "$(dirname "$(resolve_realpath "${BASH_SOURCE[0]}")")/../../.." && pwd)"
 
 PY="${EVENTMEM_PY:-}"
 if [ -z "$PY" ]; then
@@ -37,7 +56,7 @@ fi
 
 cleanup() {
   if [ "$OWN_SERVICE" = "1" ]; then
-    "${START_SCRIPT%/*}/stop.sh" >/dev/null 2>&1 || true
+    "$(dirname "$START_SCRIPT")/stop.sh" >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT

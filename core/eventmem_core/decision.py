@@ -542,6 +542,7 @@ def from_settings(settings: Any, *, warn: Optional[Callable[[str], None]] = None
             path=str(pol.path),
             timeout=float(pol.timeout),
             probe_timeout=float(getattr(pol, "probe_timeout", 2.0)),
+            think_mode=str(getattr(pol, "think_mode", "auto") or "auto"),
         )))
 
     return Chain(providers)

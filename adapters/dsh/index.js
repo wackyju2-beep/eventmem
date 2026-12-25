@@ -426,7 +426,9 @@ export function apply(ctx, rawConfig) {
       debug(`turn-end skipped: trivial prompt (session ${raw})`)
       return
     }
-    debug(`turn excerpt (session ${raw}): ${squash(question, 140)}`)
+    const redactedQuestion = redact(question)
+    const redactedAnswer = redact(answer)
+    debug(`turn excerpt (session ${raw}): ${squash(redactedQuestion, 140)}`)
 
     state.extracting = true
     try {
@@ -438,9 +440,7 @@ export function apply(ctx, rawConfig) {
       const activeNames = new Set(
         rows.filter((row) => row && row.name && row.status !== 'archived').map((row) => String(row.name)),
       )
-      const activeProject = activeNames.has(state.project) ? state.project : ''
-      const redactedQuestion = redact(question)
-      const redactedAnswer = redact(answer)
+      const activeProject = activeNames.has(state.project) ? state.project : '' 
 
       let candidates = []
       if (!activeProject) {
@@ -486,6 +486,10 @@ export function apply(ctx, rawConfig) {
       })
       if (!events.length) {
         info(`extractor found nothing worth recording (session ${raw} turn ${turn})`)
+        return
+      }
+      if (state.wrote || (state.turn !== undefined && state.turn !== turn)) {
+        debug(`turn-end skipped after extract: stale turn or already wrote (session ${raw} turn ${turn})`)
         return
       }
       const sessionTag = tagSession(raw)

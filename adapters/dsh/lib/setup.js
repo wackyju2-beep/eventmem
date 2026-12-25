@@ -77,7 +77,7 @@ export function setupSnapshot({ cfg, net, health } = {}) {
 
   if (h) {
     const db = h.db_id ? `db ${h.db_id}` : ''
-    const expected = safeCfg.expectDbId ? (h.db_id === safeCfg.expectDbId ? 'matches expectDbId' : 'does not match expectDbId') : ''
+    const expected = safeCfg.expectDbId ? (String(h.db_id || '').toLowerCase() === String(safeCfg.expectDbId).toLowerCase() ? 'matches expectDbId' : 'does not match expectDbId') : ''
     checks.push(check('database', '数据库身份', expected.includes('does not') ? 'bad' : 'ok',
       [db, expected].filter(Boolean).join(' · ') || 'daemon did not report an id'))
   }

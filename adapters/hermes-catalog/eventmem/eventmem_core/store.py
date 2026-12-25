@@ -793,10 +793,10 @@ class Store:
         """
         if rel not in RELS:
             raise ValueError(f"rel must be one of {RELS}, got {rel!r}")
-        if cross is None:
-            cross = self._infer_cross(int(src), int(dst))
         blob = json.dumps(probs, ensure_ascii=False, sort_keys=True) if probs else None
         with self._lock:
+            if cross is None:
+                cross = self._infer_cross(int(src), int(dst))
             self._db.execute(
                 "INSERT OR IGNORE INTO edges(src, dst, rel, conf, decided_by, cross, probs, backend) "
                 "SELECT ?,?,?,?,?,?,?,? WHERE ? != 'jev' OR NOT EXISTS "
@@ -877,6 +877,8 @@ class Store:
                     def matches_eval(edge):
                         labels, expected = ((_AXIS_RELS, axis) if edge['rel'] in _AXIS_RELS
                                             else (_DETAIL_RELS, detail))
+                        if expected is None:
+                            return False
                         return distribution(edge['probs'], labels) == expected
                     expected_old = {pair['axis_label']} if pair['axis_label'] else set()
                     if pair['axis_label'] != '重复' and pair['detail_label']:
@@ -886,14 +888,14 @@ class Store:
                         skipped += 1
                         continue
                     if (not a or not b or a['edited_ts'] is not None or b['edited_ts'] is not None
-                            or axis is None or detail is None
+                            or axis is None or (detail is None and pair['axis_label'] != '重复')
                             or not expected_old.issubset({e['rel'] for e in old}) or any(
                                 e['decided_by'] != 'jev' or e['edited_ts'] is not None
                                 or not matches_eval(e) for e in old)):
                         skipped += 1
                         continue
                     axis_hit = _accepted(answer(axis), _AXIS_RELS, policy.margin, policy)
-                    detail_hit = None if axis_hit and axis_hit[0] == '重复' else _accepted(
+                    detail_hit = None if (detail is None or (axis_hit and axis_hit[0] == '重复')) else _accepted(
                         answer(detail), _DETAIL_RELS, policy.margin, policy)
                     desired = {h[0]: h for h in (axis_hit, detail_hit) if h is not None}
                     labels_update.append((axis_hit[0] if axis_hit else None,
@@ -1135,8 +1137,8 @@ class Store:
         if rel not in RELS:
             raise ValueError(f"rel must be one of {RELS}, got {rel!r}")
         stamp = float(edited_ts if edited_ts is not None else time.time())
-        cross = self._infer_cross(int(src), int(dst))
         with self._lock:
+            cross = self._infer_cross(int(src), int(dst))
             if old_rel and old_rel != rel:
                 self._db.execute(
                     "INSERT OR REPLACE INTO edge_deletions(src,dst,rel,ts) "
@@ -1338,7 +1340,7 @@ class Store:
         changed = 0
         with self._lock:
             rows = self._db.execute(
-                "SELECT e.src AS src, e.dst AS dst, e.cross AS cross, "
+                "SELECT e.src AS src, e.dst AS dst, e.rel AS rel, e.cross AS cross, "
                 "       a.project_id AS pa, b.project_id AS pb "
                 "FROM edges e JOIN events a ON a.id = e.src JOIN events b ON b.id = e.dst "
                 f"WHERE e.src IN ({ph}) OR e.dst IN ({ph})",
@@ -1349,8 +1351,8 @@ class Store:
                 want = 1 if (pa is not None and pb is not None and pa != pb) else 0
                 if int(row["cross"] or 0) != want:
                     self._db.execute(
-                        "UPDATE edges SET cross = ? WHERE src = ? AND dst = ?",
-                        (want, int(row["src"]), int(row["dst"])),
+                        "UPDATE edges SET cross = ? WHERE src = ? AND dst = ? AND rel = ?",
+                        (want, int(row["src"]), int(row["dst"]), str(row["rel"])),
                     )
                     changed += 1
             if changed:
@@ -2004,10 +2006,16 @@ class Store:
             current = self.dream_progress_get(scope)
             new_cursor = max(int(current["cursor"]), int(cursor))
             if new_cursor == current["cursor"] and current["updated_ts"]:
-                self._db.execute(
-                    "UPDATE dream_progress SET last_run_ts = ?, updated_ts = ? WHERE scope = ?",
-                    (float(run_ts), float(run_ts), str(scope)),
-                )
+                if pending_since is not None and pending_since != current["pending_since"]:
+                    self._db.execute(
+                        "UPDATE dream_progress SET pending_since = ?, last_run_ts = ?, updated_ts = ? WHERE scope = ?",
+                        (pending_since, float(run_ts), float(run_ts), str(scope)),
+                    )
+                else:
+                    self._db.execute(
+                        "UPDATE dream_progress SET last_run_ts = ?, updated_ts = ? WHERE scope = ?",
+                        (float(run_ts), float(run_ts), str(scope)),
+                    )
                 self._commit()
                 return False
             self._db.execute(
@@ -2205,13 +2213,22 @@ class Store:
                 continue
             clean[key] = "oppose" if str(rel).lower() in ("oppose", "challenge") else "support"
         with self._lock:
+            existing_rows = self._db.execute(
+                "SELECT event_id, relation, run_id, ts FROM dream_evidence WHERE claim_id = ?",
+                (str(claim_id),),
+            ).fetchall()
+            preserved = {
+                (int(r["event_id"]), str(r["relation"])): (r["run_id"], float(r["ts"] or 0.0))
+                for r in existing_rows
+            }
             self._db.execute("DELETE FROM dream_evidence WHERE claim_id = ?", (str(claim_id),))
             for eid, rel in sorted(clean.items()):
+                run_id, ts = preserved.get((eid, rel), (None, 0.0))
                 self._db.execute(
                     "INSERT OR REPLACE INTO dream_evidence"
                     "(claim_id, claim_version, event_id, run_id, ts, relation) "
                     "VALUES(?,?,?,?,?,?)",
-                    (str(claim_id), int(claim_version), eid, None, 0.0, rel),
+                    (str(claim_id), int(claim_version), eid, run_id, ts, rel),
                 )
             self._commit()
 
@@ -2583,7 +2600,7 @@ class Store:
             if isinstance(value, bool):
                 return False
             if isinstance(value, (int, float)):
-                return int(value) == eid
+                return math.isfinite(float(value)) and int(value) == eid
             if isinstance(value, str):
                 return value.strip().isdigit() and int(value.strip()) == eid
             if isinstance(value, dict):

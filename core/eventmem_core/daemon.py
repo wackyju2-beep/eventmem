@@ -82,6 +82,7 @@ import math
 import mimetypes
 import os
 import re
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -317,6 +318,59 @@ def _sanitize_dream_config(value: Any, key: str = "") -> Any:
     if isinstance(value, str):
         return _redact_dream_text(value)
     return value
+
+
+_ALLOWED_DREAM_API_KEY_ENVS = frozenset({
+    "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+    "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY",
+    "COHERE_API_KEY", "XAI_API_KEY", "TOGETHER_API_KEY", "FIREWORKS_API_KEY",
+    "SILICONFLOW_API_KEY", "DASHSCOPE_API_KEY", "ZHIPU_API_KEY", "MOONSHOT_API_KEY",
+    "MINIMAX_API_KEY", "VOLCENGINE_API_KEY", "ARK_API_KEY", "BAICHUAN_API_KEY",
+    "YI_API_KEY", "HUNYUAN_API_KEY", "QIANFAN_API_KEY", "STEPFUN_API_KEY",
+    "OLLAMA_API_KEY", "LMSTUDIO_API_KEY", "VLLM_API_KEY", "DREAMING_API_KEY",
+    "LLM_API_KEY",
+})
+
+_BLOCKED_METADATA_HOSTS = frozenset({
+    "metadata.google.internal",
+    "metadata.goog",
+})
+
+
+def _is_blocked_ssrf_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return addr.is_link_local or addr.is_multicast or addr.is_unspecified
+
+
+def _reject_metadata_ssrf(url: str) -> None:
+    """Block cloud metadata / link-local / unspecified addresses while keeping loopback & LAN."""
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        raise ValueError("base_url must include a host")
+    if host in _BLOCKED_METADATA_HOSTS:
+        raise ValueError("base_url cannot target metadata hosts")
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        addr = None
+    if addr is not None:
+        if _is_blocked_ssrf_ip(addr):
+            raise ValueError("base_url cannot target link-local, multicast, or unspecified addresses")
+        return
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except OSError:
+        return
+    for info in infos:
+        raw_ip = info[4][0]
+        try:
+            resolved = ipaddress.ip_address(raw_ip)
+        except ValueError:
+            continue
+        if _is_blocked_ssrf_ip(resolved):
+            raise ValueError("base_url resolves to a blocked link-local, multicast, or unspecified address")
 
 
 class Daemon:
@@ -716,6 +770,7 @@ class Daemon:
             raise ValueError("base_url is required")
         if not _url_ok(base_url):
             raise ValueError("base_url must be a valid http(s):// URL")
+        _reject_metadata_ssrf(base_url)
 
         def _url_origin(value: str) -> tuple[str, str]:
             if not value:
@@ -736,8 +791,12 @@ class Daemon:
         if api_key_env:
             if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", api_key_env):
                 raise ValueError("api_key_env must be a valid environment variable name")
-            if api_key_env.upper().startswith("EVENTMEM_"):
+            upper_env = api_key_env.upper()
+            if upper_env.startswith("EVENTMEM_"):
                 raise ValueError("api_key_env cannot reference EVENTMEM_* variables")
+            keep_existing_env = (not origin_changed and bool(base_env) and api_key_env == base_env)
+            if not keep_existing_env and upper_env not in _ALLOWED_DREAM_API_KEY_ENVS:
+                raise ValueError("api_key_env is not in the allowed provider key allowlist")
         # The provider form never echoes stored secrets. Switching the env var (or
         # clearing it) intentionally drops the stored literal unless a new key was
         # typed, so a probe/list call can never keep using the old credential.
@@ -2763,6 +2822,10 @@ class _PayloadTooLarge(Exception):
     """Raised when an HTTP request body exceeds ``_MAX_BODY_BYTES``."""
 
 
+class _InvalidContentLength(Exception):
+    """Raised when ``Content-Length`` is missing digits or negative."""
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "eventmem-daemon/1"
     # Do not let an abandoned connection block server_close while draining HTTP.
@@ -2796,11 +2859,19 @@ class _Handler(BaseHTTPRequestHandler):
     _MAX_DRAIN_BYTES = 65536
 
     def _read_body(self) -> Any:
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
+        raw_len = self.headers.get("Content-Length")
+        if raw_len is None or str(raw_len).strip() == "":
             length = 0
-        if length <= 0:
+        else:
+            try:
+                length = int(str(raw_len).strip())
+            except ValueError as exc:
+                self.close_connection = True
+                raise _InvalidContentLength("invalid Content-Length") from exc
+            if length < 0:
+                self.close_connection = True
+                raise _InvalidContentLength("invalid Content-Length")
+        if length == 0:
             return None
         if length > self._MAX_BODY_BYTES:
             self.close_connection = True
@@ -2839,12 +2910,27 @@ class _Handler(BaseHTTPRequestHandler):
         return hmac.compare_digest(header.encode("utf-8", "surrogatepass"),
                                    ("Bearer " + token).encode("utf-8", "surrogatepass"))
 
+    @staticmethod
+    def _host_is_loopback(hostname: str) -> bool:
+        host = str(hostname or "").strip().lower().rstrip(".")
+        if not host:
+            return False
+        if host == "localhost":
+            return True
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            return False
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
+        return addr.is_loopback
+
     def _is_loopback_bind(self) -> bool:
         addr = self.server.server_address[0] if self.server and self.server.server_address else ""
-        return str(addr).strip().lower() in ("127.0.0.1", "::1", "localhost")
+        return self._host_is_loopback(str(addr))
 
-    @staticmethod
-    def _is_loopback_host(host_header: str) -> bool:
+    @classmethod
+    def _is_loopback_host(cls, host_header: str) -> bool:
         raw = str(host_header or "").strip()
         if not raw:
             return False
@@ -2855,7 +2941,7 @@ class _Handler(BaseHTTPRequestHandler):
         if (parsed.username is not None or parsed.password is not None
                 or parsed.path != "" or parsed.query != "" or parsed.fragment != ""):
             return False
-        return (parsed.hostname or "").lower() in ("127.0.0.1", "localhost", "::1")
+        return cls._host_is_loopback(parsed.hostname or "")
 
     def _same_origin(self) -> bool:
         """Reject a browser POST from another site (CSRF), while allowing non-browser clients.
@@ -2916,6 +3002,8 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 query = parse_qs(split_url.query)
                 body = {key: values[-1] for key, values in query.items() if values} if query else None
+        except _InvalidContentLength as exc:
+            return self._send_json(400, {"error": str(exc)})
         except _PayloadTooLarge as exc:
             return self._send_json(413, {"error": str(exc)})
         except (ValueError, UnicodeDecodeError):
@@ -3063,7 +3151,12 @@ def serve(daemon: Daemon, *, host: str = "127.0.0.1", port: int = API_PORT,
         server.server_close()  # drain all HTTP requests before closing their shared resources
         for background in (daemon._job_thread, daemon._backfill_thread, daemon._dream_thread):
             if background is not None:
-                background.join()
+                background.join(timeout=10.0)
+                if background.is_alive():
+                    logging.getLogger("eventmem.daemon").warning(
+                        "background thread %s did not finish within 10s during shutdown",
+                        background.name,
+                    )
         if daemon._wakeup_listener is not None:
             daemon._wakeup_listener.close()
         try:

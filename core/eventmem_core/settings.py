@@ -568,8 +568,9 @@ def _validate(policy: Any, name: str, warn) -> None:
             if not (0 <= hh < 24 and 0 <= mm < 60) or not 0 <= policy.schedule_weekday <= 6:
                 warn(f"{name}.schedule_at 必须是 00:00–23:59、schedule_weekday 在 0–6；用默认值")
                 return False
-        if policy.poll_seconds <= 0:
-            warn(f"{name}.poll_seconds 必须 > 0；用默认值")
+        ps = policy.poll_seconds
+        if isinstance(ps, bool) or not isinstance(ps, (int, float)) or not math.isfinite(float(ps)) or float(ps) <= 0:
+            warn(f"{name}.poll_seconds 必须是 > 0 的有限数；用默认值")
             return False
     if isinstance(policy, RecallPolicy):
         if policy.budget_tokens < 100 or policy.skeleton_budget < 100:
@@ -632,10 +633,13 @@ def _validate(policy: Any, name: str, warn) -> None:
             warn(f"{name}.project_centroid_half_life_days 必须是 > 0 的有限数；用默认值")
             return False
     if isinstance(policy, DecisionPolicy):
-        if policy.timeout <= 0 or policy.probe_timeout <= 0:
-            warn(f"{name}: timeout/probe_timeout 必须 > 0；用默认值")
-            return False
-        if any(not str(name).strip() for name in policy.backends):
+        for field_name in ("timeout", "probe_timeout"):
+            val = getattr(policy, field_name)
+            if (isinstance(val, bool) or not isinstance(val, (int, float))
+                    or not math.isfinite(float(val)) or float(val) <= 0):
+                warn(f"{name}.{field_name} 必须是 > 0 的有限数；用默认值")
+                return False
+        if any(not str(backend_name).strip() for backend_name in policy.backends):
             warn(f"{name}.backends 里有空名字；用默认值")
             return False
     if isinstance(policy, EmbeddingPolicy):
@@ -725,8 +729,13 @@ def _validate(policy: Any, name: str, warn) -> None:
             warn(f"{name}.temperature 必须在 0–2；用默认值")
             return False
     if isinstance(policy, DreamingPolicy):
-        if policy.events_threshold < 1 or policy.idle_minutes < 0 or policy.max_wait_hours < 0:
-            warn(f"{name}: 触发阈值不能为负；用默认值")
+        if (isinstance(policy.events_threshold, bool) or not isinstance(policy.events_threshold, (int, float))
+                or not math.isfinite(float(policy.events_threshold)) or policy.events_threshold < 1
+                or isinstance(policy.idle_minutes, bool) or not isinstance(policy.idle_minutes, (int, float))
+                or not math.isfinite(float(policy.idle_minutes)) or policy.idle_minutes < 0
+                or isinstance(policy.max_wait_hours, bool) or not isinstance(policy.max_wait_hours, (int, float))
+                or not math.isfinite(float(policy.max_wait_hours)) or policy.max_wait_hours < 0):
+            warn(f"{name}: 触发阈值必须是合法的有限非负数；用默认值")
             return False
         if len(str(policy.custom_prompt or "")) > 8000:
             warn(f"{name}.custom_prompt 过长（最多 8000 字符）；用默认值")

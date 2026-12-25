@@ -3182,7 +3182,7 @@ function openDreamRunModal(runId) {
         </div>`;
       body.innerHTML = `
         <div class="row" style="gap:8px;margin-bottom:8px;flex-wrap:wrap">
-          <span class="pill ${run.status === "ok" ? "ok" : ["error", "cancelled"].includes(run.status) ? "bad" : "warn"}">${esc(dreamStatusLabel(run.status))}</span>
+          <span class="pill ${run.status === "ok" ? "ok" : ["error", "cancelled", "conflict"].includes(run.status) ? "bad" : "warn"}">${esc(dreamStatusLabel(run.status))}</span>
           <span class="sub">${esc(dreamScopeLabel(d.scope || { project: run.scope }))}</span>
           <span class="sub">${esc(when(run.started_ts))} → ${esc(run.finished_ts ? when(run.finished_ts) : "—")}</span>
           <span class="sub">rev ${esc(revision)}</span>

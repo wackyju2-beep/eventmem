@@ -309,10 +309,16 @@ def semantic(body: dict[str, Any]) -> dict[str, Any]:
         top = 16
     top = max(1, min(top, 200))
     raw_min = body.get("min_score")
-    try:
-        min_score = float(raw_min) if raw_min is not None else None
-    except (TypeError, ValueError):
-        min_score = None
+    min_score: float | None = None
+    if raw_min is not None:
+        if isinstance(raw_min, bool):
+            raise HTTPException(status_code=400, detail="min_score 必须是 0–1 之间的有限数字")
+        try:
+            min_score = float(raw_min)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="min_score 必须是 0–1 之间的有限数字") from exc
+        if not math.isfinite(min_score) or not (0.0 <= min_score <= 1.0):
+            raise HTTPException(status_code=400, detail="min_score 必须是 0–1 之间的有限数字")
 
     try:
         encoder = _encoder()
@@ -454,7 +460,8 @@ def create_event(body: dict[str, Any]) -> dict[str, Any]:
         stamp = float(body["ts"]) if body.get("ts") is not None else None
         if stamp is not None and (not math.isfinite(stamp) or stamp <= 1):
             raise ValueError("invalid timestamp")
-        with EventMem(CoreSettings(db_path=str(_db_path())), encoder=_encoder(), agent="hermes") as mem:
+        db_path = _db_path()
+        with EventMem(CoreSettings(db_path=str(db_path), front_memory_root=str(db_path.parent / "front")), encoder=_encoder(), agent="hermes") as mem:
             eid = mem.add_event(kind, text, ts=stamp, project=body.get("project") or None,
                                 reseat=stamp is not None)
         return {"ok": True, "id": eid}
@@ -716,11 +723,18 @@ async def patch_edge(body: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"关系必须是 {'/'.join(RELS)}")
     if old_rel is not None and old_rel not in RELS:
         raise HTTPException(status_code=400, detail="old_rel 不合法")
-    conf = body.get("conf")
-    try:
-        conf = float(conf) if conf is not None else 0.5
-    except (TypeError, ValueError):
+    raw_conf = body.get("conf")
+    if raw_conf is None:
         conf = 0.5
+    elif isinstance(raw_conf, bool):
+        raise HTTPException(status_code=400, detail="conf 必须是 0–1 之间的有限数字")
+    else:
+        try:
+            conf = float(raw_conf)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="conf 必须是 0–1 之间的有限数字") from exc
+        if not math.isfinite(conf) or not (0.0 <= conf <= 1.0):
+            raise HTTPException(status_code=400, detail="conf 必须是 0–1 之间的有限数字")
 
     conn = _connect()
     try:

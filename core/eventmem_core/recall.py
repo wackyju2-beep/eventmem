@@ -243,12 +243,14 @@ def _parse_time(value: Any, *, end_of_day: bool = False, noon: bool = False,
                     parsed = time.strptime(text, fmt)
                 except ValueError:
                     continue
-                ts = time.mktime(parsed)
-                if fmt == "%Y-%m-%d":
-                    if end_of_day:
-                        ts += 86399.0
-                    elif noon:
-                        ts += 43200.0
+                if fmt == "%Y-%m-%d" and (end_of_day or noon):
+                    hour = 23 if end_of_day else 12
+                    minute = 59 if end_of_day else 0
+                    second = 59 if end_of_day else 0
+                    ts = time.mktime((parsed.tm_year, parsed.tm_mon, parsed.tm_mday,
+                                      hour, minute, second, -1, -1, -1))
+                else:
+                    ts = time.mktime(parsed)
                 break
             else:
                 raise ValueError(
@@ -556,13 +558,15 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
         if _event_superseded(store, head, events):
             _mark_superseded(store, [head], marks, status)
             return None                # 末端自身还有更新的否定/改变入边
-        marks[hid] = current_mark()
-        status[hid] = CURRENT_STATUS
         existed = hid in priority
         push(head, 0, float(rank))
+        if not (existed or hid in priority):
+            return None
+        marks[hid] = current_mark()
+        status[hid] = CURRENT_STATUS
         # 末端可能已经被别的路径以更优键放进候选；这时它仍然回答「现在是多少」，
         # 后续链成员仍应按 head 做“跳过中间跳”的裁剪。
-        return head if (existed or hid in priority) else None
+        return head
 
     def newer(ev: Any, than: dict) -> bool:
         try:
@@ -1551,8 +1555,8 @@ def neighbours(store, eid: Any, *, rels: "Iterable[str] | None" = None, depth: i
                     continue
                 outbound.setdefault((rel, other), float(edge.get("conf") or 0.0))
                 if other not in visited:
+                    visited.add(other)
                     nxt.append(other)
-        visited |= set(nxt)
         frontier = nxt
         if not frontier:
             break

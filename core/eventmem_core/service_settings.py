@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .settings import CoreSettings, DecisionPolicy, apply, merge
 
@@ -56,13 +58,26 @@ class SettingsFile:
         _strip_clear_flags(merged)
         path = Path(self.path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".yaml.tmp")
-        tmp.write_text(yaml.safe_dump(merged, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        tmp_path: Path | None = None
         try:
-            os.chmod(tmp, 0o600)
-        except OSError:
-            pass
-        tmp.replace(path)
+            with tempfile.NamedTemporaryFile(
+                dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
+                delete=False, mode="w", encoding="utf-8",
+            ) as fh:
+                tmp_path = Path(fh.name)
+                fh.write(yaml.safe_dump(merged, allow_unicode=True, sort_keys=False))
+            try:
+                os.chmod(tmp_path, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp_path, path)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
         return self._db_override(effective)
 
 
@@ -89,7 +104,13 @@ def _carry_provider_keys(merged: dict, current: CoreSettings) -> None:
                         and not str(item.get("api_key") or "").strip()):
                     env_given = "api_key_env" in item
                     env = str(item.get("api_key_env") or "").strip() if env_given else None
-                    if env is None or env == provider.api_key_env:
+                    url_given = "base_url" in item and str(item.get("base_url") or "").strip()
+                    origin_changed = False
+                    if url_given and provider.base_url:
+                        old_u = urlsplit(str(provider.base_url).strip())
+                        new_u = urlsplit(str(item.get("base_url") or "").strip())
+                        origin_changed = (old_u.scheme.lower(), old_u.netloc.lower()) != (new_u.scheme.lower(), new_u.netloc.lower())
+                    if not origin_changed and (env is None or env == provider.api_key_env):
                         item = {**item, "api_key": provider.api_key}
                         changed = True
             out.append(item)

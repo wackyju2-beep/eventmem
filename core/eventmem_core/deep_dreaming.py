@@ -1143,8 +1143,14 @@ class DeepDreamingEngine:
             if tool_calls:
                 tool_messages = self._call_tools(tool_calls, scope, state, runtime, allowed_ids,
                                                  allowed_names=allowed_names)
-                messages.append({"role": "assistant", "content": message.get("content"),
-                                 "tool_calls": message.get("tool_calls")})
+                assistant_msg: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": message.get("content"),
+                    "tool_calls": message.get("tool_calls"),
+                }
+                if message.get("thinking_blocks"):
+                    assistant_msg["thinking_blocks"] = message.get("thinking_blocks")
+                messages.append(assistant_msg)
                 messages.extend(tool_messages)
                 if transcript is not None:
                     transcript.append(_conversation_entry(message))

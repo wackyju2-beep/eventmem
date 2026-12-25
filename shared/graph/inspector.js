@@ -74,7 +74,7 @@ function createInspector(React, Choice) {
     const [busy, setBusy] = useState(false)
     const [err, setErr] = useState('')
     const [note, setNote] = useState('')
-    const run = async (write, done, nextSelection) => {
+    const run = async (write, done, nextSelection, afterSave) => {
       if (busy) return
       setBusy(true)
       setErr('')
@@ -85,6 +85,7 @@ function createInspector(React, Choice) {
         try {
           if (nextSelection) await onSaved?.(nextSelection)
           else await onSaved?.()
+          if (afterSave) afterSave(result)
         } catch (e) {
           setErr(t('写入成功，刷新失败：') + message(e))
         }
@@ -229,7 +230,7 @@ function createInspector(React, Choice) {
         action(t('编辑记忆'), () => setEditing(true)),
         h('div', { ref: deleteRef, className: 'em-ins-delete', onBlur: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setConfirmDelete(false) } },
           confirmDelete ? h(React.Fragment, null,
-            action(t('确认遗忘'), () => run(() => api.deleteEvent(atom.id), () => { onClose(); return '' }), busy, 'danger'),
+            action(t('确认遗忘'), () => run(() => api.deleteEvent(atom.id), () => '', undefined, () => onClose()), busy, 'danger'),
             action(t('取消'), () => setConfirmDelete(false), busy),
             h('div', { className: 'em-ins-delete-note' }, t('确认遗忘这条记忆？相关连边和整理证据会一并移除')))
             : action(t('遗忘此记忆'), () => setConfirmDelete(true), busy, 'subtle-danger'))),

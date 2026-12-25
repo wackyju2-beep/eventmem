@@ -21,7 +21,9 @@ revokes every session.
 
 from __future__ import annotations
 
+import asyncio
 import base64
+from contextlib import contextmanager
 import hashlib
 import hmac
 import html
@@ -358,11 +360,38 @@ class OAuthStateStore:
             raise OAuthError("OAuth state file has an unsupported format; delete it to revoke sessions")
         return data
 
+    @contextmanager
+    def _file_lock(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = self.path.with_name(self.path.name + ".lock")
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(lock_path, flags, 0o600)
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                deadline = time.monotonic() + 15.0
+                while True:
+                    try:
+                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise
+                        time.sleep(0.05)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
+
     def _write(self, data: dict[str, Any]) -> None:
         _atomic_write(self.path, json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8"))
 
     def add_refresh(self, token_hash: str, record: dict[str, Any], *, now: float) -> None:
-        with self._lock:
+        with self._lock, self._file_lock():
             data = self._read()
             tokens = data["refresh_tokens"]
             tokens[token_hash] = record
@@ -376,7 +405,7 @@ class OAuthStateStore:
             self._write(data)
 
     def consume_refresh(self, token_hash: str) -> dict[str, Any] | None:
-        with self._lock:
+        with self._lock, self._file_lock():
             data = self._read()
             record = data["refresh_tokens"].pop(token_hash, None)
             if record is not None:
@@ -395,7 +424,7 @@ class OAuthStateStore:
         expires_at: float,
     ) -> dict[str, Any] | None:
         """Atomically validate and replace one refresh token in a single write."""
-        with self._lock:
+        with self._lock, self._file_lock():
             data = self._read()
             tokens = data["refresh_tokens"]
             record = tokens.get(old_hash)
@@ -669,6 +698,36 @@ class OAuthProvider:
             return False
         token_scope = str(payload.get("scope") or "")
         return set(token_scope.split()) <= set(self.scopes)
+
+    def verify_access_token_scopes(self, token: str) -> frozenset[str] | None:
+        if not token or not token.startswith(_ACCESS_PREFIX):
+            return None
+        body, dot, sig = token[len(_ACCESS_PREFIX):].partition(".")
+        if not dot or not body or not sig:
+            return None
+        expected = _b64e(hmac.new(self._access_key, body.encode("ascii"), hashlib.sha256).digest())
+        if not _safe_eq(sig, expected):
+            return None
+        try:
+            payload = json.loads(_b64d(body).decode("utf-8"))
+        except (ValueError, TypeError, UnicodeDecodeError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        if payload.get("typ") != "access" or payload.get("sub") != "owner":
+            return None
+        if payload.get("cid") != self.config.client_id:
+            return None
+        try:
+            expires = float(payload["exp"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if expires <= self.clock():
+            return None
+        scopes = frozenset(str(payload.get("scope") or "").split())
+        if not (scopes <= set(self.scopes)):
+            return None
+        return scopes
 
     def _new_refresh_token(self, scope: str, *, now: float) -> str:
         token = _REFRESH_PREFIX + secrets.token_urlsafe(32)
@@ -954,7 +1013,7 @@ input[type=password] {{ font: inherit; padding: .5rem; width: 100%; box-sizing: 
                 retry_after=locked,
             )
         password = _form_value(form, "password")
-        if not self.config.password.verify(password):
+        if not await asyncio.to_thread(self.config.password.verify, password):
             self.rate_limiter.record_failure()
             logger.warning("OAuth owner password check failed")
             response = self._page(
@@ -1122,7 +1181,11 @@ class OAuthBearerAuthenticator:
         scheme, separator, credentials = raw.partition(" ")
         if not separator or scheme.lower() != "bearer":
             return False
-        return self.provider.verify_access_token(credentials.strip())
+        scopes = self.provider.verify_access_token_scopes(credentials.strip())
+        if scopes is None:
+            return False
+        scope.setdefault("state", {})["auth_scopes"] = scopes
+        return True
 
 
 def provider_from_settings(

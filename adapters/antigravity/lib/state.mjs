@@ -126,14 +126,20 @@ export class SessionStore {
     return join(this.sessionsDir, `${hash}.json`)
   }
 
-  _readDisk(id) {
-    if (!this.sessionsDir) return null
+  _readDiskResult(id) {
+    if (!this.sessionsDir) return { ok: false, missing: true, state: null }
     try {
       const raw = readFileSync(this._fileFor(id), 'utf8')
-      return normalizeState(id, JSON.parse(raw))
-    } catch {
-      return null
+      return { ok: true, missing: false, state: normalizeState(id, JSON.parse(raw)) }
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return { ok: false, missing: true, state: null }
+      return { ok: false, missing: false, state: null }
     }
+  }
+
+  _readDisk(id) {
+    const res = this._readDiskResult(id)
+    return res.ok ? res.state : null
   }
 
   _writeDisk(state) {
@@ -176,10 +182,13 @@ export class SessionStore {
     const key = String(id || '').trim()
     if (!key) return defaultState('')
     if (this.sessionsDir) {
-      const disk = this._readDisk(key)
-      if (disk) {
-        this.memory.set(key, disk)
-        return disk
+      const disk = this._readDiskResult(key)
+      if (disk.ok && disk.state) {
+        this.memory.set(key, disk.state)
+        return disk.state
+      }
+      if (!disk.missing) {
+        return this.memory.get(key) || defaultState(key)
       }
       const fresh = defaultState(key)
       this.memory.set(key, fresh)
@@ -199,7 +208,8 @@ export class SessionStore {
     let acquired = false
     try {
       mkdirSync(this.sessionsDir, { recursive: true })
-      const deadline = Date.now() + 2000
+      const deadline = Date.now() + 500
+      const sleepBuf = typeof SharedArrayBuffer === 'function' ? new Int32Array(new SharedArrayBuffer(4)) : null
       while (Date.now() < deadline) {
         try {
           const fd = openSync(lockPath, 'wx')
@@ -214,8 +224,12 @@ export class SessionStore {
               continue
             }
           } catch { /* retry */ }
-          const end = Date.now() + 10
-          while (Date.now() < end) { /* brief lock spin */ }
+          if (sleepBuf && typeof Atomics === 'object' && typeof Atomics.wait === 'function') {
+            try { Atomics.wait(sleepBuf, 0, 0, 10) } catch { /* ignore */ }
+          } else {
+            const end = Date.now() + 10
+            while (Date.now() < end) { /* fallback lock wait */ }
+          }
         }
       }
     } catch { /* degrade to unlocked */ }
@@ -237,7 +251,15 @@ export class SessionStore {
     const key = String(id || '').trim()
     if (!key) return defaultState('')
     return this._withLock(key, () => {
-      const state = this.get(key)
+      const disk = this.sessionsDir ? this._readDiskResult(key) : { ok: false, missing: true, state: null }
+      if (this.sessionsDir && !disk.ok && !disk.missing) {
+        const current = this.memory.get(key) || defaultState(key)
+        mutator(current)
+        current.updatedAt = Date.now()
+        this.memory.set(key, current)
+        return current
+      }
+      const state = disk.ok && disk.state ? disk.state : (this.sessionsDir ? defaultState(key) : (this.memory.get(key) || defaultState(key)))
       mutator(state)
       state.updatedAt = Date.now()
       this.memory.set(key, state)

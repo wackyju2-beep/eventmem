@@ -72,6 +72,7 @@ export function createProvider(overrides = {}, deps = {}) {
   if (net.tokenError) warn(net.tokenError)
 
   const store = new SessionStore(cfg.stateDir)
+  const inFlightSteps = new Set()
   const tag = (raw) => tagSession(raw, cfg.agent)
   const projects = makeProjectCache(net, cfg)
   const sticky = makeSticky({ net, cfg, store, tag, warn })
@@ -339,11 +340,10 @@ export function createProvider(overrides = {}, deps = {}) {
         auxCaller: deps.auxCaller,
       })
 
-      if (userStepIndex >= 0) {
-        store.update(rawSession, (s) => { s.lastExtractedStep = userStepIndex })
-      }
-
       if (!events.length) {
+        if (userStepIndex >= 0) {
+          store.update(rawSession, (s) => { s.lastExtractedStep = userStepIndex })
+        }
         info(`extractor found nothing worth recording (session ${rawSession})`)
         return { ok: true, count: 0, ids: [] }
       }
@@ -351,6 +351,7 @@ export function createProvider(overrides = {}, deps = {}) {
       const sessionTag = tag(rawSession)
       const writtenProjects = []
       const ids = []
+      let writeError = null
       for (const item of events.slice(0, cfg.maxEventsPerCall)) {
         let project = activeProject
         if (!project) {
@@ -374,6 +375,7 @@ export function createProvider(overrides = {}, deps = {}) {
           })
           info(`turn-end recorded #${written?.id} ${item.kind} (session ${rawSession})`)
         } catch (error) {
+          writeError = error
           warn(`turn-end write failed (${error?.message || error})`)
           break
         }
@@ -382,6 +384,12 @@ export function createProvider(overrides = {}, deps = {}) {
       if (!activeProject && writtenProjects.length > 0 && writtenProjects[0]
         && writtenProjects.every((name) => name === writtenProjects[0])) {
         await sticky.save(rawSession, writtenProjects[0])
+      }
+      if (writeError) {
+        return { ok: false, count: ids.length, ids, error: writeError?.message || String(writeError) }
+      }
+      if (userStepIndex >= 0) {
+        store.update(rawSession, (s) => { s.lastExtractedStep = userStepIndex })
       }
       return { ok: true, count: ids.length, ids }
     } catch (error) {
@@ -404,14 +412,18 @@ export function createProvider(overrides = {}, deps = {}) {
       question: redact(String(job?.question || '')),
       answer: redact(String(job?.answer || '')),
     }
-    writeFileSync(jobFile, JSON.stringify({ overrides, job: safeJob }), { encoding: 'utf8', mode: 0o600 })
+    writeFileSync(jobFile, JSON.stringify({ job: safeJob }), { encoding: 'utf8', mode: 0o600 })
     let child
     try {
       child = spawner(process.execPath, [EXTRACT_WORKER, jobFile], {
         detached: true,
         stdio: 'ignore',
         windowsHide: true,
-        env: { ...process.env, EVENTMEM_ANTIGRAVITY_INTERNAL: '1' },
+        env: {
+          ...process.env,
+          EVENTMEM_ANTIGRAVITY_INTERNAL: '1',
+          EVENTMEM_EXTRACT_OVERRIDES: JSON.stringify(overrides || {}),
+        },
       })
     } catch (error) {
       try { unlinkSync(jobFile) } catch { /* best-effort */ }
@@ -471,25 +483,21 @@ export function createProvider(overrides = {}, deps = {}) {
         userStepIndex: turn.userStepIndex,
         turnSeq: st.turnSeq,
       }
-      const prevStep = st.lastExtractedStep
+      const stepKey = turn.userStepIndex >= 0 ? `${rawSession}:${turn.userStepIndex}` : ''
       const runInline = cfg.extractSync || options.spawnWorker === false
       if (runInline) {
-        const res = await runTurnEndExtraction(job)
-        if (res && res.ok !== false && turn.userStepIndex >= 0) {
-          store.update(rawSession, (s) => { s.lastExtractedStep = turn.userStepIndex })
-        }
-      } else {
+        await runTurnEndExtraction(job)
+      } else if (!stepKey || !inFlightSteps.has(stepKey)) {
+        if (stepKey) inFlightSteps.add(stepKey)
         const rollback = () => {
-          if (turn.userStepIndex >= 0) {
-            store.update(rawSession, (s) => {
-              if (s.lastExtractedStep === turn.userStepIndex) s.lastExtractedStep = prevStep
-            })
-          }
+          if (stepKey) inFlightSteps.delete(stepKey)
         }
-        if (turn.userStepIndex >= 0) {
-          store.update(rawSession, (s) => { s.lastExtractedStep = turn.userStepIndex })
+        try {
+          spawnExtractWorker(job, rollback)
+        } catch (error) {
+          rollback()
+          throw error
         }
-        spawnExtractWorker(job, rollback)
       }
       return {}
     } catch (error) {

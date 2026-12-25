@@ -40,18 +40,6 @@ function readJsonl(filePath) {
   return out
 }
 
-function readFullEntryContent(transcriptPath, stepIndex) {
-  if (!transcriptPath || stepIndex < 0) return null
-  const fullPath = join(dirname(transcriptPath), 'transcript_full.jsonl')
-  if (fullPath === transcriptPath || !existsSync(fullPath)) return null
-  for (const entry of readJsonl(fullPath)) {
-    if (parseStepIndex(entry) === stepIndex && typeof entry.content === 'string') {
-      return entry.content
-    }
-  }
-  return null
-}
-
 /**
  * Strip Antigravity XML wrappers (`<USER_REQUEST>`, `<ADDITIONAL_METADATA>`, etc.)
  * so recall and extraction operate on what the user actually asked.
