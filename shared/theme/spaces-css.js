@@ -267,24 +267,79 @@ module.exports = `
 .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px; overflow:auto; overscroll-behavior:contain}
 .ems-veil.center > .ems-drawer {flex:none; height:auto; max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow:auto; overscroll-behavior:contain; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px; background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top)}
 .ems-veil.center > .ems-drawer.wide {width:min(100%,760px)}
-/* The highlight paints the scrim outside its ring; the overlay still keeps focus on the guide. */
-.ems-onboarding-backdrop {position:fixed; inset:0; z-index:13; display:grid; place-items:center; box-sizing:border-box; padding:10px; background:var(--em-overlay); backdrop-filter:blur(4px); overflow:hidden}
-.ems-onboarding-backdrop[data-spotlight] {background:transparent; backdrop-filter:none}
-.ems-spotlight-ring {position:absolute; pointer-events:none; border-radius:14px; border:2px solid var(--em-accent); box-shadow:0 0 0 200vmax var(--em-overlay), inset 0 0 16px color-mix(in srgb,var(--em-accent) 30%,transparent)}
-.ems-onboarding-dialog {width:min(100%,36rem); max-height:calc(100dvh - 20px); display:flex; flex-direction:column; gap:10px; padding:clamp(10px,2vw,18px); overflow:auto; overscroll-behavior:contain; background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top); animation:none}
-.ems-onboarding-backdrop[data-tour-mode='spotlight'] .ems-onboarding-dialog {width:min(calc(100vw - 20px),23rem)}
-.ems-onboarding-backdrop[data-spotlight] .ems-onboarding-dialog {position:absolute; left:var(--ems-tour-x); top:var(--ems-tour-y); max-height:var(--ems-tour-h,calc(100dvh - 20px))}
-.ems-onboarding-dialog h2 {margin:5px 0 0; font-size:clamp(15px,2vw,19px); line-height:1.25}
+/* Illustrated 8-step onboarding modal carousel. */
+.ems-onboarding-backdrop {
+  --onb-dark-vec: #1f2430;
+  --onb-dark-halo: rgba(255,255,255,.32);
+  position:fixed; inset:0; z-index:13; display:grid; place-items:center; box-sizing:border-box;
+  padding:14px; background:var(--em-overlay, rgba(0,0,0,.58)); backdrop-filter:blur(6px); overflow:hidden;
+}
+.ems-workspace[data-em-theme="dark"] .ems-onboarding-backdrop,
+.ems-workspace:not([data-em-theme="light"]) .ems-onboarding-backdrop {
+  --onb-dark-vec: #111318;
+  --onb-dark-halo: rgba(232,235,242,.58);
+}
+.ems-onboarding-dialog {
+  width:min(calc(100vw - 24px), 540px); max-height:calc(100dvh - 24px);
+  display:flex; flex-direction:column; gap:12px; padding:18px 20px; border-radius:16px;
+  overflow:auto; overscroll-behavior:contain;
+  background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top); animation:none;
+}
+.ems-onboarding-head {display:flex; flex-direction:column; gap:9px}
 .ems-onboarding-top {display:flex; align-items:center; flex-wrap:wrap; gap:6px; justify-content:space-between}
-.ems-onboarding-dots {display:flex; gap:3px; margin-inline-end:auto}
-.ems-onboarding-dots .ems-button {min-width:24px; padding:2px 4px}
-.ems-onboarding-dots .ems-button[aria-current='step'] {background:var(--em-primary-bg); color:var(--em-primary-fg)}
-.ems-onboarding-body {display:grid; gap:7px; padding:1px; flex:none}
-.ems-onboarding-body p {margin:0}
-.ems-onboarding-item {display:grid; gap:3px; padding:7px 9px; border:1px solid var(--em-border); border-radius:10px; background:var(--em-surface)}
-.ems-onboarding-actions,.ems-onboarding-actions > div {display:flex; flex-wrap:wrap; justify-content:space-between; gap:5px}
-.ems-onboarding-actions .ems-button {white-space:normal; text-align:center}
-.ems-onboarding-backdrop[data-spotlight] .ems-spotlight-wait {display:none}
+.ems-onboarding-count {font-size:12px; letter-spacing:.02em; white-space:nowrap}
+.ems-onboarding-group {
+  display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px;
+  font-size:11px; line-height:1.4; font-weight:500; white-space:nowrap;
+  border:1px solid var(--em-border); background:var(--em-surface); color:var(--em-text-secondary);
+}
+.ems-onboarding-group[data-onboarding-group="concept"] {
+  border-color:color-mix(in srgb, var(--em-accent) 38%, var(--em-border));
+  color:var(--em-accent);
+  background:color-mix(in srgb, var(--em-accent) 10%, var(--em-surface));
+}
+.ems-onboarding-dots {display:flex; gap:3px; margin-inline-end:auto; flex-wrap:nowrap}
+.ems-onboarding-dots .ems-button {min-width:22px; height:22px; padding:0 4px; font-size:11px; border-radius:999px; line-height:1}
+.ems-onboarding-dots .ems-button[aria-current='step'] {background:var(--em-primary-bg); color:var(--em-primary-fg); border-color:transparent}
+.ems-onboarding-progress {height:4px; border-radius:999px; background:var(--em-border); overflow:hidden}
+.ems-onboarding-progress > i {display:block; height:100%; border-radius:999px; background:var(--em-accent); transition:width 220ms var(--ems-ease)}
+.ems-onboarding-body {display:flex; flex-direction:column; gap:10px; padding:1px; flex:none}
+.ems-onboarding-art {
+  border:1px solid var(--em-border); border-radius:13px;
+  background:var(--em-canvas-bg); padding:8px; overflow:hidden;
+}
+.ems-onboarding-svg {width:100%; height:auto; display:block; font-family:var(--em-sans, system-ui, sans-serif)}
+.ems-onboarding-svg .onb-card {fill:var(--em-surface); stroke:var(--em-border-hover); stroke-width:1.25}
+.ems-onboarding-svg .onb-card-accent {fill:color-mix(in srgb, var(--em-accent) 10%, var(--em-surface)); stroke:color-mix(in srgb, var(--em-accent) 48%, var(--em-border)); stroke-width:1.3}
+.ems-onboarding-svg .onb-card-lav {fill:color-mix(in srgb, #c9a6ff 11%, var(--em-surface)); stroke:color-mix(in srgb, #c9a6ff 55%, var(--em-border)); stroke-width:1.3}
+.ems-onboarding-svg .onb-row {fill:var(--em-elevated); stroke:var(--em-border); stroke-width:1}
+.ems-onboarding-svg .onb-pill-accent {fill:color-mix(in srgb, var(--em-accent) 16%, transparent); stroke:color-mix(in srgb, var(--em-accent) 48%, transparent); stroke-width:1}
+.ems-onboarding-svg .onb-pill-lav {fill:rgba(201,166,255,.16); stroke:rgba(201,166,255,.5); stroke-width:1}
+.ems-onboarding-svg .onb-arrow {fill:none; stroke:var(--em-accent); stroke-width:2; stroke-linecap:round}
+.ems-onboarding-svg .onb-arrow-dash {fill:none; stroke:var(--em-accent); stroke-width:1.8; stroke-dasharray:4 3; stroke-linecap:round}
+.ems-onboarding-svg .onb-arrow-lav {fill:none; stroke:#c9a6ff; stroke-width:2; stroke-linecap:round}
+.ems-onboarding-svg .onb-line {stroke:var(--em-border-hover); stroke-width:1.4}
+.ems-onboarding-svg .onb-skel {stroke:var(--em-text-weak); stroke-width:2.5; stroke-linecap:round; opacity:.45}
+.ems-onboarding-svg .onb-icon-stroke {fill:none; stroke:var(--em-text-secondary); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round}
+.ems-onboarding-svg .onb-axes line {stroke:var(--em-border-hover); stroke-width:1.3; stroke-dasharray:3 3}
+.ems-onboarding-svg .onb-origin {fill:var(--em-text-secondary)}
+.ems-onboarding-svg .onb-dark-halo {stroke:var(--onb-dark-halo); stroke-width:6.2; stroke-linecap:round}
+.ems-onboarding-svg .onb-graph-mini line, .ems-onboarding-svg .onb-graph-edges line {stroke:var(--em-border-hover); stroke-width:1.4}
+.ems-onboarding-svg .onb-title {fill:var(--em-text-primary); font-size:12px; font-weight:600}
+.ems-onboarding-svg .onb-card-text {fill:var(--em-text-primary); font-size:11.5px; font-weight:500}
+.ems-onboarding-svg .onb-label {fill:var(--em-text-secondary); font-size:11.5px}
+.ems-onboarding-svg .onb-sub {fill:var(--em-text-secondary); font-size:10.5px}
+.ems-onboarding-svg .onb-axis-label {fill:var(--em-text-weak); font-size:10px; font-family:var(--em-mono, monospace)}
+.ems-onboarding-svg .onb-mono-accent {fill:var(--em-accent); font-size:10.5px; font-weight:600; font-family:var(--em-mono, monospace)}
+.ems-onboarding-svg .onb-mono-lav {fill:#c9a6ff; font-size:10.5px; font-weight:600; font-family:var(--em-mono, monospace)}
+.ems-onboarding-svg .onb-badge-lav {font-size:10px; font-weight:600}
+.ems-onboarding-svg .onb-vec-label {font-size:11.5px; font-weight:600}
+.ems-onboarding-svg .onb-vec-dark {fill:var(--em-text-primary); font-size:11.5px; font-weight:600}
+.ems-onboarding-dialog h2 {margin:2px 0 0; font-size:clamp(15.5px,2vw,18px); line-height:1.3; font-weight:600}
+.ems-onboarding-lead {margin:0; font-size:13.5px; line-height:1.6; color:var(--em-text-secondary)}
+.ems-onboarding-actions,.ems-onboarding-actions > div {display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px; align-items:center}
+.ems-onboarding-actions {padding-top:8px; border-top:1px solid var(--em-border)}
+.ems-onboarding-actions .ems-button {white-space:nowrap; text-align:center}
 .ems-dialog-actions {display:flex; justify-content:flex-end; gap:7px}
 /* Exit mirrors the entrance; the dialog defers its close callback until this
    animation's animationend, so the panel is never torn down mid-flight. */

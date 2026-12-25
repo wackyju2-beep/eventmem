@@ -522,24 +522,79 @@ const eventmemTheme = (() => {
     .ems-veil.center {position:fixed; z-index:12; align-items:center; justify-content:center; padding:12px; overflow:auto; overscroll-behavior:contain}
     .ems-veil.center > .ems-drawer {flex:none; height:auto; max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow:auto; overscroll-behavior:contain; width:min(100%,440px); border:1px solid var(--em-border-hover); border-radius:18px; background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top)}
     .ems-veil.center > .ems-drawer.wide {width:min(100%,760px)}
-    /* The highlight paints the scrim outside its ring; the overlay still keeps focus on the guide. */
-    .ems-onboarding-backdrop {position:fixed; inset:0; z-index:13; display:grid; place-items:center; box-sizing:border-box; padding:10px; background:var(--em-overlay); backdrop-filter:blur(4px); overflow:hidden}
-    .ems-onboarding-backdrop[data-spotlight] {background:transparent; backdrop-filter:none}
-    .ems-spotlight-ring {position:absolute; pointer-events:none; border-radius:14px; border:2px solid var(--em-accent); box-shadow:0 0 0 200vmax var(--em-overlay), inset 0 0 16px color-mix(in srgb,var(--em-accent) 30%,transparent)}
-    .ems-onboarding-dialog {width:min(100%,36rem); max-height:calc(100dvh - 20px); display:flex; flex-direction:column; gap:10px; padding:clamp(10px,2vw,18px); overflow:auto; overscroll-behavior:contain; background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top); animation:none}
-    .ems-onboarding-backdrop[data-tour-mode='spotlight'] .ems-onboarding-dialog {width:min(calc(100vw - 20px),23rem)}
-    .ems-onboarding-backdrop[data-spotlight] .ems-onboarding-dialog {position:absolute; left:var(--ems-tour-x); top:var(--ems-tour-y); max-height:var(--ems-tour-h,calc(100dvh - 20px))}
-    .ems-onboarding-dialog h2 {margin:5px 0 0; font-size:clamp(15px,2vw,19px); line-height:1.25}
+    /* Illustrated 8-step onboarding modal carousel. */
+    .ems-onboarding-backdrop {
+      --onb-dark-vec: #1f2430;
+      --onb-dark-halo: rgba(255,255,255,.32);
+      position:fixed; inset:0; z-index:13; display:grid; place-items:center; box-sizing:border-box;
+      padding:14px; background:var(--em-overlay, rgba(0,0,0,.58)); backdrop-filter:blur(6px); overflow:hidden;
+    }
+    .ems-workspace[data-em-theme="dark"] .ems-onboarding-backdrop,
+    .ems-workspace:not([data-em-theme="light"]) .ems-onboarding-backdrop {
+      --onb-dark-vec: #111318;
+      --onb-dark-halo: rgba(232,235,242,.58);
+    }
+    .ems-onboarding-dialog {
+      width:min(calc(100vw - 24px), 540px); max-height:calc(100dvh - 24px);
+      display:flex; flex-direction:column; gap:12px; padding:18px 20px; border-radius:16px;
+      overflow:auto; overscroll-behavior:contain;
+      background:var(--em-elevated); box-shadow:var(--em-shadow), var(--em-rim-top); animation:none;
+    }
+    .ems-onboarding-head {display:flex; flex-direction:column; gap:9px}
     .ems-onboarding-top {display:flex; align-items:center; flex-wrap:wrap; gap:6px; justify-content:space-between}
-    .ems-onboarding-dots {display:flex; gap:3px; margin-inline-end:auto}
-    .ems-onboarding-dots .ems-button {min-width:24px; padding:2px 4px}
-    .ems-onboarding-dots .ems-button[aria-current='step'] {background:var(--em-primary-bg); color:var(--em-primary-fg)}
-    .ems-onboarding-body {display:grid; gap:7px; padding:1px; flex:none}
-    .ems-onboarding-body p {margin:0}
-    .ems-onboarding-item {display:grid; gap:3px; padding:7px 9px; border:1px solid var(--em-border); border-radius:10px; background:var(--em-surface)}
-    .ems-onboarding-actions,.ems-onboarding-actions > div {display:flex; flex-wrap:wrap; justify-content:space-between; gap:5px}
-    .ems-onboarding-actions .ems-button {white-space:normal; text-align:center}
-    .ems-onboarding-backdrop[data-spotlight] .ems-spotlight-wait {display:none}
+    .ems-onboarding-count {font-size:12px; letter-spacing:.02em; white-space:nowrap}
+    .ems-onboarding-group {
+      display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px;
+      font-size:11px; line-height:1.4; font-weight:500; white-space:nowrap;
+      border:1px solid var(--em-border); background:var(--em-surface); color:var(--em-text-secondary);
+    }
+    .ems-onboarding-group[data-onboarding-group="concept"] {
+      border-color:color-mix(in srgb, var(--em-accent) 38%, var(--em-border));
+      color:var(--em-accent);
+      background:color-mix(in srgb, var(--em-accent) 10%, var(--em-surface));
+    }
+    .ems-onboarding-dots {display:flex; gap:3px; margin-inline-end:auto; flex-wrap:nowrap}
+    .ems-onboarding-dots .ems-button {min-width:22px; height:22px; padding:0 4px; font-size:11px; border-radius:999px; line-height:1}
+    .ems-onboarding-dots .ems-button[aria-current='step'] {background:var(--em-primary-bg); color:var(--em-primary-fg); border-color:transparent}
+    .ems-onboarding-progress {height:4px; border-radius:999px; background:var(--em-border); overflow:hidden}
+    .ems-onboarding-progress > i {display:block; height:100%; border-radius:999px; background:var(--em-accent); transition:width 220ms var(--ems-ease)}
+    .ems-onboarding-body {display:flex; flex-direction:column; gap:10px; padding:1px; flex:none}
+    .ems-onboarding-art {
+      border:1px solid var(--em-border); border-radius:13px;
+      background:var(--em-canvas-bg); padding:8px; overflow:hidden;
+    }
+    .ems-onboarding-svg {width:100%; height:auto; display:block; font-family:var(--em-sans, system-ui, sans-serif)}
+    .ems-onboarding-svg .onb-card {fill:var(--em-surface); stroke:var(--em-border-hover); stroke-width:1.25}
+    .ems-onboarding-svg .onb-card-accent {fill:color-mix(in srgb, var(--em-accent) 10%, var(--em-surface)); stroke:color-mix(in srgb, var(--em-accent) 48%, var(--em-border)); stroke-width:1.3}
+    .ems-onboarding-svg .onb-card-lav {fill:color-mix(in srgb, #c9a6ff 11%, var(--em-surface)); stroke:color-mix(in srgb, #c9a6ff 55%, var(--em-border)); stroke-width:1.3}
+    .ems-onboarding-svg .onb-row {fill:var(--em-elevated); stroke:var(--em-border); stroke-width:1}
+    .ems-onboarding-svg .onb-pill-accent {fill:color-mix(in srgb, var(--em-accent) 16%, transparent); stroke:color-mix(in srgb, var(--em-accent) 48%, transparent); stroke-width:1}
+    .ems-onboarding-svg .onb-pill-lav {fill:rgba(201,166,255,.16); stroke:rgba(201,166,255,.5); stroke-width:1}
+    .ems-onboarding-svg .onb-arrow {fill:none; stroke:var(--em-accent); stroke-width:2; stroke-linecap:round}
+    .ems-onboarding-svg .onb-arrow-dash {fill:none; stroke:var(--em-accent); stroke-width:1.8; stroke-dasharray:4 3; stroke-linecap:round}
+    .ems-onboarding-svg .onb-arrow-lav {fill:none; stroke:#c9a6ff; stroke-width:2; stroke-linecap:round}
+    .ems-onboarding-svg .onb-line {stroke:var(--em-border-hover); stroke-width:1.4}
+    .ems-onboarding-svg .onb-skel {stroke:var(--em-text-weak); stroke-width:2.5; stroke-linecap:round; opacity:.45}
+    .ems-onboarding-svg .onb-icon-stroke {fill:none; stroke:var(--em-text-secondary); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round}
+    .ems-onboarding-svg .onb-axes line {stroke:var(--em-border-hover); stroke-width:1.3; stroke-dasharray:3 3}
+    .ems-onboarding-svg .onb-origin {fill:var(--em-text-secondary)}
+    .ems-onboarding-svg .onb-dark-halo {stroke:var(--onb-dark-halo); stroke-width:6.2; stroke-linecap:round}
+    .ems-onboarding-svg .onb-graph-mini line, .ems-onboarding-svg .onb-graph-edges line {stroke:var(--em-border-hover); stroke-width:1.4}
+    .ems-onboarding-svg .onb-title {fill:var(--em-text-primary); font-size:12px; font-weight:600}
+    .ems-onboarding-svg .onb-card-text {fill:var(--em-text-primary); font-size:11.5px; font-weight:500}
+    .ems-onboarding-svg .onb-label {fill:var(--em-text-secondary); font-size:11.5px}
+    .ems-onboarding-svg .onb-sub {fill:var(--em-text-secondary); font-size:10.5px}
+    .ems-onboarding-svg .onb-axis-label {fill:var(--em-text-weak); font-size:10px; font-family:var(--em-mono, monospace)}
+    .ems-onboarding-svg .onb-mono-accent {fill:var(--em-accent); font-size:10.5px; font-weight:600; font-family:var(--em-mono, monospace)}
+    .ems-onboarding-svg .onb-mono-lav {fill:#c9a6ff; font-size:10.5px; font-weight:600; font-family:var(--em-mono, monospace)}
+    .ems-onboarding-svg .onb-badge-lav {font-size:10px; font-weight:600}
+    .ems-onboarding-svg .onb-vec-label {font-size:11.5px; font-weight:600}
+    .ems-onboarding-svg .onb-vec-dark {fill:var(--em-text-primary); font-size:11.5px; font-weight:600}
+    .ems-onboarding-dialog h2 {margin:2px 0 0; font-size:clamp(15.5px,2vw,18px); line-height:1.3; font-weight:600}
+    .ems-onboarding-lead {margin:0; font-size:13.5px; line-height:1.6; color:var(--em-text-secondary)}
+    .ems-onboarding-actions,.ems-onboarding-actions > div {display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px; align-items:center}
+    .ems-onboarding-actions {padding-top:8px; border-top:1px solid var(--em-border)}
+    .ems-onboarding-actions .ems-button {white-space:nowrap; text-align:center}
     .ems-dialog-actions {display:flex; justify-content:flex-end; gap:7px}
     /* Exit mirrors the entrance; the dialog defers its close callback until this
        animation's animationend, so the panel is never torn down mid-flight. */
@@ -954,18 +1009,28 @@ const eventmemTheme = (() => {
       空闲分钟:'Idle minutes', '最长等待（小时）':'Max wait (hours)', '超时（秒）':'Timeout (seconds)', 温度:'Temperature',
       每次模型调用上限:'Max model calls', 每次工具调用上限:'Max tool calls', '上下文 token':'Context tokens', '最大输出 token':'Max output tokens',
       自定义提示词:'Custom prompt', 保存设置:'Save settings', 未保存:'Unsaved', 已是最新状态:'Up to date',
-      '档案：记住你的习惯与项目':'Archive: your habits and projects',
-      '这里存放你的长期偏好和每个项目的背景，每次聊天都会自动参考。':'Your standing preferences and each project’s background live here, ready for every chat.',
-      '点「新增」补充习惯；打开项目卡片可修改简介；点「在星图中探索」查看项目脉络。':'Choose “Add” to save a preference, open a project card to edit its summary, or explore the project in the star chart.',
-      '星图：看看记忆怎么连起来':'Star chart: see how memories connect',
-      '每个光点是一条记忆，连线表示它们互相关联，点开就能看原文和前因后果。':'Each point is a memory. Lines connect related memories; open one to read it and see what led to it.',
-      '左键拖动画布平移，滚轮缩放；点光点在右侧看详情，点错连的线可删除。':'Left-drag an empty area to pan and scroll to zoom. Select a point to read its details; select an incorrect line to remove it.',
-      '梦境：让记忆自己整理':'Dreaming: let memory organize itself',
-      '自动整理的结果会先直接生效，不满意可随时在「待审核」里驳回撤回或让模型重改；深度整理会先生成提案，由你确认后再写入。':'Auto-organized changes take effect immediately. If you are not happy with them, reject them in Review to withdraw them or ask the model to revise; Deep Dreaming creates proposals that are written only after you confirm.',
-      '支持确认、驳回；点「详情」可查看版本、修改或恢复条目。点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。':'Confirm or reject entries; open Details to view versions, revise, or restore them. Choose “Start deep organize” for a full pass on one project, or “Organize settings” to configure the model.',
-      '设置：连接模型与服务':'Settings: connect models and services',
-      '在这里管理整理设置、模型后端与记忆预算，也能查看实时日志。':'Manage Dreaming settings, model backends, and memory budgets here, and read live logs.',
-      '先到「模型与后端」配置梦境整理或接入本地模型；下载慢可切换国内镜像。':'Configure Dreaming or connect a local model under “Models & backends”. Switch to a local mirror if downloads are slow.',
+      '原理':'How it works', '界面':'Console', '去配置模型':'Configure models', '开始使用':'Get started',
+      '记忆怎么写':'How memories are saved',
+      '每次对话后，LLM 写入一条记忆包含两部分：用户问了什么（user_cue）和模型做了什么（text）。':'After each turn, the LLM saves two parts: what you asked (user_cue) and what it did (text).',
+      'Embedding 模型：按意思找记忆':'Embedding: recall by meaning',
+      '每次用户问问题时，Embedding 模型会把语义相近的历史记忆找回来展示给 LLM。如果没有 Embedding 模型，也会自动回退到字符匹配模式！':'On every question, the Embedding model retrieves semantically similar memories for the LLM. No Embedding model? It automatically falls back to keyword matching!',
+      '判别模型：用逻辑关系校准召回':'Decision model: calibrate recall with logic',
+      '判别模型用来判断不同事件之间是否有逻辑关联；如果有的话，召回时就会自动通过关联来校准召回的准确性！':'The decision model checks whether memories are logically related—when they are, recall uses those links to surface the latest truth!',
+      'CPU 就能跑，不刚需显卡':'Runs on CPU—no GPU required',
+      '当然！这两个模型都能在 CPU 上直接运行，并不刚需 GPU！你可以自由选择本地或者云端 API 服务来使用，一句话就可以让你的 Agent 帮你配置一个好用的本地模型。':'Both models run right on your CPU—no GPU required! Pick local or cloud APIs freely, or just ask your Agent in one sentence to set up a local model for you.',
+      'Dreaming：后台悄悄整理的助手':'Dreaming: quiet background organizer',
+      'Dreaming 是负责在后台悄悄整理你的偏好和项目需求的助手。它会阅读你新增的记忆片段来进行联想和整理！':'Dreaming quietly reads your new memory snippets in the background, connects the dots, and organizes your preferences and project notes!',
+      '档案：你的偏好与项目资料':'Archive: preferences & projects',
+      '这里放着你的长期偏好和每个项目的背景资料，每次对话都会自动参考。平时不需要操心，想手动补充或改写随时点开就能编辑。':'Your standing preferences and project backgrounds live here and are referenced automatically in every chat. Open any item anytime to add or edit.',
+      '星图：一眼看清记忆脉络':'Star chart: see how memories connect',
+      '每颗光点是一条记忆，连线表示它们之间的逻辑关系。拖动平移、滚轮缩放，点开光点能看原文和前因后果；发现连错的线也能直接删掉。':'Each dot is a memory and each line is a logical link. Drag to pan, scroll to zoom, click any dot to inspect its source, and remove wrong links directly.',
+      '梦境与设置：审核整理、管理模型':'Dreaming & Settings: review and configure',
+      '在「梦境」里随时审核后台整理出的变动，不满意一键驳回或让它重改，也能手动发起深度整理；在「设置」里管理三个模型、调整记忆预算或查看实时日志。':'Review background updates in Dreaming—reject or revise anything, or run Deep Dreaming on demand. Manage all three models, memory budget, and live logs in Settings.',
+      '对话':'Chat', '用户问了什么':'What you asked', '模型做了什么':'What the model did',
+      '苹果':'Apple', '香蕉':'Banana', '论文':'Paper',
+      '周三下午开组会':'Team sync on Wed PM', '组会改到周五上午':'Moved sync to Fri AM',
+      '本地 CPU':'Local CPU', '云端 API':'Cloud API', '帮我配个本地模型':'Set up a local model',
+      '用户偏好':'Preferences', '删除连线':'Remove link', '梦境审核':'Review',
       '梦境整理设置':'Dreaming settings', '打开设置':'Open settings',
       '梦境整理与深度整理共用这套模型':'Dreaming and deep Dreaming share this model',
       已触发立即处理:'Immediate run started', 立即处理失败:'Immediate run failed', 未配置:'Not configured',
@@ -1121,56 +1186,23 @@ const eventmemTheme = (() => {
 
     const ONBOARDING_KEY = 'eventmem.onboarding.v1'
     const TOUR = [
-      { space:'archive', target:'preferences', title:'档案：记住你的习惯与项目',
-        lead:'这里存放你的长期偏好和每个项目的背景，每次聊天都会自动参考。',
-        tip:'点「新增」补充习惯；打开项目卡片可修改简介；点「在星图中探索」查看项目脉络。' },
-      { space:'graph', target:'graph-canvas', title:'星图：看看记忆怎么连起来',
-        lead:'每个光点是一条记忆，连线表示它们互相关联，点开就能看原文和前因后果。',
-        tip:'左键拖动画布平移，滚轮缩放；点光点在右侧看详情，点错连的线可删除。' },
-      { space:'dreaming', target:'dream-review', title:'梦境：让记忆自己整理',
-        lead:'自动整理的结果会先直接生效，不满意可随时在「待审核」里驳回撤回或让模型重改；深度整理会先生成提案，由你确认后再写入。',
-        tip:'支持确认、驳回；点「详情」可查看版本、修改或恢复条目。点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。' },
-      { space:'settings', target:'models-runtime', title:'设置：连接模型与服务',
-        lead:'在这里管理整理设置、模型后端与记忆预算，也能查看实时日志。',
-        tip:'先到「模型与后端」配置梦境整理或接入本地模型；下载慢可切换国内镜像。' },
+      { id:'write', group:'concept', title:'记忆怎么写',
+        lead:'每次对话后，LLM 写入一条记忆包含两部分：用户问了什么（user_cue）和模型做了什么（text）。' },
+      { id:'embedding', group:'concept', title:'Embedding 模型：按意思找记忆',
+        lead:'每次用户问问题时，Embedding 模型会把语义相近的历史记忆找回来展示给 LLM。如果没有 Embedding 模型，也会自动回退到字符匹配模式！' },
+      { id:'decision', group:'concept', title:'判别模型：用逻辑关系校准召回',
+        lead:'判别模型用来判断不同事件之间是否有逻辑关联；如果有的话，召回时就会自动通过关联来校准召回的准确性！' },
+      { id:'cpu', group:'concept', title:'CPU 就能跑，不刚需显卡',
+        lead:'当然！这两个模型都能在 CPU 上直接运行，并不刚需 GPU！你可以自由选择本地或者云端 API 服务来使用，一句话就可以让你的 Agent 帮你配置一个好用的本地模型。' },
+      { id:'dreaming', group:'concept', title:'Dreaming：后台悄悄整理的助手',
+        lead:'Dreaming 是负责在后台悄悄整理你的偏好和项目需求的助手。它会阅读你新增的记忆片段来进行联想和整理！' },
+      { id:'archive', group:'ui', title:'档案：你的偏好与项目资料',
+        lead:'这里放着你的长期偏好和每个项目的背景资料，每次对话都会自动参考。平时不需要操心，想手动补充或改写随时点开就能编辑。' },
+      { id:'graph', group:'ui', title:'星图：一眼看清记忆脉络',
+        lead:'每颗光点是一条记忆，连线表示它们之间的逻辑关系。拖动平移、滚轮缩放，点开光点能看原文和前因后果；发现连错的线也能直接删掉。' },
+      { id:'workspace', group:'ui', title:'梦境与设置：审核整理、管理模型',
+        lead:'在「梦境」里随时审核后台整理出的变动，不满意一键驳回或让它重改，也能手动发起深度整理；在「设置」里管理三个模型、调整记忆预算或查看实时日志。' },
     ]
-
-    function intersectTourRects(a, b) {
-      return { left:Math.max(a.left, b.left), top:Math.max(a.top, b.top), right:Math.min(a.right, b.right), bottom:Math.min(a.bottom, b.bottom) }
-    }
-
-    // Fit the whole bubble beside the highlight if possible. A full-viewport
-    // canvas (or a tall card on a phone) leaves no natural gap: reserve a bottom
-    // strip for the bubble and illuminate the visible part above that strip.
-    function placeSpotlight(target, viewport, size) {
-      const inset = 10, gap = 10
-      const left = viewport.left + inset, right = viewport.right - inset
-      const top = viewport.top + inset, bottom = viewport.bottom - inset
-      const clamp = (n, from, to) => Math.max(from, Math.min(to, n))
-      const w = Math.min(size.width, right - left), h = Math.min(size.height, bottom - top)
-      const x = clamp((target.left + target.right - w) / 2, left, right - w)
-      const y = clamp((target.top + target.bottom - h) / 2, top, bottom - h)
-      if (target.right + gap + w <= right) return { x:target.right + gap, y, target }
-      if (target.left - gap - w >= left) return { x:target.left - gap - w, y, target }
-      if (target.bottom + gap + h <= bottom) return { x, y:target.bottom + gap, target }
-      if (target.top - gap - h >= top) return { x, y:target.top - gap - h, target }
-      // Prefer a scrollable card in the free strip before cutting the highlight.
-      const above = target.top - gap - top, below = bottom - target.bottom - gap
-      const onTop = above > below
-      const free = Math.max(above, below)
-      if (free >= Math.min(165, (bottom - top) * 0.42)) {
-        return { x, y:onTop ? top : target.bottom + gap, maxHeight:free, target }
-      }
-      // Large targets such as the canvas can leave no usable strip. Reserve a
-      // shelf for the card while keeping the remaining highlight strictly separate.
-      const room = onTop ? target.bottom - top : bottom - target.top
-      const maxHeight = Math.max(1, Math.floor(Math.min((bottom - top) * 0.60, room - gap - 1)))
-      const actualHeight = Math.min(h, maxHeight)
-      const bubbleY = onTop ? top : bottom - actualHeight
-      return { x, y:bubbleY, maxHeight, target: onTop
-        ? { ...target, top:Math.max(target.top, bubbleY + actualHeight + gap) }
-        : { ...target, bottom:Math.min(target.bottom, bubbleY - gap) } }
-    }
 
     function createSpaces(React) {
       const { createElement: h, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } = React
@@ -3555,11 +3587,235 @@ const eventmemTheme = (() => {
         }, [])
         return { root, glow }
       }
-      function Onboarding({ step, setStep, close, openModels, connected, root, locale, t }) {
-        const backdrop = useRef(null), panel = useRef(null), light = useRef(null), body = useRef(null)
+      function OnboardingArt({ id, t }) {
+        const svgProps = { viewBox:'0 0 420 190', className:'ems-onboarding-svg', role:'img', 'aria-hidden':true, 'data-onboarding-art':id }
+        const markerId = `onb-arr-${id}`
+        const arrowDef = (color, suffix = '') => h('marker', { id:`${markerId}${suffix}`, markerWidth:8, markerHeight:8, refX:6.5, refY:4, orient:'auto' },
+          h('path', { d:'M1,1 L7,4 L1,7 Z', fill:color }))
+        switch (id) {
+          case 'write':
+            return h('svg', svgProps,
+              h('defs', null, arrowDef('var(--em-accent)')),
+              h('g', null,
+                h('rect', { x:32, y:62, width:112, height:62, rx:14, className:'onb-card-accent' }),
+                h('path', { d:'M56,124 L48,140 L72,124', className:'onb-card-accent' }),
+                h('line', { x1:52, y1:83, x2:122, y2:83, className:'onb-skel' }),
+                h('line', { x1:52, y1:97, x2:104, y2:97, className:'onb-skel' }),
+                h('text', { x:88, y:113, textAnchor:'middle', className:'onb-sub' }, t('对话'))),
+              h('path', { d:'M146,84 C180,84 184,54 214,54', className:'onb-arrow', markerEnd:`url(#${markerId})` }),
+              h('path', { d:'M146,102 C180,102 184,132 214,132', className:'onb-arrow', markerEnd:`url(#${markerId})` }),
+              h('g', null,
+                h('rect', { x:222, y:26, width:166, height:58, rx:11, className:'onb-card' }),
+                h('rect', { x:236, y:39, width:72, height:18, rx:9, className:'onb-pill-accent' }),
+                h('text', { x:272, y:49, textAnchor:'middle', dominantBaseline:'middle', className:'onb-mono-accent' }, 'user_cue'),
+                h('text', { x:238, y:72, className:'onb-label' }, t('用户问了什么'))),
+              h('g', null,
+                h('rect', { x:222, y:104, width:166, height:58, rx:11, className:'onb-card' }),
+                h('rect', { x:236, y:117, width:46, height:18, rx:9, className:'onb-pill-lav' }),
+                h('text', { x:259, y:127, textAnchor:'middle', dominantBaseline:'middle', className:'onb-mono-lav' }, 'text'),
+                h('text', { x:238, y:150, className:'onb-label' }, t('模型做了什么'))))
+          case 'embedding':
+            return h('svg', svgProps,
+              h('defs', null,
+                arrowDef('#ef6b73', '-r'),
+                arrowDef('#e8c55a', '-y'),
+                arrowDef('var(--onb-dark-vec)', '-k')),
+              h('g', { transform:'translate(148,10)' },
+                h('rect', { x:0, y:0, width:124, height:32, rx:16, className:'onb-card' }),
+                h('line', { x1:18, y1:11, x2:30, y2:16, className:'onb-line' }),
+                h('line', { x1:18, y1:21, x2:30, y2:16, className:'onb-line' }),
+                h('circle', { cx:18, cy:11, r:3.2, fill:'var(--em-accent)' }),
+                h('circle', { cx:18, cy:21, r:3.2, fill:'var(--em-accent)' }),
+                h('circle', { cx:30, cy:16, r:3.6, fill:'#c9a6ff' }),
+                h('text', { x:44, y:17, dominantBaseline:'middle', className:'onb-title' }, 'Embedding')),
+              h('g', { className:'onb-axes' },
+                h('line', { x1:204, y1:122, x2:204, y2:54 }),
+                h('line', { x1:204, y1:122, x2:318, y2:150 }),
+                h('line', { x1:204, y1:122, x2:102, y2:162 }),
+                h('text', { x:204, y:49, textAnchor:'middle', className:'onb-axis-label' }, 'Z'),
+                h('text', { x:326, y:153, className:'onb-axis-label' }, 'X'),
+                h('text', { x:92, y:166, className:'onb-axis-label' }, 'Y')),
+              h('circle', { cx:204, cy:122, r:3.5, className:'onb-origin' }),
+              h('path', { d:'M274,77 Q289,86 286,98', fill:'none', stroke:'#e8c55a', strokeWidth:1.2, strokeDasharray:'3 2', opacity:.75 }),
+              h('line', { x1:204, y1:122, x2:278, y2:72, stroke:'#ef6b73', strokeWidth:2.6, strokeLinecap:'round', markerEnd:`url(#${markerId}-r)` }),
+              h('text', { x:290, y:70, dominantBaseline:'middle', fill:'#ef6b73', className:'onb-vec-label' }, t('苹果')),
+              h('line', { x1:204, y1:122, x2:292, y2:96, stroke:'#e8c55a', strokeWidth:2.6, strokeLinecap:'round', markerEnd:`url(#${markerId}-y)` }),
+              h('text', { x:304, y:97, dominantBaseline:'middle', fill:'#e8c55a', className:'onb-vec-label' }, t('香蕉')),
+              h('line', { x1:204, y1:122, x2:122, y2:156, className:'onb-dark-halo' }),
+              h('line', { x1:204, y1:122, x2:122, y2:156, stroke:'var(--onb-dark-vec)', strokeWidth:2.6, strokeLinecap:'round', markerEnd:`url(#${markerId}-k)` }),
+              h('text', { x:80, y:142, textAnchor:'middle', className:'onb-vec-dark' }, t('论文')))
+          case 'decision':
+            return h('svg', svgProps,
+              h('defs', null, arrowDef('#c9a6ff')),
+              h('g', { transform:'translate(160,12)' },
+                h('rect', { x:0, y:0, width:100, height:58, rx:14, className:'onb-card-lav' }),
+                h('g', { transform:'translate(50,29)', className:'onb-graph-mini' },
+                  h('line', { x1:-26, y1:-12, x2:0, y2:-18 }),
+                  h('line', { x1:0, y1:-18, x2:26, y2:-10 }),
+                  h('line', { x1:-26, y1:-12, x2:-14, y2:14 }),
+                  h('line', { x1:-14, y1:14, x2:14, y2:14 }),
+                  h('line', { x1:14, y1:14, x2:26, y2:-10 }),
+                  h('line', { x1:-26, y1:-12, x2:0, y2:0 }),
+                  h('line', { x1:26, y1:-10, x2:0, y2:0 }),
+                  h('line', { x1:0, y1:-18, x2:0, y2:0 }),
+                  h('line', { x1:-14, y1:14, x2:0, y2:0 }),
+                  h('line', { x1:14, y1:14, x2:0, y2:0 }),
+                  h('circle', { cx:-26, cy:-12, r:3.5, fill:'#6aa9ff' }),
+                  h('circle', { cx:0, cy:-18, r:3.5, fill:'#c9a6ff' }),
+                  h('circle', { cx:26, cy:-10, r:3.5, fill:'#63d19a' }),
+                  h('circle', { cx:-14, cy:14, r:3.5, fill:'#f0b46c' }),
+                  h('circle', { cx:14, cy:14, r:3.5, fill:'#6aa9ff' }),
+                  h('circle', { cx:0, cy:0, r:5.2, fill:'#c9a6ff' }))),
+              h('rect', { x:20, y:102, width:146, height:58, rx:11, className:'onb-card' }),
+              h('text', { x:93, y:132, textAnchor:'middle', dominantBaseline:'middle', className:'onb-card-text' }, t('周三下午开组会')),
+              h('rect', { x:254, y:102, width:146, height:58, rx:11, className:'onb-card-lav' }),
+              h('text', { x:327, y:132, textAnchor:'middle', dominantBaseline:'middle', className:'onb-card-text' }, t('组会改到周五上午')),
+              h('line', { x1:170, y1:131, x2:246, y2:131, stroke:'#c9a6ff', strokeWidth:2.6, strokeLinecap:'round', markerEnd:`url(#${markerId})` }),
+              h('rect', { x:186, y:106, width:48, height:19, rx:9.5, fill:'rgba(201,166,255,0.2)', stroke:'#c9a6ff', strokeWidth:1.1 }),
+              h('text', { x:210, y:116, textAnchor:'middle', dominantBaseline:'middle', fill:'#c9a6ff', className:'onb-badge-lav' }, t('原理') === 'How it works' ? 'Change' : '变更'))
+          case 'cpu':
+            return h('svg', svgProps,
+              h('defs', null, arrowDef('var(--em-accent)')),
+              h('g', null,
+                h('rect', { x:26, y:44, width:126, height:46, rx:12, className:'onb-card' }),
+                h('g', { transform:'translate(44,57)' },
+                  h('rect', { x:2, y:2, width:16, height:16, rx:3, className:'onb-icon-stroke' }),
+                  h('rect', { x:6, y:6, width:8, height:8, rx:1.5, fill:'var(--em-accent)', opacity:.75 }),
+                  h('line', { x1:6, y1:-1, x2:6, y2:2, className:'onb-icon-stroke' }),
+                  h('line', { x1:14, y1:-1, x2:14, y2:2, className:'onb-icon-stroke' }),
+                  h('line', { x1:6, y1:18, x2:6, y2:21, className:'onb-icon-stroke' }),
+                  h('line', { x1:14, y1:18, x2:14, y2:21, className:'onb-icon-stroke' }),
+                  h('line', { x1:-1, y1:6, x2:2, y2:6, className:'onb-icon-stroke' }),
+                  h('line', { x1:-1, y1:14, x2:2, y2:14, className:'onb-icon-stroke' }),
+                  h('line', { x1:18, y1:6, x2:21, y2:6, className:'onb-icon-stroke' }),
+                  h('line', { x1:18, y1:14, x2:21, y2:14, className:'onb-icon-stroke' })),
+                h('text', { x:76, y:68, dominantBaseline:'middle', className:'onb-title' }, t('本地 CPU'))),
+              h('g', null,
+                h('rect', { x:26, y:104, width:126, height:46, rx:12, className:'onb-card' }),
+                h('path', { d:'M49,132 h14 a5,5 0 0 0 0,-10 a6,6 0 0 0 -11,-2 a4,4 0 0 0 -3,12 z', className:'onb-icon-stroke' }),
+                h('text', { x:76, y:128, dominantBaseline:'middle', className:'onb-title' }, t('云端 API'))),
+              h('path', { d:'M154,67 C184,67 186,95 212,95', className:'onb-arrow-dash', markerEnd:`url(#${markerId})` }),
+              h('path', { d:'M154,127 C184,127 186,95 212,95', className:'onb-arrow-dash', markerEnd:`url(#${markerId})` }),
+              h('g', null,
+                h('rect', { x:220, y:62, width:168, height:66, rx:14, className:'onb-card-accent' }),
+                h('path', { d:'M248,128 L240,142 L264,128', className:'onb-card-accent' }),
+                h('text', { x:304, y:95, textAnchor:'middle', dominantBaseline:'middle', className:'onb-card-text' }, `“${t('帮我配个本地模型')}”`),
+                h('circle', { cx:382, cy:62, r:12, fill:'#63d19a' }),
+                h('path', { d:'M377,62 l3.5,3.5 l6.5,-7', fill:'none', stroke:'#0b1a12', strokeWidth:2.2, strokeLinecap:'round', strokeLinejoin:'round' })))
+          case 'dreaming':
+            return h('svg', svgProps,
+              h('defs', null, arrowDef('#c9a6ff')),
+              h('g', { transform:'translate(198,14)' },
+                h('path', { d:'M16,6 A11,11 0 1 0 26,20 A8.5,8.5 0 1 1 16,6 Z', fill:'#c9a6ff', opacity:.9 }),
+                h('circle', { cx:32, cy:8, r:1.8, fill:'#f0b46c' }),
+                h('circle', { cx:-2, cy:14, r:1.5, fill:'#6aa9ff' }),
+                h('circle', { cx:26, cy:24, r:1.2, fill:'#c9a6ff' })),
+              h('g', null,
+                h('rect', { x:28, y:52, width:100, height:28, rx:7, transform:'rotate(-4 78 66)', className:'onb-card' }),
+                h('line', { x1:40, y1:66, x2:110, y2:66, transform:'rotate(-4 78 66)', className:'onb-skel' }),
+                h('rect', { x:34, y:92, width:104, height:28, rx:7, transform:'rotate(3 86 106)', className:'onb-card' }),
+                h('line', { x1:46, y1:106, x2:120, y2:106, transform:'rotate(3 86 106)', className:'onb-skel' }),
+                h('rect', { x:26, y:132, width:96, height:28, rx:7, transform:'rotate(-2 74 146)', className:'onb-card' }),
+                h('line', { x1:38, y1:146, x2:102, y2:146, transform:'rotate(-2 74 146)', className:'onb-skel' })),
+              h('path', { d:'M140,66 C188,66 196,84 242,84', className:'onb-arrow-lav', markerEnd:`url(#${markerId})` }),
+              h('path', { d:'M144,106 C192,106 196,88 242,88', className:'onb-arrow-lav', opacity:.55 }),
+              h('path', { d:'M134,146 C188,146 196,134 242,134', className:'onb-arrow-lav', markerEnd:`url(#${markerId})` }),
+              h('g', null,
+                h('rect', { x:250, y:58, width:142, height:46, rx:11, className:'onb-card-lav' }),
+                h('circle', { cx:268, cy:81, r:4.5, fill:'#c9a6ff' }),
+                h('text', { x:282, y:82, dominantBaseline:'middle', className:'onb-title' }, t('用户偏好')),
+                h('rect', { x:250, y:116, width:142, height:46, rx:11, className:'onb-card-accent' }),
+                h('circle', { cx:268, cy:139, r:4.5, fill:'#6aa9ff' }),
+                h('text', { x:282, y:140, dominantBaseline:'middle', className:'onb-title' }, t('项目档案'))))
+          case 'archive':
+            return h('svg', svgProps,
+              h('g', null,
+                h('rect', { x:26, y:26, width:170, height:138, rx:13, className:'onb-card' }),
+                h('text', { x:44, y:49, className:'onb-title' }, t('用户偏好')),
+                h('rect', { x:42, y:64, width:138, height:24, rx:7, className:'onb-row' }),
+                h('line', { x1:54, y1:76, x2:136, y2:76, className:'onb-skel' }),
+                h('rect', { x:42, y:96, width:138, height:24, rx:7, className:'onb-row' }),
+                h('line', { x1:54, y1:108, x2:154, y2:108, className:'onb-skel' }),
+                h('rect', { x:42, y:128, width:138, height:24, rx:7, className:'onb-row' }),
+                h('line', { x1:54, y1:140, x2:118, y2:140, className:'onb-skel' })),
+              h('g', null,
+                h('rect', { x:216, y:26, width:84, height:63, rx:11, className:'onb-card-accent' }),
+                h('circle', { cx:232, cy:43, r:3.5, fill:'#6aa9ff' }),
+                h('text', { x:242, y:44, dominantBaseline:'middle', className:'onb-sub' }, t('项目')),
+                h('line', { x1:229, y1:62, x2:282, y2:62, className:'onb-skel' }),
+                h('line', { x1:229, y1:74, x2:266, y2:74, className:'onb-skel' }),
+                h('circle', { cx:292, cy:34, r:11, fill:'var(--em-accent)' }),
+                h('path', { d:'M288,38 l6.5,-6.5 l2,2 l-6.5,6.5 l-2.5,0.5 z', fill:'#0c0e12' }),
+                h('rect', { x:310, y:26, width:84, height:63, rx:11, className:'onb-card' }),
+                h('circle', { cx:326, cy:43, r:3.5, fill:'#c9a6ff' }),
+                h('text', { x:336, y:44, dominantBaseline:'middle', className:'onb-sub' }, t('项目')),
+                h('line', { x1:323, y1:62, x2:376, y2:62, className:'onb-skel' }),
+                h('line', { x1:323, y1:74, x2:354, y2:74, className:'onb-skel' }),
+                h('rect', { x:216, y:101, width:84, height:63, rx:11, className:'onb-card' }),
+                h('circle', { cx:232, cy:118, r:3.5, fill:'#63d19a' }),
+                h('text', { x:242, y:119, dominantBaseline:'middle', className:'onb-sub' }, t('项目')),
+                h('line', { x1:229, y1:137, x2:278, y2:137, className:'onb-skel' }),
+                h('line', { x1:229, y1:149, x2:260, y2:149, className:'onb-skel' }),
+                h('rect', { x:310, y:101, width:84, height:63, rx:11, className:'onb-card' }),
+                h('circle', { cx:326, cy:118, r:3.5, fill:'#f0b46c' }),
+                h('text', { x:336, y:119, dominantBaseline:'middle', className:'onb-sub' }, t('项目')),
+                h('line', { x1:323, y1:137, x2:368, y2:137, className:'onb-skel' }),
+                h('line', { x1:323, y1:149, x2:350, y2:149, className:'onb-skel' })))
+          case 'graph':
+            return h('svg', svgProps,
+              h('g', { className:'onb-graph-edges' },
+                h('line', { x1:64, y1:122, x2:126, y2:64 }),
+                h('line', { x1:126, y1:64, x2:208, y2:136 }),
+                h('line', { x1:64, y1:122, x2:154, y2:104 }),
+                h('line', { x1:126, y1:64, x2:154, y2:104, stroke:'#c9a6ff', strokeWidth:2.4, opacity:.95 }),
+                h('line', { x1:154, y1:104, x2:208, y2:136 }),
+                h('line', { x1:154, y1:104, x2:196, y2:52 })),
+              h('circle', { cx:154, cy:104, r:17, fill:'rgba(201,166,255,0.2)', stroke:'#c9a6ff', strokeWidth:1.3 }),
+              h('circle', { cx:64, cy:122, r:7, fill:'#6aa9ff' }),
+              h('circle', { cx:126, cy:64, r:8, fill:'#63d19a' }),
+              h('circle', { cx:196, cy:52, r:6.5, fill:'#f0b46c' }),
+              h('circle', { cx:208, cy:136, r:7, fill:'#ef7b7b' }),
+              h('circle', { cx:154, cy:104, r:8.5, fill:'#c9a6ff' }),
+              h('line', { x1:171, y1:100, x2:246, y2:96, stroke:'#c9a6ff', strokeWidth:1.4, strokeDasharray:'3 3' }),
+              h('g', null,
+                h('rect', { x:248, y:44, width:146, height:104, rx:12, className:'onb-card' }),
+                h('circle', { cx:266, cy:65, r:4, fill:'#c9a6ff' }),
+                h('text', { x:276, y:66, dominantBaseline:'middle', className:'onb-title' }, t('详情')),
+                h('line', { x1:262, y1:86, x2:374, y2:86, className:'onb-skel' }),
+                h('line', { x1:262, y1:100, x2:348, y2:100, className:'onb-skel' }),
+                h('rect', { x:262, y:116, width:76, height:20, rx:10, fill:'rgba(239,123,123,0.14)', stroke:'rgba(239,123,123,0.5)', strokeWidth:1 }),
+                h('text', { x:300, y:127, textAnchor:'middle', dominantBaseline:'middle', fill:'#ef7b7b', className:'onb-sub' }, t('删除连线'))))
+          default:
+            return h('svg', svgProps,
+              h('g', null,
+                h('rect', { x:26, y:28, width:174, height:134, rx:13, className:'onb-card' }),
+                h('text', { x:44, y:52, className:'onb-title' }, t('梦境审核')),
+                h('rect', { x:42, y:66, width:142, height:44, rx:9, className:'onb-row' }),
+                h('line', { x1:54, y1:82, x2:156, y2:82, className:'onb-skel' }),
+                h('line', { x1:54, y1:96, x2:128, y2:96, className:'onb-skel' }),
+                h('rect', { x:42, y:120, width:66, height:26, rx:13, fill:'rgba(99,209,154,0.16)', stroke:'rgba(99,209,154,0.55)', strokeWidth:1 }),
+                h('text', { x:75, y:134, textAnchor:'middle', dominantBaseline:'middle', fill:'#63d19a', className:'onb-sub' }, `✓ ${t('确认')}`),
+                h('rect', { x:116, y:120, width:68, height:26, rx:13, fill:'rgba(239,123,123,0.14)', stroke:'rgba(239,123,123,0.5)', strokeWidth:1 }),
+                h('text', { x:150, y:134, textAnchor:'middle', dominantBaseline:'middle', fill:'#ef7b7b', className:'onb-sub' }, `✕ ${t('驳回')}`)),
+              h('g', null,
+                h('rect', { x:220, y:28, width:174, height:134, rx:13, className:'onb-card' }),
+                h('text', { x:238, y:52, className:'onb-title' }, t('模型与后端')),
+                h('rect', { x:236, y:66, width:142, height:24, rx:12, className:'onb-row' }),
+                h('circle', { cx:252, cy:78, r:3.5, fill:'#6aa9ff' }),
+                h('text', { x:264, y:79, dominantBaseline:'middle', className:'onb-sub' }, 'Embedding'),
+                h('rect', { x:236, y:96, width:142, height:24, rx:12, className:'onb-row' }),
+                h('circle', { cx:252, cy:108, r:3.5, fill:'#c9a6ff' }),
+                h('text', { x:264, y:109, dominantBaseline:'middle', className:'onb-sub' }, t('关系判边')),
+                h('rect', { x:236, y:126, width:142, height:24, rx:12, className:'onb-row' }),
+                h('circle', { cx:252, cy:138, r:3.5, fill:'#63d19a' }),
+                h('text', { x:264, y:139, dominantBaseline:'middle', className:'onb-sub' }, t('梦境整理'))))
+        }
+      }
+      function Onboarding({ step, setStep, close, openModels, connected, t }) {
+        const backdrop = useRef(null), panel = useRef(null), body = useRef(null)
         const handlers = useRef({ close, setStep })
         handlers.current = { close, setStep }
-        const { title, lead, cards, tip, zhTip, space, target } = TOUR[step - 1]
+        const item = TOUR[step - 1]
         const action = (id, label, onClick, props) => button(t(label), { key:id, 'data-ems-onboarding-action':id, onClick, ...props })
         const move = delta => handlers.current.setStep(Math.max(1, Math.min(TOUR.length, step + delta)))
         const moveRef = useRef(move)
@@ -3603,102 +3859,32 @@ const eventmemTheme = (() => {
             ;(primary || node).focus({ preventScroll:true })
           }
         }, [step])
-        useLayoutEffect(() => {
-          if (!target) return undefined
-          const stage = root.current, overlay = backdrop.current, node = panel.current, ring = light.current
-          const view = node.ownerDocument.defaultView
-          let active = null, frame = null
-          const observer = view.ResizeObserver ? new view.ResizeObserver(() => schedule()) : null
-          const reset = () => {
-            ring.hidden = true
-            overlay.removeAttribute('data-spotlight')
-            node.style.removeProperty('--ems-tour-x'); node.style.removeProperty('--ems-tour-y'); node.style.removeProperty('--ems-tour-h')
-          }
-          const measure = () => {
-            const page = stage?.querySelector(`[data-space="${space}"][aria-hidden="false"]`)
-            const anchor = page?.querySelector(`[data-tour="${target}"]`) || null
-            if (anchor !== active) {
-              active?.removeAttribute('data-tour-active')
-              if (active) observer?.unobserve(active)
-              active = anchor
-              if (anchor) {
-                observer?.observe(anchor)
-                anchor.setAttribute('data-tour-active', '')
-                const box = anchor.getBoundingClientRect()
-                const scroll = anchor.closest('.ems-scroll')?.getBoundingClientRect()
-                if (scroll && (box.top < scroll.top || box.bottom > scroll.bottom || box.top < 0 || box.bottom > view.innerHeight)) {
-                  anchor.scrollIntoView?.({ block:'nearest', inline:'nearest', behavior:'instant' })
-                }
-              }
-            }
-            if (!anchor) { reset(); return }
-            const origin = overlay.getBoundingClientRect()
-            const viewport = { left:Math.max(0, origin.left), top:Math.max(0, origin.top),
-              right:Math.min(view.innerWidth, origin.right), bottom:Math.min(view.innerHeight, origin.bottom) }
-            const box = anchor.getBoundingClientRect()
-            const scroller = anchor.closest('.ems-scroll')?.getBoundingClientRect() || viewport
-            const bounds = intersectTourRects(intersectTourRects(scroller, viewport), stage.getBoundingClientRect())
-            const rect = intersectTourRects({ left:box.left - 4, right:box.right + 4, top:box.top - 4, bottom:box.bottom + 4 }, bounds)
-            if (rect.right <= rect.left || rect.bottom <= rect.top) { reset(); return }
-            const px = value => `${value}px`
-            const bubble = node.getBoundingClientRect()
-            const fullHeight = Math.max(bubble.height, node.scrollHeight + 2)
-            const position = placeSpotlight(rect, viewport, { width:bubble.width, height:fullHeight })
-            const cut = position.target
-            if (cut.right <= cut.left || cut.bottom <= cut.top) { reset(); return }
-            overlay.setAttribute('data-spotlight', '')
-            node.style.setProperty('--ems-tour-x', px(position.x - origin.left))
-            node.style.setProperty('--ems-tour-y', px(position.y - origin.top))
-            if (position.maxHeight) node.style.setProperty('--ems-tour-h', px(position.maxHeight))
-            else node.style.removeProperty('--ems-tour-h')
-            Object.assign(ring.style, { left:px(cut.left - origin.left), top:px(cut.top - origin.top), width:px(cut.right - cut.left), height:px(cut.bottom - cut.top) })
-            ring.hidden = false
-          }
-          function schedule() {
-            if (frame === null) frame = view.requestAnimationFrame(() => { frame = null; measure() })
-          }
-          observer?.observe(node); if (stage) observer?.observe(stage)
-          const mutations = new view.MutationObserver(schedule)
-          const content = stage?.querySelector('main')
-          if (content) mutations.observe(content, { subtree:true, childList:true, attributes:true, attributeFilter:['data-tour','aria-hidden','hidden'] })
-          view.addEventListener('resize', schedule)
-          view.addEventListener('scroll', schedule, true)
-          stage?.addEventListener('animationend', schedule)
-          measure()
-          return () => {
-            if (frame !== null) view.cancelAnimationFrame(frame)
-            mutations.disconnect(); observer?.disconnect()
-            active?.removeAttribute('data-tour-active')
-            view.removeEventListener('resize', schedule)
-            view.removeEventListener('scroll', schedule, true)
-            stage?.removeEventListener('animationend', schedule)
-            reset()
-          }
-        }, [step, target, space, root])
         const last = step === TOUR.length
-        return h('div', { className:'ems-onboarding-backdrop', ref:backdrop, 'data-ems-onboarding-backdrop':'', 'data-tour-mode':target ? 'spotlight' : 'center',
+        const pad = n => String(n).padStart(2, '0')
+        const groupLabel = item.group === 'concept' ? t('原理') : t('界面')
+        return h('div', { className:'ems-onboarding-backdrop', ref:backdrop, 'data-ems-onboarding-backdrop':'', 'data-tour-mode':'modal',
            onClick:event => { if (event.target === event.currentTarget) close() } },
-          h('div', { className:'ems-spotlight-ring', ref:light, 'aria-hidden':true, hidden:true, 'data-spotlight-for':target }),
           h('section', { ref:panel, className:'ems-card ems-onboarding-dialog', role:'dialog', 'aria-modal':true, 'aria-label':t('记忆后台使用指南'), tabIndex:-1 },
-            h('header', null,
+            h('header', { className:'ems-onboarding-head' },
               h('div', { className:'ems-onboarding-top' },
-                h('span', { className:'ems-mono ems-dim' }, `0${step} / 0${TOUR.length}`),
+                h('span', { className:'ems-mono ems-dim ems-onboarding-count' }, `${pad(step)} / ${pad(TOUR.length)}`),
+                h('span', { className:'ems-onboarding-group', 'data-onboarding-group':item.group }, groupLabel),
                 h('div', { className:'ems-onboarding-dots', role:'group', 'aria-label':t('引导步骤') }, TOUR.map(({ title:label }, i) => {
                   const n = i + 1
                   return button(n, { key:n, 'data-ems-onboarding-step':String(n), 'aria-current':step === n ? 'step' : undefined,
                     'aria-label':t('第 {step} 步：{title}').replace('{step}', n).replace('{title}', t(label)), onClick:() => setStep(n) })
                 })),
                 button('×', { 'aria-label':t('关闭'), 'data-ems-onboarding-action':'close', onClick:close })),
-              h('h2', { 'aria-live':'polite', 'aria-atomic':true }, t(title))),
+              h('div', { className:'ems-onboarding-progress', 'aria-hidden':true },
+                h('i', { style:{ width:`${(step / TOUR.length) * 100}%` } }))),
             h('div', { ref:body, className:'ems-onboarding-body', 'data-onboarding-step':step },
-              lead ? h('p', null, t(lead)) : null,
-              cards?.map(([label, description]) => h('div', { key:label, className:'ems-onboarding-item' }, h('strong', null, t(label)), dim(t(description)))),
-              tip ? h('div', { className:'ems-onboarding-item' }, h('strong', null, t('试试这样点')), dim(locale === 'en' || !zhTip ? t(tip) : zhTip)) : null,
-              target === 'graph-canvas' ? dim(t('星图暂未显示；连接服务或等图表载入后即可探索。'), { className:'ems-dim ems-spotlight-wait' }) : null),
+              h('div', { className:'ems-onboarding-art' }, h(OnboardingArt, { id:item.id, t })),
+              h('h2', { 'aria-live':'polite', 'aria-atomic':true }, t(item.title)),
+              h('p', { className:'ems-onboarding-lead' }, t(item.lead))),
             h('footer', { className:'ems-onboarding-actions' },
-              last ? action('finish', '先自己逛逛', close) : action('skip', '跳过引导', close),
+              last ? action('finish', '开始使用', close) : action('skip', '跳过引导', close),
               h('div', null, action('prev', '上一步', () => move(-1), { disabled:step === 1 }),
-                last ? action('settings', connected ? '立即打开模型配置' : '先连接记忆服务', openModels, { className:'ems-button strong' })
+                last ? action('settings', connected ? '去配置模型' : '先连接记忆服务', openModels, { className:'ems-button strong' })
                   : action('next', '下一步', () => move(1), { className:'ems-button strong' })))))
       }
       function ConsoleSpaces({ api, t:translate, language, host, mode, setTheme, cycleTheme, health, offline, status, restart, restartPending, restartState, shutdown, shutdownPending, shutdownState, shutdownRequested = false, notify, renderControl, renderGraph, setupNeeded, configVersion, onboardingReady = false }) {
@@ -3864,13 +4050,7 @@ const eventmemTheme = (() => {
           if (key !== 'settings') { setRequested(null); setFocusDreaming(null) }
         }
         const goToTourStep = step => {
-          const destination = TOUR[step - 1]?.space
-          if (destination) choose(destination, false)
-          if (destination === 'graph') setIntent({ tour:true, locale, seq:++serial.current })
-          else setIntent(current => current?.tour ? null : current)
-          if (destination === 'settings') setRequested({ id:null })
-          if (destination !== 'settings') setFocusDreaming(null)
-          setTourStep(step)
+          setTourStep(Math.max(1, Math.min(TOUR.length, step)))
         }
         const configureFromGuide = () => {
           closeGuide()
@@ -3943,10 +4123,10 @@ const eventmemTheme = (() => {
             h('p', null, t('停止 eventmem 服务？服务会先处理完正在进行的工作，然后退出，且不会自动重新启动。')),
             h('div', { className:'ems-dialog-actions' }, button(t('取消'), { onClick:() => dismiss() }),
               button(t('停止服务'), { className:'ems-button strong ems-pref-danger', disabled:stopping, onClick:() => dismiss(() => { setConfirmShutdown(false); runShutdown() }) })))) : null,
-          tourStep ? h(Onboarding, { step:tourStep, setStep:goToTourStep, close:closeGuide, openModels:configureFromGuide, connected:onboardingReady, root:projection.root, locale, t }) : null,
+          tourStep ? h(Onboarding, { step:tourStep, setStep:goToTourStep, close:closeGuide, openModels:configureFromGuide, connected:onboardingReady, t }) : null,
           h('main', { className:'ems-stage' },
             space === 'archive' || transition?.from === 'archive' ? h('div', { ...pageProps('archive'), className:'ems-space-page' },
-              h(Archive, { api, t, locale, version:health?.instance_id, jump, tourStep, notify })) : null,
+              h(Archive, { api, t, locale, version:health?.instance_id, jump, notify })) : null,
             graphSeen ? h('div', { ...pageProps('graph'), className:'ems-space-page ems-atlas' }, renderGraph(intent?.tour ? { ...intent, locale } : intent)) : null,
             space === 'dreaming' || transition?.from === 'dreaming' ? h('div', { ...pageProps('dreaming'), className:'ems-space-page' },
               h(DreamingPage, { api, t, locale, version:`${health?.instance_id}:${configVersion}`, notify, openSettings:openDreamSettings, onRunning:setDreamRun })) : null,

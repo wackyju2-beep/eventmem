@@ -222,69 +222,70 @@ function runConsole(t, {
 function assertStep(ui, n) {
   assert.ok(ui.dialog(), 'onboarding dialog renders')
   assert.equal(ui.dialog().getAttribute('aria-modal'), 'true')
+  assert.equal(ui.find('[data-ems-onboarding-backdrop]').dataset.tourMode, 'modal')
   assert.equal(ui.find('[aria-current="step"]').dataset.emsOnboardingStep, String(n))
-  assert.match(ui.dialog().textContent, /04/)
+  assert.match(ui.dialog().textContent, new RegExp(`0${n} / 08`))
+  const svg = ui.dialog().querySelector('[data-onboarding-art]')
+  assert.ok(svg && svg.tagName.toLowerCase() === 'svg', `step ${n} renders inline SVG`)
 }
 
 const activeTab = (ui, tab) => ui.find(`.ems-command [data-segment="${tab}"]`).getAttribute('aria-pressed') === 'true'
-async function assertSpotlight(ui, tab, target) {
-  assert.ok(activeTab(ui, tab), `actual ${tab} tab selected`)
-  const selector = `[data-space="${tab}"][aria-hidden="false"] [data-tour="${target}"][data-tour-active]`
-  await ui.waitFor(() => ui.find(selector), `highlights actual ${target}`)
-  const ring = ui.find(`[data-spotlight-for="${target}"]`)
-  assert.ok(ring && !ring.hidden, 'ring actually positioned')
-  const [x,y,h] = ['x','y','h'].map(key => parseFloat(ui.dialog().style.getPropertyValue(`--ems-tour-${key}`)))
-  const edges = ['left','top','width','height'].map(key => parseFloat(ring.style[key]))
-  assert.ok([x,y,...edges].every(Number.isFinite))
-  const [left,top,width,height] = edges
-  const fullHeight = ui.dialog().getBoundingClientRect().height
-  const bubbleHeight = Math.min(fullHeight, h || fullHeight)
-  const bubbleWidth = Math.min(ui.window.innerWidth-20, 350)
-  assert.ok(x >= 0 && y >= 0 && x+bubbleWidth <= ui.window.innerWidth && y+bubbleHeight <= ui.window.innerHeight)
-  assert.ok(x >= left+width || x+bubbleWidth <= left || y >= top+height || y+bubbleHeight <= top, 'bubble does not overlap highlight')
-}
 
 for (const host of ['dsh', 'hermes']) {
-  test(`${host} tour: four steps switch real pages and illuminate real controls`, async t => {
+  test(`${host} tour: eight illustrated modal steps cover concepts and console spaces`, async t => {
     const ui = runConsole(t, { host })
     await ui.mount()
     await ui.waitFor(ui.dialog, 'connected tour appears')
     assertStep(ui, 1)
-    assert.match(ui.dialog().textContent, /档案：记住你的习惯与项目/)
-    assert.match(ui.dialog().textContent, /长期偏好.*项目.*每次聊天/s)
-    assert.equal(ui.find('[data-tour-active]')?.dataset.tour, 'preferences')
+    assert.match(ui.dialog().textContent, /原理/)
+    assert.match(ui.dialog().textContent, /记忆怎么写/)
+    assert.match(ui.dialog().textContent, /user_cue.*text/s)
     assert.ok(ui.dialog().contains(ui.document.activeElement), 'focus enters the guide')
     await ui.key('ArrowLeft')
     assertStep(ui, 1)
+
     await ui.key('ArrowRight')
     assertStep(ui, 2)
-    await assertSpotlight(ui, 'graph', 'graph-canvas')
-    assert.match(ui.dialog().textContent, /星图：看看记忆怎么连起来/)
-    assert.match(ui.dialog().textContent, /每个光点是一条记忆/)
-    assert.ok(ui.find('canvas[data-tour-active]'), 'guide opens the real graph beyond its entrance')
+    assert.match(ui.dialog().textContent, /Embedding 模型：按意思找记忆/)
+    assert.match(ui.dialog().textContent, /苹果/)
+    assert.match(ui.dialog().textContent, /香蕉/)
+    assert.match(ui.dialog().textContent, /论文/)
+
     await ui.action('next')
     assertStep(ui, 3)
-    await assertSpotlight(ui, 'dreaming', 'dream-review')
-    assert.match(ui.dialog().textContent, /梦境：让记忆自己整理/)
-    assert.match(ui.dialog().textContent, /自动整理的结果会先直接生效.*待审核.*深度整理会先生成提案/s)
-    assert.equal(ui.find('[data-tour="preferences"][data-tour-active]'), null)
+    assert.match(ui.dialog().textContent, /判别模型：用逻辑关系校准召回/)
+    assert.match(ui.dialog().querySelector('svg').innerHTML, /#c9a6ff/i)
+    assert.match(ui.dialog().querySelector('svg').textContent, /变更/)
+
     await ui.action('next')
     assertStep(ui, 4)
-    await assertSpotlight(ui, 'settings', 'models-runtime')
-    assert.ok(activeTab(ui, 'settings'))
-    assert.match(ui.dialog().textContent, /设置：连接模型与服务/)
-    assert.match(ui.dialog().textContent, /管理整理设置.*模型后端.*记忆预算/s)
-    Object.assign(ui.window, { innerWidth:360, innerHeight:520 })
-    ui.window.dispatchEvent(new ui.window.Event('resize'))
-    await ui.waitFor(() => parseFloat(ui.dialog().style.getPropertyValue('--ems-tour-x')) <= 10, 'spotlight remeasures at phone size')
-    await assertSpotlight(ui, 'settings', 'models-runtime')
-    assert.ok(parseFloat(ui.dialog().style.getPropertyValue('--ems-tour-h')) < 290, 'scrollable bubble fits beside a short phone-sized target')
+    assert.match(ui.dialog().textContent, /CPU 就能跑，不刚需显卡/)
+
+    await ui.action('next')
+    assertStep(ui, 5)
+    assert.match(ui.dialog().textContent, /Dreaming：后台悄悄整理的助手/)
+
+    await ui.action('next')
+    assertStep(ui, 6)
+    assert.match(ui.dialog().textContent, /界面/)
+    assert.match(ui.dialog().textContent, /档案：你的偏好与项目资料/)
+
+    await ui.action('next')
+    assertStep(ui, 7)
+    assert.match(ui.dialog().textContent, /星图：一眼看清记忆脉络/)
+
+    await ui.action('next')
+    assertStep(ui, 8)
+    assert.match(ui.dialog().textContent, /梦境与设置：审核整理、管理模型/)
+    assert.match(ui.find('[data-ems-onboarding-action="settings"]').textContent, /去配置模型/)
+    assert.match(ui.find('[data-ems-onboarding-action="finish"]').textContent, /开始使用/)
+
     await ui.key('ArrowRight')
-    assertStep(ui, 4)
+    assertStep(ui, 8)
     await ui.key('Escape')
     await ui.waitFor(() => !ui.dialog(), 'Escape dismisses the guide')
     assert.equal(ui.window.localStorage.getItem(KEY), 'done')
-    assert.ok(activeTab(ui, 'settings'))
+    assert.ok(activeTab(ui, 'archive'), 'modal paging does not switch tabs')
     await ui.remount()
     assert.equal(ui.dialog(), null)
     await ui.click('.ems-command [data-segment="settings"]')
@@ -297,9 +298,9 @@ for (const host of ['dsh', 'hermes']) {
     assert.equal(ui.document.activeElement, ui.find('[data-ems-onboarding-step="1"]'))
     await ui.key('Tab', { shiftKey:true })
     assert.equal(ui.document.activeElement, next)
-    await ui.step(4)
+    await ui.step(8)
     await ui.key('ArrowRight')
-    assertStep(ui, 4)
+    assertStep(ui, 8)
     await ui.action('finish')
     assert.equal(ui.dialog(), null)
     assert.equal(ui.document.activeElement, ui.find(GUIDE), 'manual close restores focus to Guide')
@@ -314,13 +315,21 @@ for (const host of ['dsh', 'hermes']) {
     assert.match(ui.find(GUIDE).textContent, /Guide/)
     await ui.click(GUIDE)
     assertStep(ui, 1)
-    assert.match(ui.dialog().textContent, /Archive: your habits and projects/)
-    for (let step = 1; step <= 4; step++) {
+    assert.match(ui.dialog().textContent, /How it works/)
+    assert.match(ui.dialog().textContent, /How memories are saved/)
+    for (let step = 1; step <= 8; step++) {
       await ui.step(step)
       assertStep(ui, step)
       assert.doesNotMatch(ui.dialog().textContent, /hf-mirror|China|embedding_only|\(recommended\)|decision\.backends/i)
-      if (step === 4) assert.match(ui.dialog().textContent, /Settings: connect models and services.*Models & backends/s)
+      if (step === 3) {
+        assert.match(ui.dialog().querySelector('svg').innerHTML, /#c9a6ff/i)
+        assert.match(ui.dialog().querySelector('svg').textContent, /Change/)
+      }
+      if (step === 6) assert.match(ui.dialog().textContent, /Console/)
+      if (step === 8) assert.match(ui.dialog().textContent, /Dreaming & Settings: review and configure/)
     }
+    assert.match(ui.find('[data-ems-onboarding-action="settings"]').textContent, /Configure models/)
+    assert.match(ui.find('[data-ems-onboarding-action="finish"]').textContent, /Get started/)
     ui.window.localStorage.removeItem(KEY)
     await ui.action('settings')
     await ui.waitFor(() => !ui.dialog(), 'CTA closes the tour')
@@ -370,7 +379,7 @@ test('DSH Guide can open manually in Setup and all dismissal controls mark it re
   }
   assert.ok(ui.find('[data-retest="setup"]'))
   await ui.click(GUIDE)
-  await ui.step(4)
+  await ui.step(8)
   ui.window.localStorage.removeItem(KEY)
   await ui.action('settings')
   await ui.waitFor(() => !ui.dialog(), 'offline CTA closes the guide')
@@ -473,127 +482,15 @@ for (const host of ['dsh', 'hermes']) {
       assert.equal(stopButton.disabled, true, 'stop stays disabled while stopped')
     })
 
-    test(`${host} (${lang}): Spotlight examples render only on matching empty steps and remove on leave/close/data`, async t => {
+    test(`${host} (${lang}): Centered modal never renders empty-state spotlight examples underneath`, async t => {
       const ui = runConsole(t, { host, lang })
       await ui.mount()
       await ui.waitFor(ui.dialog, 'tour opens')
-
-      // Step 1 (Archive): empty prefs and projects show read-only samples together.
-      await ui.waitFor(() => ui.document.querySelectorAll('[data-tour-example="preferences"]').length === 2, 'Step 1 shows 2 sample prefs')
-      const prefs = [...ui.document.querySelectorAll('[data-tour-example="preferences"]')]
-      for (const el of prefs) {
-        assert.equal(el.tagName, 'DIV', 'decorative noninteractive div')
-        assert.ok(el.classList.contains('ems-example'))
-        assert.match(el.textContent, lang === 'en' ? /Work style|Code style/ : /工作习惯|代码风格/)
-        assert.match(el.textContent, /1/)
-      }
-      const prefText = prefs.map(el => el.textContent).join('\n')
-      assert.doesNotMatch(prefText, lang === 'en' ? /concise|Python/i : /精简|Python/)
-      await ui.waitFor(() => ui.document.querySelectorAll('[data-tour-example="projects"]').length === 2, 'Step 1 shows 2 sample project cards')
-      const projs = [...ui.document.querySelectorAll('[data-tour-example="projects"]')]
-      for (const el of projs) {
-        assert.equal(el.tagName, 'DIV')
-        assert.ok(el.classList.contains('ems-example'))
-        assert.match(el.textContent, lang === 'en' ? /Example/ : /示例/)
-        assert.match(el.textContent, /\d+/)
-      }
-      prefs[0].click()
-      assert.equal(ui.fixtureState.requests.some(r => r.route === 'mem/front/preferences' && r.method === 'POST'), false, 'no write on example click')
-
-      // Step 2 (Star Map): Archive examples gone; empty canvas overlay appears.
-      await ui.step(2)
-      assert.equal(ui.find('[data-tour-example="preferences"]'), null, 'Archive examples removed immediately')
-      assert.equal(ui.find('[data-tour-example="projects"]'), null, 'Archive project examples removed immediately')
-      await ui.waitFor(() => ui.find('[data-tour-example="graph"]'), 'Step 2 empty canvas overlay appears')
-      const overlay = ui.find('[data-tour-example="graph"]')
-      assert.match(overlay.textContent, lang === 'en' ? /Example/ : /示例/)
-      assert.match(overlay.textContent, lang === 'en' ? /No memories yet/ : /暂无记忆/)
-      const circles = overlay.querySelectorAll('svg circle')
-      const lines = overlay.querySelectorAll('svg line')
-      assert.ok(circles.length >= 4 && circles.length <= 5, '4-5 themed SVG nodes')
-      assert.ok(lines.length >= 4, 'themed SVG edges')
-      assert.match(circles[0].getAttribute('fill'), /var\(--em-kind-/)
-
-      // Steps 3 and 4 have no examples; the graph overlay is gone after leaving.
-      await ui.step(3)
-      assert.equal(ui.find('[data-tour-example]'), null, 'Dreaming step has no examples')
-      await ui.step(4)
-      assert.equal(ui.find('[data-tour-example]'), null, 'Settings step has no examples')
-
-      // Closing the tour removes any examples immediately.
-      await ui.action('close')
-      assert.equal(ui.find('[data-tour-example]'), null, 'closing guide removes all examples')
-    })
-
-    test(`${host} (${lang}): unconfigured empty prefs keep the real notice beside the samples`, async t => {
-      const ui = runConsole(t, {
-        host, lang,
-        archiveData: { preferences:{ configured:false, text:'' }, projects:[], sessions:[] },
-      })
-      await ui.mount()
-      await ui.waitFor(ui.dialog, 'tour opens')
-      await ui.waitFor(() => ui.document.querySelectorAll('[data-tour-example="preferences"]').length === 2, 'both samples visible')
-      const notice = ui.find('.ems-example-note')
-      assert.ok(notice, 'real empty notice stays visible beside the examples')
-      assert.match(notice.textContent, lang === 'en' ? /No front-memory directory is configured/ : /未配置前置记忆目录/)
-      assert.equal(ui.fixtureState.requests.some(r => r.route === 'mem/front/preferences' && r.method === 'POST'), false, 'samples never write')
-    })
-
-    test(`${host} (${lang}): Spotlight examples stay hidden when loading, errored, or merely filtered`, async t => {
-      // Loading (pending archive & graph promises) -> no examples
-      let resolveArchive, resolveGraph
-      const loadingUi = runConsole(t, {
-        host, lang,
-        archiveData: () => new Promise(r => { resolveArchive = r }),
-        graphData: () => new Promise(r => { resolveGraph = r }),
-      })
-      await loadingUi.mount()
-      await loadingUi.waitFor(loadingUi.dialog, 'tour opens')
-      await loadingUi.step(1)
-      assert.equal(loadingUi.find('[data-tour-example="preferences"]'), null, 'no pref example while loading')
-      assert.equal(loadingUi.find('[data-tour-example="projects"]'), null, 'no project example while loading')
-      await loadingUi.step(2)
-      assert.equal(loadingUi.find('[data-tour-example="graph"]'), null, 'no graph example while loading')
-      await loadingUi.step(3)
-      assert.equal(loadingUi.find('[data-tour-example]'), null, 'no examples on Dreaming while loading')
-      // Resolve with real data -> still no examples
-      await act(async () => {
-        resolveArchive({ preferences:{ text:'- real pref\n' }, projects:[{ id:1, name:'real-proj', events:1, last:1700000000, created_ts:1700000000 }], sessions:[] })
-        resolveGraph({ events:[{ id:1, ts:100, kind:'决定', text:'real atom', project:'real-proj', project_id:1, session:'s1' }], edges:[], positions:[], projects:[{ id:1, name:'real-proj', status:'active' }] })
-      })
-      await loadingUi.step(1)
-      assert.equal(loadingUi.find('[data-tour-example]'), null, 'no examples when real data arrives')
-
-      // Error -> no examples
-      const errUi = runConsole(t, { host, lang, archiveData: new Error('archive err'), graphData: new Error('graph err') })
-      await errUi.mount()
-      await errUi.waitFor(errUi.dialog, 'tour opens')
-      await errUi.step(1)
-      await errUi.waitFor(() => /archive err/.test(errUi.document.body.textContent), 'archive error rendered')
-      assert.equal(errUi.find('[data-tour-example]'), null, 'no example on archive error')
-      await errUi.step(2)
-      await errUi.waitFor(() => /graph err/.test(errUi.document.body.textContent), 'graph error rendered')
-      assert.equal(errUi.find('[data-tour-example]'), null, 'no example on graph error')
-
-      // Real graph events filtered to 0 visible nodes -> NO Step 2 example
-      const filteredUi = runConsole(t, {
-        host, lang, seen:true,
-        graphData: { events:[{ id:1, ts:100, kind:'决定', text:'real atom', project:'alpha', project_id:1, session:'s1' }], edges:[], positions:[], projects:[{ id:1, name:'alpha', status:'active' }] },
-      })
-      await filteredUi.mount()
-      await filteredUi.click('.ems-command [data-segment="graph"]')
-      await filteredUi.waitFor(() => filteredUi.find('.em-atlas-card[data-active="true"]'), 'graph entry loads')
-      await filteredUi.click('.em-atlas-day:not([disabled])')
-      await filteredUi.waitFor(() => filteredUi.find('canvas[data-tour="graph-canvas"]'), 'enters graph canvas')
-      // Filter out the only kind ('决定') so visible atoms = 0 while real events = 1
-      await act(async () => {
-        filteredUi.find('.em-atlas-kinds button')?.click()
-      })
-      await filteredUi.waitFor(() => filteredUi.find('.em-atlas-empty'), 'filtered empty state appears')
-      await filteredUi.click('.ems-command [data-segment="settings"]')
-      await filteredUi.click(GUIDE)
-      await filteredUi.step(2)
-      assert.equal(filteredUi.find('[data-tour-example="graph"]'), null, 'filtered empty graph must NOT show example overlay')
+      assert.equal(ui.find('[data-tour-example]'), null, 'no spotlight examples on step 1')
+      await ui.step(6)
+      assert.equal(ui.find('[data-tour-example]'), null, 'no spotlight examples on archive step')
+      await ui.step(7)
+      assert.equal(ui.find('[data-tour-example]'), null, 'no spotlight examples on graph step')
     })
   }
 }

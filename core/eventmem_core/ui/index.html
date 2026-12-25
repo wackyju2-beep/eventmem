@@ -958,21 +958,26 @@
   <div class="onboarding-spotlight" id="onboarding-spotlight" hidden aria-hidden="true"></div>
   <div class="modal modal-onboarding" id="onboarding-dialog" role="dialog" aria-modal="true" aria-label="eventmem 使用指南" tabindex="-1">
     <div class="onboarding-progress">
-      <span class="pill onboarding-count" id="onboarding-count">01 / 04</span>
+      <span class="pill onboarding-count" id="onboarding-count">01 / 08</span>
+      <span class="pill onboarding-group" id="onboarding-group" data-onboarding-group="concept">原理</span>
       <div class="onboarding-dots" role="group" aria-label="指南步骤">
         <button type="button" class="onboarding-dot on" data-ems-onboarding-step="1" aria-label="第 1 步" aria-current="step">1</button>
         <button type="button" class="onboarding-dot" data-ems-onboarding-step="2" aria-label="第 2 步">2</button>
         <button type="button" class="onboarding-dot" data-ems-onboarding-step="3" aria-label="第 3 步">3</button>
         <button type="button" class="onboarding-dot" data-ems-onboarding-step="4" aria-label="第 4 步">4</button>
+        <button type="button" class="onboarding-dot" data-ems-onboarding-step="5" aria-label="第 5 步">5</button>
+        <button type="button" class="onboarding-dot" data-ems-onboarding-step="6" aria-label="第 6 步">6</button>
+        <button type="button" class="onboarding-dot" data-ems-onboarding-step="7" aria-label="第 7 步">7</button>
+        <button type="button" class="onboarding-dot" data-ems-onboarding-step="8" aria-label="第 8 步">8</button>
       </div>
-      <div class="bar onboarding-bar" aria-hidden="true"><i id="onboarding-bar" style="width:25%"></i></div>
+      <div class="bar onboarding-bar" aria-hidden="true"><i id="onboarding-bar" style="width:12.5%"></i></div>
       <button type="button" class="btn ghost onboarding-close" id="onboarding-close" data-ems-onboarding-action="close" aria-label="关闭">✕</button>
     </div>
+    <div class="onboarding-body" id="onboarding-body"></div>
     <div class="onboarding-head">
-      <h2 id="onboarding-title" aria-live="polite" aria-atomic="true">欢迎使用 eventmem</h2>
+      <h2 id="onboarding-title" aria-live="polite" aria-atomic="true">记忆怎么写</h2>
       <p class="sub" id="onboarding-lead"></p>
     </div>
-    <div class="onboarding-body" id="onboarding-body"></div>
     <div class="acts onboarding-acts">
       <div class="row">
         <button type="button" class="btn ghost" id="onboarding-skip" data-ems-onboarding-action="skip">跳过</button>
@@ -980,8 +985,8 @@
       </div>
       <div class="row">
         <button type="button" class="btn primary" id="onboarding-next" data-ems-onboarding-action="next">下一步</button>
-        <button type="button" class="btn primary" id="onboarding-settings" data-ems-onboarding-action="settings" hidden>立即打开设置</button>
-        <button type="button" class="btn" id="onboarding-finish" data-ems-onboarding-action="finish" hidden>先自己逛逛</button>
+        <button type="button" class="btn primary" id="onboarding-settings" data-ems-onboarding-action="settings" hidden>去配置模型</button>
+        <button type="button" class="btn" id="onboarding-finish" data-ems-onboarding-action="finish" hidden>开始使用</button>
       </div>
     </div>
   </div>

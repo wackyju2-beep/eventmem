@@ -1339,8 +1339,8 @@ function renderArchive() {
   const projects = archiveData?.projects || [];
   const archiveReady = Boolean(archiveData) && !archiveLoading && !archiveError;
   const rawPrefsText = typeof prefs?.text === "string" ? prefs.text : "";
-  const showPrefsExample = onboardingOpen && onboardingStep === 0 && archiveLayer === "preferences" && archiveReady && archivePrefNotes.length === 0 && !rawPrefsText.trim();
-  const showProjectsExample = onboardingOpen && onboardingStep === 0 && archiveReady && projects.length === 0;
+  const showPrefsExample = false;
+  const showProjectsExample = false;
   const SAMPLE_PREFS = [
     [t("工作习惯", "Work style"), t("结论先行，回复尽量精简直接", "Lead with the conclusion; keep replies concise")],
     [t("代码风格", "Code style"), t("脚本和工具默认优先使用 Python", "Default to Python for scripts and tooling")],
@@ -4770,8 +4770,7 @@ function drawGraph() {
   }
   const statusEl = $("graph-status");
   const wrapEl = $("graph-canvas-wrap");
-  const showTourExample = onboardingOpen && onboardingStep === 1
-    && Boolean(graphState.data) && !graphState.loading && !graphState.error && graphState.nodes.length === 0;
+  const showTourExample = false;
   let tourOverlay = $("graph-tour-empty");
   if (showTourExample && wrapEl) {
     if (!tourOverlay) {
@@ -6585,8 +6584,12 @@ function applyLanguage(nextLang) {
   if ($("onboarding-skip")) $("onboarding-skip").textContent = t("跳过", "Skip");
   if ($("onboarding-prev")) $("onboarding-prev").textContent = t("上一步", "Back");
   if ($("onboarding-next")) $("onboarding-next").textContent = t("下一步", "Next");
-  if ($("onboarding-settings")) $("onboarding-settings").textContent = t("立即打开设置", "Open settings now");
-  if ($("onboarding-finish")) $("onboarding-finish").textContent = t("先自己逛逛", "Explore on my own");
+  if ($("onboarding-settings")) $("onboarding-settings").textContent = t("去配置模型", "Configure models");
+  if ($("onboarding-finish")) $("onboarding-finish").textContent = t("开始使用", "Get started");
+  if ($("onboarding-group") && onboardingOpen) {
+    const spec = ONBOARDING_STEPS[onboardingStep];
+    if (spec) $("onboarding-group").textContent = spec.group === "concept" ? t("原理", "How it works") : t("界面", "Console");
+  }
   const en = uiLang === "en";
   const ph = (id, zh, enText) => { if ($(id)) $(id).placeholder = en ? enText : zh; };
   ph("graph-search-input", "搜索记忆或输入 #12", "Search memories or enter #12");
@@ -6655,133 +6658,270 @@ api("/api/i18n").then((r) => {
 
 const ONBOARDING_KEY = "eventmem.onboarding.v1";
 
+function onboardingSvg(id, en) {
+  const m = `web-onb-arr-${id}`;
+  const arrowDef = (color, suffix = "") =>
+    `<marker id="${m}${suffix}" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7 Z" fill="${color}"/></marker>`;
+  const L = (zh, enText) => (en ? enText : zh);
+  const wrap = (inner) =>
+    `<div class="onboarding-art" data-onboarding-art="${id}"><svg viewBox="0 0 420 190" class="onboarding-svg" role="img" aria-hidden="true">${inner}</svg></div>`;
+  switch (id) {
+    case "write":
+      return wrap(`<defs>${arrowDef("var(--accent)")}</defs>
+        <g><rect x="32" y="62" width="112" height="62" rx="14" class="onb-card-accent"/>
+          <path d="M56,124 L48,140 L72,124" class="onb-card-accent"/>
+          <line x1="52" y1="83" x2="122" y2="83" class="onb-skel"/>
+          <line x1="52" y1="97" x2="104" y2="97" class="onb-skel"/>
+          <text x="88" y="113" text-anchor="middle" class="onb-sub">${L("对话", "Chat")}</text></g>
+        <path d="M146,84 C180,84 184,54 214,54" class="onb-arrow" marker-end="url(#${m})"/>
+        <path d="M146,102 C180,102 184,132 214,132" class="onb-arrow" marker-end="url(#${m})"/>
+        <g><rect x="222" y="26" width="166" height="58" rx="11" class="onb-card"/>
+          <rect x="236" y="39" width="72" height="18" rx="9" class="onb-pill-accent"/>
+          <text x="272" y="49" text-anchor="middle" dominant-baseline="middle" class="onb-mono-accent">user_cue</text>
+          <text x="238" y="72" class="onb-label">${L("用户问了什么", "What you asked")}</text></g>
+        <g><rect x="222" y="104" width="166" height="58" rx="11" class="onb-card"/>
+          <rect x="236" y="117" width="46" height="18" rx="9" class="onb-pill-lav"/>
+          <text x="259" y="127" text-anchor="middle" dominant-baseline="middle" class="onb-mono-lav">text</text>
+          <text x="238" y="150" class="onb-label">${L("模型做了什么", "What the model did")}</text></g>`);
+    case "embedding":
+      return wrap(`<defs>${arrowDef("#ef6b73", "-r")}${arrowDef("#e8c55a", "-y")}${arrowDef("var(--onb-dark-vec)", "-k")}</defs>
+        <g transform="translate(148,10)">
+          <rect x="0" y="0" width="124" height="32" rx="16" class="onb-card"/>
+          <line x1="18" y1="11" x2="30" y2="16" class="onb-line"/>
+          <line x1="18" y1="21" x2="30" y2="16" class="onb-line"/>
+          <circle cx="18" cy="11" r="3.2" fill="var(--accent)"/>
+          <circle cx="18" cy="21" r="3.2" fill="var(--accent)"/>
+          <circle cx="30" cy="16" r="3.6" fill="#c9a6ff"/>
+          <text x="44" y="17" dominant-baseline="middle" class="onb-title">Embedding</text></g>
+        <g class="onb-axes">
+          <line x1="204" y1="122" x2="204" y2="54"/>
+          <line x1="204" y1="122" x2="318" y2="150"/>
+          <line x1="204" y1="122" x2="102" y2="162"/>
+          <text x="204" y="49" text-anchor="middle" class="onb-axis-label">Z</text>
+          <text x="326" y="153" class="onb-axis-label">X</text>
+          <text x="92" y="166" class="onb-axis-label">Y</text></g>
+        <circle cx="204" cy="122" r="3.5" class="onb-origin"/>
+        <path d="M274,77 Q289,86 286,98" fill="none" stroke="#e8c55a" stroke-width="1.2" stroke-dasharray="3 2" opacity="0.75"/>
+        <line x1="204" y1="122" x2="278" y2="72" stroke="#ef6b73" stroke-width="2.6" stroke-linecap="round" marker-end="url(#${m}-r)"/>
+        <text x="290" y="70" dominant-baseline="middle" fill="#ef6b73" class="onb-vec-label">${L("苹果", "Apple")}</text>
+        <line x1="204" y1="122" x2="292" y2="96" stroke="#e8c55a" stroke-width="2.6" stroke-linecap="round" marker-end="url(#${m}-y)"/>
+        <text x="304" y="97" dominant-baseline="middle" fill="#e8c55a" class="onb-vec-label">${L("香蕉", "Banana")}</text>
+        <line x1="204" y1="122" x2="122" y2="156" class="onb-dark-halo"/>
+        <line x1="204" y1="122" x2="122" y2="156" stroke="var(--onb-dark-vec)" stroke-width="2.6" stroke-linecap="round" marker-end="url(#${m}-k)"/>
+        <text x="80" y="142" text-anchor="middle" class="onb-vec-dark">${L("论文", "Paper")}</text>`);
+    case "decision":
+      return wrap(`<defs>${arrowDef("#c9a6ff")}</defs>
+        <g transform="translate(160,12)">
+          <rect x="0" y="0" width="100" height="58" rx="14" class="onb-card-lav"/>
+          <g transform="translate(50,29)" class="onb-graph-mini">
+            <line x1="-26" y1="-12" x2="0" y2="-18"/><line x1="0" y1="-18" x2="26" y2="-10"/>
+            <line x1="-26" y1="-12" x2="-14" y2="14"/><line x1="-14" y1="14" x2="14" y2="14"/>
+            <line x1="14" y1="14" x2="26" y2="-10"/><line x1="-26" y1="-12" x2="0" y2="0"/>
+            <line x1="26" y1="-10" x2="0" y2="0"/><line x1="0" y1="-18" x2="0" y2="0"/>
+            <line x1="-14" y1="14" x2="0" y2="0"/><line x1="14" y1="14" x2="0" y2="0"/>
+            <circle cx="-26" cy="-12" r="3.5" fill="#6aa9ff"/><circle cx="0" cy="-18" r="3.5" fill="#c9a6ff"/>
+            <circle cx="26" cy="-10" r="3.5" fill="#63d19a"/><circle cx="-14" cy="14" r="3.5" fill="#f0b46c"/>
+            <circle cx="14" cy="14" r="3.5" fill="#6aa9ff"/><circle cx="0" cy="0" r="5.2" fill="#c9a6ff"/></g></g>
+        <rect x="20" y="102" width="146" height="58" rx="11" class="onb-card"/>
+        <text x="93" y="132" text-anchor="middle" dominant-baseline="middle" class="onb-card-text">${L("周三下午开组会", "Team sync on Wed PM")}</text>
+        <rect x="254" y="102" width="146" height="58" rx="11" class="onb-card-lav"/>
+        <text x="327" y="132" text-anchor="middle" dominant-baseline="middle" class="onb-card-text">${L("组会改到周五上午", "Moved sync to Fri AM")}</text>
+        <line x1="170" y1="131" x2="246" y2="131" stroke="#c9a6ff" stroke-width="2.6" stroke-linecap="round" marker-end="url(#${m})"/>
+        <rect x="186" y="106" width="48" height="19" rx="9.5" fill="rgba(201,166,255,0.2)" stroke="#c9a6ff" stroke-width="1.1"/>
+        <text x="210" y="116" text-anchor="middle" dominant-baseline="middle" fill="#c9a6ff" class="onb-badge-lav">${L("变更", "Change")}</text>`);
+    case "cpu":
+      return wrap(`<defs>${arrowDef("var(--accent)")}</defs>
+        <g><rect x="26" y="44" width="126" height="46" rx="12" class="onb-card"/>
+          <g transform="translate(44,57)">
+            <rect x="2" y="2" width="16" height="16" rx="3" class="onb-icon-stroke"/>
+            <rect x="6" y="6" width="8" height="8" rx="1.5" fill="var(--accent)" opacity="0.75"/>
+            <line x1="6" y1="-1" x2="6" y2="2" class="onb-icon-stroke"/><line x1="14" y1="-1" x2="14" y2="2" class="onb-icon-stroke"/>
+            <line x1="6" y1="18" x2="6" y2="21" class="onb-icon-stroke"/><line x1="14" y1="18" x2="14" y2="21" class="onb-icon-stroke"/>
+            <line x1="-1" y1="6" x2="2" y2="6" class="onb-icon-stroke"/><line x1="-1" y1="14" x2="2" y2="14" class="onb-icon-stroke"/>
+            <line x1="18" y1="6" x2="21" y2="6" class="onb-icon-stroke"/><line x1="18" y1="14" x2="21" y2="14" class="onb-icon-stroke"/></g>
+          <text x="76" y="68" dominant-baseline="middle" class="onb-title">${L("本地 CPU", "Local CPU")}</text></g>
+        <g><rect x="26" y="104" width="126" height="46" rx="12" class="onb-card"/>
+          <path d="M49,132 h14 a5,5 0 0 0 0,-10 a6,6 0 0 0 -11,-2 a4,4 0 0 0 -3,12 z" class="onb-icon-stroke"/>
+          <text x="76" y="128" dominant-baseline="middle" class="onb-title">${L("云端 API", "Cloud API")}</text></g>
+        <path d="M154,67 C184,67 186,95 212,95" class="onb-arrow-dash" marker-end="url(#${m})"/>
+        <path d="M154,127 C184,127 186,95 212,95" class="onb-arrow-dash" marker-end="url(#${m})"/>
+        <g><rect x="220" y="62" width="168" height="66" rx="14" class="onb-card-accent"/>
+          <path d="M248,128 L240,142 L264,128" class="onb-card-accent"/>
+          <text x="304" y="95" text-anchor="middle" dominant-baseline="middle" class="onb-card-text">${L("“帮我配个本地模型”", "“Set up a local model”")}</text>
+          <circle cx="382" cy="62" r="12" fill="#63d19a"/>
+          <path d="M377,62 l3.5,3.5 l6.5,-7" fill="none" stroke="#0b1a12" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>`);
+    case "dreaming":
+      return wrap(`<defs>${arrowDef("#c9a6ff")}</defs>
+        <g transform="translate(198,14)">
+          <path d="M16,6 A11,11 0 1 0 26,20 A8.5,8.5 0 1 1 16,6 Z" fill="#c9a6ff" opacity="0.9"/>
+          <circle cx="32" cy="8" r="1.8" fill="#f0b46c"/><circle cx="-2" cy="14" r="1.5" fill="#6aa9ff"/><circle cx="26" cy="24" r="1.2" fill="#c9a6ff"/></g>
+        <g><rect x="28" y="52" width="100" height="28" rx="7" transform="rotate(-4 78 66)" class="onb-card"/>
+          <line x1="40" y1="66" x2="110" y2="66" transform="rotate(-4 78 66)" class="onb-skel"/>
+          <rect x="34" y="92" width="104" height="28" rx="7" transform="rotate(3 86 106)" class="onb-card"/>
+          <line x1="46" y1="106" x2="120" y2="106" transform="rotate(3 86 106)" class="onb-skel"/>
+          <rect x="26" y="132" width="96" height="28" rx="7" transform="rotate(-2 74 146)" class="onb-card"/>
+          <line x1="38" y1="146" x2="102" y2="146" transform="rotate(-2 74 146)" class="onb-skel"/></g>
+        <path d="M140,66 C188,66 196,84 242,84" class="onb-arrow-lav" marker-end="url(#${m})"/>
+        <path d="M144,106 C192,106 196,88 242,88" class="onb-arrow-lav" opacity="0.55"/>
+        <path d="M134,146 C188,146 196,134 242,134" class="onb-arrow-lav" marker-end="url(#${m})"/>
+        <g><rect x="250" y="58" width="142" height="46" rx="11" class="onb-card-lav"/>
+          <circle cx="268" cy="81" r="4.5" fill="#c9a6ff"/>
+          <text x="282" y="82" dominant-baseline="middle" class="onb-title">${L("用户偏好", "Preferences")}</text>
+          <rect x="250" y="116" width="142" height="46" rx="11" class="onb-card-accent"/>
+          <circle cx="268" cy="139" r="4.5" fill="#6aa9ff"/>
+          <text x="282" y="140" dominant-baseline="middle" class="onb-title">${L("项目档案", "Projects")}</text></g>`);
+    case "archive":
+      return wrap(`<g><rect x="26" y="26" width="170" height="138" rx="13" class="onb-card"/>
+          <text x="44" y="49" class="onb-title">${L("用户偏好", "Preferences")}</text>
+          <rect x="42" y="64" width="138" height="24" rx="7" class="onb-row"/><line x1="54" y1="76" x2="136" y2="76" class="onb-skel"/>
+          <rect x="42" y="96" width="138" height="24" rx="7" class="onb-row"/><line x1="54" y1="108" x2="154" y2="108" class="onb-skel"/>
+          <rect x="42" y="128" width="138" height="24" rx="7" class="onb-row"/><line x1="54" y1="140" x2="118" y2="140" class="onb-skel"/></g>
+        <g><rect x="216" y="26" width="84" height="63" rx="11" class="onb-card-accent"/>
+          <circle cx="232" cy="43" r="3.5" fill="#6aa9ff"/><text x="242" y="44" dominant-baseline="middle" class="onb-sub">${L("项目", "Project")}</text>
+          <line x1="229" y1="62" x2="282" y2="62" class="onb-skel"/><line x1="229" y1="74" x2="266" y2="74" class="onb-skel"/>
+          <circle cx="292" cy="34" r="11" fill="var(--accent)"/>
+          <path d="M288,38 l6.5,-6.5 l2,2 l-6.5,6.5 l-2.5,0.5 z" fill="#0c0e12"/>
+          <rect x="310" y="26" width="84" height="63" rx="11" class="onb-card"/>
+          <circle cx="326" cy="43" r="3.5" fill="#c9a6ff"/><text x="336" y="44" dominant-baseline="middle" class="onb-sub">${L("项目", "Project")}</text>
+          <line x1="323" y1="62" x2="376" y2="62" class="onb-skel"/><line x1="323" y1="74" x2="354" y2="74" class="onb-skel"/>
+          <rect x="216" y="101" width="84" height="63" rx="11" class="onb-card"/>
+          <circle cx="232" cy="118" r="3.5" fill="#63d19a"/><text x="242" y="119" dominant-baseline="middle" class="onb-sub">${L("项目", "Project")}</text>
+          <line x1="229" y1="137" x2="278" y2="137" class="onb-skel"/><line x1="229" y1="149" x2="260" y2="149" class="onb-skel"/>
+          <rect x="310" y="101" width="84" height="63" rx="11" class="onb-card"/>
+          <circle cx="326" cy="118" r="3.5" fill="#f0b46c"/><text x="336" y="119" dominant-baseline="middle" class="onb-sub">${L("项目", "Project")}</text>
+          <line x1="323" y1="137" x2="368" y2="137" class="onb-skel"/><line x1="323" y1="149" x2="350" y2="149" class="onb-skel"/></g>`);
+    case "graph":
+      return wrap(`<g class="onb-graph-edges">
+          <line x1="64" y1="122" x2="126" y2="64"/><line x1="126" y1="64" x2="208" y2="136"/>
+          <line x1="64" y1="122" x2="154" y2="104"/>
+          <line x1="126" y1="64" x2="154" y2="104" stroke="#c9a6ff" stroke-width="2.4" opacity="0.95"/>
+          <line x1="154" y1="104" x2="208" y2="136"/><line x1="154" y1="104" x2="196" y2="52"/></g>
+        <circle cx="154" cy="104" r="17" fill="rgba(201,166,255,0.2)" stroke="#c9a6ff" stroke-width="1.3"/>
+        <circle cx="64" cy="122" r="7" fill="#6aa9ff"/><circle cx="126" cy="64" r="8" fill="#63d19a"/>
+        <circle cx="196" cy="52" r="6.5" fill="#f0b46c"/><circle cx="208" cy="136" r="7" fill="#ef7b7b"/>
+        <circle cx="154" cy="104" r="8.5" fill="#c9a6ff"/>
+        <line x1="171" y1="100" x2="246" y2="96" stroke="#c9a6ff" stroke-width="1.4" stroke-dasharray="3 3"/>
+        <g><rect x="248" y="44" width="146" height="104" rx="12" class="onb-card"/>
+          <circle cx="266" cy="65" r="4" fill="#c9a6ff"/>
+          <text x="276" y="66" dominant-baseline="middle" class="onb-title">${L("详情", "Details")}</text>
+          <line x1="262" y1="86" x2="374" y2="86" class="onb-skel"/><line x1="262" y1="100" x2="348" y2="100" class="onb-skel"/>
+          <rect x="262" y="116" width="76" height="20" rx="10" fill="rgba(239,123,123,0.14)" stroke="rgba(239,123,123,0.5)" stroke-width="1"/>
+          <text x="300" y="127" text-anchor="middle" dominant-baseline="middle" fill="#ef7b7b" class="onb-sub">${L("删除连线", "Remove link")}</text></g>`);
+    default:
+      return wrap(`<g><rect x="26" y="28" width="174" height="134" rx="13" class="onb-card"/>
+          <text x="44" y="52" class="onb-title">${L("梦境审核", "Review")}</text>
+          <rect x="42" y="66" width="142" height="44" rx="9" class="onb-row"/>
+          <line x1="54" y1="82" x2="156" y2="82" class="onb-skel"/><line x1="54" y1="96" x2="128" y2="96" class="onb-skel"/>
+          <rect x="42" y="120" width="66" height="26" rx="13" fill="rgba(99,209,154,0.16)" stroke="rgba(99,209,154,0.55)" stroke-width="1"/>
+          <text x="75" y="134" text-anchor="middle" dominant-baseline="middle" fill="#63d19a" class="onb-sub">${L("✓ 确认", "✓ Confirm")}</text>
+          <rect x="116" y="120" width="68" height="26" rx="13" fill="rgba(239,123,123,0.14)" stroke="rgba(239,123,123,0.5)" stroke-width="1"/>
+          <text x="150" y="134" text-anchor="middle" dominant-baseline="middle" fill="#ef7b7b" class="onb-sub">${L("✕ 驳回", "✕ Reject")}</text></g>
+        <g><rect x="220" y="28" width="174" height="134" rx="13" class="onb-card"/>
+          <text x="238" y="52" class="onb-title">${L("模型与后端", "Models & backends")}</text>
+          <rect x="236" y="66" width="142" height="24" rx="12" class="onb-row"/>
+          <circle cx="252" cy="78" r="3.5" fill="#6aa9ff"/><text x="264" y="79" dominant-baseline="middle" class="onb-sub">Embedding</text>
+          <rect x="236" y="96" width="142" height="24" rx="12" class="onb-row"/>
+          <circle cx="252" cy="108" r="3.5" fill="#c9a6ff"/><text x="264" y="109" dominant-baseline="middle" class="onb-sub">${L("关系判边", "Decision")}</text>
+          <rect x="236" y="126" width="142" height="24" rx="12" class="onb-row"/>
+          <circle cx="252" cy="138" r="3.5" fill="#63d19a"/><text x="264" y="139" dominant-baseline="middle" class="onb-sub">${L("梦境整理", "Dreaming")}</text></g>`);
+  }
+}
+
 const ONBOARDING_STEPS = [
   {
-    tab: "archive",
-    target: '[data-tour="preferences"]',
+    id: "write",
+    group: "concept",
     zh: {
-      title: "档案：记住你的习惯与项目",
-      lead: "这里存放你的长期偏好和每个项目的背景，每次聊天都会自动参考。",
-      render: () => `
-        <div class="onboarding-flow">
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">TIP</span>
-            <div>
-              <h3>小提示</h3>
-              <p>点「新增」补充习惯；打开项目卡片可修改简介；点「在星图中探索」查看项目脉络。</p>
-            </div>
-          </div>
-        </div>`,
+      title: "记忆怎么写",
+      lead: "每次对话后，LLM 写入一条记忆包含两部分：用户问了什么（user_cue）和模型做了什么（text）。",
     },
     en: {
-      title: "Archive: your habits and projects",
-      lead: "Your standing preferences and each project’s background live here, ready for every chat.",
-      render: () => `
-        <div class="onboarding-flow">
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">TIP</span>
-            <div>
-              <h3>Tip</h3>
-              <p>Choose “Add” to save a preference, open a project card to edit its summary, or explore the project in the star chart.</p>
-            </div>
-          </div>
-        </div>`,
+      title: "How memories are saved",
+      lead: "After each turn, the LLM saves two parts: what you asked (user_cue) and what it did (text).",
     },
   },
   {
-    tab: "graph",
-    target: '[data-tour="graph-canvas"]',
+    id: "embedding",
+    group: "concept",
     zh: {
-      title: "星图：看看记忆怎么连起来",
-      lead: "每个光点是一条记忆，连线表示它们互相关联，点开就能看原文和前因后果。",
-      render: () => `
-        <div class="onboarding-flow">
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">TIP</span>
-            <div>
-              <h3>小提示</h3>
-              <p>左键拖动画布平移，滚轮缩放；点光点在右侧看详情，点错连的线可删除。</p>
-            </div>
-          </div>
-        </div>`,
+      title: "Embedding 模型：按意思找记忆",
+      lead: "每次用户问问题时，Embedding 模型会把语义相近的历史记忆找回来展示给 LLM。如果没有 Embedding 模型，也会自动回退到字符匹配模式！",
+    },
+    en: {
+      title: "Embedding: recall by meaning",
+      lead: "On every question, the Embedding model retrieves semantically similar memories for the LLM. No Embedding model? It automatically falls back to keyword matching!",
+    },
+  },
+  {
+    id: "decision",
+    group: "concept",
+    zh: {
+      title: "判别模型：用逻辑关系校准召回",
+      lead: "判别模型用来判断不同事件之间是否有逻辑关联；如果有的话，召回时就会自动通过关联来校准召回的准确性！",
+    },
+    en: {
+      title: "Decision model: calibrate recall with logic",
+      lead: "The decision model checks whether memories are logically related—when they are, recall uses those links to surface the latest truth!",
+    },
+  },
+  {
+    id: "cpu",
+    group: "concept",
+    zh: {
+      title: "CPU 就能跑，不刚需显卡",
+      lead: "当然！这两个模型都能在 CPU 上直接运行，并不刚需 GPU！你可以自由选择本地或者云端 API 服务来使用，一句话就可以让你的 Agent 帮你配置一个好用的本地模型。",
+    },
+    en: {
+      title: "Runs on CPU—no GPU required",
+      lead: "Both models run right on your CPU—no GPU required! Pick local or cloud APIs freely, or just ask your Agent in one sentence to set up a local model for you.",
+    },
+  },
+  {
+    id: "dreaming",
+    group: "concept",
+    zh: {
+      title: "Dreaming：后台悄悄整理的助手",
+      lead: "Dreaming 是负责在后台悄悄整理你的偏好和项目需求的助手。它会阅读你新增的记忆片段来进行联想和整理！",
+    },
+    en: {
+      title: "Dreaming: quiet background organizer",
+      lead: "Dreaming quietly reads your new memory snippets in the background, connects the dots, and organizes your preferences and project notes!",
+    },
+  },
+  {
+    id: "archive",
+    group: "ui",
+    zh: {
+      title: "档案：你的偏好与项目资料",
+      lead: "这里放着你的长期偏好和每个项目的背景资料，每次对话都会自动参考。平时不需要操心，想手动补充或改写随时点开就能编辑。",
+    },
+    en: {
+      title: "Archive: preferences & projects",
+      lead: "Your standing preferences and project backgrounds live here and are referenced automatically in every chat. Open any item anytime to add or edit.",
+    },
+  },
+  {
+    id: "graph",
+    group: "ui",
+    zh: {
+      title: "星图：一眼看清记忆脉络",
+      lead: "每颗光点是一条记忆，连线表示它们之间的逻辑关系。拖动平移、滚轮缩放，点开光点能看原文和前因后果；发现连错的线也能直接删掉。",
     },
     en: {
       title: "Star chart: see how memories connect",
-      lead: "Each point is a memory. Lines connect related memories; open one to read it and see what led to it.",
-      render: () => `
-        <div class="onboarding-flow">
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">TIP</span>
-            <div>
-              <h3>Tip</h3>
-              <p>Left-drag an empty area to pan and scroll to zoom. Select a point to read its details; select an incorrect line to remove it.</p>
-            </div>
-          </div>
-        </div>`,
+      lead: "Each dot is a memory and each line is a logical link. Drag to pan, scroll to zoom, click any dot to inspect its source, and remove wrong links directly.",
     },
   },
   {
-    tab: "dreaming",
-    target: '[data-tour="dreaming"]',
+    id: "workspace",
+    group: "ui",
     zh: {
-      title: "梦境：让记忆自己整理",
-      lead: "自动整理的结果会先直接生效，不满意可随时在「待审核」里驳回撤回或让模型重改；深度整理会先生成提案，由你确认后再写入。",
-      render: () => `
-        <div class="onboarding-flow">
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">TIP</span>
-            <div>
-              <h3>小提示</h3>
-              <p>支持确认、驳回；点「详情」可查看版本、修改或恢复条目。点「开始深度整理」按项目做一次彻底梳理，点「整理设置」配置模型。</p>
-            </div>
-          </div>
-        </div>`,
+      title: "梦境与设置：审核整理、管理模型",
+      lead: "在「梦境」里随时审核后台整理出的变动，不满意一键驳回或让它重改，也能手动发起深度整理；在「设置」里管理三个模型、调整记忆预算或查看实时日志。",
     },
     en: {
-      title: "Dreaming: let memory organize itself",
-      lead: "Auto-organized changes take effect immediately. If you are not happy with them, reject them in Review to withdraw them or ask the model to revise; Deep Dreaming creates proposals that are written only after you confirm.",
-      render: () => `
-        <div class="onboarding-flow">
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">TIP</span>
-            <div>
-              <h3>Tip</h3>
-              <p>Confirm or reject entries; open Details to view versions, revise, or restore them. Choose “Start deep organize” for a full pass on one project, or “Organize settings” to configure the model.</p>
-            </div>
-          </div>
-        </div>`,
-    },
-  },
-  {
-    tab: "settings",
-    target: '[data-tour="settings-models"]',
-    zh: {
-      title: "设置：连接模型与服务",
-      lead: "在这里管理整理设置、模型后端与记忆预算，也能查看实时日志。",
-      render: () => `
-        <div class="onboarding-flow">
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">TIP</span>
-            <div>
-              <h3>小提示</h3>
-              <p>先到「模型与后端」或「管理模型与端点」配置梦境整理模型；下载慢可切换国内镜像。</p>
-            </div>
-          </div>
-        </div>`,
-    },
-    en: {
-      title: "Settings: connect models and services",
-      lead: "Manage Dreaming settings, model backends, and memory budgets here, and read live logs.",
-      render: () => `
-        <div class="onboarding-flow">
-          <div class="onboarding-step-card">
-            <span class="onboarding-num">TIP</span>
-            <div>
-              <h3>Tip</h3>
-              <p>Configure Dreaming models under “Models &amp; backends” or “Manage models & endpoints”. Switch to a local mirror if downloads are slow.</p>
-            </div>
-          </div>
-        </div>`,
+      title: "Dreaming & Settings: review and configure",
+      lead: "Review background updates in Dreaming—reject or revise anything, or run Deep Dreaming on demand. Manage all three models, memory budget, and live logs in Settings.",
     },
   },
 ];
@@ -6950,24 +7090,22 @@ function cancelSpotlightReposition() {
   onboardingRaf = null;
 }
 
-function renderOnboardingStep({ switchTab = true } = {}) {
+function renderOnboardingStep() {
   const step = Math.max(0, Math.min(ONBOARDING_STEPS.length - 1, onboardingStep));
   onboardingStep = step;
   const spec = ONBOARDING_STEPS[step];
-  const copy = isEn() ? spec.en : spec.zh;
+  const en = isEn();
+  const copy = en ? spec.en : spec.zh;
   const previous = document.activeElement;
   const isFirst = step === 0;
   const isLast = step === ONBOARDING_STEPS.length - 1;
 
-  if (switchTab && spec.tab && activeTab !== spec.tab) {
-    showTab(spec.tab);
-  }
-  if (switchTab && step === 0 && archiveLayer !== "preferences") setArchiveLayer("preferences");
-  if (archiveData) renderArchive();
-  if (graphState.data) drawGraph();
-
   if ($("onboarding-count")) {
     $("onboarding-count").textContent = `${String(step + 1).padStart(2, "0")} / ${String(ONBOARDING_STEPS.length).padStart(2, "0")}`;
+  }
+  if ($("onboarding-group")) {
+    $("onboarding-group").dataset.onboardingGroup = spec.group;
+    $("onboarding-group").textContent = spec.group === "concept" ? t("原理", "How it works") : t("界面", "Console");
   }
   if ($("onboarding-bar")) {
     $("onboarding-bar").style.width = `${((step + 1) / ONBOARDING_STEPS.length) * 100}%`;
@@ -6976,7 +7114,7 @@ function renderOnboardingStep({ switchTab = true } = {}) {
   if ($("onboarding-lead")) $("onboarding-lead").textContent = copy.lead;
   const body = $("onboarding-body");
   if (body) {
-    body.innerHTML = copy.render();
+    body.innerHTML = onboardingSvg(spec.id, en);
     body.scrollTop = 0;
   }
 
@@ -6984,7 +7122,7 @@ function renderOnboardingStep({ switchTab = true } = {}) {
     const n = Number(dot.dataset.emsOnboardingStep);
     const active = n === step + 1;
     dot.classList.toggle("on", active);
-    dot.setAttribute("aria-label", isEn() ? `Step ${n}` : `第 ${n} 步`);
+    dot.setAttribute("aria-label", en ? `Step ${n}` : `第 ${n} 步`);
     if (active) dot.setAttribute("aria-current", "step");
     else dot.removeAttribute("aria-current");
   });
@@ -6999,7 +7137,21 @@ function renderOnboardingStep({ switchTab = true } = {}) {
   if (settingsBtn) settingsBtn.hidden = !isLast;
   if (finishBtn) finishBtn.hidden = !isLast;
 
+  const layer = $("onboarding-modal");
+  const spot = $("onboarding-spotlight");
   const dialog = $("onboarding-dialog");
+  if (spot) spot.hidden = true;
+  if (layer) {
+    layer.classList.add("is-centered");
+    layer.classList.remove("is-anchored");
+  }
+  if (dialog) {
+    dialog.style.left = "";
+    dialog.style.top = "";
+    dialog.style.removeProperty("--tour-max-height");
+    dialog.dataset.side = "center";
+  }
+
   if (onboardingOpen && dialog?.contains(previous)) {
     if (previous !== dialog && (previous.hidden || previous.disabled)) {
       const targetBtn = isLast ? settingsBtn : nextBtn;
@@ -7007,8 +7159,6 @@ function renderOnboardingStep({ switchTab = true } = {}) {
       else dialog.focus();
     }
   }
-
-  if (onboardingOpen) positionOnboardingSpotlight({ allowScroll: true });
 }
 
 function setOnboardingStep(nextStep) {
@@ -7111,9 +7261,10 @@ function closeOnboarding({ openSettings = false } = {}) {
   onboardingPrevFocus = null;
   if (openSettings) {
     showTab("settings");
-    const card = $("engine-dreaming-card");
+    if (typeof applySettingsSubtab === "function") applySettingsSubtab("models");
+    const card = $("engine-models-card");
     if (card && typeof card.scrollIntoView === "function") {
-      setTimeout(() => { try { card.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { card.scrollIntoView(); } }, 80);
+      setTimeout(() => { try { card.scrollIntoView({ behavior: "smooth", block: "start" }); } catch { card.scrollIntoView(); } }, 80);
     }
     return;
   }
