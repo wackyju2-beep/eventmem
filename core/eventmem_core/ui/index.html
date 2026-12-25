@@ -277,8 +277,19 @@
 
       <!-- 1a. Embedding -->
       <div id="models-pane-embed" data-models-pane="embed">
-        <details class="card models-panel-details ems-subcard" id="models-panel-details" open style="background:var(--panel-2)">
-          <summary id="models-panel-summary" data-i18n="本地运行时与模型管理（高级）">本地运行时与模型管理（高级）</summary>
+        <div class="ems-subcard" id="embed-overview-card">
+          <div class="row" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+            <h3 class="ems-section-title" style="margin:0">Embedding</h3>
+            <span class="pill" id="engine-embed-status">—</span>
+            <span class="sub" id="engine-embed-detail">—</span>
+            <span class="pill" id="engine-runtime-status">—</span>
+            <div class="spacer"></div>
+            <button type="button" class="btn" id="embed-manage-toggle" data-i18n="+ 下载 / 管理模型">+ 下载 / 管理模型</button>
+          </div>
+          <div id="embed-model-list" class="ems-node-stack" data-embed-list></div>
+        </div>
+        <details class="card models-panel-details ems-subcard" id="models-panel-details" style="background:var(--panel-2);margin-top:10px">
+          <summary id="models-panel-summary" data-i18n="下载与运行时管理">下载与运行时管理</summary>
           <div id="models-panel-inner" class="models-panel-inner on">
             <div class="card" id="quick-setup-card" style="margin-bottom:14px">
               <div class="row" style="margin-bottom:10px">
@@ -351,11 +362,6 @@
                 <div id="llama-line" class="meta">—</div>
                 <div class="hint" id="llama-hint">按本机硬件自动选包，路径记在本地运行时配置中。</div>
                 <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
-                  <span class="pill" id="engine-embed-status">—</span>
-                  <span class="sub" id="engine-embed-detail">—</span>
-                </div>
-                <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:8px">
-                  <span class="pill" id="engine-runtime-status">—</span>
                   <span class="sub" id="engine-runtime-detail">—</span>
                 </div>
               </div>
@@ -478,20 +484,16 @@
       <div id="models-pane-dreaming" data-models-pane="dreaming" hidden>
         <div class="ems-subcard" id="engine-dreaming-card" data-tour="settings-dreaming">
           <div class="row" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
-            <div>
-              <h3 class="ems-section-title" style="margin:2px 0 0" data-i18n="梦境整理">梦境整理</h3>
-            </div>
+            <h3 class="ems-section-title" style="margin:0" data-i18n="梦境整理">梦境整理</h3>
             <span class="pill" id="engine-dreaming-badge">—</span>
+            <label class="ems-check" style="margin:0 0 0 4px"><input type="checkbox" class="ems-check-input" id="dreaming-enabled"><span data-i18n="梦境整理">梦境整理</span></label>
+            <div class="spacer"></div>
+            <span class="sub" id="dreaming-provider-summary"></span>
+            <button type="button" class="btn" id="dreaming-providers-btn" data-i18n="管理模型与端点">管理模型与端点</button>
           </div>
           <div class="sub" id="engine-dreaming-summary" style="margin-bottom:10px">—</div>
+          <div id="dreaming-model-list" class="ems-node-stack" data-dream-model-list style="margin-bottom:10px"></div>
           <div class="ems-form-grid">
-            <div class="ems-field ems-check-line">
-              <label class="ems-check"><input type="checkbox" class="ems-check-input" id="dreaming-enabled"><span data-i18n="梦境整理">梦境整理</span></label>
-            </div>
-            <div class="ems-field">
-              <label class="ems-label" for="dreaming-model-select" data-i18n="当前生效模型">当前生效模型</label>
-              <select id="dreaming-model-select" class="ems-input"></select>
-            </div>
             <div class="ems-field">
               <label class="ems-label" for="dreaming-effort" data-i18n="思考强度">思考强度</label>
               <select id="dreaming-effort" class="ems-input"></select>
@@ -499,12 +501,6 @@
             <div class="ems-field" id="dreaming-effort-custom-field" hidden>
               <label class="ems-label" for="dreaming-effort-custom" data-i18n="自定义思考强度">自定义思考强度</label>
               <input id="dreaming-effort-custom" class="ems-input" placeholder="例如 minimal">
-            </div>
-          </div>
-          <div class="ems-form-grid" style="margin-top:10px">
-            <div class="ems-field">
-              <label class="ems-label" for="dreaming-deep-model" data-i18n="深度整理模型">深度整理模型</label>
-              <select id="dreaming-deep-model" class="ems-input"></select>
             </div>
             <div class="ems-field">
               <label class="ems-label" for="dreaming-deep-effort" data-i18n="深度整理思考强度">深度整理思考强度</label>
@@ -540,14 +536,18 @@
               </div>
             </div>
           </div>
-          <div class="ems-form-actions" style="margin-top:10px">
-            <button type="button" class="btn" id="dreaming-providers-btn" data-i18n="管理模型与端点">管理模型与端点</button>
-            <span class="sub" id="dreaming-provider-summary"></span>
-          </div>
           <details id="dreaming-advanced" class="advanced" style="margin-top:10px">
             <summary data-i18n="高级选项">高级选项</summary>
-            <div class="hint" id="dreaming-provider-advanced-hint" data-i18n="接口路径、超时、温度与上下文/输出预算由模型提供方统一管理；请在「管理模型与端点」的高级配置中调整。">接口路径、超时、温度与上下文/输出预算由模型提供方统一管理；请在「管理模型与端点」的高级配置中调整。</div>
+            <div class="hint" id="dreaming-provider-advanced-hint" hidden data-i18n="接口路径、超时、温度与上下文/输出预算由模型提供方统一管理；请在「管理模型与端点」的高级配置中调整。">接口路径、超时、温度与上下文/输出预算由模型提供方统一管理；请在「管理模型与端点」的高级配置中调整。</div>
             <div class="ems-form-grid" style="margin-top:10px">
+              <div class="ems-field">
+                <label class="ems-label" for="dreaming-model-select" data-i18n="当前生效模型">当前生效模型</label>
+                <select id="dreaming-model-select" class="ems-input"></select>
+              </div>
+              <div class="ems-field">
+                <label class="ems-label" for="dreaming-deep-model" data-i18n="深度整理模型">深度整理模型</label>
+                <select id="dreaming-deep-model" class="ems-input"></select>
+              </div>
               <div class="ems-field">
                 <label class="ems-label" for="dreaming-threshold" data-i18n="触发阈值（新增事件数）">触发阈值（新增事件数）</label>
                 <input id="dreaming-threshold" class="ems-input" type="number" min="1">

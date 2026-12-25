@@ -435,6 +435,10 @@ test('connected setup in English translates labels, hides warning when embedding
     assert.ok(engineTab)
     engineTab.props.onClick()
     await settle(20)
+    const scheduleTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'schedule')[0]
+    assert.ok(scheduleTab, 'Schedule subtab is rendered')
+    scheduleTab.props.onClick()
+    await settle(20)
     const connBrick = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props.className && String(n.props.className).includes('ems-brick') && harness.textOf(n).includes('Service connection'))[0]
     assert.ok(connBrick, 'Service connection brick is rendered in English')
     connBrick.props.onClick()
@@ -855,9 +859,13 @@ test('DSH model and backend drawers share live external templates and preserve t
     assert.ok(closeDrawer)
     closeDrawer.props.onClick()
     await settle(200)
-    const backendsBrick = harness.findAll(harness.getTree(), (n) => n.type === 'button' && String(n.props.className || '').includes('ems-brick') && harness.textOf(n).includes('Backend chain'))[0]
-    assert.ok(backendsBrick)
-    backendsBrick.props.onClick()
+    const decisionTab = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-segment'] === 'decision')[0]
+    assert.ok(decisionTab, 'Relation judging subtab is rendered')
+    decisionTab.props.onClick()
+    await settle(20)
+    const newBackendBtn = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-new-backend'] !== undefined)[0]
+    assert.ok(newBackendBtn)
+    newBackendBtn.props.onClick()
     await settle(40)
 
     // Switch template to TypeSafe (remote) and submit.
@@ -894,9 +902,9 @@ test('DSH model and backend drawers share live external templates and preserve t
       assert.equal(extText.includes(bad), false, `Backend external template UI must not display ${bad}`)
     }
 
-    // Verify existing Chain order and Raw config.yaml mode remain intact.
+    // Verify create-only drawer shows New backend and Raw config.yaml mode remains intact.
     const drawerText = harness.textOf(harness.findAll(harness.getTree(), (n) => n.props && n.props.role === 'dialog')[0])
-    assert.ok(drawerText.includes('Chain order'), 'preserves Chain order card')
+    assert.ok(drawerText.includes('New backend'), 'shows New backend create-only drawer')
     const rawBtn = harness.findAll(harness.getTree(), (n) => n.type === 'button' && n.props['data-backend-mode'] === 'raw')[0]
     rawBtn.props.onClick()
     await settle(10)

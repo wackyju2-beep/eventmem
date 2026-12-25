@@ -109,6 +109,18 @@ const UI_EN = {
   "清空连边并重跑": "Clear edges & re-run",
   "后端链路": "Backend chain",
   "+ 新建后端": "+ New backend",
+  "+ 下载 / 管理模型": "+ Download / manage models",
+  "下载与运行时管理": "Downloads & runtime management",
+  "常规": "Regular",
+  "深度": "Deep",
+  "设为常规": "Set regular",
+  "设为深度": "Set deep",
+  "深度沿用": "Follow regular",
+  "其他可用模型": "Other available models",
+  "管理": "Manage",
+  "尚未配置梦境整理模型，请点击右上角「管理模型与端点」添加。": "No dreaming models configured yet. Click \"Manage models & endpoints\" to add one.",
+  "已保存梦境模型配置": "Dreaming model updated",
+  "尚未安装本地 GGUF 模型，请点击右上角按钮安装。": "No local GGUF models installed yet. Click the button above to install.",
   "禁用": "Disable",
   "启用": "Enable",
   "已禁用": "Disabled",
@@ -658,6 +670,14 @@ if ($("engine-open-models-btn")) {
   $("engine-open-models-btn").onclick = () => {
     const next = !isModelsPanelOpen();
     setModelsPanelOpen(next, { scroll: next, focus: next });
+  };
+}
+if ($("embed-manage-toggle")) {
+  $("embed-manage-toggle").onclick = () => {
+    const details = $("models-panel-details");
+    if (!details) return;
+    details.open = true;
+    try { details.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { if (details.scrollIntoView) details.scrollIntoView(); }
   };
 }
 if ($("backends-new-toggle")) {
@@ -3672,6 +3692,92 @@ function dreamBuildDeepPayload(activeLlm) {
   };
 }
 
+function renderDreamingModelList(d, providers) {
+  const list = $("dreaming-model-list");
+  if (!list) return;
+  if (!providers || !providers.length) {
+    list.hidden = true;
+    list.innerHTML = "";
+    return;
+  }
+  list.hidden = false;
+  const activeKey = $("dreaming-model-select")?.value || "";
+  const deepKey = $("dreaming-deep-model")?.value || "__follow__";
+  const entries = [];
+  for (const p of providers) {
+    for (const model of dreamProviderModels(p)) {
+      const value = dreamModelKey(p.id, model);
+      entries.push({
+        value,
+        provider: p,
+        model,
+        isRegular: value === activeKey,
+        isDeep: deepKey !== "__follow__" && value === deepKey,
+      });
+    }
+  }
+  if (!entries.length) {
+    list.innerHTML = `<div class="hint" style="margin:2px 0 4px">${esc(t("尚未配置梦境整理模型，请点击右上角「管理模型与端点」添加。", "No dreaming models configured yet. Click \"Manage models & endpoints\" to add one."))}</div>`;
+    return;
+  }
+  const activeEntries = entries.filter((e) => e.isRegular || e.isDeep).sort((a, b) => (a.isRegular ? -1 : 1) - (b.isRegular ? -1 : 1));
+  const otherEntries = entries.filter((e) => !e.isRegular && !e.isDeep);
+  list.innerHTML = "";
+
+  const appendRow = (entry, active) => {
+    const row = document.createElement("div");
+    row.className = `ems-node-row${active ? "" : " is-disabled"}`;
+    row.dataset.dreamModelRow = entry.value;
+    row.dataset.active = String(active);
+    const meta = [entry.provider.protocol, entry.provider.base_url].filter(Boolean).join(" · ");
+    row.innerHTML = `
+      <button type="button" class="ems-node-main" data-act="open-providers">
+        <span class="ems-node-title">
+          <strong>${esc(dreamProviderName(entry.provider))} · ${esc(entry.model)}</strong>
+          ${entry.isRegular ? `<span class="ems-node-badge strong">${esc(t("常规", "Regular"))}</span>` : ""}
+          ${entry.isDeep ? `<span class="ems-node-badge">${esc(t("深度", "Deep"))}</span>` : ""}
+        </span>
+        <span class="ems-node-meta">${esc(meta)}</span>
+      </button>
+      <div class="ems-node-slide">
+        ${!entry.isRegular ? `<button type="button" class="btn primary" data-act="set-regular">${esc(t("设为常规", "Set regular"))}</button>` : ""}
+        <button type="button" class="btn" data-act="set-deep">${esc(t(entry.isDeep ? "深度沿用" : "设为深度", entry.isDeep ? "Follow regular" : "Set deep"))}</button>
+      </div>`;
+    row.querySelector('[data-act="open-providers"]').onclick = () => {
+      if ($("dreaming-providers-btn")) $("dreaming-providers-btn").click();
+    };
+    const setReg = row.querySelector('[data-act="set-regular"]');
+    if (setReg) {
+      setReg.onclick = (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
+        if ($("dreaming-model-select")) {
+          $("dreaming-model-select").value = entry.value;
+          syncDreamingSelectionUI();
+        }
+        if ($("dreaming-save-btn")) $("dreaming-save-btn").click();
+      };
+    }
+    row.querySelector('[data-act="set-deep"]').onclick = (e) => {
+      if (e && e.stopPropagation) e.stopPropagation();
+      if ($("dreaming-deep-model")) {
+        $("dreaming-deep-model").value = entry.isDeep ? "__follow__" : entry.value;
+        syncDreamingSelectionUI();
+      }
+      if ($("dreaming-save-btn")) $("dreaming-save-btn").click();
+    };
+    list.appendChild(row);
+  };
+
+  activeEntries.forEach((entry) => appendRow(entry, true));
+  if (otherEntries.length) {
+    const div = document.createElement("div");
+    div.className = "ems-node-divider";
+    div.innerHTML = `<span>${esc(t("其他可用模型", "Other available models"))}</span>`;
+    list.appendChild(div);
+    otherEntries.forEach((entry) => appendRow(entry, false));
+  }
+}
+
 function renderDreamingConfig(cfg) {
   if (!$("engine-dreaming-card")) return;
   const d = cfg?.effective?.dreaming;
@@ -3718,6 +3824,7 @@ function renderDreamingConfig(cfg) {
   renderDreamingProviderSummary();
   renderDreamingModelSelect(d, providers);
   renderDreamingDeepSelect(d, providers);
+  renderDreamingModelList(d, providers);
   dreamRenderEffort("dreaming-effort", "dreaming-effort-custom-field", "dreaming-effort-custom",
     dreamCurrentEffort(llm), t("默认", "Default"));
   dreamRenderEffort("dreaming-deep-effort", "dreaming-deep-effort-custom-field", "dreaming-deep-effort-custom",
@@ -5866,6 +5973,43 @@ async function refreshModels() {
         <td class="num">${gb(x.size)}</td></tr>`).join("")
     : `<tr><td class="sub">${esc(t("没有已安装的本地判断模型", "No local judge models installed"))}</td></tr>`;
 
+  const embedList = $("embed-model-list");
+  if (embedList) {
+    const models = m.models || [];
+    if (!models.length) {
+      embedList.innerHTML = `<div class="hint" style="margin:2px 0 4px">${esc(t("尚未安装本地 GGUF 模型，请点击右上角按钮安装。", "No local GGUF models installed yet. Click the button above to install."))}</div>`;
+    } else {
+      embedList.innerHTML = "";
+      for (const x of models) {
+        const name = x.file || x.name || "";
+        const row = document.createElement("div");
+        row.className = "ems-node-row";
+        row.dataset.embedRow = name;
+        row.innerHTML = `
+          <button type="button" class="ems-node-main" data-act="open-embed">
+            <span class="ems-node-title">
+              <strong>${esc(name)}</strong>
+              ${x.size ? `<span class="ems-node-badge">${esc(gb(x.size))}</span>` : ""}
+            </span>
+            <span class="ems-node-meta">${esc(x.repo || "GGUF")}</span>
+          </button>
+          <div class="ems-node-slide">
+            <button type="button" class="btn" data-act="manage-embed">${esc(t("管理", "Manage"))}</button>
+          </div>`;
+        const openDetails = (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
+          const details = $("models-panel-details");
+          if (!details) return;
+          details.open = true;
+          try { details.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { if (details.scrollIntoView) details.scrollIntoView(); }
+        };
+        row.querySelector('[data-act="open-embed"]').onclick = openDetails;
+        row.querySelector('[data-act="manage-embed"]').onclick = openDetails;
+        embedList.appendChild(row);
+      }
+    }
+  }
+
   renderJob(j.job);
   if (j.job?.state === "running") startJobPoll();
 }
@@ -7135,7 +7279,7 @@ window.addEventListener("resize", () => { positionNavPill(false); });
   const place = (el) => {
     if (!el || el === current) return;
     const row = el.closest(selector);
-    if (!row || !row.closest(".archive-list, #dream-claims-list, .project-grid, #pack-list")) { hidden(); return; }
+    if (!row || !row.closest(".archive-list, #dream-claims-list, .project-grid, #pack-list, #embed-model-list, #dreaming-model-list")) { hidden(); return; }
     const r = row.getBoundingClientRect ? row.getBoundingClientRect() : null;
     if (!r || !r.width || !r.height) return;
     current = row;

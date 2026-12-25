@@ -444,9 +444,11 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-node-main {appearance:none; border:0; background:none; color:inherit; text-align:left; flex:1 1 auto; min-width:0; display:grid; gap:2px; padding:2px 0; cursor:pointer}
 .ems-node-title {display:flex; align-items:center; gap:7px; min-width:0}
 .ems-node-title strong {font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.ems-node-badge {display:inline-flex; align-items:center; padding:1px 7px; border-radius:999px; border:1px solid var(--em-border); background:var(--em-surface); font:600 10px/1.3 var(--em-mono); color:var(--em-text-secondary); flex:none}
+.ems-node-badge.strong {border-color:color-mix(in srgb,var(--em-accent) 45%,var(--em-border)); color:var(--em-accent); background:color-mix(in srgb,var(--em-accent) 12%,transparent)}
 .ems-node-slide {display:flex; align-items:center; gap:6px; flex:none; max-width:0; opacity:0; overflow:hidden; transform:translateX(12px); pointer-events:none; transition:max-width 180ms ease,opacity 160ms ease,transform 180ms ease}
-.ems-node-row:hover .ems-node-slide,.ems-node-row:focus-within .ems-node-slide {max-width:120px; opacity:1; transform:translateX(0); pointer-events:auto}
-@media (hover:none) {.ems-node-slide {max-width:120px; opacity:1; transform:translateX(0); pointer-events:auto}}
+.ems-node-row:hover .ems-node-slide,.ems-node-row:focus-within .ems-node-slide {max-width:220px; opacity:1; transform:translateX(0); pointer-events:auto}
+@media (hover:none) {.ems-node-slide {max-width:220px; opacity:1; transform:translateX(0); pointer-events:auto}}
 .ems-node-divider {display:flex; align-items:center; gap:8px; margin:6px 0 2px; font:600 11px/1 var(--em-mono); color:var(--em-text-weak)}
 .ems-node-divider::after {content:''; flex:1; height:1px; background:var(--em-border)}
 .ems-field-label {display:block; font:600 11px/1.4 var(--em-mono); color:var(--em-text-secondary); letter-spacing:.04em; margin-bottom:5px}

@@ -652,8 +652,8 @@ test('Dreaming is a top-level tab with a compact top bar and 01 待审核 / 02 �
   assert.equal(app.el('#dreaming-legacy-fields').contains(app.el('#dreaming-api-key-env')), true);
   assert.equal(app.el('#dreaming-legacy-fields').contains(app.el('#dreaming-protocol')), true);
   assert.equal(app.el('#dreaming-legacy-fields').hidden, false, 'legacy config shows direct fields');
-  assert.equal(app.el('#dreaming-deep-model').closest('details'), null);
-  assert.equal(app.el('#dreaming-model-select').closest('details'), null);
+  assert.equal(app.el('#dreaming-deep-model').closest('#dreaming-advanced'), app.el('#dreaming-advanced'));
+  assert.equal(app.el('#dreaming-model-select').closest('#dreaming-advanced'), app.el('#dreaming-advanced'));
   assert.equal(app.el('#dreaming-effort').closest('details'), null);
   assert.equal(app.el('#dreaming-provider-advanced-hint').hidden, true);
   assert.equal(app.el('#dream-providers-modal').hidden, true);

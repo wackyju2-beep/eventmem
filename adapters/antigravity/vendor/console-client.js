@@ -699,9 +699,11 @@ const eventmemTheme = (() => {
     .ems-node-main {appearance:none; border:0; background:none; color:inherit; text-align:left; flex:1 1 auto; min-width:0; display:grid; gap:2px; padding:2px 0; cursor:pointer}
     .ems-node-title {display:flex; align-items:center; gap:7px; min-width:0}
     .ems-node-title strong {font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+    .ems-node-badge {display:inline-flex; align-items:center; padding:1px 7px; border-radius:999px; border:1px solid var(--em-border); background:var(--em-surface); font:600 10px/1.3 var(--em-mono); color:var(--em-text-secondary); flex:none}
+    .ems-node-badge.strong {border-color:color-mix(in srgb,var(--em-accent) 45%,var(--em-border)); color:var(--em-accent); background:color-mix(in srgb,var(--em-accent) 12%,transparent)}
     .ems-node-slide {display:flex; align-items:center; gap:6px; flex:none; max-width:0; opacity:0; overflow:hidden; transform:translateX(12px); pointer-events:none; transition:max-width 180ms ease,opacity 160ms ease,transform 180ms ease}
-    .ems-node-row:hover .ems-node-slide,.ems-node-row:focus-within .ems-node-slide {max-width:120px; opacity:1; transform:translateX(0); pointer-events:auto}
-    @media (hover:none) {.ems-node-slide {max-width:120px; opacity:1; transform:translateX(0); pointer-events:auto}}
+    .ems-node-row:hover .ems-node-slide,.ems-node-row:focus-within .ems-node-slide {max-width:220px; opacity:1; transform:translateX(0); pointer-events:auto}
+    @media (hover:none) {.ems-node-slide {max-width:220px; opacity:1; transform:translateX(0); pointer-events:auto}}
     .ems-node-divider {display:flex; align-items:center; gap:8px; margin:6px 0 2px; font:600 11px/1 var(--em-mono); color:var(--em-text-weak)}
     .ems-node-divider::after {content:''; flex:1; height:1px; background:var(--em-border)}
     .ems-field-label {display:block; font:600 11px/1.4 var(--em-mono); color:var(--em-text-secondary); letter-spacing:.04em; margin-bottom:5px}
@@ -792,6 +794,13 @@ const eventmemTheme = (() => {
       判边运行中:'Judging', 梦境整理中:'Dreaming', 已整理:'Organized', 已确认:'Confirmed', 已驳回:'Rejected', 已恢复:'Restored',
       等待计算:'Calculating', 已判:'Judged', 边:'edges', 对:'pairs', 完成:'Completed', '暂无运行记录':'No passes yet', '已在队列中':'Queued',
       后端链路:'Backend chain', 后端:'Backend', 新建后端:'New backend', 禁用:'Disable', 启用:'Enable', 已禁用:'Disabled',
+      常规:'Regular', 深度:'Deep', 设为常规:'Set regular', 设为深度:'Set deep', 深度沿用:'Follow regular',
+      其他可用模型:'Other available models',
+      '尚未配置梦境整理模型，请点击右上角「管理模型与端点」添加。':'No dreaming models configured yet. Click "Manage models & endpoints" to add one.',
+      运行时已就绪:'Runtime ready', 运行时未安装:'Runtime not installed',
+      语义搜索已就绪:'Semantic search ready', 语义搜索未就绪:'Semantic search not ready',
+      '尚未安装本地 GGUF 模型，请点击右上角按钮安装。':'No local GGUF models installed yet. Click the button above to install.',
+      管理:'Manage', 已保存梦境模型配置:'Dreaming model updated',
       已保存链路顺序:'Chain order saved', '拖动调整优先级，靠上优先':'Drag to reorder priority (top runs first)',
       '当前未启用任何后端节点，将使用默认单端点配置。':'No backend nodes enabled; using default single endpoint.',
       模型:'Model', 模型与运行时:'Models & runtime', 连接:'Connection', '服务连接':'Service connection', '连接测试':'Test connection',
@@ -2852,38 +2861,140 @@ const eventmemTheme = (() => {
           h('span', null, label),
           h('select', { className:'ems-input', value, disabled:busy, ...(attrs.attrs || {}), onChange:event => change(event.target.value) },
             options.map(option => h('option', { key:option.value, value:option.value }, option.label))))
+        const dreamGlide = useGlide()
+        const buildDreamPayload = (sourceForm, overrideActiveValue, overrideDeepChoice) => {
+          const providers = sourceForm.providers.map(dreamProviderFromConfig)
+          const taskFields = {
+            reasoning_effort:sourceForm.llm.reasoning_effort === '__follow__' ? '' : sourceForm.llm.reasoning_effort,
+            max_model_calls:Number(sourceForm.llm.max_model_calls), max_tool_calls:Number(sourceForm.llm.max_tool_calls),
+          }
+          let llm = { ...taskFields, provider_id:sourceForm.llm.provider_id || '', model:sourceForm.llm.model || '' }
+          if (overrideActiveValue !== undefined) {
+            const parsed = dreamChoiceRead(overrideActiveValue, providers)
+            if (parsed?.provider) {
+              llm = { ...taskFields, provider_id:parsed.provider.id, model:parsed.model }
+            } else if (parsed) {
+              llm = { ...taskFields, provider_id:'', protocol:sourceForm.llm.protocol || 'openai-chat', base_url:sourceForm.llm.base_url || '', model:parsed.model, api_key_env:sourceForm.llm.api_key_env || '' }
+            }
+          } else if (!llm.provider_id) {
+            llm.protocol = sourceForm.llm.protocol || 'openai-chat'
+            llm.base_url = sourceForm.llm.base_url || ''
+            llm.api_key_env = sourceForm.llm.api_key_env || ''
+          }
+          const deepChoice = overrideDeepChoice !== undefined ? overrideDeepChoice : sourceForm.deepChoice
+          let deepPayload = null
+          if (deepChoice !== '__follow__') {
+            const parsed = dreamChoiceRead(deepChoice, providers)
+            if (parsed) {
+              const provider = parsed.provider
+              const deepTask = {
+                reasoning_effort:sourceForm.deepEffort === '__follow__' ? '' : sourceForm.deepEffort,
+                max_model_calls:Number(sourceForm.deepLlm?.max_model_calls ?? sourceForm.llm.max_model_calls),
+                max_tool_calls:Number(sourceForm.deepLlm?.max_tool_calls ?? sourceForm.llm.max_tool_calls),
+              }
+              if (provider) {
+                deepPayload = { provider_id:provider.id, model:parsed.model, ...deepTask }
+              } else {
+                const legacy = dreamLlmNormalize({ ...sourceForm.deepLlm, provider_id:'', model:parsed.model }, [])
+                deepPayload = { provider_id:'', protocol:legacy.protocol, base_url:legacy.base_url, model:parsed.model,
+                  api_key_env:legacy.api_key_env || '', ...deepTask }
+              }
+            }
+          } else if (sourceForm.deepEffort && sourceForm.deepEffort !== '__follow__') {
+            deepPayload = { ...llm, reasoning_effort:sourceForm.deepEffort }
+          }
+          const events = Number(sourceForm.events_threshold), idle = Number(sourceForm.idle_minutes), wait = Number(sourceForm.max_wait_hours)
+          return {
+            enabled:Boolean(sourceForm.enabled), events_threshold:Math.max(1, Math.round(events)), idle_minutes:idle,
+            max_wait_hours:wait, custom_prompt:sourceForm.custom_prompt, llm, deep_llm:deepPayload,
+          }
+        }
+        const quickSaveModels = async (nextActiveValue, nextDeepChoice) => {
+          if (!form) return
+          setError('')
+          const parsedActive = dreamChoiceRead(nextActiveValue, form.providers)
+          const nextForm = {
+            ...form,
+            llm: parsedActive?.provider ? { ...form.llm, provider_id:parsedActive.provider.id, model:parsedActive.model } : form.llm,
+            deepChoice: nextDeepChoice,
+          }
+          const dreaming = buildDreamPayload(form, nextActiveValue, nextDeepChoice)
+          setForm(nextForm)
+          setBusy(true)
+          try { await api('config', { dreaming }); notify(t('已保存梦境模型配置')); view.reload() }
+          catch (e) { setForm(form); setError(`${t('保存失败')}：${String(e.message || e)}`) }
+          finally { setBusy(false) }
+        }
         const providerMode = form && form.providers.length > 0
         const activeOptions = form ? dreamModelOptions(form.providers, form.llm.provider_id, form.llm.model, t) : []
         const activeValue = form ? (form.llm.provider_id ? `${form.llm.provider_id}::${form.llm.model}` : (form.llm.model ? `__legacy__::${form.llm.model}` : '')) : ''
         const deepOptions = form ? [{ value:'__follow__', label:t('沿用设置') }, ...dreamModelOptions(form.providers, form.deepChoice !== '__follow__' ? (dreamChoiceRead(form.deepChoice, form.providers)?.provider?.id || form.deepLlm?.provider_id || '') : '', form.deepChoice !== '__follow__' ? (dreamChoiceRead(form.deepChoice, form.providers)?.model || form.deepLlm?.model || '') : '', t)] : []
+        const modelEntries = providerMode
+          ? form.providers.flatMap(provider => (provider.models || []).map(model => {
+              const value = `${provider.id}::${model}`
+              return { value, provider, model, isRegular: value === activeValue, isDeep: form.deepChoice !== '__follow__' && value === form.deepChoice }
+            }))
+          : []
+        const activeEntries = modelEntries.filter(entry => entry.isRegular || entry.isDeep).sort((a, b) => (a.isRegular ? -1 : 1) - (b.isRegular ? -1 : 1))
+        const otherEntries = modelEntries.filter(entry => !entry.isRegular && !entry.isDeep)
+        const renderDreamModelRow = (entry, active) => h('div', {
+          key:entry.value,
+          className:`ems-node-row${active ? '' : ' is-disabled'}`,
+          'data-dream-model-row':entry.value,
+          'data-active':String(active),
+        },
+          h('button', { type:'button', className:'ems-node-main', onClick:() => onOpenProviders?.(form?.providers || [], applyProviders) },
+            h('span', { className:'ems-node-title' },
+              statusDot(active),
+              h('strong', null, `${entry.provider.name} · ${entry.model}`),
+              entry.isRegular ? h('span', { className:'ems-node-badge strong' }, t('常规')) : null,
+              entry.isDeep ? h('span', { className:'ems-node-badge' }, t('深度')) : null),
+            dim([entry.provider.protocol, entry.provider.base_url].filter(Boolean).join(' · '))),
+          h('div', { className:'ems-node-slide' },
+            !entry.isRegular ? button(t('设为常规'), {
+              className:'ems-button strong', disabled:busy,
+              onClick:event => { event.stopPropagation(); quickSaveModels(entry.value, form.deepChoice) },
+            }) : null,
+            button(t(entry.isDeep ? '深度沿用' : '设为深度'), {
+              className:'ems-button', disabled:busy,
+              onClick:event => { event.stopPropagation(); quickSaveModels(activeValue, entry.isDeep ? '__follow__' : entry.value) },
+            })))
         return h(React.Fragment, null,
           h('section', { className:'ems-subcard ems-dream-settings-card', 'data-settings-section':'dreaming' },
             h('div', { className:'ems-subcard-head' },
-              h('div', null, h('h3', null, t('梦境整理'))),
-              h('span', { className:'ems-dim' }, t('可分别指定模型与思考强度'))),
+              h('div', { className:'ems-subcard-head-right' },
+                h('h3', { style:{ margin:0 } }, t('梦境整理')),
+                form ? h('label', { className:'ems-check', style:{ fontWeight:500 } },
+                  h('input', { type:'checkbox', className:'ems-check-input', checked:form.enabled, disabled:busy, onChange:event => field('enabled', event.target.checked) }),
+                  h('span', null, t('梦境整理'))) : null),
+              h('div', { className:'ems-subcard-head-right', 'data-provider-entry':'' },
+                form ? dim(`${form.providers.length} ${t('个端点')}`, { className:'ems-dim ems-provider-count' }) : null,
+                button(t('管理模型与端点'), { className:'ems-button', 'data-provider-manage':'', disabled:busy || !form, onClick:() => onOpenProviders?.(form?.providers || [], applyProviders) }))),
             h(DreamNotice, { views:[view], t, retry:view.reload }),
             !form ? (view.error ? null : dim(t('载入中'))) : h(React.Fragment, null,
-              h('div', { className:'ems-form-grid ems-dream-core' },
-                h('label', { className:'ems-check ems-check-wide' },
-                  h('input', { type:'checkbox', className:'ems-check-input', checked:form.enabled, disabled:busy, onChange:event => field('enabled', event.target.checked) }),
-                  h('span', null, t('梦境整理'))),
-                providerMode ? h(React.Fragment, null,
-                  selectField('provider_model', t('当前生效模型'), activeValue, chooseActive, activeOptions.length ? [{ value:'', label:t('请选择模型') }, ...activeOptions] : [{ value:'', label:t('请选择模型') }], { attrs:{ 'data-dream-model-select':'' } }),
+              providerMode ? h(React.Fragment, null,
+                h('div', { className:'ems-node-stack', 'data-dream-model-list':'', style:{ marginBottom:10 }, ...dreamGlide.container },
+                  dreamGlide.pill,
+                  modelEntries.length ? h(React.Fragment, null,
+                    ...activeEntries.map(entry => renderDreamModelRow(entry, true)),
+                    otherEntries.length ? h(React.Fragment, null,
+                      h('div', { className:'ems-node-divider' }, h('span', null, t('其他可用模型'))),
+                      ...otherEntries.map(entry => renderDreamModelRow(entry, false))) : null)
+                    : dim(t('尚未配置梦境整理模型，请点击右上角「管理模型与端点」添加。'))),
+                h('div', { className:'ems-form-grid ems-dream-core' },
                   h(DreamEffortField, { label:t('思考强度'), value:form.llm.reasoning_effort, onChange:value => llmField('reasoning_effort', value), t, disabled:busy }),
-                  selectField('deep_model', t('深度整理模型'), form.deepChoice, chooseDeep, deepOptions, { attrs:{ 'data-deep-model-select':'' } }),
-                  h(DreamEffortField, { label:t('深度整理思考强度'), value:form.deepEffort, onChange:value => field('deepEffort', value), t, disabled:busy, allowFollow:true }))
-                  : h(React.Fragment, null,
-                    inputField('base_url', 'Base URL', form.llm.base_url, value => llmField('base_url', value), { type:'url', placeholder:'http://127.0.0.1:1234' }),
-                    inputField('model', t('模型名'), form.llm.model, value => llmField('model', value)),
-                    inputField('api_key_env', t('API Key 环境变量'), form.llm.api_key_env, value => llmField('api_key_env', value), { placeholder:'DREAMING_API_KEY' }))),
-              h('div', { className:'ems-field ems-field-wide', 'data-provider-entry':'' }, h('span', null, t('管理模型与端点')),
-                h('div', { className:'ems-inline-actions' },
-                  button(t('管理模型与端点'), { 'data-provider-manage':'', disabled:busy, onClick:() => onOpenProviders?.(form?.providers || [], applyProviders) }),
-                  dim(`${form.providers.length} ${t('个端点')}`, { className:'ems-dim ems-provider-count' }))),
+                  h(DreamEffortField, { label:t('深度整理思考强度'), value:form.deepEffort, onChange:value => field('deepEffort', value), t, disabled:busy, allowFollow:true })))
+                : h('div', { className:'ems-form-grid ems-dream-core' },
+                  inputField('base_url', 'Base URL', form.llm.base_url, value => llmField('base_url', value), { type:'url', placeholder:'http://127.0.0.1:1234' }),
+                  inputField('model', t('模型名'), form.llm.model, value => llmField('model', value)),
+                  inputField('api_key_env', t('API Key 环境变量'), form.llm.api_key_env, value => llmField('api_key_env', value), { placeholder:'DREAMING_API_KEY' })),
               providerMode ? dim(t('密钥与连接参数在「管理模型与端点」中管理。'), { className:'ems-dim ems-form-note' }) : dim(t('只填写环境变量名，不保存密钥。'), { className:'ems-dim ems-form-note' }),
               h('details', { className:'ems-advanced ems-dream-advanced' },
                 h('summary', null, t('高级选项')),
                 h('div', { className:'ems-form-grid' },
+                  providerMode ? h(React.Fragment, null,
+                    selectField('provider_model', t('当前生效模型'), activeValue, chooseActive, activeOptions.length ? [{ value:'', label:t('请选择模型') }, ...activeOptions] : [{ value:'', label:t('请选择模型') }], { attrs:{ 'data-dream-model-select':'' } }),
+                    selectField('deep_model', t('深度整理模型'), form.deepChoice, chooseDeep, deepOptions, { attrs:{ 'data-deep-model-select':'' } })) : null,
                   inputField('events_threshold', t('触发阈值'), form.events_threshold, value => field('events_threshold', value), { type:'number', min:1, step:1 }),
                   inputField('idle_minutes', t('空闲分钟'), form.idle_minutes, value => field('idle_minutes', value), { type:'number', min:0, step:1 }),
                   inputField('max_wait_hours', t('最长等待（小时）'), form.max_wait_hours, value => field('max_wait_hours', value), { type:'number', min:0, step:1 }),
@@ -3131,6 +3242,8 @@ const eventmemTheme = (() => {
         const [dragOver, setDragOver] = useState(null)
         const dreamRef = useRef(null)
         const nodeGlide = useGlide()
+        const embedGlide = useGlide()
+        const fmtGb = bytes => bytes ? `${(Number(bytes) / 1e9).toFixed(2)} GB` : ''
         const packs = status?.backends || []
         const runs = status?.runs || []
         const live = status?.live, schedule = status?.schedule
@@ -3272,9 +3385,32 @@ const eventmemTheme = (() => {
             value:modelTab, change:setModelTab, label:t('模型与后端') })) },
           h(ErrorLine, { view:hardware, t }),
           modelTab === 'embed' ? h('section', { className:`ems-subcard${!embedReady ? ' ems-module-unconfigured' : ''}`, 'data-model-section':'embed', 'data-unconfigured':!embedReady || undefined },
-            h('button', { type:'button', className:'ems-runtime-entry', onClick:() => setDrawer({ id:'models', title:t('本地运行时与模型管理') }) },
-              h('span', { className:'ems-runtime-entry-main' }, h('strong', null, t('本地运行时与模型管理')), dim(t('本机运行时与已下载模型'))),
-              h('span', { className:'ems-runtime-entry-meta' }, statusDot(Boolean(hardware.data?.llama?.build || hardware.data?.embedding?.ready)), dim(`GGUF ${modelCount}`, { className:'ems-dim ems-mono' })))) : null,
+            h('div', { className:'ems-subcard-head' },
+              h('div', null,
+                h('h3', null, 'Embedding'),
+                dim(hardware.data?.embedding?.ready ? (hardware.data.embedding.dir || t('语义搜索已就绪')) : (hardware.data?.embedding?.reason || t('语义搜索未就绪')))),
+              h('div', { className:'ems-subcard-head-right' },
+                h('div', { className:'ems-chain-state' },
+                  statusDot(Boolean(hardware.data?.llama?.build || embedReady)),
+                  h('code', null, hardware.data?.llama?.build ? `llama.cpp ${hardware.data.llama.build}` : t('运行时未安装'))),
+                button(t('本地运行时与模型管理'), { className:'ems-button ems-runtime-entry', onClick:() => setDrawer({ id:'models', title:t('本地运行时与模型管理') }) }))),
+            h('div', { className:'ems-node-stack', 'data-embed-list':'', ...embedGlide.container },
+              embedGlide.pill,
+              (hardware.data?.models || []).length
+                ? hardware.data.models.map(model => {
+                    const name = model.file || model.name || ''
+                    const isEmbed = embedReady && /embed|qwen3/i.test(name)
+                    return h('div', { key:`${model.repo || ''}:${name}`, className:'ems-node-row', 'data-embed-row':name },
+                      h('button', { type:'button', className:'ems-node-main', onClick:() => setDrawer({ id:'models', title:t('本地运行时与模型管理'), model }) },
+                        h('span', { className:'ems-node-title' },
+                          statusDot(isEmbed),
+                          h('strong', null, name),
+                          model.size ? h('span', { className:'ems-node-badge' }, fmtGb(model.size)) : null),
+                        dim(model.repo || model.path || 'GGUF')),
+                      h('div', { className:'ems-node-slide' },
+                        button(t('管理'), { className:'ems-button', onClick:event => { event.stopPropagation(); setDrawer({ id:'models', title:t('本地运行时与模型管理'), model }) } })))
+                  })
+                : dim(t('尚未安装本地 GGUF 模型，请点击右上角按钮安装。')))) : null,
           modelTab === 'decision' ? h('section', { className:`ems-subcard ems-route${!decisionConfigured ? ' ems-module-unconfigured' : ''}`, 'data-model-section':'decision', 'data-unconfigured':!decisionConfigured || undefined },
             h('div', { className:'ems-subcard-head' },
               h('div', null, h('h3', null, t('关系判边')), dim(t('拖动调整优先级，靠上优先'))),
