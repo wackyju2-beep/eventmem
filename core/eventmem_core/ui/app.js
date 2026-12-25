@@ -108,6 +108,13 @@ const UI_EN = {
     "Clearing deletes all edges and evaluated-pair records and resets the cursor so the next pass re-judges from the earliest event.",
   "清空连边并重跑": "Clear edges & re-run",
   "后端链路": "Backend chain",
+  "+ 新建后端": "+ New backend",
+  "禁用": "Disable",
+  "启用": "Enable",
+  "已禁用": "Disabled",
+  "拖动调整优先级，靠上优先；空链路将使用默认单端点配置。": "Drag to reorder priority (top runs first); empty chain uses the default single endpoint.",
+  "当前未启用任何后端节点，将使用默认单端点配置。": "No backend nodes enabled; using default single endpoint.",
+  "链路顺序已保存（下一次 pass 生效）": "Chain order saved (applies on next pass)",
   "顺序即回退顺序：一轮开始时逐项探活，第一个活着的负责整轮。":
     "Order is fallback priority: each pass probes backends in order and uses the first live one.",
   "常驻偏好与画像": "Long-term preferences & profile",
@@ -653,11 +660,12 @@ if ($("engine-open-models-btn")) {
     setModelsPanelOpen(next, { scroll: next, focus: next });
   };
 }
-if ($("engine-open-backends-btn")) {
-  $("engine-open-backends-btn").onclick = () => {
-    const el = $("chain-editor");
-    if (!el) return;
-    try { el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { if (el.scrollIntoView) el.scrollIntoView(); }
+if ($("backends-new-toggle")) {
+  $("backends-new-toggle").onclick = () => {
+    const details = $("backends-new-details");
+    if (!details) return;
+    details.open = true;
+    try { details.scrollIntoView({ behavior: "smooth", block: "center" }); } catch { if (details.scrollIntoView) details.scrollIntoView(); }
   };
 }
 
@@ -5307,74 +5315,173 @@ async function refreshBackends() {
   renderPacks(packs.dir);
 }
 
-function renderChain() {
-  const chain = $("chain-editor");
-  if (!chain) return;
-  chain.innerHTML = chainDraft.length
-    ? chainDraft.map((n, i) => `<span class="item">${i + 1}. ${esc(n)}
-        <button title="${esc(t("上移", "Move up"))}" data-up="${i}">↑</button>
-        <button title="${esc(t("下移", "Move down"))}" data-down="${i}">↓</button>
-        <button title="${esc(t("移除", "Remove"))}" data-del="${i}">✕</button></span>`).join("")
-    : `<span class="sub">${esc(t("空（使用默认单端点配置）", "Empty (single default endpoint)"))}</span>`;
-  chain.querySelectorAll("button[data-up]").forEach((b) => b.onclick = () => {
-    const i = +b.dataset.up; if (i === 0) return;
-    [chainDraft[i - 1], chainDraft[i]] = [chainDraft[i], chainDraft[i - 1]]; renderChain();
-  });
-  chain.querySelectorAll("button[data-down]").forEach((b) => b.onclick = () => {
-    const i = +b.dataset.down; if (i === chainDraft.length - 1) return;
-    [chainDraft[i + 1], chainDraft[i]] = [chainDraft[i], chainDraft[i + 1]]; renderChain();
-  });
-  chain.querySelectorAll("button[data-del]").forEach((b) => b.onclick = () => {
-    chainDraft.splice(+b.dataset.del, 1); renderChain();
-  });
+let packDragName = null;
+const expandedPackNames = new Set();
 
-  const free = packNames.filter((n) => !chainDraft.includes(n));
-  $("chain-add").innerHTML = free.length
-    ? free.map((n) => `<option>${esc(n)}</option>`).join("")
-    : `<option value="">${esc(t("（没有可加的）", "(none available)"))}</option>`;
+function renderChain() {
+  renderPacks();
+}
+
+async function saveChainAuto(nextChain) {
+  const prev = chainDraft.slice();
+  chainDraft = nextChain.slice();
+  renderPacks();
+  try {
+    await api("/api/config", { decision: { backends: chainDraft } });
+    toast(t("链路顺序已保存（下一次 pass 生效）", "Chain order saved (applies on next pass)"), "ok");
+    refreshBackends();
+  } catch (e) {
+    chainDraft = prev;
+    renderPacks();
+    toast(e.message, "err");
+  }
 }
 
 function renderPacks(dir) {
   const list = $("pack-list");
   if (!list) return;
-  list.innerHTML = packData.length
-    ? "" : `<div class="card sub">${esc(dir || "")} ${esc(t("里还没有后端", "has no backends yet"))}</div>`;
-  for (const p of packData) {
-    const el = document.createElement("div");
-    el.className = "pack";
+  if (!packData.length) {
+    list.innerHTML = `<div class="card sub">${esc(dir || "")} ${esc(t("里还没有后端", "has no backends yet"))}</div>`;
+    return;
+  }
+  const byName = new Map(packData.map((p) => [p.name, p]));
+  const enabled = chainDraft.map((n) => byName.get(n)).filter(Boolean);
+  const enabledSet = new Set(enabled.map((p) => p.name));
+  const disabled = packData.filter((p) => !enabledSet.has(p.name)).sort((a, b) => a.name.localeCompare(b.name));
+  list.innerHTML = "";
+
+  const appendPackRow = (p, idx, isEnabled) => {
+    const wrap = document.createElement("div");
+    wrap.className = "ems-node-item";
+    const row = document.createElement("div");
+    row.className = `ems-node-row${isEnabled ? "" : " is-disabled"}`;
+    row.dataset.packRow = p.name;
+    row.dataset.enabled = String(isEnabled);
+    if (isEnabled && enabled.length > 1) row.draggable = true;
+
     const up = p.running === true ? `<span class="tag up">${esc(t("运行中", "running"))} :${p.port ?? "?"}</span>`
       : p.kind === "self" ? `<span class="tag down">${esc(t("未运行", "not running"))}</span>`
       : p.needs_key ? `<span class="tag down">${esc(t("缺 key", "needs key"))}</span>` : "";
-    el.innerHTML = `
-      <div class="head">
-        <span class="name">${esc(p.name)}</span>
-        <span class="tag ${p.kind === "self" ? "self" : ""}">${esc(p.kind)}</span>
-        ${p.in_chain ? `<span class="tag chain">${esc(t("在链路", "in chain"))}</span>` : ""}
-        ${up}
+    const meta = [p.protocol, p.model || "?", p.url || p.weights || "", p.license || ""].filter(Boolean).join(" · ");
+
+    row.innerHTML = `
+      ${isEnabled ? `<span class="ems-drag-handle" aria-hidden="true">⋮⋮</span>` : ""}
+      <span class="ems-node-rank${isEnabled ? "" : " muted"}">${isEnabled ? idx + 1 : "—"}</span>
+      <button type="button" class="ems-node-main" data-act="toggle-detail" aria-expanded="${expandedPackNames.has(p.name)}">
+        <span class="ems-node-title">
+          <strong>${esc(p.name)}</strong>
+          <span class="tag ${p.kind === "self" ? "self" : ""}">${esc(p.kind)}</span>
+          ${up}
+        </span>
+        <span class="ems-node-meta">${esc(meta)}</span>
+      </button>
+      <div class="ems-node-slide">
+        <button type="button" class="btn${isEnabled ? "" : " primary"}" data-act="toggle-chain" data-toggle-pack="${esc(p.name)}">${esc(t(isEnabled ? "禁用" : "启用", isEnabled ? "Disable" : "Enable"))}</button>
+      </div>`;
+
+    const detail = document.createElement("div");
+    detail.className = "ems-node-detail";
+    detail.hidden = !expandedPackNames.has(p.name);
+    detail.innerHTML = `
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">
+        <button type="button" class="btn${isEnabled ? "" : " primary"}" data-act="detail-toggle-chain">${esc(t(isEnabled ? "禁用" : "启用", isEnabled ? "Disable" : "Enable"))}</button>
+        <button type="button" class="btn ghost" data-act="probe">${esc(t("探活", "Probe"))}</button>
+        ${p.kind === "self" ? `<button type="button" class="btn" data-act="start">${esc(t("启动", "Start"))}</button>
+        <button type="button" class="btn" data-act="stop">${esc(t("停止", "Stop"))}</button>` : ""}
         <span style="flex:1"></span>
-        <button class="btn ghost" data-act="probe">${esc(t("探活", "Probe"))}</button>
-        ${p.kind === "self" ? `<button class="btn" data-act="start">${esc(t("启动", "Start"))}</button>
-        <button class="btn" data-act="stop">${esc(t("停止", "Stop"))}</button>` : ""}
-        <button class="btn danger" data-act="delete">${esc(t("删除", "Delete"))}</button>
+        <button type="button" class="btn danger" data-act="delete">${esc(t("删除", "Delete"))}</button>
       </div>
-      <div class="meta" style="margin-top:6px">
-        ${esc(p.protocol)} · ${esc(p.model || "?")} · ${esc(p.url || p.weights || "")}
-        ${p.license ? " · " + esc(p.license) : ""}
+      <div class="ems-field">
+        <label class="ems-label">config.yaml</label>
+        <textarea class="ems-input" spellcheck="false" data-cfg="1" rows="7">${esc(p.config || "")}</textarea>
       </div>
-      <details style="margin-top:8px"><summary class="sub" style="cursor:pointer">config.yaml</summary>
-        <textarea class="ems-input" spellcheck="false" data-cfg="1">${esc(p.config || "")}</textarea>
-        <div class="row" style="margin-top:8px"><button class="btn primary" data-act="save">${esc(t("保存", "Save"))}</button>
-          <span class="hint" style="margin:0">${esc(t("保存的就是这份文件本身，注释会原样留下。", "Saves this file directly while preserving comments."))}</span></div>
-      </details>`;
-    el.querySelector('[data-act="probe"]').onclick = () => probe(p.name);
-    el.querySelector('[data-act="delete"]').onclick = () => remove(p.name);
+      <div class="row" style="margin-top:8px">
+        <button type="button" class="btn primary" data-act="save">${esc(t("保存", "Save"))}</button>
+        <span class="hint" style="margin:0">${esc(t("保存的就是这份文件本身，注释会原样留下。", "Saves this file directly while preserving comments."))}</span>
+      </div>`;
+
+    const doToggleChain = (e) => {
+      if (e && e.stopPropagation) e.stopPropagation();
+      const next = isEnabled
+        ? chainDraft.filter((n) => n !== p.name)
+        : [...chainDraft.filter((n) => n !== p.name), p.name];
+      saveChainAuto(next);
+    };
+
+    const mainBtn = row.querySelector('[data-act="toggle-detail"]');
+    mainBtn.onclick = () => {
+      const open = detail.hidden;
+      detail.hidden = !open;
+      mainBtn.setAttribute("aria-expanded", String(open));
+      if (open) expandedPackNames.add(p.name);
+      else expandedPackNames.delete(p.name);
+    };
+    row.querySelector('[data-act="toggle-chain"]').onclick = doToggleChain;
+    detail.querySelector('[data-act="detail-toggle-chain"]').onclick = doToggleChain;
+    detail.querySelector('[data-act="probe"]').onclick = () => probe(p.name);
+    detail.querySelector('[data-act="delete"]').onclick = () => remove(p.name);
     if (p.kind === "self") {
-      el.querySelector('[data-act="start"]').onclick = () => backend(p.name, "start");
-      el.querySelector('[data-act="stop"]').onclick = () => backend(p.name, "stop");
+      detail.querySelector('[data-act="start"]').onclick = () => backend(p.name, "start");
+      detail.querySelector('[data-act="stop"]').onclick = () => backend(p.name, "stop");
     }
-    el.querySelector('[data-act="save"]').onclick =
-      () => savePack(p.name, el.querySelector("[data-cfg]").value);
-    list.appendChild(el);
+    detail.querySelector('[data-act="save"]').onclick =
+      () => savePack(p.name, detail.querySelector("[data-cfg]").value);
+
+    if (isEnabled && enabled.length > 1) {
+      row.ondragstart = (e) => {
+        packDragName = p.name;
+        row.classList.add("dragging");
+        try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", p.name); } catch {}
+      };
+      row.ondragover = (e) => {
+        if (!packDragName || packDragName === p.name) return;
+        e.preventDefault();
+        row.classList.add("drag-over");
+      };
+      row.ondragleave = () => row.classList.remove("drag-over");
+      row.ondrop = (e) => {
+        e.preventDefault();
+        row.classList.remove("drag-over");
+        const source = packDragName || (() => { try { return e.dataTransfer.getData("text/plain"); } catch { return ""; } })();
+        packDragName = null;
+        if (!source || source === p.name) return;
+        const current = enabled.map((item) => item.name);
+        const fromIdx = current.indexOf(source);
+        const toIdx = current.indexOf(p.name);
+        if (fromIdx < 0 || toIdx < 0) return;
+        const next = current.slice();
+        const [moved] = next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, moved);
+        saveChainAuto(next);
+      };
+      row.ondragend = () => {
+        packDragName = null;
+        row.classList.remove("dragging");
+        list.querySelectorAll(".drag-over").forEach((node) => node.classList.remove("drag-over"));
+      };
+    }
+
+    wrap.appendChild(row);
+    wrap.appendChild(detail);
+    list.appendChild(wrap);
+  };
+
+  if (enabled.length) {
+    enabled.forEach((p, idx) => appendPackRow(p, idx, true));
+  } else {
+    const empty = document.createElement("div");
+    empty.className = "hint";
+    empty.style.margin = "2px 0 4px";
+    empty.textContent = t("当前未启用任何后端节点，将使用默认单端点配置。", "No backend nodes enabled; using default single endpoint.");
+    list.appendChild(empty);
+  }
+
+  if (disabled.length) {
+    const div = document.createElement("div");
+    div.className = "ems-node-divider";
+    div.innerHTML = `<span>${esc(t("已禁用", "Disabled"))}</span>`;
+    list.appendChild(div);
+    disabled.forEach((p, idx) => appendPackRow(p, idx, false));
   }
 }
 
@@ -5418,18 +5525,22 @@ async function remove(name) {
   refreshBackends();
 }
 
-$("chain-add-btn").onclick = () => {
-  const name = $("chain-add").value;
-  if (name && !chainDraft.includes(name)) { chainDraft.push(name); renderChain(); }
-};
+if ($("chain-add-btn")) {
+  $("chain-add-btn").onclick = () => {
+    const name = $("chain-add")?.value;
+    if (name && !chainDraft.includes(name)) { chainDraft.push(name); renderChain(); }
+  };
+}
 
-$("chain-save").onclick = async () => {
-  try {
-    await api("/api/config", { decision: { backends: chainDraft } });
-    toast(t("链路已保存（下一次 pass 生效）", "Chain saved (applies on next pass)"), "ok");
-    refreshBackends();
-  } catch (e) { toast(e.message, "err"); }
-};
+if ($("chain-save")) {
+  $("chain-save").onclick = async () => {
+    try {
+      await api("/api/config", { decision: { backends: chainDraft } });
+      toast(t("链路已保存（下一次 pass 生效）", "Chain saved (applies on next pass)"), "ok");
+      refreshBackends();
+    } catch (e) { toast(e.message, "err"); }
+  };
+}
 
 if ($("new-mode-tpl") && $("new-mode-raw")) {
   $("new-mode-tpl").onclick = () => {

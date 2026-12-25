@@ -688,6 +688,26 @@ const eventmemTheme = (() => {
     .ems-subcard {border:1px solid var(--em-border); border-radius:13px; padding:11px; background:var(--em-surface); margin:0 0 10px; min-width:0}
     .ems-subcard-head {display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:9px}
     .ems-subcard-head h3 {margin:3px 0 0; font-size:14px; line-height:1.3}
+    .ems-subcard-head-right {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+    .ems-node-stack {display:grid; gap:7px}
+    .ems-node-row {position:relative; display:flex; align-items:center; gap:8px; border:1px solid var(--em-border); border-radius:13px; background:var(--em-panel); padding:7px 10px; overflow:hidden; transition:border-color 150ms,background-color 150ms,opacity 160ms,transform 150ms}
+    .ems-node-row:hover {border-color:var(--em-border-hover); background:var(--em-surface)}
+    .ems-node-row.dragging {opacity:.45}
+    .ems-node-row.drag-over {border-color:var(--em-accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--em-accent) 22%,transparent)}
+    .ems-node-row.is-disabled {opacity:.58; filter:saturate(.25); border-style:dashed}
+    .ems-node-row.is-disabled:hover,.ems-node-row.is-disabled:focus-within {opacity:.9; filter:saturate(.65)}
+    .ems-drag-handle {cursor:grab; color:var(--em-text-weak); font:600 12px/1 var(--em-mono); user-select:none; padding:2px; flex:none}
+    .ems-drag-handle:active {cursor:grabbing}
+    .ems-node-rank {display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:999px; background:var(--em-surface); border:1px solid var(--em-border); font:600 11px/1 var(--em-mono); color:var(--em-text-secondary); flex:none}
+    .ems-node-rank.muted {border-style:dashed; color:var(--em-text-weak)}
+    .ems-node-main {appearance:none; border:0; background:none; color:inherit; text-align:left; flex:1 1 auto; min-width:0; display:grid; gap:2px; padding:2px 0; cursor:pointer}
+    .ems-node-title {display:flex; align-items:center; gap:7px; min-width:0}
+    .ems-node-title strong {font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+    .ems-node-slide {display:flex; align-items:center; gap:6px; flex:none; max-width:0; opacity:0; overflow:hidden; transform:translateX(12px); pointer-events:none; transition:max-width 180ms ease,opacity 160ms ease,transform 180ms ease}
+    .ems-node-row:hover .ems-node-slide,.ems-node-row:focus-within .ems-node-slide {max-width:120px; opacity:1; transform:translateX(0); pointer-events:auto}
+    @media (hover:none) {.ems-node-slide {max-width:120px; opacity:1; transform:translateX(0); pointer-events:auto}}
+    .ems-node-divider {display:flex; align-items:center; gap:8px; margin:6px 0 2px; font:600 11px/1 var(--em-mono); color:var(--em-text-weak)}
+    .ems-node-divider::after {content:''; flex:1; height:1px; background:var(--em-border)}
     .ems-field-label {display:block; font:600 11px/1.4 var(--em-mono); color:var(--em-text-secondary); letter-spacing:.04em; margin-bottom:5px}
     .ems-form-grid {display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); align-items:end}
     .ems-field {display:grid; gap:5px; min-width:0; font-size:12px; font-weight:600}
@@ -775,7 +795,10 @@ const eventmemTheme = (() => {
       当前轮:'This pass', 上次使用:'Last used', 待判事件:'Pending events', 待判对数:'Pairs remaining', 自动调度:'Schedule', 空闲:'Idle', 运行中:'Running', 已暂停:'Paused',
       判边运行中:'Judging', 梦境整理中:'Dreaming', 已整理:'Organized', 已确认:'Confirmed', 已驳回:'Rejected', 已恢复:'Restored',
       等待计算:'Calculating', 已判:'Judged', 边:'edges', 对:'pairs', 完成:'Completed', '暂无运行记录':'No passes yet', '已在队列中':'Queued',
-      后端链路:'Backend chain', 后端:'Backend', 模型:'Model', 模型与运行时:'Models & runtime', 连接:'Connection', '服务连接':'Service connection', '连接测试':'Test connection',
+      后端链路:'Backend chain', 后端:'Backend', 新建后端:'New backend', 禁用:'Disable', 启用:'Enable', 已禁用:'Disabled',
+      已保存链路顺序:'Chain order saved', '拖动调整优先级，靠上优先':'Drag to reorder priority (top runs first)',
+      '当前未启用任何后端节点，将使用默认单端点配置。':'No backend nodes enabled; using default single endpoint.',
+      模型:'Model', 模型与运行时:'Models & runtime', 连接:'Connection', '服务连接':'Service connection', '连接测试':'Test connection',
       已配置:'Configured', 未连接:'Disconnected', '已加入链路':'In chain', '配置与历史重算':'Settings & historical recalculation', '清空连边并重跑':'Clear edges and rerun',
       '确认清空全部边和判过的对？删除后不可恢复。':'Clear all edges and judged pairs? This cannot be undone.', '连边数据已清空，游标已归零。':'Edges and judged pairs cleared; cursor reset.',
       '回合记忆抽取失败':'Memory extraction failures', '这些回合未写入记忆。修好抽取模型后可以清除记录。':'These turns were not saved to memory. Clear the notices after fixing extraction.',
@@ -3107,6 +3130,9 @@ const eventmemTheme = (() => {
         const [providerDialog, setProviderDialog] = useState(null)
         const [clearConfirm, setClearConfirm] = useState(false)
         const [reembedConfirm, setReembedConfirm] = useState(false)
+        const [chainLocal, setChainLocal] = useState(null)
+        const [dragName, setDragName] = useState(null)
+        const [dragOver, setDragOver] = useState(null)
         const dreamRef = useRef(null)
         const packs = status?.backends || []
         const runs = status?.runs || []
@@ -3119,13 +3145,20 @@ const eventmemTheme = (() => {
         const paused = pauseLocal ?? Boolean(status?.paused)
         const modelCount = (hardware.data?.models || []).length
         const embedReady = Boolean(hardware.data?.embedding?.ready || hardware.data?.embedding?.model)
-        const decisionConfigured = Boolean(active || packs.some(pack => pack.in_chain) || cfg.data?.effective?.decision?.url)
+        const serverChain = Array.isArray(cfg.data?.effective?.decision?.backends)
+          ? cfg.data.effective.decision.backends
+          : packs.filter(pack => pack.in_chain).map(pack => pack.name)
+        const activeChain = chainLocal ?? serverChain
+        const enabledPacks = activeChain.map(name => packs.find(pack => pack.name === name)).filter(Boolean)
+        const disabledPacks = packs.filter(pack => !activeChain.includes(pack.name)).sort((a, b) => a.name.localeCompare(b.name))
+        const decisionConfigured = Boolean(active || activeChain.length || cfg.data?.effective?.decision?.url)
         const dreamCfg = cfg.data?.effective?.dreaming
         const dreamConfigured = Boolean(dreamCfg && (
           (Array.isArray(dreamCfg.providers) && dreamCfg.providers.some(p => p?.id === dreamCfg.active_provider_id && String(p.base_url || '').trim()) && String(dreamCfg.active_model || dreamCfg.llm?.model || '').trim())
           || (String(dreamCfg.llm?.base_url || '').trim() && String(dreamCfg.llm?.model || '').trim())
         ))
         useEffect(() => { setPauseLocal(null) }, [status?.paused])
+        useEffect(() => { setChainLocal(null) }, [cfg.data, version])
         useEffect(() => {
           if (!focusDreaming) return undefined
           const timer = setTimeout(() => {
@@ -3162,8 +3195,80 @@ const eventmemTheme = (() => {
           } catch (error) { setActionError(`${t('立即处理失败')}：${String(error.message || error)}`) }
           finally { setBusy(false) }
         }
+        const saveChain = async (nextChain, message = '已保存链路顺序') => {
+          setChainLocal(nextChain)
+          setBusy(true); setActionError('')
+          try {
+            await api('config', { decision: { backends: nextChain } })
+            notify(t(message))
+            cfg.reload(); stats.reload()
+          } catch (error) {
+            setChainLocal(null)
+            setActionError(String(error.message || error))
+          } finally {
+            setBusy(false)
+          }
+        }
+        const movePack = (fromName, toName) => {
+          if (!fromName || !toName || fromName === toName) return
+          const current = enabledPacks.map(pack => pack.name)
+          const fromIdx = current.indexOf(fromName)
+          const toIdx = current.indexOf(toName)
+          if (fromIdx < 0 || toIdx < 0) return
+          const next = current.slice()
+          const [moved] = next.splice(fromIdx, 1)
+          next.splice(toIdx, 0, moved)
+          saveChain(next, '已保存链路顺序')
+        }
         const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, onClick:() => setDrawer({ id, title, ...extra }), ...rimHandlers },
           Rim(), h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
+        const renderPackRow = (pack, idx, enabled) => {
+          const running = pack.name === live?.backend || pack.running === true
+          const desc = [pack.protocol, pack.model].filter(Boolean).join(' · ') || pack.kind
+          const cls = `ems-node-row${enabled ? '' : ' is-disabled'}${dragName === pack.name ? ' dragging' : ''}${dragOver === pack.name ? ' drag-over' : ''}`
+          return h('div', {
+            key:pack.name,
+            className:cls,
+            'data-pack-row':pack.name,
+            'data-enabled':String(enabled),
+            draggable:enabled && enabledPacks.length > 1 && !busy,
+            onDragStart:enabled ? event => {
+              setDragName(pack.name)
+              try { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', pack.name) } catch {}
+            } : undefined,
+            onDragOver:enabled ? event => {
+              if (!dragName || dragName === pack.name) return
+              event.preventDefault()
+              if (dragOver !== pack.name) setDragOver(pack.name)
+            } : undefined,
+            onDragLeave:enabled ? () => { if (dragOver === pack.name) setDragOver(null) } : undefined,
+            onDrop:enabled ? event => {
+              event.preventDefault()
+              const source = dragName || (() => { try { return event.dataTransfer.getData('text/plain') } catch { return '' } })()
+              setDragName(null); setDragOver(null)
+              movePack(source, pack.name)
+            } : undefined,
+            onDragEnd:enabled ? () => { setDragName(null); setDragOver(null) } : undefined,
+          },
+            enabled ? h('span', { className:'ems-drag-handle', 'aria-hidden':true }, '⋮⋮') : null,
+            h('span', { className:`ems-node-rank${enabled ? '' : ' muted'}` }, enabled ? String(idx + 1) : '—'),
+            h('button', { type:'button', className:'ems-node-main', onClick:() => setDrawer({ id:`pack:${pack.name}`, title:pack.name, pack }) },
+              h('span', { className:'ems-node-title' }, statusDot(running), h('strong', null, pack.name)),
+              dim(desc)),
+            h('div', { className:'ems-node-slide' },
+              button(t(enabled ? '禁用' : '启用'), {
+                className:`ems-button ems-node-toggle${enabled ? '' : ' strong'}`,
+                'data-toggle-pack':pack.name,
+                disabled:busy,
+                onClick:event => {
+                  event.stopPropagation()
+                  const next = enabled
+                    ? activeChain.filter(name => name !== pack.name)
+                    : [...activeChain.filter(name => name !== pack.name), pack.name]
+                  saveChain(next, '已保存链路顺序')
+                },
+              })))
+        }
         const modelsCard = h(Card, { title:t('模型与后端'), nth:0, className:'ems-models ems-hardware ems-full', tour:'models-runtime',
           action:h('div', { className:'ems-models-switch' }, h(Segments, {
             entries:[['embed',t('Embedding')],['decision',t('关系判边')],['dreaming',t('梦境整理')]],
@@ -3175,12 +3280,19 @@ const eventmemTheme = (() => {
               h('span', { className:'ems-runtime-entry-meta' }, statusDot(Boolean(hardware.data?.llama?.build || hardware.data?.embedding?.ready)), dim(`GGUF ${modelCount}`, { className:'ems-dim ems-mono' })))) : null,
           modelTab === 'decision' ? h('section', { className:`ems-subcard ems-route${!decisionConfigured ? ' ems-module-unconfigured' : ''}`, 'data-model-section':'decision', 'data-unconfigured':!decisionConfigured || undefined },
             h('div', { className:'ems-subcard-head' },
-              h('div', null, h('h3', null, t('关系判边'))),
-              h('div', { className:'ems-chain-state' }, statusDot(Boolean(active)), h('span', null, t('当前生效链路')),
-                h('code', null, active || t('未选择')), active ? dim(t(live ? '当前轮' : '上次使用')) : null)),
-            h('div', { className:'ems-node-grid' },
-              brick('backends', 'CHAIN', t('后端链路'), `${packs.filter(pack => pack.in_chain).length} / ${packs.length}`, false),
-              ...packs.map(pack => brick(`pack:${pack.name}`, 'NODE', pack.name, [pack.protocol, pack.model].filter(Boolean).join(' · ') || pack.kind, pack.name === live?.backend || pack.running === true, { pack })))) : null,
+              h('div', null, h('h3', null, t('关系判边')), dim(t('拖动调整优先级，靠上优先'))),
+              h('div', { className:'ems-subcard-head-right' },
+                h('div', { className:'ems-chain-state' }, statusDot(Boolean(active)), h('span', null, t('当前生效链路')),
+                  h('code', null, active || t('未选择')), active ? dim(t(live ? '当前轮' : '上次使用')) : null),
+                button(`+ ${t('新建后端')}`, { className:'ems-button', 'data-new-backend':'', onClick:() => setDrawer({ id:'backends', mode:'create', title:t('新建后端') }) }))),
+            actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
+            h('div', { className:'ems-node-stack', 'data-decision-list':'' },
+              enabledPacks.length
+                ? enabledPacks.map((pack, idx) => renderPackRow(pack, idx, true))
+                : dim(t('当前未启用任何后端节点，将使用默认单端点配置。')),
+              disabledPacks.length ? h(React.Fragment, null,
+                h('div', { className:'ems-node-divider' }, h('span', null, t('已禁用'))),
+                ...disabledPacks.map((pack, idx) => renderPackRow(pack, idx, false))) : null)) : null,
           modelTab === 'dreaming' ? h('div', { ref:dreamRef, className:!dreamConfigured ? 'ems-module-unconfigured' : undefined, 'data-model-section':'dreaming', 'data-unconfigured':!dreamConfigured || undefined },
             h(DreamSettings, { api, t, notify, version, onOpenProviders:(providers, onSaved) => setProviderDialog({ providers, onSaved }) })) : null)
         const scheduleCards = [
@@ -3245,7 +3357,7 @@ const eventmemTheme = (() => {
             : sub === 'schedule' ? scheduleCards
             : sub === 'maintenance' ? maintenanceCards
             : appearanceCard)),
-          drawer ? h(Dialog, { title:drawer.title, wide:true, closeLabel:t('关闭'), close: () => { setDrawer(null); hardware.reload(); stats.reload() } },
+          drawer ? h(Dialog, { title:drawer.title, wide:true, closeLabel:t('关闭'), close: () => { setDrawer(null); hardware.reload(); stats.reload(); cfg.reload() } },
             renderControl(drawer), drawer.id === 'schedule' ? h('div', { className:'ems-history' }, h('div', null, button(t('清空连边并立即重跑'), { 'aria-expanded':drawer.confirm || false, disabled:busy || !health, onClick:() => setDrawer({ ...drawer, confirm:true }) })),
               drawer.confirm ? h('div', { className:'ems-error' }, t('确认清空全部边和判过的对并立即重判？删除后不可恢复。'), button(t('返回'), { onClick:() => setDrawer({ ...drawer, confirm:false }) }), button(t('清空连边并立即重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '已清空连边并立即触发重判', { rerun:true }); setDrawer({ ...drawer, confirm:false }) } })) : null) : null) : null,
           providerDialog ? h(ProviderManager, { api, t, notify, providers:providerDialog.providers, onSaved:providerDialog.onSaved, close:() => setProviderDialog(null) }) : null)
@@ -3782,6 +3894,10 @@ const PAGE = '/eventmem-gui'
 let LANG = 'zh'
 let MAP = {}
 const LOCAL_EN = {
+  '禁用': 'Disable',
+  '启用': 'Enable',
+  '已禁用': 'Disabled',
+  '已启用': 'Enabled',
   '外部服务模板': 'External service template',
   '手写 config.yaml': 'Raw config.yaml',
   '模板': 'Template',
@@ -4291,7 +4407,7 @@ license: apache-2.0
 /** The config scaffolds are prose for the reader, so they follow the UI language. */
 const templates = () => (LANG === 'en' ? TEMPLATES_EN : TEMPLATES)
 
-function PackCard({ pack, ctx, onChanged, notify, configChanged, expanded = false }) {
+function PackCard({ pack, ctx, onChanged, notify, configChanged, expanded = false, inChain, onToggleChain }) {
   const [text, setText] = useState(pack.config || '')
   const [armed, setArmed] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -4332,6 +4448,9 @@ function PackCard({ pack, ctx, onChanged, notify, configChanged, expanded = fals
           pack.in_chain ? jsx('span', { className: 'emg-tag info', children: t('在链路') }) : null,
           jsx('span', { className: `emg-tag ${state.cls}`, children: state.text }),
           jsx('span', { className: 'emg-grow' }),
+          typeof onToggleChain === 'function'
+            ? jsx(Btn, { tiny: true, primary: !inChain, disabled: busy, onClick: onToggleChain, children: t(inChain ? '禁用' : '启用') })
+            : null,
           jsx(Btn, { tiny: true, disabled: busy, onClick: () => call(`/api/backends/${encodeURIComponent(pack.name)}/probe`, {}, pack.name), children: t('探活') }),
           pack.kind === 'self'
             ? jsx(Btn, { tiny: true, disabled: busy, onClick: () => call(`/api/backends/${encodeURIComponent(pack.name)}/start`, {}), children: t('启动') })
@@ -4457,7 +4576,7 @@ function buildLegacyExternalYaml(merged, templateId, baseUrl, model, apiKeyEnv) 
   return lines.join('\n') + '\n'
 }
 
-function Backends({ ctx, notify, packName, configChanged, onRefreshAll }) {
+function Backends({ ctx, notify, packName, createOnly = false, configChanged, onRefreshAll }) {
   const packs = useFetch(ctx, '/api/packs')
   const config = useFetch(ctx, '/api/config')
   const models = useFetch(ctx, '/api/models')
@@ -4591,58 +4710,35 @@ function Backends({ ctx, notify, packName, configChanged, onRefreshAll }) {
     }
   }
 
+  const toggleChainFor = async (name, enabled) => {
+    setBusy(true)
+    const next = enabled ? draft.filter(item => item !== name) : [...draft.filter(item => item !== name), name]
+    try {
+      await ctx.rest('/api/config', { method: 'POST', body: { decision: { backends: next } } })
+      setDraft(next)
+      seeded.current = next.join('|')
+      configChanged()
+      if (onRefreshAll) onRefreshAll()
+      config.reload()
+      packs.reload()
+      notify(t(enabled ? '已禁用' : '已启用'), 'ok')
+    } catch (error) {
+      notify(msg(error), 'err')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const problems = (packs.data && packs.data.problems) || []
   if (packName) {
     const pack = list.find(item => item.name === packName)
+    const inChain = pack ? draft.includes(pack.name) : false
     return packs.error ? jsx(Note, { text:packs.error, kind:'err' }) : pack
-      ? jsx(PackCard, { pack, ctx, notify, configChanged, expanded:true, onChanged:packs.reload })
+      ? jsx(PackCard, { pack, ctx, notify, configChanged, expanded:true, inChain, onToggleChain: () => toggleChainFor(pack.name, inChain), onChanged:packs.reload })
       : jsx('p', { className:'emg-sub', children:packs.data ? t('暂无') : '…' })
   }
 
-  return jsxs('div', { className: 'emg-page',
-    children: [
-      jsx(Card, {
-        title: t('链路顺序'),
-        children: jsxs('div', {
-          children: [
-            draft.length
-              ? jsx('div', {
-                  className: 'emg-chain',
-                  children: draft.map((name, index) =>
-                    jsx('span', {
-                      className: 'emg-chip',
-                      children: [
-                        jsx('b', { children: `${index + 1}. ${name}` }),
-                        jsx('button', { title: t('上移'), onClick: () => move(index, -1), children: '↑' }),
-                        jsx('button', { title: t('下移'), onClick: () => move(index, 1), children: '↓' }),
-                        jsx('button', { title: t('移除'), onClick: () => setDraft(draft.filter((item, i) => i !== index)), children: '✕' })
-                      ]
-                    }, name)
-                  )
-                })
-              : jsx('div', { className: 'emg-sub', children: t('空（用 decision.url 单端点）') }),
-            jsxs('div', {
-              className: 'emg-row',
-              style: { marginTop: 10, flexWrap: 'wrap' },
-              children: [
-                jsx(Select, {
-                  value: pick,
-                  disabled: !free.length,
-                  onChange: setPick,
-                  options: free.length
-                    ? free.map((name) => ({ value: name, label: name }))
-                    : [{ value: '', label: t('（没有可加的）') }]
-                }),
-                jsx(Btn, { disabled: !pick, onClick: () => pick && setDraft([...draft, pick]), children: t('加到末尾') }),
-                jsx(Btn, { primary: true, disabled: busy, onClick: saveChain, children: t('保存链路') })
-              ]
-            }),
-            jsx('div', { className: 'emg-sub', style: { marginTop: 6 }, children: t('顺序即回退顺序：一轮开始时逐项探活，第一个活着的负责整轮。空链路 = 只用 decision.url。') })
-          ]
-        })
-      }),
-
-      jsx(Card, {
+  const createCard = jsx(Card, {
         title: t('新建后端'),
         children: jsxs('div', {
           children: [
@@ -4763,7 +4859,56 @@ function Backends({ ctx, notify, packName, configChanged, onRefreshAll }) {
                 })
           ]
         })
+      })
+
+  if (createOnly) {
+    return jsxs('div', { className: 'emg-page', children: [createCard] })
+  }
+
+  return jsxs('div', { className: 'emg-page',
+    children: [
+      jsx(Card, {
+        title: t('链路顺序'),
+        children: jsxs('div', {
+          children: [
+            draft.length
+              ? jsx('div', {
+                  className: 'emg-chain',
+                  children: draft.map((name, index) =>
+                    jsx('span', {
+                      className: 'emg-chip',
+                      children: [
+                        jsx('b', { children: `${index + 1}. ${name}` }),
+                        jsx('button', { title: t('上移'), onClick: () => move(index, -1), children: '↑' }),
+                        jsx('button', { title: t('下移'), onClick: () => move(index, 1), children: '↓' }),
+                        jsx('button', { title: t('移除'), onClick: () => setDraft(draft.filter((item, i) => i !== index)), children: '✕' })
+                      ]
+                    }, name)
+                  )
+                })
+              : jsx('div', { className: 'emg-sub', children: t('空（用 decision.url 单端点）') }),
+            jsxs('div', {
+              className: 'emg-row',
+              style: { marginTop: 10, flexWrap: 'wrap' },
+              children: [
+                jsx(Select, {
+                  value: pick,
+                  disabled: !free.length,
+                  onChange: setPick,
+                  options: free.length
+                    ? free.map((name) => ({ value: name, label: name }))
+                    : [{ value: '', label: t('（没有可加的）') }]
+                }),
+                jsx(Btn, { disabled: !pick, onClick: () => pick && setDraft([...draft, pick]), children: t('加到末尾') }),
+                jsx(Btn, { primary: true, disabled: busy, onClick: saveChain, children: t('保存链路') })
+              ]
+            }),
+            jsx('div', { className: 'emg-sub', style: { marginTop: 6 }, children: t('顺序即回退顺序：一轮开始时逐项探活，第一个活着的负责整轮。空链路 = 只用 decision.url。') })
+          ]
+        })
       }),
+
+      createCard,
 
       problems.length ? jsx(Note, { text: fmt('有 pack 加载失败：\n{0}', problems.join('\n')), kind: 'err' }) : null,
       packs.error ? jsx(Note, { text: packs.error, kind: 'err' }) : null,
@@ -4772,7 +4917,7 @@ function Backends({ ctx, notify, packName, configChanged, onRefreshAll }) {
         style: { marginTop: 12 },
         children: list.length
           ? list.map((pack) =>
-              jsx(PackCard, { pack, ctx, notify, configChanged, onChanged: () => { packs.reload(); config.reload() } }, pack.name)
+              jsx(PackCard, { pack, ctx, notify, configChanged, inChain: draft.includes(pack.name), onToggleChain: () => toggleChainFor(pack.name, draft.includes(pack.name)), onChanged: () => { packs.reload(); config.reload() } }, pack.name)
             )
           : jsx('div', { className: 'emg-sub', children: fmt('{0} 里还没有后端', (packs.data && packs.data.dir) || '') })
       })
@@ -5844,7 +5989,7 @@ function Console({ ctx }) {
   const renderControl = drawer => {
     if (drawer.id === 'connection') return jsx(ConnectionStatus, { ctx, health:health.data })
     if (drawer.id === 'schedule') return jsx(Schedule, { ctx, notify })
-    if (drawer.id === 'backends' || drawer.pack) return jsx(Backends, { ctx, notify, packName:drawer.pack?.name, configChanged, onRefreshAll:refreshAll })
+    if (drawer.id === 'backends' || drawer.pack) return jsx(Backends, { ctx, notify, packName:drawer.pack?.name, createOnly:drawer.mode === 'create', configChanged, onRefreshAll:refreshAll })
     return jsx(Models, { ctx, notify, model:drawer.model, configChanged, status:status.data, onRefreshAll:refreshAll })
   }
   return jsxs('div', {

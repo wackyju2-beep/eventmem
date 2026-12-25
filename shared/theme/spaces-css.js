@@ -427,6 +427,26 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-subcard {border:1px solid var(--em-border); border-radius:13px; padding:11px; background:var(--em-surface); margin:0 0 10px; min-width:0}
 .ems-subcard-head {display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:9px}
 .ems-subcard-head h3 {margin:3px 0 0; font-size:14px; line-height:1.3}
+.ems-subcard-head-right {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+.ems-node-stack {display:grid; gap:7px}
+.ems-node-row {position:relative; display:flex; align-items:center; gap:8px; border:1px solid var(--em-border); border-radius:13px; background:var(--em-panel); padding:7px 10px; overflow:hidden; transition:border-color 150ms,background-color 150ms,opacity 160ms,transform 150ms}
+.ems-node-row:hover {border-color:var(--em-border-hover); background:var(--em-surface)}
+.ems-node-row.dragging {opacity:.45}
+.ems-node-row.drag-over {border-color:var(--em-accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--em-accent) 22%,transparent)}
+.ems-node-row.is-disabled {opacity:.58; filter:saturate(.25); border-style:dashed}
+.ems-node-row.is-disabled:hover,.ems-node-row.is-disabled:focus-within {opacity:.9; filter:saturate(.65)}
+.ems-drag-handle {cursor:grab; color:var(--em-text-weak); font:600 12px/1 var(--em-mono); user-select:none; padding:2px; flex:none}
+.ems-drag-handle:active {cursor:grabbing}
+.ems-node-rank {display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:999px; background:var(--em-surface); border:1px solid var(--em-border); font:600 11px/1 var(--em-mono); color:var(--em-text-secondary); flex:none}
+.ems-node-rank.muted {border-style:dashed; color:var(--em-text-weak)}
+.ems-node-main {appearance:none; border:0; background:none; color:inherit; text-align:left; flex:1 1 auto; min-width:0; display:grid; gap:2px; padding:2px 0; cursor:pointer}
+.ems-node-title {display:flex; align-items:center; gap:7px; min-width:0}
+.ems-node-title strong {font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.ems-node-slide {display:flex; align-items:center; gap:6px; flex:none; max-width:0; opacity:0; overflow:hidden; transform:translateX(12px); pointer-events:none; transition:max-width 180ms ease,opacity 160ms ease,transform 180ms ease}
+.ems-node-row:hover .ems-node-slide,.ems-node-row:focus-within .ems-node-slide {max-width:120px; opacity:1; transform:translateX(0); pointer-events:auto}
+@media (hover:none) {.ems-node-slide {max-width:120px; opacity:1; transform:translateX(0); pointer-events:auto}}
+.ems-node-divider {display:flex; align-items:center; gap:8px; margin:6px 0 2px; font:600 11px/1 var(--em-mono); color:var(--em-text-weak)}
+.ems-node-divider::after {content:''; flex:1; height:1px; background:var(--em-border)}
 .ems-field-label {display:block; font:600 11px/1.4 var(--em-mono); color:var(--em-text-secondary); letter-spacing:.04em; margin-bottom:5px}
 .ems-form-grid {display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); align-items:end}
 .ems-field {display:grid; gap:5px; min-width:0; font-size:12px; font-weight:600}

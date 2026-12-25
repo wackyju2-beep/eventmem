@@ -15,7 +15,10 @@ const EN = {
   当前轮:'This pass', 上次使用:'Last used', 待判事件:'Pending events', 待判对数:'Pairs remaining', 自动调度:'Schedule', 空闲:'Idle', 运行中:'Running', 已暂停:'Paused',
   判边运行中:'Judging', 梦境整理中:'Dreaming', 已整理:'Organized', 已确认:'Confirmed', 已驳回:'Rejected', 已恢复:'Restored',
   等待计算:'Calculating', 已判:'Judged', 边:'edges', 对:'pairs', 完成:'Completed', '暂无运行记录':'No passes yet', '已在队列中':'Queued',
-  后端链路:'Backend chain', 后端:'Backend', 模型:'Model', 模型与运行时:'Models & runtime', 连接:'Connection', '服务连接':'Service connection', '连接测试':'Test connection',
+  后端链路:'Backend chain', 后端:'Backend', 新建后端:'New backend', 禁用:'Disable', 启用:'Enable', 已禁用:'Disabled',
+  已保存链路顺序:'Chain order saved', '拖动调整优先级，靠上优先':'Drag to reorder priority (top runs first)',
+  '当前未启用任何后端节点，将使用默认单端点配置。':'No backend nodes enabled; using default single endpoint.',
+  模型:'Model', 模型与运行时:'Models & runtime', 连接:'Connection', '服务连接':'Service connection', '连接测试':'Test connection',
   已配置:'Configured', 未连接:'Disconnected', '已加入链路':'In chain', '配置与历史重算':'Settings & historical recalculation', '清空连边并重跑':'Clear edges and rerun',
   '确认清空全部边和判过的对？删除后不可恢复。':'Clear all edges and judged pairs? This cannot be undone.', '连边数据已清空，游标已归零。':'Edges and judged pairs cleared; cursor reset.',
   '回合记忆抽取失败':'Memory extraction failures', '这些回合未写入记忆。修好抽取模型后可以清除记录。':'These turns were not saved to memory. Clear the notices after fixing extraction.',
@@ -2347,6 +2350,9 @@ function createSpaces(React) {
     const [providerDialog, setProviderDialog] = useState(null)
     const [clearConfirm, setClearConfirm] = useState(false)
     const [reembedConfirm, setReembedConfirm] = useState(false)
+    const [chainLocal, setChainLocal] = useState(null)
+    const [dragName, setDragName] = useState(null)
+    const [dragOver, setDragOver] = useState(null)
     const dreamRef = useRef(null)
     const packs = status?.backends || []
     const runs = status?.runs || []
@@ -2359,13 +2365,20 @@ function createSpaces(React) {
     const paused = pauseLocal ?? Boolean(status?.paused)
     const modelCount = (hardware.data?.models || []).length
     const embedReady = Boolean(hardware.data?.embedding?.ready || hardware.data?.embedding?.model)
-    const decisionConfigured = Boolean(active || packs.some(pack => pack.in_chain) || cfg.data?.effective?.decision?.url)
+    const serverChain = Array.isArray(cfg.data?.effective?.decision?.backends)
+      ? cfg.data.effective.decision.backends
+      : packs.filter(pack => pack.in_chain).map(pack => pack.name)
+    const activeChain = chainLocal ?? serverChain
+    const enabledPacks = activeChain.map(name => packs.find(pack => pack.name === name)).filter(Boolean)
+    const disabledPacks = packs.filter(pack => !activeChain.includes(pack.name)).sort((a, b) => a.name.localeCompare(b.name))
+    const decisionConfigured = Boolean(active || activeChain.length || cfg.data?.effective?.decision?.url)
     const dreamCfg = cfg.data?.effective?.dreaming
     const dreamConfigured = Boolean(dreamCfg && (
       (Array.isArray(dreamCfg.providers) && dreamCfg.providers.some(p => p?.id === dreamCfg.active_provider_id && String(p.base_url || '').trim()) && String(dreamCfg.active_model || dreamCfg.llm?.model || '').trim())
       || (String(dreamCfg.llm?.base_url || '').trim() && String(dreamCfg.llm?.model || '').trim())
     ))
     useEffect(() => { setPauseLocal(null) }, [status?.paused])
+    useEffect(() => { setChainLocal(null) }, [cfg.data, version])
     useEffect(() => {
       if (!focusDreaming) return undefined
       const timer = setTimeout(() => {
@@ -2402,8 +2415,80 @@ function createSpaces(React) {
       } catch (error) { setActionError(`${t('立即处理失败')}：${String(error.message || error)}`) }
       finally { setBusy(false) }
     }
+    const saveChain = async (nextChain, message = '已保存链路顺序') => {
+      setChainLocal(nextChain)
+      setBusy(true); setActionError('')
+      try {
+        await api('config', { decision: { backends: nextChain } })
+        notify(t(message))
+        cfg.reload(); stats.reload()
+      } catch (error) {
+        setChainLocal(null)
+        setActionError(String(error.message || error))
+      } finally {
+        setBusy(false)
+      }
+    }
+    const movePack = (fromName, toName) => {
+      if (!fromName || !toName || fromName === toName) return
+      const current = enabledPacks.map(pack => pack.name)
+      const fromIdx = current.indexOf(fromName)
+      const toIdx = current.indexOf(toName)
+      if (fromIdx < 0 || toIdx < 0) return
+      const next = current.slice()
+      const [moved] = next.splice(fromIdx, 1)
+      next.splice(toIdx, 0, moved)
+      saveChain(next, '已保存链路顺序')
+    }
     const brick = (id, type, title, desc, on, extra = {}) => h('button', { key:id, type:'button', className:'ems-tile ems-brick', 'data-on':on || undefined, onClick:() => setDrawer({ id, title, ...extra }), ...rimHandlers },
       Rim(), h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
+    const renderPackRow = (pack, idx, enabled) => {
+      const running = pack.name === live?.backend || pack.running === true
+      const desc = [pack.protocol, pack.model].filter(Boolean).join(' · ') || pack.kind
+      const cls = `ems-node-row${enabled ? '' : ' is-disabled'}${dragName === pack.name ? ' dragging' : ''}${dragOver === pack.name ? ' drag-over' : ''}`
+      return h('div', {
+        key:pack.name,
+        className:cls,
+        'data-pack-row':pack.name,
+        'data-enabled':String(enabled),
+        draggable:enabled && enabledPacks.length > 1 && !busy,
+        onDragStart:enabled ? event => {
+          setDragName(pack.name)
+          try { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', pack.name) } catch {}
+        } : undefined,
+        onDragOver:enabled ? event => {
+          if (!dragName || dragName === pack.name) return
+          event.preventDefault()
+          if (dragOver !== pack.name) setDragOver(pack.name)
+        } : undefined,
+        onDragLeave:enabled ? () => { if (dragOver === pack.name) setDragOver(null) } : undefined,
+        onDrop:enabled ? event => {
+          event.preventDefault()
+          const source = dragName || (() => { try { return event.dataTransfer.getData('text/plain') } catch { return '' } })()
+          setDragName(null); setDragOver(null)
+          movePack(source, pack.name)
+        } : undefined,
+        onDragEnd:enabled ? () => { setDragName(null); setDragOver(null) } : undefined,
+      },
+        enabled ? h('span', { className:'ems-drag-handle', 'aria-hidden':true }, '⋮⋮') : null,
+        h('span', { className:`ems-node-rank${enabled ? '' : ' muted'}` }, enabled ? String(idx + 1) : '—'),
+        h('button', { type:'button', className:'ems-node-main', onClick:() => setDrawer({ id:`pack:${pack.name}`, title:pack.name, pack }) },
+          h('span', { className:'ems-node-title' }, statusDot(running), h('strong', null, pack.name)),
+          dim(desc)),
+        h('div', { className:'ems-node-slide' },
+          button(t(enabled ? '禁用' : '启用'), {
+            className:`ems-button ems-node-toggle${enabled ? '' : ' strong'}`,
+            'data-toggle-pack':pack.name,
+            disabled:busy,
+            onClick:event => {
+              event.stopPropagation()
+              const next = enabled
+                ? activeChain.filter(name => name !== pack.name)
+                : [...activeChain.filter(name => name !== pack.name), pack.name]
+              saveChain(next, '已保存链路顺序')
+            },
+          })))
+    }
     const modelsCard = h(Card, { title:t('模型与后端'), nth:0, className:'ems-models ems-hardware ems-full', tour:'models-runtime',
       action:h('div', { className:'ems-models-switch' }, h(Segments, {
         entries:[['embed',t('Embedding')],['decision',t('关系判边')],['dreaming',t('梦境整理')]],
@@ -2415,12 +2500,19 @@ function createSpaces(React) {
           h('span', { className:'ems-runtime-entry-meta' }, statusDot(Boolean(hardware.data?.llama?.build || hardware.data?.embedding?.ready)), dim(`GGUF ${modelCount}`, { className:'ems-dim ems-mono' })))) : null,
       modelTab === 'decision' ? h('section', { className:`ems-subcard ems-route${!decisionConfigured ? ' ems-module-unconfigured' : ''}`, 'data-model-section':'decision', 'data-unconfigured':!decisionConfigured || undefined },
         h('div', { className:'ems-subcard-head' },
-          h('div', null, h('h3', null, t('关系判边'))),
-          h('div', { className:'ems-chain-state' }, statusDot(Boolean(active)), h('span', null, t('当前生效链路')),
-            h('code', null, active || t('未选择')), active ? dim(t(live ? '当前轮' : '上次使用')) : null)),
-        h('div', { className:'ems-node-grid' },
-          brick('backends', 'CHAIN', t('后端链路'), `${packs.filter(pack => pack.in_chain).length} / ${packs.length}`, false),
-          ...packs.map(pack => brick(`pack:${pack.name}`, 'NODE', pack.name, [pack.protocol, pack.model].filter(Boolean).join(' · ') || pack.kind, pack.name === live?.backend || pack.running === true, { pack })))) : null,
+          h('div', null, h('h3', null, t('关系判边')), dim(t('拖动调整优先级，靠上优先'))),
+          h('div', { className:'ems-subcard-head-right' },
+            h('div', { className:'ems-chain-state' }, statusDot(Boolean(active)), h('span', null, t('当前生效链路')),
+              h('code', null, active || t('未选择')), active ? dim(t(live ? '当前轮' : '上次使用')) : null),
+            button(`+ ${t('新建后端')}`, { className:'ems-button', 'data-new-backend':'', onClick:() => setDrawer({ id:'backends', mode:'create', title:t('新建后端') }) }))),
+        actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
+        h('div', { className:'ems-node-stack', 'data-decision-list':'' },
+          enabledPacks.length
+            ? enabledPacks.map((pack, idx) => renderPackRow(pack, idx, true))
+            : dim(t('当前未启用任何后端节点，将使用默认单端点配置。')),
+          disabledPacks.length ? h(React.Fragment, null,
+            h('div', { className:'ems-node-divider' }, h('span', null, t('已禁用'))),
+            ...disabledPacks.map((pack, idx) => renderPackRow(pack, idx, false))) : null)) : null,
       modelTab === 'dreaming' ? h('div', { ref:dreamRef, className:!dreamConfigured ? 'ems-module-unconfigured' : undefined, 'data-model-section':'dreaming', 'data-unconfigured':!dreamConfigured || undefined },
         h(DreamSettings, { api, t, notify, version, onOpenProviders:(providers, onSaved) => setProviderDialog({ providers, onSaved }) })) : null)
     const scheduleCards = [
@@ -2485,7 +2577,7 @@ function createSpaces(React) {
         : sub === 'schedule' ? scheduleCards
         : sub === 'maintenance' ? maintenanceCards
         : appearanceCard)),
-      drawer ? h(Dialog, { title:drawer.title, wide:true, closeLabel:t('关闭'), close: () => { setDrawer(null); hardware.reload(); stats.reload() } },
+      drawer ? h(Dialog, { title:drawer.title, wide:true, closeLabel:t('关闭'), close: () => { setDrawer(null); hardware.reload(); stats.reload(); cfg.reload() } },
         renderControl(drawer), drawer.id === 'schedule' ? h('div', { className:'ems-history' }, h('div', null, button(t('清空连边并立即重跑'), { 'aria-expanded':drawer.confirm || false, disabled:busy || !health, onClick:() => setDrawer({ ...drawer, confirm:true }) })),
           drawer.confirm ? h('div', { className:'ems-error' }, t('确认清空全部边和判过的对并立即重判？删除后不可恢复。'), button(t('返回'), { onClick:() => setDrawer({ ...drawer, confirm:false }) }), button(t('清空连边并立即重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '已清空连边并立即触发重判', { rerun:true }); setDrawer({ ...drawer, confirm:false }) } })) : null) : null) : null,
       providerDialog ? h(ProviderManager, { api, t, notify, providers:providerDialog.providers, onSaved:providerDialog.onSaved, close:() => setProviderDialog(null) }) : null)

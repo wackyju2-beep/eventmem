@@ -400,19 +400,11 @@
             <span class="pill" id="engine-decision-status">—</span>
             <span class="sub" id="engine-decision-detail">—</span>
             <div class="spacer"></div>
-            <button type="button" class="btn ghost" id="engine-open-backends-btn" data-i18n="配置后端链路">配置后端链路</button>
+            <button type="button" class="btn" id="backends-new-toggle" data-i18n="+ 新建后端">+ 新建后端</button>
           </div>
 
-          <div class="ems-field">
-            <label class="ems-label" data-i18n="链路顺序">链路顺序</label>
-            <div class="chainline" id="chain-editor"></div>
-          </div>
-          <div class="row" style="margin-top:8px;flex-wrap:wrap">
-            <select id="chain-add" class="ems-input grow"></select>
-            <button class="btn" id="chain-add-btn" data-i18n="加到末尾">加到末尾</button>
-            <button class="btn primary" id="chain-save" data-i18n="保存链路">保存链路</button>
-          </div>
-          <div class="hint" data-i18n="顺序即回退顺序：空链路将仅使用默认单端点配置。">顺序即回退顺序：空链路将仅使用默认单端点配置。</div>
+          <div class="hint" style="margin:0 0 8px" data-i18n="拖动调整优先级，靠上优先；空链路将使用默认单端点配置。">拖动调整优先级，靠上优先；空链路将使用默认单端点配置。</div>
+          <div id="pack-list" class="ems-node-stack" data-decision-list></div>
 
           <details class="advanced" id="backends-new-details" style="margin-top:10px">
             <summary data-i18n="新建后端">新建后端</summary>
@@ -479,10 +471,6 @@
             </div>
           </details>
 
-          <details class="advanced" id="backends-packs-details" style="margin-top:10px">
-            <summary data-i18n="已安装后端与本地模型">已安装后端与本地模型</summary>
-            <div id="pack-list" style="margin-top:10px"></div>
-          </details>
         </div>
       </div>
 
