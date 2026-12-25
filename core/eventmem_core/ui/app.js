@@ -6659,79 +6659,92 @@ api("/api/i18n").then((r) => {
 const ONBOARDING_KEY = "eventmem.onboarding.v1";
 
 function onboardingSvg(id, en) {
-  const m = `web-onb-arr-${id}`;
-  const arrowDef = (color, suffix = "") =>
-    `<marker id="${m}${suffix}" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7 Z" fill="${color}"/></marker>`;
   const L = (zh, enText) => (en ? enText : zh);
   const wrap = (inner) =>
     `<div class="onboarding-art" data-onboarding-art="${id}"><svg viewBox="0 0 420 190" class="onboarding-svg" role="img" aria-hidden="true">${inner}</svg></div>`;
   switch (id) {
     case "write":
-      return wrap(`<defs>${arrowDef("var(--accent)")}</defs>
-        <g><rect x="32" y="62" width="112" height="62" rx="14" class="onb-card-accent"/>
-          <path d="M56,124 L48,140 L72,124" class="onb-card-accent"/>
-          <line x1="52" y1="83" x2="122" y2="83" class="onb-skel"/>
-          <line x1="52" y1="97" x2="104" y2="97" class="onb-skel"/>
-          <text x="88" y="113" text-anchor="middle" class="onb-sub">${L("对话", "Chat")}</text></g>
-        <path d="M146,84 C180,84 184,54 214,54" class="onb-arrow" marker-end="url(#${m})"/>
-        <path d="M146,102 C180,102 184,132 214,132" class="onb-arrow" marker-end="url(#${m})"/>
-        <g><rect x="222" y="26" width="166" height="58" rx="11" class="onb-card"/>
+      return wrap(`<g class="onb-pop" style="--d:0ms">
+          <rect x="18" y="24" width="148" height="142" rx="12" class="onb-card"/>
+          <rect x="22" y="28" width="32" height="134" rx="8" class="onb-row"/>
+          <circle cx="38" cy="42" r="4" fill="var(--accent)" opacity="0.75"/>
+          <line x1="29" y1="58" x2="47" y2="58" class="onb-skel"/>
+          <line x1="29" y1="70" x2="43" y2="70" class="onb-skel"/>
+          <line x1="29" y1="82" x2="46" y2="82" class="onb-skel"/>
+          <rect x="84" y="42" width="72" height="26" rx="8" class="onb-card-accent"/>
+          <line x1="93" y1="52" x2="144" y2="52" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" opacity="0.85"/>
+          <line x1="93" y1="60" x2="128" y2="60" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
+          <rect x="62" y="78" width="90" height="44" rx="8" class="onb-row"/>
+          <line x1="71" y1="90" x2="140" y2="90" class="onb-skel"/>
+          <line x1="71" y1="101" x2="130" y2="101" stroke="#c9a6ff" stroke-width="2.2" stroke-linecap="round" opacity="0.75"/>
+          <line x1="71" y1="112" x2="114" y2="112" class="onb-skel"/>
+          <rect x="62" y="132" width="94" height="24" rx="12" class="onb-row"/>
+          <line x1="74" y1="144" x2="124" y2="144" class="onb-skel"/>
+          <circle cx="145" cy="144" r="6.5" fill="var(--accent)"/>
+          <path d="M142.5,144 h5 M145,141.5 l2.5,2.5 l-2.5,2.5" fill="none" stroke="#0c0e12" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></g>
+        <path d="M158,55 C186,55 190,55 214,55" pathLength="100" class="onb-arrow onb-draw" style="--d:140ms"/>
+        <path d="M211,51 L219,55 L211,59 Z" fill="var(--accent)" class="onb-tip" style="--d:360ms"/>
+        <path d="M154,100 C184,100 186,133 214,133" pathLength="100" class="onb-arrow-lav onb-draw" style="--d:200ms"/>
+        <path d="M211,129 L219,133 L211,137 Z" fill="#c9a6ff" class="onb-tip" style="--d:420ms"/>
+        <g class="onb-pop" style="--d:260ms"><rect x="222" y="26" width="166" height="58" rx="11" class="onb-card"/>
           <rect x="236" y="39" width="72" height="18" rx="9" class="onb-pill-accent"/>
           <text x="272" y="49" text-anchor="middle" dominant-baseline="middle" class="onb-mono-accent">user_cue</text>
           <text x="238" y="72" class="onb-label">${L("用户问了什么", "What you asked")}</text></g>
-        <g><rect x="222" y="104" width="166" height="58" rx="11" class="onb-card"/>
+        <g class="onb-pop" style="--d:320ms"><rect x="222" y="104" width="166" height="58" rx="11" class="onb-card"/>
           <rect x="236" y="117" width="46" height="18" rx="9" class="onb-pill-lav"/>
           <text x="259" y="127" text-anchor="middle" dominant-baseline="middle" class="onb-mono-lav">text</text>
           <text x="238" y="150" class="onb-label">${L("模型做了什么", "What the model did")}</text></g>`);
     case "embedding":
-      return wrap(`<defs>${arrowDef("#ef6b73", "-r")}${arrowDef("#e8c55a", "-y")}${arrowDef("var(--onb-dark-vec)", "-k")}</defs>
-        <g transform="translate(148,10)">
+      return wrap(`<g class="onb-pop" style="--d:0ms"><g transform="translate(148,8)">
           <rect x="0" y="0" width="124" height="32" rx="16" class="onb-card"/>
           <line x1="18" y1="11" x2="30" y2="16" class="onb-line"/>
           <line x1="18" y1="21" x2="30" y2="16" class="onb-line"/>
           <circle cx="18" cy="11" r="3.2" fill="var(--accent)"/>
           <circle cx="18" cy="21" r="3.2" fill="var(--accent)"/>
           <circle cx="30" cy="16" r="3.6" fill="#c9a6ff"/>
-          <text x="44" y="17" dominant-baseline="middle" class="onb-title">Embedding</text></g>
-        <g class="onb-axes">
-          <line x1="204" y1="122" x2="204" y2="54"/>
-          <line x1="204" y1="122" x2="318" y2="150"/>
-          <line x1="204" y1="122" x2="102" y2="162"/>
-          <text x="204" y="49" text-anchor="middle" class="onb-axis-label">Z</text>
-          <text x="326" y="153" class="onb-axis-label">X</text>
-          <text x="92" y="166" class="onb-axis-label">Y</text></g>
-        <circle cx="204" cy="122" r="3.5" class="onb-origin"/>
-        <path d="M274,77 Q289,86 286,98" fill="none" stroke="#e8c55a" stroke-width="1.2" stroke-dasharray="3 2" opacity="0.75"/>
-        <line x1="204" y1="122" x2="278" y2="72" stroke="#ef6b73" stroke-width="2.6" stroke-linecap="round" marker-end="url(#${m}-r)"/>
-        <text x="290" y="70" dominant-baseline="middle" fill="#ef6b73" class="onb-vec-label">${L("苹果", "Apple")}</text>
-        <line x1="204" y1="122" x2="292" y2="96" stroke="#e8c55a" stroke-width="2.6" stroke-linecap="round" marker-end="url(#${m}-y)"/>
-        <text x="304" y="97" dominant-baseline="middle" fill="#e8c55a" class="onb-vec-label">${L("香蕉", "Banana")}</text>
-        <line x1="204" y1="122" x2="122" y2="156" class="onb-dark-halo"/>
-        <line x1="204" y1="122" x2="122" y2="156" stroke="var(--onb-dark-vec)" stroke-width="2.6" stroke-linecap="round" marker-end="url(#${m}-k)"/>
-        <text x="80" y="142" text-anchor="middle" class="onb-vec-dark">${L("论文", "Paper")}</text>`);
+          <text x="44" y="17" dominant-baseline="middle" class="onb-title">Embedding</text></g></g>
+        <g class="onb-axes onb-pop" style="--d:60ms">
+          <line x1="204" y1="126" x2="204" y2="64"/>
+          <line x1="204" y1="126" x2="318" y2="154"/>
+          <line x1="204" y1="126" x2="102" y2="166"/>
+          <text x="204" y="56" text-anchor="middle" class="onb-axis-label">Z</text>
+          <text x="326" y="157" class="onb-axis-label">X</text>
+          <text x="92" y="170" class="onb-axis-label">Y</text></g>
+        <circle cx="204" cy="126" r="3.5" class="onb-origin onb-pop" style="--d:80ms"/>
+        <path d="M274,81 Q289,90 286,102" fill="none" stroke="#e8c55a" stroke-width="1.2" stroke-dasharray="3 2" opacity="0.75" class="onb-tip" style="--d:420ms"/>
+        <line x1="204" y1="126" x2="274" y2="76" pathLength="100" stroke="#ef6b73" stroke-width="2.6" stroke-linecap="round" class="onb-draw" style="--d:140ms"/>
+        <path d="M279,72.5 L269.8,74.2 L274.2,80.4 Z" fill="#ef6b73" class="onb-tip" style="--d:340ms"/>
+        <text x="290" y="74" dominant-baseline="middle" fill="#ef6b73" class="onb-vec-label onb-tip" style="--d:340ms">${L("苹果", "Apple")}</text>
+        <line x1="204" y1="126" x2="286" y2="100" pathLength="100" stroke="#e8c55a" stroke-width="2.6" stroke-linecap="round" class="onb-draw" style="--d:210ms"/>
+        <path d="M291,98.4 L282.2,97.2 L284.4,104.5 Z" fill="#e8c55a" class="onb-tip" style="--d:400ms"/>
+        <text x="304" y="101" dominant-baseline="middle" fill="#e8c55a" class="onb-vec-label onb-tip" style="--d:400ms">${L("香蕉", "Banana")}</text>
+        <line x1="204" y1="126" x2="124" y2="158" pathLength="100" class="onb-dark-halo onb-draw" style="--d:280ms"/>
+        <line x1="204" y1="126" x2="124" y2="158" pathLength="100" stroke="var(--onb-dark-vec)" stroke-width="2.6" stroke-linecap="round" class="onb-draw" style="--d:280ms"/>
+        <path d="M119,160 L128.4,160.3 L125.5,153.2 Z" fill="var(--onb-dark-vec)" class="onb-tip" style="--d:460ms"/>
+        <text x="80" y="146" text-anchor="middle" class="onb-vec-dark onb-tip" style="--d:460ms">${L("论文", "Paper")}</text>`);
     case "decision":
-      return wrap(`<defs>${arrowDef("#c9a6ff")}</defs>
-        <g transform="translate(160,12)">
-          <rect x="0" y="0" width="100" height="58" rx="14" class="onb-card-lav"/>
-          <g transform="translate(50,29)" class="onb-graph-mini">
-            <line x1="-26" y1="-12" x2="0" y2="-18"/><line x1="0" y1="-18" x2="26" y2="-10"/>
-            <line x1="-26" y1="-12" x2="-14" y2="14"/><line x1="-14" y1="14" x2="14" y2="14"/>
-            <line x1="14" y1="14" x2="26" y2="-10"/><line x1="-26" y1="-12" x2="0" y2="0"/>
-            <line x1="26" y1="-10" x2="0" y2="0"/><line x1="0" y1="-18" x2="0" y2="0"/>
-            <line x1="-14" y1="14" x2="0" y2="0"/><line x1="14" y1="14" x2="0" y2="0"/>
-            <circle cx="-26" cy="-12" r="3.5" fill="#6aa9ff"/><circle cx="0" cy="-18" r="3.5" fill="#c9a6ff"/>
-            <circle cx="26" cy="-10" r="3.5" fill="#63d19a"/><circle cx="-14" cy="14" r="3.5" fill="#f0b46c"/>
-            <circle cx="14" cy="14" r="3.5" fill="#6aa9ff"/><circle cx="0" cy="0" r="5.2" fill="#c9a6ff"/></g></g>
-        <rect x="20" y="102" width="146" height="58" rx="11" class="onb-card"/>
-        <text x="93" y="132" text-anchor="middle" dominant-baseline="middle" class="onb-card-text">${L("周三下午开组会", "Team sync on Wed PM")}</text>
-        <rect x="254" y="102" width="146" height="58" rx="11" class="onb-card-lav"/>
-        <text x="327" y="132" text-anchor="middle" dominant-baseline="middle" class="onb-card-text">${L("组会改到周五上午", "Moved sync to Fri AM")}</text>
-        <line x1="170" y1="131" x2="246" y2="131" stroke="#c9a6ff" stroke-width="2.6" stroke-linecap="round" marker-end="url(#${m})"/>
-        <rect x="186" y="106" width="48" height="19" rx="9.5" fill="rgba(201,166,255,0.2)" stroke="#c9a6ff" stroke-width="1.1"/>
-        <text x="210" y="116" text-anchor="middle" dominant-baseline="middle" fill="#c9a6ff" class="onb-badge-lav">${L("变更", "Change")}</text>`);
+      return wrap(`<g class="onb-pop" style="--d:0ms"><g transform="translate(132,12)">
+          <rect x="0" y="0" width="156" height="42" rx="21" class="onb-card"/>
+          <g transform="translate(32,21)" class="onb-graph-mini">
+            <line x1="-15" y1="-7" x2="0" y2="-11"/><line x1="0" y1="-11" x2="15" y2="-6"/>
+            <line x1="-15" y1="-7" x2="-9" y2="9"/><line x1="-9" y1="9" x2="9" y2="9"/>
+            <line x1="9" y1="9" x2="15" y2="-6"/><line x1="-15" y1="-7" x2="0" y2="0"/>
+            <line x1="15" y1="-6" x2="0" y2="0"/><line x1="0" y1="-11" x2="0" y2="0"/>
+            <line x1="-9" y1="9" x2="0" y2="0"/><line x1="9" y1="9" x2="0" y2="0"/>
+            <circle cx="-15" cy="-7" r="2.4" fill="#6aa9ff"/><circle cx="0" cy="-11" r="2.4" fill="#c9a6ff"/>
+            <circle cx="15" cy="-6" r="2.4" fill="#63d19a"/><circle cx="-9" cy="9" r="2.4" fill="#f0b46c"/>
+            <circle cx="9" cy="9" r="2.4" fill="#6aa9ff"/><circle cx="0" cy="0" r="3.6" fill="#c9a6ff"/></g>
+          <text x="64" y="22" dominant-baseline="middle" class="onb-title">Decision</text></g></g>
+        <g class="onb-pop" style="--d:90ms"><rect x="20" y="102" width="146" height="58" rx="11" class="onb-card"/>
+          <text x="93" y="132" text-anchor="middle" dominant-baseline="middle" class="onb-card-text">${L("周三下午开组会", "Team sync on Wed PM")}</text></g>
+        <g class="onb-pop" style="--d:320ms"><rect x="254" y="102" width="146" height="58" rx="11" class="onb-card-lav"/>
+          <text x="327" y="132" text-anchor="middle" dominant-baseline="middle" class="onb-card-text">${L("组会改到周五上午", "Moved sync to Fri AM")}</text></g>
+        <line x1="170" y1="131" x2="242" y2="131" pathLength="100" stroke="#c9a6ff" stroke-width="2.6" stroke-linecap="round" class="onb-draw" style="--d:180ms"/>
+        <path d="M240,126.5 L249,131 L240,135.5 Z" fill="#c9a6ff" class="onb-tip" style="--d:390ms"/>
+        <g class="onb-pop" style="--d:260ms"><rect x="186" y="106" width="48" height="19" rx="9.5" fill="rgba(201,166,255,0.2)" stroke="#c9a6ff" stroke-width="1.1"/>
+          <text x="210" y="116" text-anchor="middle" dominant-baseline="middle" fill="#c9a6ff" class="onb-badge-lav">${L("变更", "Change")}</text></g>`);
     case "cpu":
-      return wrap(`<defs>${arrowDef("var(--accent)")}</defs>
-        <g><rect x="26" y="44" width="126" height="46" rx="12" class="onb-card"/>
+      return wrap(`<g class="onb-pop" style="--d:0ms"><rect x="26" y="44" width="126" height="46" rx="12" class="onb-card"/>
           <g transform="translate(44,57)">
             <rect x="2" y="2" width="16" height="16" rx="3" class="onb-icon-stroke"/>
             <rect x="6" y="6" width="8" height="8" rx="1.5" fill="var(--accent)" opacity="0.75"/>
@@ -6740,75 +6753,79 @@ function onboardingSvg(id, en) {
             <line x1="-1" y1="6" x2="2" y2="6" class="onb-icon-stroke"/><line x1="-1" y1="14" x2="2" y2="14" class="onb-icon-stroke"/>
             <line x1="18" y1="6" x2="21" y2="6" class="onb-icon-stroke"/><line x1="18" y1="14" x2="21" y2="14" class="onb-icon-stroke"/></g>
           <text x="76" y="68" dominant-baseline="middle" class="onb-title">${L("本地 CPU", "Local CPU")}</text></g>
-        <g><rect x="26" y="104" width="126" height="46" rx="12" class="onb-card"/>
+        <g class="onb-pop" style="--d:80ms"><rect x="26" y="104" width="126" height="46" rx="12" class="onb-card"/>
           <path d="M49,132 h14 a5,5 0 0 0 0,-10 a6,6 0 0 0 -11,-2 a4,4 0 0 0 -3,12 z" class="onb-icon-stroke"/>
           <text x="76" y="128" dominant-baseline="middle" class="onb-title">${L("云端 API", "Cloud API")}</text></g>
-        <path d="M154,67 C184,67 186,95 212,95" class="onb-arrow-dash" marker-end="url(#${m})"/>
-        <path d="M154,127 C184,127 186,95 212,95" class="onb-arrow-dash" marker-end="url(#${m})"/>
-        <g><rect x="220" y="62" width="168" height="66" rx="14" class="onb-card-accent"/>
+        <g class="onb-pop" style="--d:170ms">
+          <path d="M154,67 C184,67 186,95 212,95" class="onb-arrow-dash"/>
+          <path d="M154,127 C184,127 186,95 212,95" class="onb-arrow-dash"/>
+          <path d="M209,91 L217,95 L209,99 Z" fill="var(--accent)"/></g>
+        <g class="onb-pop" style="--d:250ms"><rect x="220" y="62" width="168" height="66" rx="14" class="onb-card-accent"/>
           <path d="M248,128 L240,142 L264,128" class="onb-card-accent"/>
           <text x="304" y="95" text-anchor="middle" dominant-baseline="middle" class="onb-card-text">${L("“帮我配个本地模型”", "“Set up a local model”")}</text>
-          <circle cx="382" cy="62" r="12" fill="#63d19a"/>
-          <path d="M377,62 l3.5,3.5 l6.5,-7" fill="none" stroke="#0b1a12" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>`);
+          <g class="onb-tip" style="--d:420ms"><circle cx="382" cy="62" r="12" fill="#63d19a"/>
+          <path d="M377,62 l3.5,3.5 l6.5,-7" fill="none" stroke="#0b1a12" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g></g>`);
     case "dreaming":
-      return wrap(`<defs>${arrowDef("#c9a6ff")}</defs>
-        <g transform="translate(198,14)">
+      return wrap(`<g class="onb-pop" style="--d:0ms"><g transform="translate(198,14)">
           <path d="M16,6 A11,11 0 1 0 26,20 A8.5,8.5 0 1 1 16,6 Z" fill="#c9a6ff" opacity="0.9"/>
-          <circle cx="32" cy="8" r="1.8" fill="#f0b46c"/><circle cx="-2" cy="14" r="1.5" fill="#6aa9ff"/><circle cx="26" cy="24" r="1.2" fill="#c9a6ff"/></g>
-        <g><rect x="28" y="52" width="100" height="28" rx="7" transform="rotate(-4 78 66)" class="onb-card"/>
-          <line x1="40" y1="66" x2="110" y2="66" transform="rotate(-4 78 66)" class="onb-skel"/>
-          <rect x="34" y="92" width="104" height="28" rx="7" transform="rotate(3 86 106)" class="onb-card"/>
-          <line x1="46" y1="106" x2="120" y2="106" transform="rotate(3 86 106)" class="onb-skel"/>
-          <rect x="26" y="132" width="96" height="28" rx="7" transform="rotate(-2 74 146)" class="onb-card"/>
+          <circle cx="32" cy="8" r="1.8" fill="#f0b46c"/><circle cx="-2" cy="14" r="1.5" fill="#6aa9ff"/><circle cx="26" cy="24" r="1.2" fill="#c9a6ff"/></g></g>
+        <g class="onb-pop" style="--d:40ms"><rect x="28" y="52" width="100" height="28" rx="7" transform="rotate(-4 78 66)" class="onb-card"/>
+          <line x1="40" y1="66" x2="110" y2="66" transform="rotate(-4 78 66)" class="onb-skel"/></g>
+        <g class="onb-pop" style="--d:90ms"><rect x="34" y="92" width="104" height="28" rx="7" transform="rotate(3 86 106)" class="onb-card"/>
+          <line x1="46" y1="106" x2="120" y2="106" transform="rotate(3 86 106)" class="onb-skel"/></g>
+        <g class="onb-pop" style="--d:140ms"><rect x="26" y="132" width="96" height="28" rx="7" transform="rotate(-2 74 146)" class="onb-card"/>
           <line x1="38" y1="146" x2="102" y2="146" transform="rotate(-2 74 146)" class="onb-skel"/></g>
-        <path d="M140,66 C188,66 196,84 242,84" class="onb-arrow-lav" marker-end="url(#${m})"/>
-        <path d="M144,106 C192,106 196,88 242,88" class="onb-arrow-lav" opacity="0.55"/>
-        <path d="M134,146 C188,146 196,134 242,134" class="onb-arrow-lav" marker-end="url(#${m})"/>
-        <g><rect x="250" y="58" width="142" height="46" rx="11" class="onb-card-lav"/>
+        <path d="M140,66 C188,66 196,80 242,80" pathLength="100" class="onb-arrow-lav onb-draw" style="--d:180ms"/>
+        <path d="M239,76 L247,80 L239,84 Z" fill="#c9a6ff" class="onb-tip" style="--d:390ms"/>
+        <path d="M144,106 C192,106 196,92 242,92" pathLength="100" class="onb-arrow-lav onb-draw" opacity="0.55" style="--d:220ms"/>
+        <path d="M134,146 C188,146 196,139 242,139" pathLength="100" class="onb-arrow-lav onb-draw" style="--d:260ms"/>
+        <path d="M239,135 L247,139 L239,143 Z" fill="#c9a6ff" class="onb-tip" style="--d:450ms"/>
+        <g class="onb-pop" style="--d:310ms"><rect x="250" y="58" width="142" height="46" rx="11" class="onb-card-lav"/>
           <circle cx="268" cy="81" r="4.5" fill="#c9a6ff"/>
-          <text x="282" y="82" dominant-baseline="middle" class="onb-title">${L("用户偏好", "Preferences")}</text>
-          <rect x="250" y="116" width="142" height="46" rx="11" class="onb-card-accent"/>
+          <text x="282" y="82" dominant-baseline="middle" class="onb-title">${L("用户偏好", "Preferences")}</text></g>
+        <g class="onb-pop" style="--d:370ms"><rect x="250" y="116" width="142" height="46" rx="11" class="onb-card-accent"/>
           <circle cx="268" cy="139" r="4.5" fill="#6aa9ff"/>
           <text x="282" y="140" dominant-baseline="middle" class="onb-title">${L("项目档案", "Projects")}</text></g>`);
     case "archive":
-      return wrap(`<g><rect x="26" y="26" width="170" height="138" rx="13" class="onb-card"/>
+      return wrap(`<g class="onb-pop" style="--d:0ms"><rect x="26" y="26" width="170" height="138" rx="13" class="onb-card"/>
           <text x="44" y="49" class="onb-title">${L("用户偏好", "Preferences")}</text>
           <rect x="42" y="64" width="138" height="24" rx="7" class="onb-row"/><line x1="54" y1="76" x2="136" y2="76" class="onb-skel"/>
           <rect x="42" y="96" width="138" height="24" rx="7" class="onb-row"/><line x1="54" y1="108" x2="154" y2="108" class="onb-skel"/>
           <rect x="42" y="128" width="138" height="24" rx="7" class="onb-row"/><line x1="54" y1="140" x2="118" y2="140" class="onb-skel"/></g>
-        <g><rect x="216" y="26" width="84" height="63" rx="11" class="onb-card-accent"/>
+        <g class="onb-pop" style="--d:100ms"><rect x="216" y="26" width="84" height="63" rx="11" class="onb-card-accent"/>
           <circle cx="232" cy="43" r="3.5" fill="#6aa9ff"/><text x="242" y="44" dominant-baseline="middle" class="onb-sub">${L("项目", "Project")}</text>
           <line x1="229" y1="62" x2="282" y2="62" class="onb-skel"/><line x1="229" y1="74" x2="266" y2="74" class="onb-skel"/>
-          <circle cx="292" cy="34" r="11" fill="var(--accent)"/>
-          <path d="M288,38 l6.5,-6.5 l2,2 l-6.5,6.5 l-2.5,0.5 z" fill="#0c0e12"/>
-          <rect x="310" y="26" width="84" height="63" rx="11" class="onb-card"/>
+          <g class="onb-tip" style="--d:320ms"><circle cx="292" cy="34" r="11" fill="var(--accent)"/>
+          <path d="M288,38 l6.5,-6.5 l2,2 l-6.5,6.5 l-2.5,0.5 z" fill="#0c0e12"/></g></g>
+        <g class="onb-pop" style="--d:160ms"><rect x="310" y="26" width="84" height="63" rx="11" class="onb-card"/>
           <circle cx="326" cy="43" r="3.5" fill="#c9a6ff"/><text x="336" y="44" dominant-baseline="middle" class="onb-sub">${L("项目", "Project")}</text>
-          <line x1="323" y1="62" x2="376" y2="62" class="onb-skel"/><line x1="323" y1="74" x2="354" y2="74" class="onb-skel"/>
-          <rect x="216" y="101" width="84" height="63" rx="11" class="onb-card"/>
+          <line x1="323" y1="62" x2="376" y2="62" class="onb-skel"/><line x1="323" y1="74" x2="354" y2="74" class="onb-skel"/></g>
+        <g class="onb-pop" style="--d:220ms"><rect x="216" y="101" width="84" height="63" rx="11" class="onb-card"/>
           <circle cx="232" cy="118" r="3.5" fill="#63d19a"/><text x="242" y="119" dominant-baseline="middle" class="onb-sub">${L("项目", "Project")}</text>
-          <line x1="229" y1="137" x2="278" y2="137" class="onb-skel"/><line x1="229" y1="149" x2="260" y2="149" class="onb-skel"/>
-          <rect x="310" y="101" width="84" height="63" rx="11" class="onb-card"/>
+          <line x1="229" y1="137" x2="278" y2="137" class="onb-skel"/><line x1="229" y1="149" x2="260" y2="149" class="onb-skel"/></g>
+        <g class="onb-pop" style="--d:270ms"><rect x="310" y="101" width="84" height="63" rx="11" class="onb-card"/>
           <circle cx="326" cy="118" r="3.5" fill="#f0b46c"/><text x="336" y="119" dominant-baseline="middle" class="onb-sub">${L("项目", "Project")}</text>
           <line x1="323" y1="137" x2="368" y2="137" class="onb-skel"/><line x1="323" y1="149" x2="350" y2="149" class="onb-skel"/></g>`);
     case "graph":
-      return wrap(`<g class="onb-graph-edges">
+      return wrap(`<g class="onb-graph-edges onb-pop" style="--d:0ms">
           <line x1="64" y1="122" x2="126" y2="64"/><line x1="126" y1="64" x2="208" y2="136"/>
           <line x1="64" y1="122" x2="154" y2="104"/>
-          <line x1="126" y1="64" x2="154" y2="104" stroke="#c9a6ff" stroke-width="2.4" opacity="0.95"/>
           <line x1="154" y1="104" x2="208" y2="136"/><line x1="154" y1="104" x2="196" y2="52"/></g>
-        <circle cx="154" cy="104" r="17" fill="rgba(201,166,255,0.2)" stroke="#c9a6ff" stroke-width="1.3"/>
-        <circle cx="64" cy="122" r="7" fill="#6aa9ff"/><circle cx="126" cy="64" r="8" fill="#63d19a"/>
-        <circle cx="196" cy="52" r="6.5" fill="#f0b46c"/><circle cx="208" cy="136" r="7" fill="#ef7b7b"/>
-        <circle cx="154" cy="104" r="8.5" fill="#c9a6ff"/>
-        <line x1="171" y1="100" x2="246" y2="96" stroke="#c9a6ff" stroke-width="1.4" stroke-dasharray="3 3"/>
-        <g><rect x="248" y="44" width="146" height="104" rx="12" class="onb-card"/>
+        <line x1="126" y1="64" x2="154" y2="104" pathLength="100" stroke="#c9a6ff" stroke-width="2.4" opacity="0.95" class="onb-draw" style="--d:140ms"/>
+        <g class="onb-pop" style="--d:40ms">
+          <circle cx="154" cy="104" r="17" fill="rgba(201,166,255,0.2)" stroke="#c9a6ff" stroke-width="1.3"/>
+          <circle cx="64" cy="122" r="7" fill="#6aa9ff"/><circle cx="126" cy="64" r="8" fill="#63d19a"/>
+          <circle cx="196" cy="52" r="6.5" fill="#f0b46c"/><circle cx="208" cy="136" r="7" fill="#ef7b7b"/>
+          <circle cx="154" cy="104" r="8.5" fill="#c9a6ff"/></g>
+        <line x1="171" y1="100" x2="246" y2="96" stroke="#c9a6ff" stroke-width="1.4" stroke-dasharray="3 3" class="onb-tip" style="--d:260ms"/>
+        <g class="onb-pop" style="--d:240ms"><rect x="248" y="44" width="146" height="104" rx="12" class="onb-card"/>
           <circle cx="266" cy="65" r="4" fill="#c9a6ff"/>
           <text x="276" y="66" dominant-baseline="middle" class="onb-title">${L("详情", "Details")}</text>
           <line x1="262" y1="86" x2="374" y2="86" class="onb-skel"/><line x1="262" y1="100" x2="348" y2="100" class="onb-skel"/>
           <rect x="262" y="116" width="76" height="20" rx="10" fill="rgba(239,123,123,0.14)" stroke="rgba(239,123,123,0.5)" stroke-width="1"/>
           <text x="300" y="127" text-anchor="middle" dominant-baseline="middle" fill="#ef7b7b" class="onb-sub">${L("删除连线", "Remove link")}</text></g>`);
     default:
-      return wrap(`<g><rect x="26" y="28" width="174" height="134" rx="13" class="onb-card"/>
+      return wrap(`<g class="onb-pop" style="--d:0ms"><rect x="26" y="28" width="174" height="134" rx="13" class="onb-card"/>
           <text x="44" y="52" class="onb-title">${L("梦境审核", "Review")}</text>
           <rect x="42" y="66" width="142" height="44" rx="9" class="onb-row"/>
           <line x1="54" y1="82" x2="156" y2="82" class="onb-skel"/><line x1="54" y1="96" x2="128" y2="96" class="onb-skel"/>
@@ -6816,7 +6833,7 @@ function onboardingSvg(id, en) {
           <text x="75" y="134" text-anchor="middle" dominant-baseline="middle" fill="#63d19a" class="onb-sub">${L("✓ 确认", "✓ Confirm")}</text>
           <rect x="116" y="120" width="68" height="26" rx="13" fill="rgba(239,123,123,0.14)" stroke="rgba(239,123,123,0.5)" stroke-width="1"/>
           <text x="150" y="134" text-anchor="middle" dominant-baseline="middle" fill="#ef7b7b" class="onb-sub">${L("✕ 驳回", "✕ Reject")}</text></g>
-        <g><rect x="220" y="28" width="174" height="134" rx="13" class="onb-card"/>
+        <g class="onb-pop" style="--d:140ms"><rect x="220" y="28" width="174" height="134" rx="13" class="onb-card"/>
           <text x="238" y="52" class="onb-title">${L("模型与后端", "Models & backends")}</text>
           <rect x="236" y="66" width="142" height="24" rx="12" class="onb-row"/>
           <circle cx="252" cy="78" r="3.5" fill="#6aa9ff"/><text x="264" y="79" dominant-baseline="middle" class="onb-sub">Embedding</text>
@@ -7112,6 +7129,12 @@ function renderOnboardingStep() {
   }
   if ($("onboarding-title")) $("onboarding-title").textContent = copy.title;
   if ($("onboarding-lead")) $("onboarding-lead").textContent = copy.lead;
+  const head = document.querySelector("#onboarding-dialog .onboarding-head");
+  if (head) {
+    head.classList.remove("onb-head-in");
+    void head.offsetWidth;
+    head.classList.add("onb-head-in");
+  }
   const body = $("onboarding-body");
   if (body) {
     body.innerHTML = onboardingSvg(spec.id, en);

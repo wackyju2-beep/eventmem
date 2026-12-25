@@ -254,6 +254,7 @@ for (const host of ['dsh', 'hermes']) {
     await ui.action('next')
     assertStep(ui, 3)
     assert.match(ui.dialog().textContent, /判别模型：用逻辑关系校准召回/)
+    assert.match(ui.dialog().querySelector('svg').textContent, /Decision/)
     assert.match(ui.dialog().querySelector('svg').innerHTML, /#c9a6ff/i)
     assert.match(ui.dialog().querySelector('svg').textContent, /变更/)
 
@@ -322,6 +323,7 @@ for (const host of ['dsh', 'hermes']) {
       assertStep(ui, step)
       assert.doesNotMatch(ui.dialog().textContent, /hf-mirror|China|embedding_only|\(recommended\)|decision\.backends/i)
       if (step === 3) {
+        assert.match(ui.dialog().querySelector('svg').textContent, /Decision/)
         assert.match(ui.dialog().querySelector('svg').innerHTML, /#c9a6ff/i)
         assert.match(ui.dialog().querySelector('svg').textContent, /Change/)
       }

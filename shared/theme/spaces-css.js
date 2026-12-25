@@ -303,12 +303,23 @@ module.exports = `
 .ems-onboarding-dots .ems-button[aria-current='step'] {background:var(--em-primary-bg); color:var(--em-primary-fg); border-color:transparent}
 .ems-onboarding-progress {height:4px; border-radius:999px; background:var(--em-border); overflow:hidden}
 .ems-onboarding-progress > i {display:block; height:100%; border-radius:999px; background:var(--em-accent); transition:width 220ms var(--ems-ease)}
-.ems-onboarding-body {display:flex; flex-direction:column; gap:10px; padding:1px; flex:none}
+.ems-onboarding-body {display:flex; flex-direction:column; gap:10px; padding:1px; flex:none; animation:onb-pop 240ms var(--ems-ease) both}
 .ems-onboarding-art {
   border:1px solid var(--em-border); border-radius:13px;
   background:var(--em-canvas-bg); padding:8px; overflow:hidden;
 }
 .ems-onboarding-svg {width:100%; height:auto; display:block; font-family:var(--em-sans, system-ui, sans-serif)}
+@keyframes onb-pop {from {opacity:0; transform:translateY(7px)} to {opacity:1; transform:translateY(0)}}
+@keyframes onb-draw {from {stroke-dashoffset:100} to {stroke-dashoffset:0}}
+@keyframes onb-tip {from {opacity:0} to {opacity:1}}
+.ems-onboarding-svg .onb-pop {opacity:0; animation:onb-pop 340ms var(--ems-ease) var(--d, 0ms) both}
+.ems-onboarding-svg .onb-draw {stroke-dasharray:100; stroke-dashoffset:100; animation:onb-draw 380ms var(--ems-ease) var(--d, 140ms) forwards}
+.ems-onboarding-svg .onb-tip {opacity:0; animation:onb-tip 180ms ease-out var(--d, 340ms) forwards}
+@media (prefers-reduced-motion: reduce) {
+  .ems-onboarding-body, .ems-onboarding-svg .onb-pop, .ems-onboarding-svg .onb-draw, .ems-onboarding-svg .onb-tip {
+    animation:none !important; opacity:1 !important; transform:none !important; stroke-dashoffset:0 !important;
+  }
+}
 .ems-onboarding-svg .onb-card {fill:var(--em-surface); stroke:var(--em-border-hover); stroke-width:1.25}
 .ems-onboarding-svg .onb-card-accent {fill:color-mix(in srgb, var(--em-accent) 10%, var(--em-surface)); stroke:color-mix(in srgb, var(--em-accent) 48%, var(--em-border)); stroke-width:1.3}
 .ems-onboarding-svg .onb-card-lav {fill:color-mix(in srgb, #c9a6ff 11%, var(--em-surface)); stroke:color-mix(in srgb, #c9a6ff 55%, var(--em-border)); stroke-width:1.3}

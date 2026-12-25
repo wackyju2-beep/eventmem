@@ -410,6 +410,7 @@ test('8-step illustrated onboarding modal auto-opens without blocking on optiona
   app.key('ArrowRight');
   assert.equal(app.el('#onboarding-count').textContent, '03 / 08');
   assert.equal(app.el('#onboarding-title').textContent, '判别模型：用逻辑关系校准召回');
+  assert.match(app.el('#onboarding-body svg').textContent, /Decision/);
   assert.match(app.el('#onboarding-body svg').innerHTML, /#c9a6ff/i);
   assert.match(app.el('#onboarding-body svg').textContent, /变更/);
 
