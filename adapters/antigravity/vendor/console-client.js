@@ -702,7 +702,8 @@ const eventmemTheme = (() => {
     .ems-dream-settings-card {margin-top:10px; background:var(--em-panel); transition:border-color 180ms,box-shadow 180ms}
     .ems-dream-settings-card[data-focused] {border-color:color-mix(in srgb,var(--em-accent) 55%,var(--em-border)); box-shadow:0 0 0 3px color-mix(in srgb,var(--em-accent) 14%,transparent)}
     .ems-dream-settings-card > .ems-error {margin:8px 0}
-    .ems-module-unconfigured {filter:saturate(.2); opacity:.68; border-style:dashed !important; transition:opacity 160ms,filter 160ms}
+    .ems-module-unconfigured {filter:saturate(.2); opacity:.68; transition:opacity 160ms,filter 160ms}
+    .ems-subcard.ems-module-unconfigured,.ems-module-unconfigured > .ems-subcard {border-style:dashed !important}
     .ems-module-unconfigured:hover,.ems-module-unconfigured:focus-within {opacity:.92; filter:saturate(.6)}
     .ems-models-switch {margin-bottom:10px}
     .ems-provider-manager {display:grid; gap:10px; min-width:0}
@@ -1621,7 +1622,7 @@ const eventmemTheme = (() => {
             layer === 'preferences' ? h(React.Fragment, null,
               activeCategory !== null || notes.length === 0 ? h('div', { className:'ems-pref-tools' },
                 activeCategory !== null ? button(`← ${activeCategory || t('未分类')}`, {
-                  className:'ems-pref-back', 'aria-label':t('返回分区'),
+                  className:'ems-button ems-pref-back', 'aria-label':t('返回分区'),
                   onClick:() => { setSelection(null); setSavedMessage(''); setCategory(null) },
                 }) : null,
                 activeCategory !== null || notes.length === 0 ? h('div', { className:'ems-pref-actions' }, activeCategory !== null && selecting ? [

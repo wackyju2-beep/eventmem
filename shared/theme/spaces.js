@@ -868,7 +868,7 @@ function createSpaces(React) {
         layer === 'preferences' ? h(React.Fragment, null,
           activeCategory !== null || notes.length === 0 ? h('div', { className:'ems-pref-tools' },
             activeCategory !== null ? button(`← ${activeCategory || t('未分类')}`, {
-              className:'ems-pref-back', 'aria-label':t('返回分区'),
+              className:'ems-button ems-pref-back', 'aria-label':t('返回分区'),
               onClick:() => { setSelection(null); setSavedMessage(''); setCategory(null) },
             }) : null,
             activeCategory !== null || notes.length === 0 ? h('div', { className:'ems-pref-actions' }, activeCategory !== null && selecting ? [
