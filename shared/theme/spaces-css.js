@@ -136,21 +136,23 @@ module.exports = `
 .ems-card {position:relative; min-width:0; padding:clamp(13px,2vw,23px); border:1px solid var(--em-border); border-radius:17px; background:var(--em-panel); box-shadow:var(--em-panel-shadow), var(--em-rim-top)}
 @keyframes ems-appear {from {opacity:0; transform:translateY(10px)} to {opacity:1; transform:translateY(0)}}
 /* Hover glide pill: follows the hovered list row with translate3d only. */
-.ems-note-stack,.ems-dream-list,.ems-kind-strip {position:relative}
+.ems-note-stack,.ems-dream-list,.ems-kind-strip,.ems-node-stack {position:relative}
 .ems-glide-pill {position:absolute; left:0; top:0; width:0; height:0; z-index:0; pointer-events:none; border:1px solid var(--em-border-hover); border-radius:13px; background:color-mix(in srgb,var(--em-primary-bg) 7%,var(--em-surface)); box-shadow:inset 0 1px 0 color-mix(in srgb,var(--em-text-primary) 9%,transparent); opacity:0; transform:translate3d(0,0,0); transition:transform 360ms cubic-bezier(0.34,1.24,0.64,1),width 360ms cubic-bezier(0.34,1.24,0.64,1),height 360ms cubic-bezier(0.34,1.24,0.64,1),opacity 320ms var(--ems-fluid)}
 .ems-glide-pill::before {content:''; position:absolute; left:0; top:17%; bottom:17%; width:2px; border-radius:999px; background:var(--em-primary-bg); box-shadow:0 0 6px color-mix(in srgb,var(--em-primary-bg) 32%,transparent); opacity:.85}
 .ems-project-grid > .ems-glide-pill::before,.ems-kind-strip > .ems-glide-pill::before {display:none}
 .ems-glide-pill[data-on] {opacity:1}
-.ems-workspace :is(.ems-note-stack,.ems-dream-list,.ems-project-grid,.ems-kind-strip,.ems-pref-sections) > :not(.ems-glide-pill) {position:relative; z-index:1}
+.ems-workspace :is(.ems-note-stack,.ems-dream-list,.ems-project-grid,.ems-kind-strip,.ems-pref-sections,.ems-node-stack) > :not(.ems-glide-pill) {position:relative; z-index:1}
 /* Single-column rows stay transparent so the glide pill reads from underneath. */
 .ems-workspace .ems-note-stack > .ems-pref-row > .ems-pref,
 .ems-workspace .ems-dream-list > .ems-dream-row,
 .ems-workspace .ems-project-grid > .ems-project,
-.ems-workspace .ems-pref-sections > .ems-pref-section {background:transparent; border-color:color-mix(in srgb,var(--em-border) 55%,transparent); box-shadow:none}
+.ems-workspace .ems-pref-sections > .ems-pref-section,
+.ems-workspace .ems-node-stack > .ems-node-row {background:transparent; border-color:color-mix(in srgb,var(--em-border) 55%,transparent); box-shadow:none}
 .ems-workspace .ems-note-stack > .ems-pref-row > .ems-pref:hover,
 .ems-workspace .ems-dream-list > .ems-dream-row:hover,
 .ems-workspace .ems-project-grid > .ems-project:hover,
-.ems-workspace .ems-pref-sections > .ems-pref-section:hover {border-color:var(--em-border-hover); box-shadow:none; transform:none}
+.ems-workspace .ems-pref-sections > .ems-pref-section:hover,
+.ems-workspace .ems-node-stack > .ems-node-row:hover {background:transparent; border-color:var(--em-border-hover); box-shadow:none; transform:none}
 /* Hover-only rim light: one clipped background layer per card, moved by translate3d. */
 .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-card,.em-atlas-day,.em-atlas-project) {isolation:isolate}
 .ems-workspace :is(.ems-card,.ems-project,.ems-brick,.em-atlas-day,.em-atlas-project) > * {position:relative; z-index:1}

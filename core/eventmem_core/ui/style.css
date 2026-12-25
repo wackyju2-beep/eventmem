@@ -928,7 +928,7 @@ details.models-panel-details[open] > .models-panel-inner,
   gap: 8px;
   border: 1px solid var(--line);
   border-radius: 13px;
-  background: var(--surface, var(--panel));
+  background: transparent;
   padding: 7px 10px;
   overflow: hidden;
   transition: border-color 150ms var(--fluid), background-color 150ms var(--fluid), opacity 160ms var(--fluid);

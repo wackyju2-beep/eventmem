@@ -457,10 +457,10 @@ function createSpaces(React) {
       mark.style.transform = `translate3d(${row.offsetLeft}px,${row.offsetTop}px,0)`
       mark.setAttribute('data-on', '')
     }, [leave])
-    const over = useCallback(event => place(event.target?.closest?.('.ems-pref-row,.ems-pref-section,.ems-dream-row,.ems-project,.ems-kind-pill')), [place])
+    const over = useCallback(event => place(event.target?.closest?.('.ems-pref-row,.ems-pref-section,.ems-dream-row,.ems-project,.ems-kind-pill,.ems-node-row')), [place])
     const focus = useCallback(event => {
       if (!event.target?.matches?.(':focus-visible')) return
-      place(event.target.closest('.ems-pref-row,.ems-pref-section,.ems-dream-row,.ems-project,.ems-kind-pill'))
+      place(event.target.closest('.ems-pref-row,.ems-pref-section,.ems-dream-row,.ems-project,.ems-kind-pill,.ems-node-row'))
     }, [place])
     const blur = useCallback(event => { if (!event.currentTarget.contains(event.relatedTarget)) leave() }, [leave])
     return { container: { ref: root, onPointerOver: over, onPointerLeave: leave, onFocus: focus, onBlur: blur }, pill: h('i', { className:'ems-glide-pill', ref: pill, 'aria-hidden':true }) }
@@ -2354,6 +2354,7 @@ function createSpaces(React) {
     const [dragName, setDragName] = useState(null)
     const [dragOver, setDragOver] = useState(null)
     const dreamRef = useRef(null)
+    const nodeGlide = useGlide()
     const packs = status?.backends || []
     const runs = status?.runs || []
     const live = status?.live, schedule = status?.schedule
@@ -2506,7 +2507,8 @@ function createSpaces(React) {
               h('code', null, active || t('未选择')), active ? dim(t(live ? '当前轮' : '上次使用')) : null),
             button(`+ ${t('新建后端')}`, { className:'ems-button', 'data-new-backend':'', onClick:() => setDrawer({ id:'backends', mode:'create', title:t('新建后端') }) }))),
         actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
-        h('div', { className:'ems-node-stack', 'data-decision-list':'' },
+        h('div', { className:'ems-node-stack', 'data-decision-list':'', ...nodeGlide.container },
+          nodeGlide.pill,
           enabledPacks.length
             ? enabledPacks.map((pack, idx) => renderPackRow(pack, idx, true))
             : dim(t('当前未启用任何后端节点，将使用默认单端点配置。')),
