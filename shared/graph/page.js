@@ -700,6 +700,7 @@ function createGraphPage(React) {
       const targetHeight = Math.min(el.scrollHeight || m.cardHeight, el.parentElement?.clientHeight || el.scrollHeight || m.cardHeight)
       if (!Number.isFinite(targetHeight) || targetHeight <= 0) return undefined
       const proseEl = el.querySelector?.('.em-ins-prose') || null
+      const bodyEl = el.querySelector?.('.em-ins-body') || null
       const metaEl = el.querySelector?.('.em-ins-meta') || null
       const closeEl = el.querySelector?.('.em-ins-close') || null
       const lowerEls = el.querySelectorAll ? [...el.querySelectorAll('.em-ins-actions, .em-ins-section, .em-ins-secondary, .em-ins-hint')] : []
@@ -713,6 +714,7 @@ function createGraphPage(React) {
         el.style.height = ''
         el.style.overflow = ''
         el.style.transition = ''
+        if (bodyEl) bodyEl.style.overflow = ''
         if (proseEl) { proseEl.style.transition = ''; proseEl.style.transform = '' }
         if (metaEl) { metaEl.style.transition = ''; metaEl.style.opacity = ''; metaEl.style.transform = '' }
         if (closeEl) { closeEl.style.transition = ''; closeEl.style.opacity = ''; closeEl.style.transform = '' }
@@ -721,6 +723,7 @@ function createGraphPage(React) {
       el.style.transition = 'none'
       el.style.height = `${m.cardHeight}px`
       el.style.overflow = 'hidden'
+      if (bodyEl) bodyEl.style.overflow = 'hidden'
       if (proseEl && Math.abs(proseDeltaY) >= 1) {
         proseEl.style.transition = 'none'
         proseEl.style.transform = `translate3d(0, ${proseDeltaY}px, 0)`
