@@ -739,10 +739,62 @@ class Daemon:
     def deep_dream_engine(self) -> DeepDreamingEngine:
         return DeepDreamingEngine(self.mem(), client=self.dream_client)
 
+    def _maybe_run_scheduled_deep(self, now: Optional[float] = None) -> Optional[dict[str, Any]]:
+        """Run scheduled Deep Dreaming when its calendar slot is due."""
+        policy = self.settings.dreaming
+        if not getattr(policy, "enabled", False) or not getattr(policy, "deep_schedule_enabled", False):
+            return None
+        now_ts = float(now if now is not None else time.time())
+        mem = self.mem()
+        last_slot = str(mem.store.get_meta("dream_sched_deep_last_slot") or "")
+        slot_key = DreamingEngine.is_scheduled_slot_due(
+            now_ts,
+            getattr(policy, "deep_schedule_weekdays", (6,)),
+            str(getattr(policy, "deep_schedule_at", "04:00") or "04:00"),
+            getattr(policy, "deep_schedule_include_dates", ()),
+            getattr(policy, "deep_schedule_exclude_dates", ()),
+            last_slot,
+        )
+        if slot_key is None:
+            return None
+        if not mem.front.enabled:
+            return {"skipped": "front-memory-unavailable", "slot": slot_key}
+        deep = self.deep_dream_engine()
+        if not deep._client_available({"project": "*", "allow_global_prefs": True}):
+            return {"skipped": "llm-unavailable", "slot": slot_key}
+        mem.store.set_meta("dream_sched_deep_last_slot", slot_key)
+        has_prev = deep._last_successful_deep("*") is not None
+        mode = "since_last" if has_prev else "all"
+        body = {
+            "project": "*",
+            "mode": mode,
+            "allow_global_prefs": True,
+            "cross_project_read": False,
+            "modify_current_project": True,
+            "trigger": "scheduled",
+        }
+        try:
+            est = deep.estimate(body)
+            if int((est or {}).get("events_total") or 0) <= 0:
+                return {"skipped": "no-events", "slot": slot_key}
+        except Exception:  # noqa: BLE001 - fall back to create_run check
+            pass
+        try:
+            return deep.create_run(body)
+        except Exception as exc:  # noqa: BLE001 - never kill daemon tick
+            _log.warning("eventmem daemon: scheduled deep dreaming failed (%s)",
+                         _redact_dream_text(str(exc)))
+            return {"error": str(exc), "slot": slot_key}
+
     def dream_tick(self, now: Optional[float] = None) -> dict[str, Any]:
         if not getattr(self.settings.dreaming, "enabled", False):
             return {"skipped": "disabled", "runs": []}
-        return self.dream_engine().maybe_run(now=now)
+        res = self.dream_engine().maybe_run(now=now)
+        deep_res = self._maybe_run_scheduled_deep(now=now)
+        if deep_res is not None:
+            res = dict(res)
+            res["deep_scheduled"] = deep_res
+        return res
 
     def run_dream_once(self, *, trigger: str = "manual", scope: Optional[str] = None,
                        now: Optional[float] = None, wait: bool = True) -> dict[str, Any]:
@@ -1175,12 +1227,17 @@ class Daemon:
 
     def _check_every(self, poll: Optional[float] = None) -> float:
         """How long the loop may sleep before it looks at the clock again."""
-        if self._schedule_mode() in ("immediate", "off"):
-            return 3600.0
-        if self._schedule_mode() != "interval":
-            return 30.0
-        interval = float(poll) if poll and poll > 0 else float(self.settings.edges.poll_seconds)
-        return min(max(1.0, interval), 60.0)
+        mode = self._schedule_mode()
+        if mode in ("immediate", "off"):
+            base = 3600.0
+        elif mode != "interval":
+            base = 30.0
+        else:
+            interval = float(poll) if poll and poll > 0 else float(self.settings.edges.poll_seconds)
+            base = min(max(1.0, interval), 60.0)
+        if getattr(self.settings.dreaming, "enabled", False):
+            return min(base, 60.0)
+        return base
 
     def _read_paused(self) -> bool:
         path = self.settings.db_path

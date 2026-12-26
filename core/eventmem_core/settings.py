@@ -45,6 +45,8 @@ __all__ = [
     "find_dreaming_provider",
 ]
 
+import datetime
+
 #: Stored values.  Never translated, never configurable: they are the schema.
 KINDS = ("决定", "尝试", "结果", "变更", "教训")
 RELS = ("改变", "否定", "重复", "因为", "细化")
@@ -260,6 +262,20 @@ class DreamingPolicy:
     events_threshold: int = 30
     idle_minutes: float = 60.0
     max_wait_hours: float = 24.0
+    schedule_mode: str = "instant"
+    instant_mode: str = "range"
+    change_factor: float = 0.7
+    count_decay_start: int = 5
+    count_decay_factor: float = 0.9
+    schedule_weekdays: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6)
+    schedule_at: str = "03:30"
+    schedule_include_dates: tuple[str, ...] = ()
+    schedule_exclude_dates: tuple[str, ...] = ()
+    deep_schedule_enabled: bool = False
+    deep_schedule_weekdays: tuple[int, ...] = (6,)
+    deep_schedule_at: str = "04:00"
+    deep_schedule_include_dates: tuple[str, ...] = ()
+    deep_schedule_exclude_dates: tuple[str, ...] = ()
     llm: DreamingLLM = field(default_factory=DreamingLLM)
     #: 可选：追加到 Deep Dreaming 各阶段系统提示后的用户补充说明。
     custom_prompt: str = ""
@@ -338,6 +354,56 @@ def _as_rel_tuple(value: Any) -> tuple[str, ...]:
     else:
         parts = [str(p) for p in value]
     return tuple(parts)
+
+
+def _as_weekdays(value: Any) -> tuple[int, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        items = [p.strip() for p in value.replace(" ", ",").split(",") if p.strip()]
+    elif isinstance(value, (list, tuple, set)):
+        items = list(value)
+    else:
+        raise TypeError("weekdays 必须是 0–6 的整数列表")
+    out: set[int] = set()
+    for item in items:
+        if isinstance(item, bool):
+            raise ValueError("weekday 不能是布尔值")
+        day = int(item)
+        if not 0 <= day <= 6:
+            raise ValueError(f"weekday={day} 超出 0–6 范围")
+        out.add(day)
+    return tuple(sorted(out))
+
+
+def _as_dates(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        items = [p.strip() for p in value.replace("\n", ",").split(",") if p.strip()]
+    elif isinstance(value, (list, tuple, set)):
+        items = list(value)
+    else:
+        raise TypeError("dates 必须是 YYYY-MM-DD 字符串列表")
+    out: set[str] = set()
+    for item in items:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        parsed = datetime.date.fromisoformat(text)
+        out.add(parsed.isoformat())
+    return tuple(sorted(out))
+
+
+def _hhmm_ok(value: Any) -> bool:
+    try:
+        parts = str(value).split(":")
+        if len(parts) != 2:
+            return False
+        hh, mm = int(parts[0]), int(parts[1])
+        return 0 <= hh <= 23 and 0 <= mm <= 59
+    except (TypeError, ValueError):
+        return False
 
 
 def _as_models(value: Any) -> tuple[str, ...]:
@@ -737,6 +803,40 @@ def _validate(policy: Any, name: str, warn) -> None:
                 or not math.isfinite(float(policy.max_wait_hours)) or policy.max_wait_hours < 0):
             warn(f"{name}: 触发阈值必须是合法的有限非负数；用默认值")
             return False
+        if policy.schedule_mode not in ("instant", "scheduled"):
+            warn(f"{name}.schedule_mode={policy.schedule_mode!r} 必须是 instant/scheduled；用默认值")
+            return False
+        if policy.instant_mode not in ("range", "fixed"):
+            warn(f"{name}.instant_mode={policy.instant_mode!r} 必须是 range/fixed；用默认值")
+            return False
+        for fac_name in ("change_factor", "count_decay_factor"):
+            fac = getattr(policy, fac_name)
+            if (isinstance(fac, bool) or not isinstance(fac, (int, float))
+                    or not math.isfinite(float(fac)) or not (0.0 < float(fac) <= 1.0)):
+                warn(f"{name}.{fac_name} 必须在 (0, 1] 范围内；用默认值")
+                return False
+        if (isinstance(policy.count_decay_start, bool)
+                or not isinstance(policy.count_decay_start, int)
+                or policy.count_decay_start < 1):
+            warn(f"{name}.count_decay_start 必须是 >= 1 的整数；用默认值")
+            return False
+        for at_name in ("schedule_at", "deep_schedule_at"):
+            if not _hhmm_ok(getattr(policy, at_name)):
+                warn(f"{name}.{at_name}={getattr(policy, at_name)!r} 必须是 HH:MM（00:00–23:59）；用默认值")
+                return False
+        for wd_name in ("schedule_weekdays", "deep_schedule_weekdays"):
+            if any(isinstance(d, bool) or not isinstance(d, int) or not (0 <= d <= 6)
+                   for d in getattr(policy, wd_name)):
+                warn(f"{name}.{wd_name} 必须只包含 0–6 的整数；用默认值")
+                return False
+        for dt_name in ("schedule_include_dates", "schedule_exclude_dates",
+                        "deep_schedule_include_dates", "deep_schedule_exclude_dates"):
+            try:
+                for ds in getattr(policy, dt_name):
+                    datetime.date.fromisoformat(str(ds))
+            except (TypeError, ValueError):
+                warn(f"{name}.{dt_name} 必须只包含 YYYY-MM-DD 日期；用默认值")
+                return False
         if len(str(policy.custom_prompt or "")) > 8000:
             warn(f"{name}.custom_prompt 过长（最多 8000 字符）；用默认值")
             return False
@@ -926,7 +1026,13 @@ def _apply_dreaming(current: DreamingPolicy, values: Mapping[str, Any], emit) ->
             emit(f"未知配置项 dreaming.{key}（已忽略）")
             continue
         try:
-            changes[key] = coerce(types[key], value)
+            if key in ("schedule_weekdays", "deep_schedule_weekdays"):
+                changes[key] = _as_weekdays(value)
+            elif key in ("schedule_include_dates", "schedule_exclude_dates",
+                         "deep_schedule_include_dates", "deep_schedule_exclude_dates"):
+                changes[key] = _as_dates(value)
+            else:
+                changes[key] = coerce(types[key], value)
         except (TypeError, ValueError) as exc:
             emit(f"dreaming.{key}={value!r} 无法解析（{exc}）；用默认值")
 

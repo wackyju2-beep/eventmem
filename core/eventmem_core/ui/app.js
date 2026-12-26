@@ -3874,6 +3874,252 @@ function renderDreamingModelList(d, providers) {
   }
 }
 
+const DREAM_WD_LABELS_ZH = ["一", "二", "三", "四", "五", "六", "日"];
+const DREAM_WD_LABELS_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+let dreamSchedState = {
+  schedule_mode: "instant",
+  instant_mode: "range",
+  schedule_weekdays: [0, 1, 2, 3, 4, 5, 6],
+  schedule_include_dates: [],
+  schedule_exclude_dates: [],
+  deep_schedule_enabled: false,
+  deep_schedule_weekdays: [6],
+  deep_schedule_include_dates: [],
+  deep_schedule_exclude_dates: [],
+  incCal: { year: new Date().getFullYear(), month: new Date().getMonth(), dir: "" },
+  deepCal: { year: new Date().getFullYear(), month: new Date().getMonth(), dir: "" },
+};
+
+function dreamFmtDate(y, m, d) {
+  return `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+function dreamFmtWaitMin(min) {
+  const m = Math.max(0, Number(min) || 0);
+  if (m >= 60) { const h = m / 60; return `${Number.isInteger(h) ? h : h.toFixed(1)}h`; }
+  return `${Math.round(m)}min`;
+}
+function dreamComputeWaitPreview(idleMin, maxWaitHours, changeFactor, decayStart, decayFactor, opts = {}) {
+  const minM = Math.max(0, Number(idleMin) || 0);
+  const maxM = Math.max(minM, (Number(maxWaitHours) || 0) * 60);
+  if (opts.hasLesson) return minM;
+  let wait = maxM;
+  if (opts.hasChange) {
+    const cf = Number(changeFactor);
+    if (Number.isFinite(cf) && cf > 0 && cf <= 1) wait *= cf;
+  }
+  const ds = Math.max(1, Math.round(Number(decayStart) || 1));
+  const extra = Math.max(0, (opts.count || 1) - ds);
+  if (extra > 0) {
+    const df = Number(decayFactor);
+    if (Number.isFinite(df) && df > 0 && df <= 1) wait *= Math.pow(df, extra);
+  }
+  return Math.max(minM, Math.min(maxM, wait));
+}
+function dreamNormWeekdays(raw, fallback) {
+  const src = Array.isArray(raw) ? raw : fallback;
+  return [...new Set((src || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort((a, b) => a - b);
+}
+function dreamNormDates(raw) {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.map((s) => String(s || "").trim()).filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s)))].sort();
+}
+function dreamToggleDateArr(dateStr, monWd, weekdays, includeDates, excludeDates) {
+  const inc = new Set(includeDates || []);
+  const exc = new Set(excludeDates || []);
+  const isWeekly = (weekdays || []).includes(monWd);
+  const isActive = inc.has(dateStr) || (isWeekly && !exc.has(dateStr));
+  if (isActive) { inc.delete(dateStr); if (isWeekly) exc.add(dateStr); }
+  else { exc.delete(dateStr); if (!isWeekly) inc.add(dateStr); }
+  return { includeDates: [...inc].sort(), excludeDates: [...exc].sort() };
+}
+function renderDreamRangePreview() {
+  const box = $("dreaming-range-preview");
+  if (!box) return;
+  if (dreamSchedState.instant_mode === "fixed") { box.hidden = true; return; }
+  box.hidden = false;
+  const idle = Number($("dreaming-idle")?.value ?? 60);
+  const wait = Number($("dreaming-max-wait")?.value ?? 24);
+  const cf = Number($("dreaming-change-factor")?.value ?? 0.7);
+  const ds = Number($("dreaming-decay-start")?.value ?? 5);
+  const df = Number($("dreaming-decay-factor")?.value ?? 0.9);
+  const wLesson = dreamComputeWaitPreview(idle, wait, cf, ds, df, { hasLesson: true });
+  const wChange = dreamComputeWaitPreview(idle, wait, cf, ds, df, { hasChange: true, count: 1 });
+  const w10 = dreamComputeWaitPreview(idle, wait, cf, ds, df, { count: 10 });
+  box.innerHTML = `<span class="sub">${esc(t("当前规则预览：", "Live preview: "))}</span>`
+    + `<code>${esc(t("例：教训", "Lesson"))} ${esc(dreamFmtWaitMin(wLesson))}</code>`
+    + `<code>${esc(t("变更/决定", "Change/Decision"))} ${esc(dreamFmtWaitMin(wChange))}</code>`
+    + `<code>10 ${esc(t("条", "items"))} ${esc(dreamFmtWaitMin(w10))}</code>`;
+}
+function renderDreamWeekdayStrip(containerId, selected, onToggle) {
+  const el = $(containerId);
+  if (!el) return;
+  const labels = (typeof uiLang === "string" && uiLang === "en") ? DREAM_WD_LABELS_EN : DREAM_WD_LABELS_ZH;
+  el.innerHTML = "";
+  for (let d = 0; d < 7; d++) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "ems-weekday-pill";
+    const on = selected.includes(d);
+    btn.setAttribute("aria-pressed", String(on));
+    if (on) btn.dataset.on = "1";
+    btn.textContent = labels[d];
+    btn.onclick = () => onToggle(d);
+    el.appendChild(btn);
+  }
+}
+function renderDreamCalendarWidget(containerId, prefix) {
+  const el = $(containerId);
+  if (!el) return;
+  const isDeep = prefix === "deep";
+  const cal = isDeep ? dreamSchedState.deepCal : dreamSchedState.incCal;
+  const wdKey = isDeep ? "deep_schedule_weekdays" : "schedule_weekdays";
+  const incKey = isDeep ? "deep_schedule_include_dates" : "schedule_include_dates";
+  const excKey = isDeep ? "deep_schedule_exclude_dates" : "schedule_exclude_dates";
+  const weekdays = dreamSchedState[wdKey];
+  const includeDates = dreamSchedState[incKey];
+  const excludeDates = dreamSchedState[excKey];
+  const labels = (typeof uiLang === "string" && uiLang === "en") ? DREAM_WD_LABELS_EN : DREAM_WD_LABELS_ZH;
+  const now = new Date();
+  const todayStr = dreamFmtDate(now.getFullYear(), now.getMonth(), now.getDate());
+  const first = new Date(cal.year, cal.month, 1);
+  const startOffset = (first.getDay() + 6) % 7;
+  const daysInMonth = new Date(cal.year, cal.month + 1, 0).getDate();
+  const prevMonthDays = new Date(cal.year, cal.month, 0).getDate();
+  const monthLabel = (typeof uiLang === "string" && uiLang === "en")
+    ? first.toLocaleString("en-US", { year: "numeric", month: "short" })
+    : `${cal.year} 年 ${cal.month + 1} 月`;
+  const overrideCount = includeDates.length + excludeDates.length;
+
+  el.innerHTML = "";
+  const wrap = document.createElement("div");
+  wrap.className = "ems-cal";
+  const head = document.createElement("div");
+  head.className = "ems-cal-head";
+  const prevBtn = document.createElement("button");
+  prevBtn.type = "button"; prevBtn.className = "ems-cal-nav"; prevBtn.textContent = "‹";
+  prevBtn.onclick = () => {
+    const d = new Date(cal.year, cal.month - 1, 1);
+    cal.year = d.getFullYear(); cal.month = d.getMonth(); cal.dir = "right";
+    renderDreamCalendarWidget(containerId, prefix);
+  };
+  const title = document.createElement("strong");
+  title.className = "ems-cal-title"; title.textContent = monthLabel;
+  const right = document.createElement("div"); right.className = "ems-cal-head-right";
+  const todayBtn = document.createElement("button");
+  todayBtn.type = "button"; todayBtn.className = "ems-cal-today"; todayBtn.textContent = t("今天", "Today");
+  todayBtn.onclick = () => {
+    cal.dir = (now.getFullYear() * 12 + now.getMonth()) > (cal.year * 12 + cal.month) ? "left" : "right";
+    cal.year = now.getFullYear(); cal.month = now.getMonth();
+    renderDreamCalendarWidget(containerId, prefix);
+  };
+  const nextBtn = document.createElement("button");
+  nextBtn.type = "button"; nextBtn.className = "ems-cal-nav"; nextBtn.textContent = "›";
+  nextBtn.onclick = () => {
+    const d = new Date(cal.year, cal.month + 1, 1);
+    cal.year = d.getFullYear(); cal.month = d.getMonth(); cal.dir = "left";
+    renderDreamCalendarWidget(containerId, prefix);
+  };
+  right.appendChild(todayBtn); right.appendChild(nextBtn);
+  head.appendChild(prevBtn); head.appendChild(title); head.appendChild(right);
+  wrap.appendChild(head);
+
+  const dow = document.createElement("div"); dow.className = "ems-cal-dow";
+  for (let i = 0; i < 7; i++) { const sp = document.createElement("span"); sp.textContent = labels[i]; dow.appendChild(sp); }
+  wrap.appendChild(dow);
+
+  const grid = document.createElement("div");
+  grid.className = "ems-cal-grid" + (cal.dir ? ` is-slide-${cal.dir}` : "");
+  cal.dir = "";
+  for (let i = 0; i < 42; i++) {
+    let y = cal.year, m = cal.month, dayNum = 0, other = false;
+    if (i < startOffset) {
+      dayNum = prevMonthDays - startOffset + i + 1; m -= 1; if (m < 0) { m = 11; y -= 1; } other = true;
+    } else if (i >= startOffset + daysInMonth) {
+      dayNum = i - (startOffset + daysInMonth) + 1; m += 1; if (m > 11) { m = 0; y += 1; } other = true;
+    } else { dayNum = i - startOffset + 1; }
+    const monWd = i % 7;
+    const ds = dreamFmtDate(y, m, dayNum);
+    const isWeekly = weekdays.includes(monWd);
+    const isInc = includeDates.includes(ds);
+    const isExc = excludeDates.includes(ds);
+    const isActive = isInc || (isWeekly && !isExc);
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "ems-cal-day"; btn.textContent = String(dayNum);
+    btn.dataset.date = ds;
+    if (other) btn.dataset.other = "1";
+    if (ds === todayStr) btn.dataset.today = "1";
+    if (isActive) btn.dataset.active = "1";
+    if (isInc) btn.dataset.override = "on";
+    else if (isExc) btn.dataset.override = "off";
+    btn.onclick = () => {
+      const next = dreamToggleDateArr(ds, monWd, dreamSchedState[wdKey], dreamSchedState[incKey], dreamSchedState[excKey]);
+      dreamSchedState[incKey] = next.includeDates;
+      dreamSchedState[excKey] = next.excludeDates;
+      renderDreamCalendarWidget(containerId, prefix);
+    };
+    grid.appendChild(btn);
+  }
+  wrap.appendChild(grid);
+
+  const foot = document.createElement("div"); foot.className = "ems-cal-foot";
+  foot.innerHTML = `<div class="ems-cal-legend">`
+    + `<span class="ems-cal-leg-item"><i class="ems-cal-swatch is-weekly"></i>${esc(t("每周规则", "Weekly"))}</span>`
+    + `<span class="ems-cal-leg-item"><i class="ems-cal-swatch is-on"></i>${esc(t("单日开启", "On"))}</span>`
+    + `<span class="ems-cal-leg-item"><i class="ems-cal-swatch is-off"></i>${esc(t("单日关闭", "Off"))}</span>`
+    + `</div>`;
+  if (overrideCount > 0) {
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button"; clearBtn.className = "ems-cal-clear";
+    clearBtn.textContent = `${t("清除单日覆盖", "Clear")} (${overrideCount})`;
+    clearBtn.onclick = () => {
+      dreamSchedState[incKey] = [];
+      dreamSchedState[excKey] = [];
+      renderDreamCalendarWidget(containerId, prefix);
+    };
+    foot.appendChild(clearBtn);
+  }
+  wrap.appendChild(foot);
+  el.appendChild(wrap);
+}
+function syncDreamScheduleUI() {
+  const mode = dreamSchedState.schedule_mode === "scheduled" ? "scheduled" : "instant";
+  const imode = dreamSchedState.instant_mode === "fixed" ? "fixed" : "range";
+  const setPressed = (id, on) => { const el = $(id); if (el) el.setAttribute("aria-pressed", String(on)); };
+  setPressed("dreaming-sched-mode-instant", mode === "instant");
+  setPressed("dreaming-sched-mode-scheduled", mode === "scheduled");
+  setPressed("dreaming-instant-range", imode === "range");
+  setPressed("dreaming-instant-fixed", imode === "fixed");
+  const hint = $("dreaming-inc-sched-hint");
+  if (hint) hint.textContent = mode === "instant" ? t("有教训时自动拉到最短间隔", "Lessons pull interval down to minimum") : t("点击日期可单独开启或关闭当天的自动增量整理", "Click a date to override incremental dreaming");
+  const instPane = $("dreaming-sched-instant-pane");
+  const calPane = $("dreaming-sched-calendar-pane");
+  if (instPane) instPane.hidden = mode !== "instant";
+  if (calPane) calPane.hidden = mode !== "scheduled";
+  const idleLabel = $("dreaming-idle-label");
+  if (idleLabel) idleLabel.textContent = imode === "fixed" ? t("固定间隔（分钟）", "Fixed interval (min)") : t("最短间隔（分钟）", "Min interval (min)");
+  for (const id of ["dreaming-max-wait-field", "dreaming-change-factor-field", "dreaming-decay-start-field", "dreaming-decay-factor-field"]) {
+    const el = $(id); if (el) el.hidden = imode === "fixed";
+  }
+  renderDreamRangePreview();
+  const deepOn = Boolean($("dreaming-deep-sched-enabled")?.checked);
+  const deepCol = $("dreaming-deep-sched-collapse");
+  if (deepCol) { if (deepOn) deepCol.dataset.open = "1"; else delete deepCol.dataset.open; }
+  renderDreamWeekdayStrip("dreaming-sched-weekdays", dreamSchedState.schedule_weekdays, (day) => {
+    const s = new Set(dreamSchedState.schedule_weekdays);
+    if (s.has(day)) s.delete(day); else s.add(day);
+    dreamSchedState.schedule_weekdays = [...s].sort((a, b) => a - b);
+    syncDreamScheduleUI();
+  });
+  renderDreamWeekdayStrip("dreaming-deep-sched-weekdays", dreamSchedState.deep_schedule_weekdays, (day) => {
+    const s = new Set(dreamSchedState.deep_schedule_weekdays);
+    if (s.has(day)) s.delete(day); else s.add(day);
+    dreamSchedState.deep_schedule_weekdays = [...s].sort((a, b) => a - b);
+    syncDreamScheduleUI();
+  });
+  renderDreamCalendarWidget("dreaming-sched-cal", "inc");
+  renderDreamCalendarWidget("dreaming-deep-sched-cal", "deep");
+}
+
 function renderDreamingConfig(cfg) {
   if (!$("engine-dreaming-card")) return;
   const d = cfg?.effective?.dreaming;
@@ -3909,6 +4155,22 @@ function renderDreamingConfig(cfg) {
   set("dreaming-threshold", d.events_threshold);
   set("dreaming-idle", d.idle_minutes);
   set("dreaming-max-wait", d.max_wait_hours);
+  set("dreaming-change-factor", d.change_factor ?? 0.7);
+  set("dreaming-decay-start", d.count_decay_start ?? 5);
+  set("dreaming-decay-factor", d.count_decay_factor ?? 0.9);
+  set("dreaming-sched-at", d.schedule_at || "03:30");
+  set("dreaming-deep-sched-at", d.deep_schedule_at || "04:00");
+  checked("dreaming-deep-sched-enabled", d.deep_schedule_enabled);
+  dreamSchedState.schedule_mode = d.schedule_mode === "scheduled" ? "scheduled" : "instant";
+  dreamSchedState.instant_mode = d.instant_mode === "fixed" ? "fixed" : "range";
+  dreamSchedState.schedule_weekdays = dreamNormWeekdays(d.schedule_weekdays, [0, 1, 2, 3, 4, 5, 6]);
+  dreamSchedState.schedule_include_dates = dreamNormDates(d.schedule_include_dates);
+  dreamSchedState.schedule_exclude_dates = dreamNormDates(d.schedule_exclude_dates);
+  dreamSchedState.deep_schedule_enabled = Boolean(d.deep_schedule_enabled);
+  dreamSchedState.deep_schedule_weekdays = dreamNormWeekdays(d.deep_schedule_weekdays, [6]);
+  dreamSchedState.deep_schedule_include_dates = dreamNormDates(d.deep_schedule_include_dates);
+  dreamSchedState.deep_schedule_exclude_dates = dreamNormDates(d.deep_schedule_exclude_dates);
+  syncDreamScheduleUI();
   const protocol = DREAM_PROTOCOL_OPTIONS.some(([value]) => value === llm.protocol) ? llm.protocol : "openai-chat";
   set("dreaming-protocol", protocol);
   set("dreaming-base-url", llm.base_url);
@@ -4465,6 +4727,20 @@ async function saveDreamingConfig({ quiet = false } = {}) {
       events_threshold: Math.max(1, Math.round(num("dreaming-threshold", 30))),
       idle_minutes: Math.max(0, num("dreaming-idle", 60)),
       max_wait_hours: Math.max(0, num("dreaming-max-wait", 24)),
+      schedule_mode: dreamSchedState.schedule_mode,
+      instant_mode: dreamSchedState.instant_mode,
+      change_factor: Math.min(1, Math.max(0.05, num("dreaming-change-factor", 0.7))),
+      count_decay_start: Math.max(1, Math.round(num("dreaming-decay-start", 5))),
+      count_decay_factor: Math.min(1, Math.max(0.05, num("dreaming-decay-factor", 0.9))),
+      schedule_weekdays: dreamSchedState.schedule_weekdays,
+      schedule_at: ($("dreaming-sched-at")?.value || "03:30"),
+      schedule_include_dates: dreamSchedState.schedule_include_dates,
+      schedule_exclude_dates: dreamSchedState.schedule_exclude_dates,
+      deep_schedule_enabled: Boolean($("dreaming-deep-sched-enabled")?.checked),
+      deep_schedule_weekdays: dreamSchedState.deep_schedule_weekdays,
+      deep_schedule_at: ($("dreaming-deep-sched-at")?.value || "04:00"),
+      deep_schedule_include_dates: dreamSchedState.deep_schedule_include_dates,
+      deep_schedule_exclude_dates: dreamSchedState.deep_schedule_exclude_dates,
       custom_prompt: $("dreaming-custom-prompt").value.trim(),
       llm: llmPayload,
       deep_llm: deepPayload,
@@ -4501,6 +4777,14 @@ async function saveDreamingConfig({ quiet = false } = {}) {
 
 if ($("engine-dreaming-card") && $("dreaming-save-btn")) {
   $("dreaming-save-btn").onclick = () => saveDreamingConfig();
+}
+if ($("dreaming-sched-mode-instant")) $("dreaming-sched-mode-instant").onclick = () => { dreamSchedState.schedule_mode = "instant"; syncDreamScheduleUI(); };
+if ($("dreaming-sched-mode-scheduled")) $("dreaming-sched-mode-scheduled").onclick = () => { dreamSchedState.schedule_mode = "scheduled"; syncDreamScheduleUI(); };
+if ($("dreaming-instant-range")) $("dreaming-instant-range").onclick = () => { dreamSchedState.instant_mode = "range"; syncDreamScheduleUI(); };
+if ($("dreaming-instant-fixed")) $("dreaming-instant-fixed").onclick = () => { dreamSchedState.instant_mode = "fixed"; syncDreamScheduleUI(); };
+if ($("dreaming-deep-sched-enabled")) $("dreaming-deep-sched-enabled").onchange = () => syncDreamScheduleUI();
+for (const id of ["dreaming-idle", "dreaming-max-wait", "dreaming-change-factor", "dreaming-decay-start", "dreaming-decay-factor"]) {
+  if ($(id)) $(id).addEventListener("input", renderDreamRangePreview);
 }
 
 if ($("dream-open-btn")) $("dream-open-btn").onclick = () => openDreamConfigModal({});

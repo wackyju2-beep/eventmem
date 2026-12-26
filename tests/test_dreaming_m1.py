@@ -1087,8 +1087,11 @@ class DreamingM1Tests(unittest.TestCase):
                                   expected_context=mem.front.project_snapshot("warm")["context"])
         mem.add_event("结果", "不要把这个当成抢跑信号，也不是正式决定", project="warm")
         self.assertIsNone(eng.due_trigger("warm", now=now))
-        # High-signal 决定 triggers idle on saturated project
+        # High-signal 决定 triggers change_factor shortening (24h * 0.7 = 16.8h), NOT immediate min_sec
         mem.add_event("决定", "统一报告模板为十段", project="warm")
+        self.assertIsNone(eng.due_trigger("warm", now=now))
+        # High-signal 教训 pulls effective wait down to min_sec (60m)
+        mem.add_event("教训", "不要跳过校准步骤", project="warm")
         due_warm = eng.due_trigger("warm", now=now)
         self.assertIsNotNone(due_warm)
         self.assertEqual(due_warm["trigger"], "idle")
@@ -1098,6 +1101,74 @@ class DreamingM1Tests(unittest.TestCase):
             "warm", [], [], documents={"context.md": full_text})
         self.assertIn("## Current Documents", rendered)
         self.assertIn("STRICT REPLACEMENT MODE", rendered)
+
+    def test_instant_range_fixed_and_scheduled_modes(self):
+        import datetime, time
+        from eventmem_core.dreaming import DreamingEngine
+        from eventmem_core.settings import apply as apply_settings, DreamingPolicy
+
+        # Range mode: change_factor & count_decay_factor
+        mem, settings = self.make_mem(front=True)
+        mem.add_project("proj")
+        big_text = "## context\n" + ("- 稳定事实内容填充段落\n" * 30)
+        mem.front.replace_project("proj", context=big_text,
+                                  expected_context=mem.front.project_snapshot("proj")["context"])
+        mem.settings = apply_settings(settings, {
+            "dreaming": {
+                "enabled": True,
+                "schedule_mode": "instant",
+                "instant_mode": "range",
+                "idle_minutes": 60,
+                "max_wait_hours": 10,
+                "change_factor": 0.5,
+                "count_decay_start": 2,
+                "count_decay_factor": 0.5,
+                "events_threshold": 30,
+            }
+        })
+        mem.add_event("变更", "切换构建脚本", project="proj")
+        mem.add_event("结果", "步骤2", project="proj")
+        mem.add_event("结果", "步骤3", project="proj")
+        # 10h * 0.5 (change) * 0.5^(3-2) = 2.5h
+        eng = dream_engine(mem)
+        changes = mem.store.dream_changes_since("proj", 0, limit=100)
+        wait_sec, meta = eng._compute_instant_wait("proj", changes)
+        self.assertTrue(meta["has_change"])
+        self.assertFalse(meta["has_lesson"])
+        self.assertAlmostEqual(wait_sec, 2.5 * 3600.0, places=1)
+        # Fixed mode
+        mem.settings = apply_settings(settings, {
+            "dreaming": {
+                "enabled": True,
+                "schedule_mode": "instant",
+                "instant_mode": "fixed",
+                "idle_minutes": 30,
+                "events_threshold": 30,
+            }
+        })
+        eng_fixed = dream_engine(mem)
+        self.assertIsNone(eng_fixed.due_trigger("proj", now=time.time() + 600.0))
+        due_fixed = eng_fixed.due_trigger("proj", now=time.time() + 2000.0)
+        self.assertIsNotNone(due_fixed)
+        self.assertEqual(due_fixed["trigger"], "fixed")
+
+        # Scheduled slot helper with include/exclude overrides
+        # 2026-12-28 is a Monday (weekday=0)
+        mon_before = datetime.datetime(2026, 12, 28, 3, 29).timestamp()
+        mon_due = datetime.datetime(2026, 12, 28, 3, 30).timestamp()
+        tue_due = datetime.datetime(2026, 12, 29, 3, 30).timestamp()
+        self.assertIsNone(DreamingEngine.is_scheduled_slot_due(
+            mon_before, (0,), "03:30", (), (), ""))
+        self.assertEqual(DreamingEngine.is_scheduled_slot_due(
+            mon_due, (0,), "03:30", (), (), ""), "2026-12-28 03:30")
+        self.assertIsNone(DreamingEngine.is_scheduled_slot_due(
+            mon_due, (0,), "03:30", (), (), "2026-12-28 03:30"))
+        self.assertIsNone(DreamingEngine.is_scheduled_slot_due(
+            mon_due, (0,), "03:30", (), ("2026-12-28",), ""))
+        self.assertIsNone(DreamingEngine.is_scheduled_slot_due(
+            tue_due, (0,), "03:30", (), (), ""))
+        self.assertEqual(DreamingEngine.is_scheduled_slot_due(
+            tue_due, (0,), "03:30", ("2026-12-29",), (), ""), "2026-12-29 03:30")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

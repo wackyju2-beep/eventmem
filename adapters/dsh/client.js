@@ -854,6 +854,60 @@ const eventmemTheme = (() => {
     .ems-dream-settings-card {transition:border-color 180ms,box-shadow 180ms}
     .ems-dream-settings-card[data-focused] {border-color:color-mix(in srgb,var(--em-accent) 55%,var(--em-border)); box-shadow:0 0 0 3px color-mix(in srgb,var(--em-accent) 14%,transparent)}
     .ems-dream-settings-card > .ems-error {margin:8px 0}
+    .ems-dream-sched-box {margin-top:12px; padding:12px 13px; border:1px solid var(--em-border); border-radius:14px; background:color-mix(in srgb,var(--em-surface) 72%,transparent); display:grid; gap:10px; transition:border-color 200ms var(--ems-fluid), background-color 200ms var(--ems-fluid)}
+    .ems-dream-sched-box:hover {border-color:var(--em-border-hover)}
+    .ems-dream-sched-head {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap}
+    .ems-dream-sched-head > div:first-child {display:grid; gap:2px; min-width:0}
+    .ems-dream-sched-head strong {font-size:13px; font-weight:650}
+    .ems-dream-sched-body {display:grid; gap:10px; min-width:0}
+    .ems-dream-sched-subhead {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+    .ems-dream-sched-row {display:grid; grid-template-columns:minmax(0,1fr) minmax(120px,160px); gap:10px; align-items:end}
+    @media(max-width:560px) {.ems-dream-sched-row {grid-template-columns:minmax(0,1fr)}}
+    .ems-dream-panel-swap {animation:ems-panel-in 280ms var(--ems-fluid) both}
+    @keyframes ems-panel-in {from {opacity:0; transform:translate3d(0,6px,0)} to {opacity:1; transform:translate3d(0,0,0)}}
+    .ems-dream-collapse {display:grid; grid-template-rows:0fr; opacity:0; transition:grid-template-rows 300ms var(--ems-fluid), opacity 220ms ease}
+    .ems-dream-collapse[data-open] {grid-template-rows:1fr; opacity:1}
+    .ems-dream-collapse-inner {min-height:0; overflow:hidden}
+    .ems-dream-collapse[data-open] > .ems-dream-collapse-inner {padding-top:2px}
+    .ems-dream-formula {display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:7px 10px; border:1px dashed var(--em-border); border-radius:10px; background:var(--em-inset); font:11px/1.4 var(--em-mono)}
+    .ems-dream-formula code {padding:2px 6px; border-radius:6px; background:var(--em-panel); border:1px solid var(--em-border); color:var(--em-text-primary)}
+    .ems-weekday-strip {display:flex; flex-wrap:wrap; gap:5px}
+    .ems-weekday-pill {appearance:none; min-width:34px; height:32px; padding:0 9px; border:1px solid var(--em-border); border-radius:999px; background:var(--em-surface); color:var(--em-text-secondary); font:600 12px/1 var(--em-sans); cursor:pointer; transition:transform 180ms var(--ems-spring), background-color 180ms, border-color 180ms, color 180ms, box-shadow 180ms}
+    .ems-weekday-pill:hover:not(:disabled) {border-color:var(--em-border-hover); transform:translate3d(0,-1px,0)}
+    .ems-weekday-pill:active:not(:disabled) {transform:scale(.93)}
+    .ems-weekday-pill[data-on] {background:var(--em-primary-bg); color:var(--em-primary-fg); border-color:color-mix(in srgb,var(--em-primary-bg) 82%,var(--em-border)); box-shadow:0 2px 6px rgba(0,0,0,.18)}
+    .ems-cal {display:grid; gap:7px; padding:10px; border:1px solid var(--em-border); border-radius:12px; background:var(--em-panel); max-width:360px}
+    .ems-cal-head {display:flex; align-items:center; justify-content:space-between; gap:6px}
+    .ems-cal-head-right {display:flex; align-items:center; gap:4px}
+    .ems-cal-title {font:600 12.5px/1.2 var(--em-mono); letter-spacing:.02em}
+    .ems-cal-nav,.ems-cal-today,.ems-cal-clear {appearance:none; border:1px solid var(--em-border); border-radius:8px; background:var(--em-surface); color:var(--em-text-primary); cursor:pointer; transition:transform 160ms var(--ems-spring), border-color 140ms, background-color 140ms}
+    .ems-cal-nav {width:26px; height:24px; display:inline-flex; align-items:center; justify-content:center; font-size:14px; line-height:1; padding:0}
+    .ems-cal-today,.ems-cal-clear {padding:3px 8px; font:11px/1.3 var(--em-sans)}
+    .ems-cal-nav:hover:not(:disabled),.ems-cal-today:hover:not(:disabled),.ems-cal-clear:hover:not(:disabled) {border-color:var(--em-border-hover); background:var(--ems-faint)}
+    .ems-cal-nav:active:not(:disabled),.ems-cal-today:active:not(:disabled),.ems-cal-clear:active:not(:disabled) {transform:scale(.94)}
+    .ems-cal-dow {display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; text-align:center; font:10.5px/1.4 var(--em-mono); color:var(--em-text-secondary)}
+    .ems-cal-grid {display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px}
+    .ems-cal-grid.is-slide-left {animation:ems-cal-slide-left 220ms var(--ems-fluid) both}
+    .ems-cal-grid.is-slide-right {animation:ems-cal-slide-right 220ms var(--ems-fluid) both}
+    @keyframes ems-cal-slide-left {from {opacity:0; transform:translate3d(14px,0,0)} to {opacity:1; transform:translate3d(0,0,0)}}
+    @keyframes ems-cal-slide-right {from {opacity:0; transform:translate3d(-14px,0,0)} to {opacity:1; transform:translate3d(0,0,0)}}
+    .ems-cal-day {appearance:none; height:30px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--em-text-secondary); font:11.5px/1 var(--em-mono); font-variant-numeric:tabular-nums; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:transform 160ms var(--ems-spring), background-color 150ms, border-color 150ms, color 150ms}
+    .ems-cal-day:hover:not(:disabled) {border-color:var(--em-border-hover); background:var(--em-faint)}
+    .ems-cal-day:active:not(:disabled) {transform:scale(.9)}
+    .ems-cal-day[data-other] {opacity:.38}
+    .ems-cal-day[data-today] {box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--em-accent) 70%,transparent); font-weight:700}
+    .ems-cal-day[data-active] {background:color-mix(in srgb,var(--em-primary-bg) 22%,var(--em-surface)); color:var(--em-text-primary); border-color:color-mix(in srgb,var(--em-primary-bg) 38%,var(--em-border))}
+    .ems-cal-day[data-override='on'] {background:var(--em-primary-bg); color:var(--em-primary-fg); border-color:color-mix(in srgb,var(--em-primary-bg) 82%,var(--em-border)); font-weight:700}
+    .ems-cal-day[data-override='off'] {background:transparent; color:var(--em-text-weak); border-color:color-mix(in srgb,var(--em-danger,#e06c75) 55%,var(--em-border)); border-style:dashed; text-decoration:line-through}
+    .ems-cal-day.is-pop {animation:ems-cal-pop 240ms var(--ems-spring)}
+    @keyframes ems-cal-pop {0% {transform:scale(.84)} 55% {transform:scale(1.1)} 100% {transform:scale(1)}}
+    .ems-cal-foot {display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding-top:3px; border-top:1px solid color-mix(in srgb,var(--em-border) 60%,transparent)}
+    .ems-cal-legend {display:flex; align-items:center; gap:9px; flex-wrap:wrap; font-size:10.5px; color:var(--em-text-secondary)}
+    .ems-cal-leg-item {display:inline-flex; align-items:center; gap:4px}
+    .ems-cal-swatch {width:9px; height:9px; border-radius:3px; display:inline-block; border:1px solid var(--em-border)}
+    .ems-cal-swatch.is-weekly {background:color-mix(in srgb,var(--em-primary-bg) 28%,var(--em-surface)); border-color:color-mix(in srgb,var(--em-primary-bg) 45%,var(--em-border))}
+    .ems-cal-swatch.is-on {background:var(--em-primary-bg); border-color:var(--em-primary-bg)}
+    .ems-cal-swatch.is-off {background:transparent; border:1px dashed color-mix(in srgb,var(--em-danger,#e06c75) 70%,var(--em-border))}
     .ems-module-unconfigured {filter:saturate(.2); opacity:.68; transition:opacity 160ms,filter 160ms}
     .ems-subcard.ems-module-unconfigured,.ems-module-unconfigured > .ems-subcard {border-style:dashed !important}
     .ems-module-unconfigured:hover,.ems-module-unconfigured:focus-within {opacity:.92; filter:saturate(.6)}
@@ -1134,6 +1188,19 @@ const eventmemTheme = (() => {
       空闲分钟:'Idle minutes', '最长等待（小时）':'Max wait (hours)', '超时（秒）':'Timeout (seconds)', 温度:'Temperature',
       每次模型调用上限:'Max model calls', 每次工具调用上限:'Max tool calls', '上下文 token':'Context tokens', '最大输出 token':'Max output tokens',
       自定义提示词:'Custom prompt', 保存设置:'Save settings', 未保存:'Unsaved', 已是最新状态:'Up to date',
+      '增量整理时间':'Incremental schedule', '深度整理时间':'Deep schedule',
+      '即时整理（不推荐）':'Instant (not recommended)', '定时整理':'Scheduled',
+      '区间间隔':'Range interval', '固定间隔':'Fixed interval',
+      '固定间隔（分钟）':'Fixed interval (min)', '最短间隔（分钟）':'Min interval (min)', '最长间隔（小时）':'Max interval (hours)',
+      '变更缩短倍率':'Change/decision multiplier', '条数缩减起算阈值':'Count decay start', '每超 1 条缩减倍率':'Per-extra-item multiplier',
+      '有教训时自动拉到最短间隔':'Lessons pull interval down to minimum',
+      '强制触发阈值（条）':'Force threshold (events)',
+      '每周整理日':'Weekly days', '整理时间':'Run time', '自动深度整理':'Auto deep organize',
+      '日历单日开关':'Click a date to override', '每周规则':'Weekly rule', '单日开启':'Forced on', '单日关闭':'Forced off',
+      '清除单日覆盖':'Clear overrides', '今天':'Today', '个单日覆盖':'overrides',
+      '例：教训':'Lesson', '变更/决定':'Change/Decision', '当前规则预览':'Live preview',
+      '上个月':'Previous month', '下个月':'Next month',
+      '一':'Mon', '二':'Tue', '三':'Wed', '四':'Thu', '五':'Fri', '六':'Sat', '日':'Sun',
       '原理':'How it works', '界面':'Console', '去配置模型':'Configure models', '开始使用':'Get started',
       '记忆怎么写':'How memories are saved',
       '每次对话后，LLM 写入一条记忆包含两部分：用户问了什么（user_cue）和模型做了什么（text）。':'After each turn, the LLM saves two parts: what you asked (user_cue) and what it did (text).',
@@ -2913,7 +2980,168 @@ const eventmemTheme = (() => {
                   button(t('关闭'), { disabled:Boolean(busy), onClick:close }),
                   button(t('新增端点'), { className:'ems-button strong', 'data-provider-add':'', disabled:Boolean(busy), onClick:() => begin(null) })))))
       }
-      function DreamSettings({ api, t, notify, version, onOpenProviders }) {
+      function dreamNormalizeWeekdays(raw, fallback) {
+        const src = Array.isArray(raw) ? raw : fallback
+        const out = new Set()
+        for (const item of src || []) {
+          const n = Number(item)
+          if (Number.isInteger(n) && n >= 0 && n <= 6) out.add(n)
+        }
+        return [...out].sort((a, b) => a - b)
+      }
+      function dreamNormalizeDates(raw) {
+        if (!Array.isArray(raw)) return []
+        const out = new Set()
+        for (const item of raw) {
+          const s = String(item || '').trim()
+          if (/^\d{4}-\d{2}-\d{2}$/.test(s)) out.add(s)
+        }
+        return [...out].sort()
+      }
+      function dreamToggleDate(dateStr, weekday, weekdays, includeDates, excludeDates) {
+        const inc = new Set(includeDates || [])
+        const exc = new Set(excludeDates || [])
+        const isWeekly = (weekdays || []).includes(weekday)
+        const isActive = inc.has(dateStr) || (isWeekly && !exc.has(dateStr))
+        if (isActive) {
+          inc.delete(dateStr)
+          if (isWeekly) exc.add(dateStr)
+        } else {
+          exc.delete(dateStr)
+          if (!isWeekly) inc.add(dateStr)
+        }
+        return { includeDates:[...inc].sort(), excludeDates:[...exc].sort() }
+      }
+      function dreamDateStr(y, m, d) {
+        return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+      }
+      function dreamFormatWait(minutes, t) {
+        const m = Math.max(0, Number(minutes) || 0)
+        if (m >= 60) {
+          const h = m / 60
+          return `${Number.isInteger(h) ? h : h.toFixed(1)}h`
+        }
+        return `${Math.round(m)}min`
+      }
+      function dreamComputeRangeWaitMin(idleMin, maxWaitHours, changeFactor, decayStart, decayFactor, { hasLesson = false, hasChange = false, count = 1 } = {}) {
+        const minM = Math.max(0, Number(idleMin) || 0)
+        const maxM = Math.max(minM, (Number(maxWaitHours) || 0) * 60)
+        if (hasLesson) return minM
+        let wait = maxM
+        if (hasChange) {
+          const cf = Number(changeFactor)
+          if (Number.isFinite(cf) && cf > 0 && cf <= 1) wait *= cf
+        }
+        const ds = Math.max(1, Math.round(Number(decayStart) || 1))
+        const extra = Math.max(0, count - ds)
+        if (extra > 0) {
+          const df = Number(decayFactor)
+          if (Number.isFinite(df) && df > 0 && df <= 1) wait *= Math.pow(df, extra)
+        }
+        return Math.max(minM, Math.min(maxM, wait))
+      }
+      const DREAM_WEEKDAYS = [
+        [0, '一'], [1, '二'], [2, '三'], [3, '四'], [4, '五'], [5, '六'], [6, '日'],
+      ]
+      function DreamWeekdayPicker({ value, onChange, t, disabled }) {
+        const selected = Array.isArray(value) ? value : []
+        const toggle = day => {
+          if (disabled) return
+          const next = selected.includes(day) ? selected.filter(d => d !== day) : [...selected, day].sort((a, b) => a - b)
+          onChange(next)
+        }
+        return h('div', { className:'ems-weekday-strip', role:'group', 'aria-label':t('每周整理日') },
+          DREAM_WEEKDAYS.map(([day, label]) => {
+            const on = selected.includes(day)
+            return h('button', {
+              key:day, type:'button', className:'ems-weekday-pill', disabled,
+              'aria-pressed':on, 'data-on':on || undefined,
+              onClick:() => toggle(day),
+            }, t(label))
+          }))
+      }
+      function DreamMiniCalendar({ weekdays, includeDates, excludeDates, onToggleDate, onClearOverrides, t, locale, disabled }) {
+        const now = new Date()
+        const todayStr = dreamDateStr(now.getFullYear(), now.getMonth(), now.getDate())
+        const [cursor, setCursor] = useState({ year:now.getFullYear(), month:now.getMonth(), dir:'' })
+        const [popKey, setPopKey] = useState('')
+        const shiftMonth = delta => setCursor(prev => {
+          const d = new Date(prev.year, prev.month + delta, 1)
+          return { year:d.getFullYear(), month:d.getMonth(), dir:delta > 0 ? 'left' : 'right' }
+        })
+        const goToday = () => setCursor(prev => {
+          const ty = now.getFullYear(), tm = now.getMonth()
+          if (prev.year === ty && prev.month === tm) return prev
+          const dir = (ty * 12 + tm) > (prev.year * 12 + prev.month) ? 'left' : 'right'
+          return { year:ty, month:tm, dir }
+        })
+        const first = new Date(cursor.year, cursor.month, 1)
+        const startOffset = (first.getDay() + 6) % 7
+        const daysInMonth = new Date(cursor.year, cursor.month + 1, 0).getDate()
+        const prevMonthDays = new Date(cursor.year, cursor.month, 0).getDate()
+        const cells = []
+        for (let i = 0; i < 42; i++) {
+          let y = cursor.year, m = cursor.month, d = 0, other = false
+          if (i < startOffset) {
+            d = prevMonthDays - startOffset + i + 1
+            m -= 1; if (m < 0) { m = 11; y -= 1 }
+            other = true
+          } else if (i >= startOffset + daysInMonth) {
+            d = i - (startOffset + daysInMonth) + 1
+            m += 1; if (m > 11) { m = 0; y += 1 }
+            other = true
+          } else {
+            d = i - startOffset + 1
+          }
+          const monWd = i % 7
+          const dateStr = dreamDateStr(y, m, d)
+          const isWeekly = (weekdays || []).includes(monWd)
+          const isInc = (includeDates || []).includes(dateStr)
+          const isExc = (excludeDates || []).includes(dateStr)
+          const isActive = isInc || (isWeekly && !isExc)
+          const override = isInc ? 'on' : isExc ? 'off' : ''
+          cells.push({ key:dateStr, day:d, monWd, dateStr, other, isActive, override, isToday:dateStr === todayStr })
+        }
+        const monthLabel = locale === 'en'
+          ? first.toLocaleString('en-US', { year:'numeric', month:'short' })
+          : `${cursor.year} 年 ${cursor.month + 1} 月`
+        const overrideCount = (includeDates?.length || 0) + (excludeDates?.length || 0)
+        return h('div', { className:'ems-cal' },
+          h('div', { className:'ems-cal-head' },
+            h('button', { type:'button', className:'ems-cal-nav', 'aria-label':t('上个月'), disabled, onClick:() => shiftMonth(-1) }, '‹'),
+            h('strong', { className:'ems-cal-title' }, monthLabel),
+            h('div', { className:'ems-cal-head-right' },
+              h('button', { type:'button', className:'ems-cal-today', disabled, onClick:goToday }, t('今天')),
+              h('button', { type:'button', className:'ems-cal-nav', 'aria-label':t('下个月'), disabled, onClick:() => shiftMonth(1) }, '›'))),
+          h('div', { className:'ems-cal-dow' },
+            DREAM_WEEKDAYS.map(([d, label]) => h('span', { key:d }, t(label)))),
+          h('div', {
+            key:`${cursor.year}-${cursor.month}`,
+            className:`ems-cal-grid${cursor.dir ? ` is-slide-${cursor.dir}` : ''}`,
+          },
+            cells.map(cell => h('button', {
+              key:cell.key, type:'button', disabled,
+              className:`ems-cal-day${popKey === cell.key ? ' is-pop' : ''}`,
+              'data-date':cell.dateStr,
+              'data-active':cell.isActive || undefined,
+              'data-override':cell.override || undefined,
+              'data-other':cell.other || undefined,
+              'data-today':cell.isToday || undefined,
+              onClick:() => {
+                setPopKey('')
+                onToggleDate(cell.dateStr, cell.monWd)
+                setTimeout(() => setPopKey(cell.key), 0)
+              },
+            }, cell.day))),
+          h('div', { className:'ems-cal-foot' },
+            h('div', { className:'ems-cal-legend' },
+              h('span', { className:'ems-cal-leg-item' }, h('i', { className:'ems-cal-swatch is-weekly' }), t('每周规则')),
+              h('span', { className:'ems-cal-leg-item' }, h('i', { className:'ems-cal-swatch is-on' }), t('单日开启')),
+              h('span', { className:'ems-cal-leg-item' }, h('i', { className:'ems-cal-swatch is-off' }), t('单日关闭'))),
+            overrideCount > 0 ? h('button', { type:'button', className:'ems-cal-clear', disabled, onClick:onClearOverrides },
+              `${t('清除单日覆盖')} (${overrideCount})`) : null))
+      }
+      function DreamSettings({ api, t, locale, notify, version, onOpenProviders }) {
         const view = useResource(api, 'config', version)
         const [form, setForm] = useState(null)
         const [busy, setBusy] = useState(false)
@@ -2929,6 +3157,20 @@ const eventmemTheme = (() => {
           setForm({
             enabled:Boolean(data.enabled), events_threshold:data.events_threshold ?? 30, idle_minutes:data.idle_minutes ?? 60,
             max_wait_hours:data.max_wait_hours ?? 24, custom_prompt:data.custom_prompt || '',
+            schedule_mode:data.schedule_mode === 'scheduled' ? 'scheduled' : 'instant',
+            instant_mode:data.instant_mode === 'fixed' ? 'fixed' : 'range',
+            change_factor:data.change_factor ?? 0.7,
+            count_decay_start:data.count_decay_start ?? 5,
+            count_decay_factor:data.count_decay_factor ?? 0.9,
+            schedule_weekdays:dreamNormalizeWeekdays(data.schedule_weekdays, [0, 1, 2, 3, 4, 5, 6]),
+            schedule_at:String(data.schedule_at || '03:30'),
+            schedule_include_dates:dreamNormalizeDates(data.schedule_include_dates),
+            schedule_exclude_dates:dreamNormalizeDates(data.schedule_exclude_dates),
+            deep_schedule_enabled:Boolean(data.deep_schedule_enabled),
+            deep_schedule_weekdays:dreamNormalizeWeekdays(data.deep_schedule_weekdays, [6]),
+            deep_schedule_at:String(data.deep_schedule_at || '04:00'),
+            deep_schedule_include_dates:dreamNormalizeDates(data.deep_schedule_include_dates),
+            deep_schedule_exclude_dates:dreamNormalizeDates(data.deep_schedule_exclude_dates),
             providers, llm, deepChoice,
             deepEffort:deep ? (deep.reasoning_effort || '') : '__follow__',
             deepLlm:deep || llm,
@@ -3003,6 +3245,12 @@ const eventmemTheme = (() => {
           if (![events, idle, wait].every(Number.isFinite) || events < 1 || idle < 0 || wait < 0) {
             setError(t('请检查触发阈值、空闲分钟和最长等待。')); return
           }
+          const changeFactor = Number(form.change_factor), decayStart = Number(form.count_decay_start), decayFactor = Number(form.count_decay_factor)
+          if (!Number.isFinite(changeFactor) || changeFactor <= 0 || changeFactor > 1
+            || !Number.isFinite(decayFactor) || decayFactor <= 0 || decayFactor > 1
+            || !Number.isFinite(decayStart) || decayStart < 1) {
+            setError(t('缩减倍率必须在 (0, 1] 之间，起算阈值须 ≥ 1。')); return
+          }
           const providers = form.providers.map(dreamProviderFromConfig)
           for (const provider of providers) {
             if (!provider.name.trim() || !provider.base_url.trim()) { setError(t('端点名称和 Base URL 不能为空。')); return }
@@ -3051,7 +3299,15 @@ const eventmemTheme = (() => {
           }
           const dreaming = {
             enabled:Boolean(form.enabled), events_threshold:Math.max(1, Math.round(events)), idle_minutes:idle,
-            max_wait_hours:wait, custom_prompt:form.custom_prompt, llm, deep_llm:deepPayload,
+            max_wait_hours:wait, custom_prompt:form.custom_prompt,
+            schedule_mode:form.schedule_mode, instant_mode:form.instant_mode,
+            change_factor:changeFactor, count_decay_start:Math.max(1, Math.round(decayStart)), count_decay_factor:decayFactor,
+            schedule_weekdays:form.schedule_weekdays, schedule_at:form.schedule_at || '03:30',
+            schedule_include_dates:form.schedule_include_dates, schedule_exclude_dates:form.schedule_exclude_dates,
+            deep_schedule_enabled:Boolean(form.deep_schedule_enabled),
+            deep_schedule_weekdays:form.deep_schedule_weekdays, deep_schedule_at:form.deep_schedule_at || '04:00',
+            deep_schedule_include_dates:form.deep_schedule_include_dates, deep_schedule_exclude_dates:form.deep_schedule_exclude_dates,
+            llm, deep_llm:deepPayload,
           }
           actionState(node, 'busy')
           let ok = false
@@ -3114,7 +3370,17 @@ const eventmemTheme = (() => {
           const events = Number(sourceForm.events_threshold), idle = Number(sourceForm.idle_minutes), wait = Number(sourceForm.max_wait_hours)
           return {
             enabled:Boolean(sourceForm.enabled), events_threshold:Math.max(1, Math.round(events)), idle_minutes:idle,
-            max_wait_hours:wait, custom_prompt:sourceForm.custom_prompt, llm, deep_llm:deepPayload,
+            max_wait_hours:wait, custom_prompt:sourceForm.custom_prompt,
+            schedule_mode:sourceForm.schedule_mode, instant_mode:sourceForm.instant_mode,
+            change_factor:Number(sourceForm.change_factor),
+            count_decay_start:Math.max(1, Math.round(Number(sourceForm.count_decay_start) || 5)),
+            count_decay_factor:Number(sourceForm.count_decay_factor),
+            schedule_weekdays:sourceForm.schedule_weekdays, schedule_at:sourceForm.schedule_at || '03:30',
+            schedule_include_dates:sourceForm.schedule_include_dates, schedule_exclude_dates:sourceForm.schedule_exclude_dates,
+            deep_schedule_enabled:Boolean(sourceForm.deep_schedule_enabled),
+            deep_schedule_weekdays:sourceForm.deep_schedule_weekdays, deep_schedule_at:sourceForm.deep_schedule_at || '04:00',
+            deep_schedule_include_dates:sourceForm.deep_schedule_include_dates, deep_schedule_exclude_dates:sourceForm.deep_schedule_exclude_dates,
+            llm, deep_llm:deepPayload,
           }
         }
         const quickSaveModels = async (nextActiveValue, nextDeepChoice) => {
@@ -3206,15 +3472,95 @@ const eventmemTheme = (() => {
                   inputField('model', t('模型名'), form.llm.model, value => llmField('model', value)),
                   inputField('api_key_env', t('API Key 环境变量'), form.llm.api_key_env, value => llmField('api_key_env', value), { placeholder:'DREAMING_API_KEY' })),
               providerMode ? dim(t('密钥与连接参数在「管理模型与端点」中管理。'), { className:'ems-dim ems-form-note' }) : dim(t('只填写环境变量名，不保存密钥。'), { className:'ems-dim ems-form-note' }),
+              h('div', { className:'ems-dream-sched-box', 'data-dream-schedule':'incremental' },
+                h('div', { className:'ems-dream-sched-head' },
+                  h('div', null,
+                    h('strong', null, t('增量整理时间')),
+                    dim(form.schedule_mode === 'instant' ? t('有教训时自动拉到最短间隔') : t('日历单日开关'))),
+                  h(Segments, {
+                    entries:[['instant', t('即时整理（不推荐）')], ['scheduled', t('定时整理')]],
+                    value:form.schedule_mode,
+                    change:value => field('schedule_mode', value),
+                    label:t('增量整理时间'),
+                  })),
+                h('div', { key:form.schedule_mode, className:'ems-dream-panel-swap' },
+                  form.schedule_mode === 'instant' ? h('div', { className:'ems-dream-sched-body' },
+                    h('div', { className:'ems-dream-sched-subhead' },
+                      h(Segments, {
+                        entries:[['range', t('区间间隔')], ['fixed', t('固定间隔')]],
+                        value:form.instant_mode,
+                        change:value => field('instant_mode', value),
+                        label:t('区间间隔'),
+                      })),
+                    h('div', { key:form.instant_mode, className:'ems-dream-panel-swap' },
+                      form.instant_mode === 'fixed'
+                        ? h('div', { className:'ems-form-grid' },
+                            inputField('idle_minutes', t('固定间隔（分钟）'), form.idle_minutes, value => field('idle_minutes', value), { type:'number', min:0, step:1 }),
+                            inputField('events_threshold', t('强制触发阈值（条）'), form.events_threshold, value => field('events_threshold', value), { type:'number', min:1, step:1 }))
+                        : h(React.Fragment, null,
+                            h('div', { className:'ems-form-grid' },
+                              inputField('idle_minutes', t('最短间隔（分钟）'), form.idle_minutes, value => field('idle_minutes', value), { type:'number', min:0, step:1 }),
+                              inputField('max_wait_hours', t('最长间隔（小时）'), form.max_wait_hours, value => field('max_wait_hours', value), { type:'number', min:0, step:0.5 }),
+                              inputField('events_threshold', t('强制触发阈值（条）'), form.events_threshold, value => field('events_threshold', value), { type:'number', min:1, step:1 }),
+                              inputField('change_factor', t('变更缩短倍率'), form.change_factor, value => field('change_factor', value), { type:'number', min:0.05, max:1, step:0.05 }),
+                              inputField('count_decay_start', t('条数缩减起算阈值'), form.count_decay_start, value => field('count_decay_start', value), { type:'number', min:1, step:1 }),
+                              inputField('count_decay_factor', t('每超 1 条缩减倍率'), form.count_decay_factor, value => field('count_decay_factor', value), { type:'number', min:0.05, max:1, step:0.05 })),
+                            h('div', { className:'ems-dream-formula' },
+                              h('span', { className:'ems-dim' }, `${t('当前规则预览')}：`),
+                              h('code', null, `${t('例：教训')} ${dreamFormatWait(dreamComputeRangeWaitMin(form.idle_minutes, form.max_wait_hours, form.change_factor, form.count_decay_start, form.count_decay_factor, { hasLesson:true }), t)}`),
+                              h('code', null, `${t('变更/决定')} ${dreamFormatWait(dreamComputeRangeWaitMin(form.idle_minutes, form.max_wait_hours, form.change_factor, form.count_decay_start, form.count_decay_factor, { hasChange:true, count:1 }), t)}`),
+                              h('code', null, `10 ${t('条')} ${dreamFormatWait(dreamComputeRangeWaitMin(form.idle_minutes, form.max_wait_hours, form.change_factor, form.count_decay_start, form.count_decay_factor, { count:10 }), t)}`)))))
+                  : h('div', { className:'ems-dream-sched-body' },
+                      h('div', { className:'ems-dream-sched-row' },
+                        h('div', { className:'ems-field' },
+                          h('span', null, t('每周整理日')),
+                          h(DreamWeekdayPicker, { value:form.schedule_weekdays, onChange:v => field('schedule_weekdays', v), t, disabled:busy })),
+                        inputField('schedule_at', t('整理时间'), form.schedule_at, value => field('schedule_at', value), { type:'time' })),
+                      h(DreamMiniCalendar, {
+                        weekdays:form.schedule_weekdays,
+                        includeDates:form.schedule_include_dates,
+                        excludeDates:form.schedule_exclude_dates,
+                        t, locale, disabled:busy,
+                        onToggleDate:(dateStr, wd) => setForm(prev => {
+                          const next = dreamToggleDate(dateStr, wd, prev.schedule_weekdays, prev.schedule_include_dates, prev.schedule_exclude_dates)
+                          return { ...prev, schedule_include_dates:next.includeDates, schedule_exclude_dates:next.excludeDates }
+                        }),
+                        onClearOverrides:() => setForm(prev => ({ ...prev, schedule_include_dates:[], schedule_exclude_dates:[] })),
+                      })))),
+              h('div', { className:'ems-dream-sched-box', 'data-dream-schedule':'deep' },
+                h('div', { className:'ems-dream-sched-head' },
+                  h('div', null,
+                    h('strong', null, t('深度整理时间')),
+                    dim(t('日历单日开关'))),
+                  h('label', { className:'ems-check ems-toggle-pill', 'data-on':form.deep_schedule_enabled || undefined },
+                    h('input', { type:'checkbox', role:'switch', className:'ems-check-input ems-toggle-input', 'aria-label':t('自动深度整理'), checked:form.deep_schedule_enabled, disabled:busy, onChange:event => field('deep_schedule_enabled', event.target.checked) }),
+                    h('i', { className:'ems-toggle-track', 'aria-hidden':true }),
+                    h('span', null, t(form.deep_schedule_enabled ? '已开启' : '未开启')))),
+                h('div', { className:'ems-dream-collapse', 'data-open':form.deep_schedule_enabled || undefined },
+                  h('div', { className:'ems-dream-collapse-inner' },
+                    h('div', { className:'ems-dream-sched-body' },
+                      h('div', { className:'ems-dream-sched-row' },
+                        h('div', { className:'ems-field' },
+                          h('span', null, t('每周整理日')),
+                          h(DreamWeekdayPicker, { value:form.deep_schedule_weekdays, onChange:v => field('deep_schedule_weekdays', v), t, disabled:busy })),
+                        inputField('deep_schedule_at', t('整理时间'), form.deep_schedule_at, value => field('deep_schedule_at', value), { type:'time' })),
+                      h(DreamMiniCalendar, {
+                        weekdays:form.deep_schedule_weekdays,
+                        includeDates:form.deep_schedule_include_dates,
+                        excludeDates:form.deep_schedule_exclude_dates,
+                        t, locale, disabled:busy,
+                        onToggleDate:(dateStr, wd) => setForm(prev => {
+                          const next = dreamToggleDate(dateStr, wd, prev.deep_schedule_weekdays, prev.deep_schedule_include_dates, prev.deep_schedule_exclude_dates)
+                          return { ...prev, deep_schedule_include_dates:next.includeDates, deep_schedule_exclude_dates:next.excludeDates }
+                        }),
+                        onClearOverrides:() => setForm(prev => ({ ...prev, deep_schedule_include_dates:[], deep_schedule_exclude_dates:[] })),
+                      }))))),
               h('details', { className:'ems-advanced ems-dream-advanced' },
                 h('summary', null, t('高级选项')),
                 h('div', { className:'ems-form-grid' },
                   providerMode ? h(React.Fragment, null,
                     selectField('provider_model', t('当前生效模型'), activeValue, chooseActive, activeOptions.length ? [{ value:'', label:t('请选择模型') }, ...activeOptions] : [{ value:'', label:t('请选择模型') }], { attrs:{ 'data-dream-model-select':'' } }),
                     selectField('deep_model', t('深度整理模型'), form.deepChoice, chooseDeep, deepOptions, { attrs:{ 'data-deep-model-select':'' } })) : null,
-                  inputField('events_threshold', t('触发阈值'), form.events_threshold, value => field('events_threshold', value), { type:'number', min:1, step:1 }),
-                  inputField('idle_minutes', t('空闲分钟'), form.idle_minutes, value => field('idle_minutes', value), { type:'number', min:0, step:1 }),
-                  inputField('max_wait_hours', t('最长等待（小时）'), form.max_wait_hours, value => field('max_wait_hours', value), { type:'number', min:0, step:1 }),
                   inputField('max_model_calls', t('每次模型调用上限'), form.llm.max_model_calls, value => llmField('max_model_calls', value), { type:'number', min:1, step:1 }),
                   inputField('max_tool_calls', t('每次工具调用上限'), form.llm.max_tool_calls, value => llmField('max_tool_calls', value), { type:'number', min:0, step:1 }),
                   h('label', { key:'custom_prompt', className:'ems-field ems-field-wide' },
@@ -3903,7 +4249,7 @@ const eventmemTheme = (() => {
                       onClick:installCustomDecision,
                     })))))) : null,
           modelTab === 'dreaming' ? h('div', { ref:dreamRef, className:!dreamConfigured ? 'ems-module-unconfigured' : undefined, 'data-model-section':'dreaming', 'data-unconfigured':!dreamConfigured || undefined },
-            h(DreamSettings, { api, t, notify, version, onOpenProviders:(providers, onSaved) => setProviderDialog({ providers, onSaved }) })) : null)
+            h(DreamSettings, { api, t, locale, notify, version, onOpenProviders:(providers, onSaved) => setProviderDialog({ providers, onSaved }) })) : null)
         const scheduleCards = [
           h(Card, { key:'service', title:t('服务与调度'), nth:0, className:'ems-service ems-full',
             action:h('div', { className:'ems-chips' },

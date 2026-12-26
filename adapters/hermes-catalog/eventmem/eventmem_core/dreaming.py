@@ -2508,38 +2508,149 @@ class DreamingEngine:
 
     # ---------------------------------------------------------- scheduling
 
+    @staticmethod
+    def is_scheduled_slot_due(
+        now: float,
+        weekdays: Iterable[int],
+        at_hhmm: str,
+        include_dates: Iterable[str] = (),
+        exclude_dates: Iterable[str] = (),
+        last_slot: str = "",
+    ) -> Optional[str]:
+        """Return ``'YYYY-MM-DD HH:MM'`` when a scheduled slot is active & due, else ``None``."""
+        try:
+            parts = str(at_hhmm or "").split(":")
+            if len(parts) != 2:
+                return None
+            hh, mm = int(parts[0]), int(parts[1])
+            if not (0 <= hh <= 23 and 0 <= mm <= 59):
+                return None
+        except (TypeError, ValueError):
+            return None
+        dt = datetime.datetime.fromtimestamp(float(now))
+        date_str = dt.strftime("%Y-%m-%d")
+        wd = dt.weekday()
+        inc_set = {str(d).strip() for d in (include_dates or ()) if str(d).strip()}
+        exc_set = {str(d).strip() for d in (exclude_dates or ()) if str(d).strip()}
+        wd_set = {int(d) % 7 for d in (weekdays or ())}
+        active = (date_str in inc_set) or (wd in wd_set and date_str not in exc_set)
+        if not active:
+            return None
+        try:
+            slot_ts = datetime.datetime(dt.year, dt.month, dt.day, hh, mm).timestamp()
+        except ValueError:
+            return None
+        if float(now) < slot_ts:
+            return None
+        slot_key = f"{date_str} {hh:02d}:{mm:02d}"
+        if str(last_slot or "") == slot_key:
+            return None
+        return slot_key
+
+    def _compute_instant_wait(
+        self, scope: str, changes: list[dict[str, Any]]
+    ) -> tuple[float, dict[str, Any]]:
+        """Compute effective wait seconds for instant range mode."""
+        min_sec = max(0.0, float(self.policy.idle_minutes if self.policy.idle_minutes is not None else 60.0)) * 60.0
+        max_sec = max(min_sec, float(self.policy.max_wait_hours if self.policy.max_wait_hours is not None else 24.0) * 3600.0)
+        primary_file = USER_FILE if scope == "*" else CONTEXT_FILE
+        if not self.front.enabled:
+            is_cold = True
+        else:
+            try:
+                is_cold = len(self._read_raw(scope, primary_file).strip()) < COLD_DOC_CHARS
+            except Exception:  # noqa: BLE001
+                is_cold = True
+        has_lesson = any(
+            c.get("kind") == "event_forget"
+            or (c.get("kind") == "event_add"
+                and str(_change_payload(c).get("kind") or "").strip() == "教训")
+            for c in changes
+        )
+        has_change = any(
+            c.get("kind") == "event_add"
+            and str(_change_payload(c).get("kind") or "").strip() in ("变更", "决定")
+            for c in changes
+        )
+        meta: dict[str, Any] = {
+            "is_cold": is_cold,
+            "has_lesson": has_lesson,
+            "has_change": has_change,
+        }
+        if is_cold or has_lesson:
+            return min_sec, meta
+        effective_wait = max_sec
+        if has_change:
+            fac = float(getattr(self.policy, "change_factor", 0.7))
+            effective_wait *= fac
+        event_count = sum(1 for c in changes if c.get("kind") in ("event_add", "event_forget")) or len(changes)
+        decay_start = max(1, int(getattr(self.policy, "count_decay_start", 5)))
+        extra = max(0, event_count - decay_start)
+        if extra > 0:
+            decay_fac = float(getattr(self.policy, "count_decay_factor", 0.9))
+            effective_wait *= decay_fac ** extra
+        effective_wait = max(min_sec, min(max_sec, effective_wait))
+        return effective_wait, meta
+
     def due_trigger(self, scope: str, *, now: Optional[float] = None) -> Optional[dict[str, Any]]:
         now = float(now if now is not None else time.time())
         progress = self.store.dream_progress_get(scope)
         changes = self.store.dream_changes_since(scope, int(progress["cursor"]), limit=100000)
         if not changes:
             return None
+        sched_mode = str(getattr(self.policy, "schedule_mode", "instant") or "instant")
+        if sched_mode == "scheduled":
+            last_slot = str(self.store.get_meta("dream_sched_inc_last_slot") or "")
+            slot_key = self.is_scheduled_slot_due(
+                now,
+                getattr(self.policy, "schedule_weekdays", (0, 1, 2, 3, 4, 5, 6)),
+                str(getattr(self.policy, "schedule_at", "03:30") or "03:30"),
+                getattr(self.policy, "schedule_include_dates", ()),
+                getattr(self.policy, "schedule_exclude_dates", ()),
+                last_slot,
+            )
+            if slot_key is None:
+                return None
+            try:
+                hh, mm = [int(p) for p in slot_key.split(" ", 1)[1].split(":", 1)]
+                dt = datetime.datetime.fromtimestamp(now)
+                slot_ts = datetime.datetime(dt.year, dt.month, dt.day, hh, mm).timestamp()
+                if float(progress.get("last_run_ts") or 0.0) >= slot_ts:
+                    return None
+            except (TypeError, ValueError, IndexError):
+                pass
+            return {"trigger": "scheduled", "slot": slot_key, "changes": len(changes),
+                    "cursor": int(progress["cursor"])}
+
         latest = max(float(c["ts"]) for c in changes)
         oldest = min(float(c["ts"]) for c in changes)
         threshold = max(1, int(self.policy.events_threshold or 30))
         if len(changes) >= threshold:
             return {"trigger": "threshold", "changes": len(changes), "cursor": int(progress["cursor"])}
-        max_wait = float(self.policy.max_wait_hours or 24.0) * 3600.0
+
+        instant_mode = str(getattr(self.policy, "instant_mode", "range") or "range")
+        if instant_mode == "fixed":
+            fixed_sec = max(0.0, float(self.policy.idle_minutes if self.policy.idle_minutes is not None else 60.0)) * 60.0
+            if now - oldest >= fixed_sec:
+                return {"trigger": "fixed", "changes": len(changes), "cursor": int(progress["cursor"]),
+                        "effective_wait_seconds": fixed_sec}
+            return None
+
+        max_wait = max(
+            max(0.0, float(self.policy.idle_minutes if self.policy.idle_minutes is not None else 60.0)) * 60.0,
+            max(0.0, float(self.policy.max_wait_hours if self.policy.max_wait_hours is not None else 24.0)) * 3600.0,
+        )
         if now - oldest >= max_wait:
             return {"trigger": "max_wait", "changes": len(changes), "cursor": int(progress["cursor"])}
-        idle = float(self.policy.idle_minutes or 60.0) * 60.0
-        if now - latest >= idle:
-            primary_file = USER_FILE if scope == "*" else CONTEXT_FILE
-            if not self.front.enabled:
-                is_cold = True
-            else:
-                try:
-                    is_cold = len(self._read_raw(scope, primary_file).strip()) < COLD_DOC_CHARS
-                except Exception:  # noqa: BLE001
-                    is_cold = True
-            has_high_signal = any(
-                c.get("kind") == "event_forget"
-                or (c.get("kind") == "event_add"
-                    and str(_change_payload(c).get("kind") or "").strip() in ("决定", "教训"))
-                for c in changes
-            )
-            if is_cold or has_high_signal:
-                return {"trigger": "idle", "changes": len(changes), "cursor": int(progress["cursor"])}
+        effective_wait, meta = self._compute_instant_wait(scope, changes)
+        if now - latest >= effective_wait:
+            return {
+                "trigger": "idle",
+                "changes": len(changes),
+                "cursor": int(progress["cursor"]),
+                "effective_wait_seconds": effective_wait,
+                **meta,
+            }
         return None
 
     def maybe_run(self, *, now: Optional[float] = None, force: bool = False) -> dict[str, Any]:
@@ -2550,6 +2661,19 @@ class DreamingEngine:
             return {"skipped": "llm-unavailable", "runs": []}
         if not self.front.enabled:
             return {"skipped": "front-memory-unavailable", "runs": []}
+        sched_slot: Optional[str] = None
+        if not force and str(getattr(self.policy, "schedule_mode", "instant") or "instant") == "scheduled":
+            last_slot = str(self.store.get_meta("dream_sched_inc_last_slot") or "")
+            sched_slot = self.is_scheduled_slot_due(
+                now,
+                getattr(self.policy, "schedule_weekdays", (0, 1, 2, 3, 4, 5, 6)),
+                str(getattr(self.policy, "schedule_at", "03:30") or "03:30"),
+                getattr(self.policy, "schedule_include_dates", ()),
+                getattr(self.policy, "schedule_exclude_dates", ()),
+                last_slot,
+            )
+            if sched_slot is None:
+                return {"ok": True, "runs": []}
         results: list[dict[str, Any]] = []
         scopes = [s["scope"] for s in self.store.dream_scopes()]
         for scope in scopes:
@@ -2560,6 +2684,8 @@ class DreamingEngine:
             result = self.run_scope(scope, trigger, now=now)
             if result.get("skipped") not in ("no-changes", "llm-unavailable", "front-memory-unavailable"):
                 results.append(result)
+        if sched_slot is not None:
+            self.store.set_meta("dream_sched_inc_last_slot", sched_slot)
         return {"ok": True, "runs": results}
 
     def run_once(self, *, trigger: str = "manual", scope: Optional[str] = None,

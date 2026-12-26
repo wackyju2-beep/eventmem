@@ -557,6 +557,90 @@
               </div>
             </div>
           </div>
+          <div class="ems-dream-sched-box" id="dreaming-inc-sched-box">
+            <div class="ems-dream-sched-head">
+              <div>
+                <strong data-i18n="增量整理时间">增量整理时间</strong>
+                <div class="sub" id="dreaming-inc-sched-hint">—</div>
+              </div>
+              <div class="ems-seg-group" role="group" aria-label="增量整理时间">
+                <button type="button" class="ems-seg-btn" id="dreaming-sched-mode-instant" data-sched-mode="instant" data-i18n="即时整理（不推荐）">即时整理（不推荐）</button>
+                <button type="button" class="ems-seg-btn" id="dreaming-sched-mode-scheduled" data-sched-mode="scheduled" data-i18n="定时整理">定时整理</button>
+              </div>
+            </div>
+            <div id="dreaming-sched-instant-pane" class="ems-dream-panel-swap">
+              <div class="ems-dream-sched-subhead" style="margin-bottom:8px">
+                <div class="ems-seg-group" role="group" aria-label="间隔模式">
+                  <button type="button" class="ems-seg-btn" id="dreaming-instant-range" data-instant-mode="range" data-i18n="区间间隔">区间间隔</button>
+                  <button type="button" class="ems-seg-btn" id="dreaming-instant-fixed" data-instant-mode="fixed" data-i18n="固定间隔">固定间隔</button>
+                </div>
+              </div>
+              <div class="ems-form-grid">
+                <div class="ems-field">
+                  <label class="ems-label" for="dreaming-idle" id="dreaming-idle-label" data-i18n="最短间隔（分钟）">最短间隔（分钟）</label>
+                  <input id="dreaming-idle" class="ems-input" type="number" min="0" step="1">
+                </div>
+                <div class="ems-field" id="dreaming-max-wait-field">
+                  <label class="ems-label" for="dreaming-max-wait" data-i18n="最长间隔（小时）">最长间隔（小时）</label>
+                  <input id="dreaming-max-wait" class="ems-input" type="number" min="0" step="0.5">
+                </div>
+                <div class="ems-field">
+                  <label class="ems-label" for="dreaming-threshold" data-i18n="触发阈值（新增事件数）">触发阈值（新增事件数）</label>
+                  <input id="dreaming-threshold" class="ems-input" type="number" min="1">
+                </div>
+                <div class="ems-field" id="dreaming-change-factor-field">
+                  <label class="ems-label" for="dreaming-change-factor" data-i18n="变更缩短倍率">变更缩短倍率</label>
+                  <input id="dreaming-change-factor" class="ems-input" type="number" min="0.05" max="1" step="0.05">
+                </div>
+                <div class="ems-field" id="dreaming-decay-start-field">
+                  <label class="ems-label" for="dreaming-decay-start" data-i18n="条数缩减起算阈值">条数缩减起算阈值</label>
+                  <input id="dreaming-decay-start" class="ems-input" type="number" min="1" step="1">
+                </div>
+                <div class="ems-field" id="dreaming-decay-factor-field">
+                  <label class="ems-label" for="dreaming-decay-factor" data-i18n="每超 1 条缩减倍率">每超 1 条缩减倍率</label>
+                  <input id="dreaming-decay-factor" class="ems-input" type="number" min="0.05" max="1" step="0.05">
+                </div>
+              </div>
+              <div class="ems-dream-formula" id="dreaming-range-preview" style="margin-top:8px"></div>
+            </div>
+            <div id="dreaming-sched-calendar-pane" class="ems-dream-panel-swap" hidden>
+              <div class="ems-dream-sched-row">
+                <div class="ems-field">
+                  <span class="ems-label" data-i18n="每周整理日">每周整理日</span>
+                  <div class="ems-weekday-strip" id="dreaming-sched-weekdays"></div>
+                </div>
+                <div class="ems-field">
+                  <label class="ems-label" for="dreaming-sched-at" data-i18n="整理时间">整理时间</label>
+                  <input id="dreaming-sched-at" class="ems-input" type="time">
+                </div>
+              </div>
+              <div id="dreaming-sched-cal" style="margin-top:8px"></div>
+            </div>
+          </div>
+          <div class="ems-dream-sched-box" id="dreaming-deep-sched-box">
+            <div class="ems-dream-sched-head">
+              <div>
+                <strong data-i18n="深度整理时间">深度整理时间</strong>
+                <div class="sub" data-i18n="日历单日开关">点击日期可单独开启或关闭当天的自动深度整理</div>
+              </div>
+              <label class="ems-check" style="margin:0"><input type="checkbox" class="ems-check-input" id="dreaming-deep-sched-enabled"><span data-i18n="自动深度整理">自动深度整理</span></label>
+            </div>
+            <div class="ems-dream-collapse" id="dreaming-deep-sched-collapse">
+              <div class="ems-dream-collapse-inner">
+                <div class="ems-dream-sched-row">
+                  <div class="ems-field">
+                    <span class="ems-label" data-i18n="每周整理日">每周整理日</span>
+                    <div class="ems-weekday-strip" id="dreaming-deep-sched-weekdays"></div>
+                  </div>
+                  <div class="ems-field">
+                    <label class="ems-label" for="dreaming-deep-sched-at" data-i18n="整理时间">整理时间</label>
+                    <input id="dreaming-deep-sched-at" class="ems-input" type="time">
+                  </div>
+                </div>
+                <div id="dreaming-deep-sched-cal" style="margin-top:8px"></div>
+              </div>
+            </div>
+          </div>
           <details id="dreaming-advanced" class="advanced" style="margin-top:10px">
             <summary data-i18n="高级选项">高级选项</summary>
             <div class="hint" id="dreaming-provider-advanced-hint" hidden data-i18n="接口路径、超时、温度与上下文/输出预算由模型提供方统一管理；请在「管理模型与端点」的高级配置中调整。">接口路径、超时、温度与上下文/输出预算由模型提供方统一管理；请在「管理模型与端点」的高级配置中调整。</div>
@@ -568,18 +652,6 @@
               <div class="ems-field">
                 <label class="ems-label" for="dreaming-deep-model" data-i18n="深度整理模型">深度整理模型</label>
                 <select id="dreaming-deep-model" class="ems-input"></select>
-              </div>
-              <div class="ems-field">
-                <label class="ems-label" for="dreaming-threshold" data-i18n="触发阈值（新增事件数）">触发阈值（新增事件数）</label>
-                <input id="dreaming-threshold" class="ems-input" type="number" min="1">
-              </div>
-              <div class="ems-field">
-                <label class="ems-label" for="dreaming-idle" data-i18n="空闲触发（分钟）">空闲触发（分钟）</label>
-                <input id="dreaming-idle" class="ems-input" type="number" min="0" step="1">
-              </div>
-              <div class="ems-field">
-                <label class="ems-label" for="dreaming-max-wait" data-i18n="最长等待（小时）">最长等待（小时）</label>
-                <input id="dreaming-max-wait" class="ems-input" type="number" min="0" step="0.5">
               </div>
               <div class="ems-field">
                 <label class="ems-label" for="dreaming-max-model-calls" data-i18n="单次模型调用上限">单次模型调用上限</label>

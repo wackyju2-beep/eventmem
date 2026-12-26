@@ -322,7 +322,7 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
       assert.equal(advanced.textContent.includes(label), false, `advanced settings no longer duplicate ${label}`)
     }
     const advancedControls = [...advanced.querySelectorAll('input, textarea')]
-    assert.equal(advancedControls.length, 6, 'advanced settings keep task-level fields only')
+    assert.equal(advancedControls.length, 3, 'advanced settings keep task-level fields only')
     for (const control of advancedControls) {
       assert.ok(control.className.split(/\s+/).includes('ems-input'), 'advanced control uses ems-input')
     }
