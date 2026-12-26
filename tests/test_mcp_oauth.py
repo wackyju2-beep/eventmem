@@ -880,13 +880,13 @@ class OAuthFlowTests(unittest.TestCase):
         self.assertIn("access_ttl", str(ctx.exception))
 
     def test_refresh_token_scope_narrowing_and_rejection(self):
-        first = self._token_pair()
+        first = self._token()
         refresh = first["refresh_token"]
 
         # Requesting a scope outside the grant fails with invalid_scope and keeps refresh intact.
         bad = self.client.post(
             "/oauth/token",
-            auth=(CLIENT_ID, CLIENT_SECRET),
+            headers={"Authorization": self._basic()},
             data={
                 "grant_type": "refresh_token",
                 "refresh_token": refresh,
@@ -899,7 +899,7 @@ class OAuthFlowTests(unittest.TestCase):
         # Narrowing scope succeeds and persists the narrowed scope.
         narrow = self.client.post(
             "/oauth/token",
-            auth=(CLIENT_ID, CLIENT_SECRET),
+            headers={"Authorization": self._basic()},
             data={
                 "grant_type": "refresh_token",
                 "refresh_token": refresh,
@@ -912,7 +912,7 @@ class OAuthFlowTests(unittest.TestCase):
         # Attempting to re-expand beyond the narrowed grant fails.
         expand = self.client.post(
             "/oauth/token",
-            auth=(CLIENT_ID, CLIENT_SECRET),
+            headers={"Authorization": self._basic()},
             data={
                 "grant_type": "refresh_token",
                 "refresh_token": narrow.json()["refresh_token"],
