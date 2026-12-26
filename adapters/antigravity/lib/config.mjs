@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-export const ADAPTER_VERSION = '0.7.0'
+export const ADAPTER_VERSION = '0.7.1'
 export const DEFAULT_AGENT = 'antigravity'
 export const DEFAULT_BASE_URL = 'http://127.0.0.1:9123'
 export const DEFAULT_AUX_MODEL = 'gemini-4-hydrogen-low'

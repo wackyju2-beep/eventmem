@@ -7,7 +7,7 @@ tools and no memory provider, so loading it never changes agent behaviour.
 
 from __future__ import annotations
 
-PLUGIN_VERSION = "0.7.0"
+PLUGIN_VERSION = "0.7.1"
 __all__ = ["register"]
 
 

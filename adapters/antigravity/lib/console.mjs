@@ -656,7 +656,7 @@ function runBridgeBootstrap(initialStorage) {
   var ready = Promise.race([
     sendRequest('ui/initialize', {
       protocolVersion: PROTOCOL_VERSION,
-      appInfo: { name: 'eventmem-console', version: '0.7.0' },
+      appInfo: { name: 'eventmem-console', version: '0.7.1' },
       appCapabilities: {},
     }).then(function (res) {
       if (res && res.hostContext) applyHostContext(res.hostContext)

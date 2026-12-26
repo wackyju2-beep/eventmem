@@ -1,6 +1,6 @@
 {
   "name": "dsh-eventmem",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "eventmem adapter for DeepSeek Harness: recall injection, memory tools, turn-end extraction, and the native memory console (Archive / Star chart / Dreaming / Settings), over a separately installed eventmem daemon.",
   "license": "MIT",
   "type": "module",
