@@ -128,6 +128,10 @@ class DreamingError(RuntimeError):
     """A run-level failure; the cursor must not advance."""
 
 
+class _ToolInputError(DreamingError):
+    """A recoverable parameter/lookup error returned to the model as tool output."""
+
+
 class DreamConflictError(DreamingError):
     """A stale revision / baseline conflict; the caller must re-read first."""
 
@@ -515,7 +519,7 @@ _READ_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "read_project",
-            "description": "Read the managed front-memory summary/context for the current scope.",
+            "description": "Read managed front-memory (context.md/summary.md for a project, or user-preferences.md for '*' / 'global'). Outside-scope reads are reference-only.",
             "parameters": {"type": "object", "properties": {
                 "project": {"type": "string"},
                 "file": {"type": "string"},
@@ -526,8 +530,9 @@ _READ_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "list_claims",
-            "description": "Page active/candidate claims in this scope (ids, file, section, text, status, version, evidence).",
+            "description": "Page active/candidate claims in this scope or another project (ids, file, section, text, status, version, evidence). Outside-scope claims are reference-only.",
             "parameters": {"type": "object", "properties": {
+                "project": {"type": "string"},
                 "offset": {"type": "integer"}, "limit": {"type": "integer"},
                 "file": {"type": "string"}, "section": {"type": "string"},
             }},
@@ -1159,6 +1164,24 @@ class DreamingEngine:
 
     # --------------------------------------------------------------- tools
 
+    @staticmethod
+    def _normalize_project_arg(raw: Any, default_scope: str) -> str:
+        if raw in (None, ""):
+            return default_scope
+        val = str(raw).strip()
+        if val.lower() == "global":
+            return "*"
+        return val
+
+    @staticmethod
+    def _parse_positive_event_id(raw: Any) -> int:
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            raise _ToolInputError("invalid event_id")
+        eid = int(raw)
+        if eid <= 0:
+            raise _ToolInputError("invalid event_id")
+        return eid
+
     def _tool_dispatch(self, name: str, args: Mapping[str, Any], scope: str,
                        state: Any) -> Any:
         if not isinstance(args, Mapping):
@@ -1166,66 +1189,69 @@ class DreamingEngine:
         if name == "mem_recall":
             query = str(args.get("query") or "").strip()
             if not query:
-                raise DreamingError("mem_recall requires query")
+                raise _ToolInputError("mem_recall requires query")
             budget = args.get("budget_tokens")
             budget = int(budget) if isinstance(budget, (int, float)) and not isinstance(budget, bool) else None
             rendered = self.core.recall(query, state=state, budget_tokens=budget,
                                        include_stale=bool(args.get("include_stale")))
-            return self._filter_recall_text(rendered, scope)
+            return self._annotate_recall_text(rendered, scope)
         if name in ("mem_neighbors", "neighbours"):
-            eid = args.get("event_id")
-            if not self._event_in_scope(eid, scope):
-                raise DreamingError("event_id is outside the dreaming scope")
+            eid = self._parse_positive_event_id(args.get("event_id"))
             rels = args.get("rels")
             depth = int(args.get("depth") or 1)
-            rendered = self.core.neighbours(int(eid), rels=rels, depth=max(1, min(3, depth)))
-            return self._filter_recall_text(rendered or "", scope)
+            rendered = self._annotate_recall_text(
+                self.core.neighbours(eid, rels=rels, depth=max(1, min(3, depth))) or "", scope)
+            if rendered and not self._event_in_scope(eid, scope):
+                return f"[outside_scope: event #{eid} is reference_only; do not cite as evidence]\n{rendered}"
+            return rendered
         if name == "expand":
-            eid = args.get("event_id")
-            if not self._event_in_scope(eid, scope):
-                raise DreamingError("event_id is outside the dreaming scope")
-            return self.core.expand(int(eid))
+            eid = self._parse_positive_event_id(args.get("event_id"))
+            res = self.core.expand(eid)
+            if res is None:
+                return {"error": f"event #{eid} not found"}
+            if isinstance(res, dict) and not self._event_in_scope(eid, scope):
+                return {**res, "outside_scope": True, "reference_only": True}
+            return res
         if name == "proj_list":
-            projects = self.core.list_projects()
-            if scope == "*":
-                return []
-            return [p for p in projects if str(p.get("name")) == scope]
+            return [{**p, "in_scope": (str(p.get("name")) == scope)}
+                    for p in self.core.list_projects()]
         if name == "list_events":
-            project = args.get("project")
-            if scope != "*":
-                if project not in (None, "", scope):
-                    raise DreamingError("project is outside the dreaming scope")
-                project = scope
-            elif project not in (None, "", "*"):
-                # Global dreams only inspect unfiled/global events.
-                project = "*"
-            elif scope == "*" and project in (None, ""):
-                project = "*"
+            project = self._normalize_project_arg(args.get("project"), scope)
+            if project != "*" and project not in set(self.core.project_names()):
+                raise _ToolInputError(f"unknown project: {project}")
             after = args.get("after_ts", args.get("after"))
             before = args.get("before_ts", args.get("before"))
             limit = args.get("limit")
             limit = int(limit) if isinstance(limit, (int, float)) and not isinstance(limit, bool) else 100
             events = self.store.dream_events(project=project, after_ts=after, before_ts=before,
                                              limit=max(1, min(200, limit)))
+            if project != scope:
+                return [{**ev, "outside_scope": True, "reference_only": True} for ev in events]
             return events
         if name == "read_project":
-            project = str(args.get("project") or ("" if scope == "*" else scope))
-            if scope != "*" and project != scope:
-                raise DreamingError("project is outside the dreaming scope")
-            if scope == "*":
-                if project not in ("", "*"):
-                    raise DreamingError("global dreaming cannot read another project")
+            project = self._normalize_project_arg(args.get("project"), scope)
+            in_scope = (project == scope)
+            extra = {} if in_scope else {"outside_scope": True, "reference_only": True}
+            if project == "*":
                 file = str(args.get("file") or USER_FILE)
                 if file not in (USER_FILE, "user-preferences"):
-                    raise DreamingError("invalid global file")
-                return {"project": "*", "file": USER_FILE, "text": self.front.read_user_raw()}
+                    raise _ToolInputError("invalid global file")
+                return {"project": "*", "file": USER_FILE,
+                        "text": self.front.read_user_raw(), "in_scope": in_scope, **extra}
+            if project not in set(self.core.project_names()):
+                raise _ToolInputError(f"unknown project: {project}")
             file = str(args.get("file") or CONTEXT_FILE)
             if file in ("context", CONTEXT_FILE):
-                return {"project": scope, "file": CONTEXT_FILE, "text": self.front.read_context_raw(scope)}
+                return {"project": project, "file": CONTEXT_FILE,
+                        "text": self.front.read_context_raw(project), "in_scope": in_scope, **extra}
             if file in ("summary", SUMMARY_FILE):
-                return {"project": scope, "file": SUMMARY_FILE, "text": self.front.read_summary_raw(scope)}
-            raise DreamingError("invalid project file")
+                return {"project": project, "file": SUMMARY_FILE,
+                        "text": self.front.read_summary_raw(project), "in_scope": in_scope, **extra}
+            raise _ToolInputError("invalid project file")
         if name == "list_claims":
+            target_scope = self._normalize_project_arg(args.get("project"), scope)
+            if target_scope != "*" and target_scope not in set(self.core.project_names()):
+                raise _ToolInputError(f"unknown project: {target_scope}")
             offset = args.get("offset")
             offset = int(offset) if isinstance(offset, (int, float)) and not isinstance(offset, bool) else 0
             limit = args.get("limit")
@@ -1234,46 +1260,53 @@ class DreamingEngine:
             limit = max(1, min(50, limit))
             file_filter = str(args.get("file") or "")
             section_filter = str(args.get("section") or "")
-            items = self._scope_claims(scope)
+            items = self._scope_claims(target_scope)
             if file_filter:
                 items = [c for c in items if str(c.get("file")) == file_filter]
             if section_filter:
                 items = [c for c in items if str(c.get("section")) == section_filter]
-            return {"total": len(items), "offset": offset,
+            in_scope = (target_scope == scope)
+            extra = {} if in_scope else {"outside_scope": True, "reference_only": True}
+            return {"scope": target_scope, "in_scope": in_scope, **extra,
+                    "total": len(items), "offset": offset,
                     "claims": items[offset:offset + limit]}
         if name == "read_evidence":
             if args.get("event_id") is not None:
-                eid = args.get("event_id")
+                eid = self._parse_positive_event_id(args.get("event_id"))
+                rows = list(self.store.dream_evidence_event(eid))
                 if not self._event_in_scope(eid, scope):
-                    raise DreamingError("event_id is outside the dreaming scope")
-                rows = []
-                for row in self.store.dream_evidence_event(int(eid)):
-                    claim = self.store.dream_claim_get(str(row.get("claim_id") or ""))
-                    if claim is not None and str(claim.get("scope")) == scope:
-                        rows.append(row)
+                    return {"event_id": eid, "outside_scope": True,
+                            "reference_only": True, "evidence": rows}
                 return rows
             cid = args.get("claim_id")
             if not cid:
-                raise DreamingError("read_evidence requires claim_id or event_id")
+                raise _ToolInputError("read_evidence requires claim_id or event_id")
             claim = self.store.dream_claim_get(str(cid))
-            if claim is None or claim["scope"] != scope:
-                raise DreamingError("claim is outside the dreaming scope")
-            evidence = [row for row in self.store.dream_evidence_claim(str(cid))
-                        if self._event_in_scope(row.get("event_id"), scope)]
-            return {"claim_id": str(cid), "evidence": evidence}
+            if claim is None:
+                raise _ToolInputError(f"claim not found: {cid}")
+            evidence = list(self.store.dream_evidence_claim(str(cid)))
+            in_scope = (claim["scope"] == scope)
+            extra = {} if in_scope else {"outside_scope": True, "reference_only": True}
+            return {"claim_id": str(cid), "scope": claim["scope"], "in_scope": in_scope,
+                    **extra, "evidence": evidence}
         raise DreamingError(f"unknown dreaming tool: {name}")
 
-    def _filter_recall_text(self, text: str, scope: str) -> str:
-        """Drop lines whose cited event ids are outside this dreaming scope."""
+    def _annotate_recall_text(self, text: str, scope: str) -> str:
+        """Keep all lines but mark lines citing event ids outside this dreaming scope."""
         if not text:
             return text
-        kept: list[str] = []
+        out: list[str] = []
         for line in text.splitlines(keepends=True):
             ids = [int(x) for x in re.findall(r"#(\d+)", line)]
-            if not ids or not all(self.store.dream_event_in_project(i, scope) for i in ids):
-                continue
-            kept.append(line)
-        return "".join(kept)
+            if ids and not all(self._event_in_scope(i, scope) for i in ids):
+                if line.endswith("\r\n"):
+                    line = line[:-2] + " [outside_scope: reference_only]\r\n"
+                elif line.endswith("\n"):
+                    line = line[:-1] + " [outside_scope: reference_only]\n"
+                else:
+                    line = line + " [outside_scope: reference_only]"
+            out.append(line)
+        return "".join(out)
 
     def _call_tools(self, tool_calls: list[dict[str, Any]], scope: str, state: Any,
                     counter: dict[str, int],
@@ -1295,6 +1328,14 @@ class DreamingEngine:
                 raise DreamingError("tool arguments must be an object")
             try:
                 result = self._tool_dispatch(str(call.get("name") or ""), args, scope, state)
+            except _ToolInputError as exc:
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": str(call.get("id") or ""),
+                    "name": str(call.get("name") or ""),
+                    "content": _tool_content({"error": str(exc)}),
+                })
+                continue
             except DreamingError:
                 raise
             except Exception as exc:  # noqa: BLE001 - a broken tool aborts the run safely
@@ -1496,9 +1537,13 @@ class DreamingEngine:
              "evidence": [6], "reason": "why"},
         ]
         return (
-            "You are eventmem's Dreaming Incremental engine. You may only call the provided "
-            "read-only memory tools to inspect evidence in the current scope. You cannot write "
-            "memory directly. When finished, return ONLY a JSON object "
+            "You are eventmem's Dreaming Incremental engine. You may call the provided "
+            "read-only memory tools to inspect evidence in the current scope, and you may also "
+            "inspect other projects or user-preferences.md as read-only reference (for example, "
+            "to understand cross-project edges or avoid duplicating global preferences). Anything "
+            "marked outside_scope/reference_only is context only: do NOT copy it into this scope "
+            "and do NOT cite it in evidence. You cannot write memory directly. When finished, "
+            "return ONLY a JSON object "
             '{"intents": [...]} with zero or more intents.\n'
             f"Scope: {scope!r}. Managed files: {', '.join(schema)}. Allowed sections per file: "
             f"{json.dumps({f: list(FILE_SECTIONS[f]) for f in files})}.\n"
@@ -2120,6 +2165,7 @@ class DreamingEngine:
                         raise DreamingError("dreaming model returned a non-object message")
                     tool_calls = message_tool_calls(message)
                     if tool_calls:
+                        conversation.append(_conversation_entry(message))
                         tool_messages = self._call_tools(
                             tool_calls, scope, state, counter,
                             event_snapshot=event_snapshot)
@@ -2132,7 +2178,6 @@ class DreamingEngine:
                             assistant_msg["thinking_blocks"] = message.get("thinking_blocks")
                         messages.append(assistant_msg)
                         messages.extend(tool_messages)
-                        conversation.append(_conversation_entry(message))
                         conversation.extend(_conversation_entry(m) for m in tool_messages)
                         if (_est_tokens(messages) + _est_tokens(_READ_TOOLS)
                                 + max_output > context_limit):

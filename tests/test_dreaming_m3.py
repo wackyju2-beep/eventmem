@@ -384,11 +384,19 @@ class DreamingM3Tests(unittest.TestCase):
         eid = mem.add_event("决定", "alpha 私有事件", ts=1000.0, project="alpha")
         engine = mem.dreaming_engine(client=ScriptedClient([]))
         listed = engine._tool_dispatch("proj_list", {}, "alpha", None)
-        self.assertEqual([p["name"] for p in listed], ["alpha"])
+        by_name = {p["name"]: p for p in listed}
+        self.assertEqual(set(by_name), {"alpha", "beta"})
+        self.assertTrue(by_name["alpha"]["in_scope"])
+        self.assertFalse(by_name["beta"]["in_scope"])
+        ev = engine._tool_dispatch("read_evidence", {"event_id": eid}, "beta", None)
+        self.assertTrue(ev["outside_scope"])
+        self.assertTrue(ev["reference_only"])
+        rp = engine._tool_dispatch("read_project", {"project": "beta"}, "alpha", None)
+        self.assertTrue(rp["outside_scope"])
+        self.assertTrue(rp["reference_only"])
+        # Evidence/write guards remain strictly scoped.
         with self.assertRaises(Exception):
-            engine._tool_dispatch("read_evidence", {"event_id": eid}, "beta", None)
-        with self.assertRaises(Exception):
-            engine._tool_dispatch("read_project", {"project": "beta"}, "alpha", None)
+            engine._evidence_ids({"evidence": [eid]}, "beta", required=True)
 
     def test_daemon_dream_tick_async_lock_states(self):
         settings = CoreSettings(db_path=str(self.db), language="zh", dreaming=policy())

@@ -590,26 +590,85 @@ class DreamingM1Tests(unittest.TestCase):
         mem, _ = self.make_mem()
         mem.add_project("alpha")
         mem.add_project("beta")
+        self.prefs.parent.mkdir(parents=True, exist_ok=True)
+        self.prefs.write_text("# 偏好\n\n- 全局偏好样例\n", encoding="utf-8")
+        mem.front.write_context("beta", "# beta\n\n- beta 上下文样例\n")
+        mem.front.write_context("alpha", "# alpha\n\n- alpha 上下文样例\n")
         a = mem.add_event("决定", "alpha 事件", ts=1000.0, project="alpha", session="s")
-        mem.add_event("决定", "beta 事件", ts=1001.0, project="beta", session="s")
-        b = mem.add_event("决定", "beta 事件二", ts=1002.0, project="beta", session="s")
-        client = ScriptedClient([
-            tool_call("expand", {"event_id": b}, "call_bad"),
+        b = mem.add_event("决定", "beta 事件", ts=1001.0, project="beta", session="s")
+
+        # 1. Cross-scope read-only reference succeeds with outside_scope/reference_only tags.
+        client_ref = ScriptedClient([
+            tool_call("expand", {"event_id": b}, "call_expand_b"),
+            tool_call("read_project", {"project": "global"}, "call_read_global"),
+            tool_call("read_project", {"project": "beta"}, "call_read_beta"),
             [{"operation": "ADD", "file": "context.md", "section": "facts",
-              "text": "不应写入", "evidence": [a], "reason": "工具失败后"}],
+              "text": "alpha 事实", "evidence": [a], "reason": "参考外部后仅引用本 scope 证据"}],
         ])
-        result = mem.dreaming_engine(client=client).run_scope("alpha", "manual", now=1002.0)
-        self.assertEqual(result["status"], "error")
-        self.assertIn("outside the dreaming scope", result["error"])
-        self.assertEqual(mem.store.dream_progress_get("alpha")["cursor"], 0)
-        self.assertEqual(mem.store.dream_claim_list(scope="alpha"), [])
-        # Unknown tool also aborts safely.
+        result = mem.dreaming_engine(client=client_ref).run_scope("alpha", "manual", now=1002.0)
+        self.assertEqual(result["status"], "ok", result)
+        tool_msgs = {m["tool_call_id"]: json.loads(m["content"])
+                     for m in client_ref.messages[-1] if m.get("role") == "tool"}
+        self.assertTrue(tool_msgs["call_expand_b"]["outside_scope"])
+        self.assertTrue(tool_msgs["call_expand_b"]["reference_only"])
+        self.assertEqual(tool_msgs["call_read_global"]["file"], "user-preferences.md")
+        self.assertTrue(tool_msgs["call_read_global"]["outside_scope"])
+        self.assertTrue(tool_msgs["call_read_beta"]["outside_scope"])
+        self.assertTrue(tool_msgs["call_read_beta"]["reference_only"])
+
+        # 2. Citing an out-of-scope event as evidence is still rejected.
         mem.add_event("决定", "alpha 事件二", ts=1003.0, project="alpha", session="s")
+        client_forge = ScriptedClient([
+            [{"operation": "ADD", "file": "context.md", "section": "facts",
+              "text": "越界引用", "evidence": [b], "reason": "不应通过"}],
+        ])
+        result_forge = mem.dreaming_engine(client=client_forge).run_scope("alpha", "manual", now=1003.0)
+        self.assertEqual(result_forge["status"], "error")
+        self.assertIn("forged or outside scope", result_forge["error"])
+
+        # 3. Global scope read_project accepts "global" (in_scope) and another project (reference_only).
+        g1 = mem.add_event("决定", "全局事件", ts=1004.0, session="s")
+        client_global = ScriptedClient([
+            tool_call("read_project", {"project": "global"}, "call_g_self"),
+            tool_call("read_project", {"project": "alpha"}, "call_g_alpha"),
+            [],
+        ])
+        result_global = mem.dreaming_engine(client=client_global).run_scope("*", "manual", now=1004.0)
+        self.assertEqual(result_global["status"], "ok", result_global)
+        g_msgs = {m["tool_call_id"]: json.loads(m["content"])
+                  for m in client_global.messages[-1] if m.get("role") == "tool"}
+        self.assertTrue(g_msgs["call_g_self"]["in_scope"])
+        self.assertNotIn("outside_scope", g_msgs["call_g_self"])
+        self.assertFalse(g_msgs["call_g_alpha"]["in_scope"])
+        self.assertTrue(g_msgs["call_g_alpha"]["outside_scope"])
+        self.assertTrue(g_msgs["call_g_alpha"]["reference_only"])
+
+        # 4. Recoverable tool input error returns {"error": ...} instead of aborting the run.
+        client_err = ScriptedClient([
+            tool_call("read_project", {"project": "nonexistent"}, "call_missing"),
+            [],
+        ])
+        result_err = mem.dreaming_engine(client=client_err).run_scope("alpha", "manual", now=1005.0)
+        self.assertEqual(result_err["status"], "ok", result_err)
+        err_msg = next(json.loads(m["content"]) for m in client_err.messages[-1]
+                       if m.get("role") == "tool" and m.get("tool_call_id") == "call_missing")
+        self.assertIn("unknown project", err_msg["error"])
+
+        # 5. Unknown tool still aborts safely and preserves the assistant tool call in conversation.
+        mem.add_event("决定", "alpha 事件三", ts=1006.0, project="alpha", session="s")
+        cursor_before = mem.store.dream_progress_get("alpha")["cursor"]
         client2 = ScriptedClient([tool_call("write_memory", {"text": "x"}, "call_unknown")])
-        result2 = mem.dreaming_engine(client=client2).run_scope("alpha", "manual", now=1003.0)
+        result2 = mem.dreaming_engine(client=client2).run_scope("alpha", "manual", now=1006.0)
         self.assertEqual(result2["status"], "error")
         self.assertIn("unknown dreaming tool", result2["error"])
-        self.assertEqual(mem.store.dream_progress_get("alpha")["cursor"], 0)
+        self.assertEqual(mem.store.dream_progress_get("alpha")["cursor"], cursor_before)
+        run_row = mem.store.dream_run_get(result2["run_id"])
+        conv = (run_row.get("detail") or {}).get("conversation") or []
+        self.assertTrue(any(
+            m.get("role") == "assistant"
+            and any(tc.get("name") == "write_memory" for tc in (m.get("tool_calls") or []))
+            for m in conv
+        ))
 
     def test_t13_overlong_write_rejected_without_truncation(self):
         mem, _ = self.make_mem()
