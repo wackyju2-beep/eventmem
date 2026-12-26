@@ -14,6 +14,7 @@ import { config, runtime, tag } from '../adapters/codex/runtime.mjs'
 import { server } from '../adapters/codex/mcp.mjs'
 import { handle } from '../adapters/codex/hooks.mjs'
 import { extract } from '../adapters/codex/extract.mjs'
+import { transport } from '../adapters/codex/desktop.mjs'
 import { manage } from '../adapters/codex/manage.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'eventmem codex-'))
@@ -67,7 +68,7 @@ after(async () => {
   rmSync(root, { recursive: true, force: true, maxRetries: 4 })
 })
 
-test('real stdio framing, negotiated version and 11 tools; no host-specific metadata', () => {
+test('real stdio framing, MCP App entrypoints and session tools', () => {
   const input = [
     { id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
     { method: 'notifications/initialized' }, { id: 1, method: 'tools/list' },
@@ -82,11 +83,57 @@ test('real stdio framing, negotiated version and 11 tools; no host-specific meta
   const [init, list, link, unknown] = proc.stdout.trim().split('\n').map(line => JSON.parse(line))
   assert.equal(init.result.protocolVersion, '2025-06-18')
   assert.deepEqual(list.result.tools.map(t => t.name), ['evt_add', 'mem_recall', 'expand', 'mem_neighbors',
-    'proj_add', 'proj_list', 'evt_forget', 'front_update', 'proj_switch', 'open_console', 'daemon_control'])
+    'proj_add', 'proj_list', 'evt_forget', 'front_update', 'proj_switch', 'daemon_control', 'open_console', 'daemon_api'])
   assert.doesNotMatch(JSON.stringify(list), /antigravity/i)
-  assert.ok(link.result.content[0].text.includes('(' + cfg.baseUrl + '/)'))
-  assert.doesNotMatch(JSON.stringify(link), /test-only/)
+  assert.deepEqual(init.result.capabilities.resources, {})
+  const [entry, bridge] = list.result.tools.slice(-2)
+  assert.equal(entry._meta.ui.resourceUri, 'ui://eventmem/console.html')
+  assert.deepEqual(entry._meta['openai/ui'].entrypoints, [{ type: 'global' }, { type: 'thread' }])
+  assert.deepEqual(bridge._meta.ui.visibility, ['app'])
+  assert.deepEqual(JSON.parse(link.result.content[0].text), { title: '记忆后台' })
   assert.equal(unknown.error.code, -32601)
+})
+
+test('desktop transport runs the UI alone, locally or via one noninteractive SSH alias', () => {
+  assert.equal(transport().command, process.execPath)
+  assert.equal(transport().args.at(-1), '--sidebar')
+  const remote = transport('mint')
+  assert.match(remote.command, /^ssh(?:[.]exe)?$/)
+  assert.ok(remote.args.includes('BatchMode=yes'))
+  assert.deepEqual(remote.args.slice(-4), ['mint', '~/.local/bin/node', '~/.codex/eventmem/runtime/codex/mcp.mjs', '--sidebar'])
+  for (const bad of ['', '-p', 'mint --', 'a;b']) assert.throws(() => transport(bad), /alias/)
+})
+
+test('sidebar serves the shared React console and limits the app bridge to approved routes', async () => {
+  const ui = server(runtime({ ...cfg, stateDir: join(root, 'ui') }), true)
+  const rpc = (method, params) => ui({ id: 1, method, params })
+  const tool = (name, args = {}, _meta) => rpc('tools/call', { name, arguments: args, _meta })
+  const api = async (route, body) => (await tool('daemon_api', {
+    route, method: body ? 'POST' : 'GET', body,
+  })).result.structuredContent
+  assert.deepEqual((await rpc('tools/list')).result.tools.map(t => t.name), ['open_console', 'daemon_api'])
+  assert.equal((await tool('evt_add')).error.code, -32602)
+  assert.equal((await tool('open_console')).result.isError, false)
+  assert.equal((await tool('daemon_api', { route: 'shutdown', method: 'POST' }, meta('model'))).result.isError, true)
+  const [resource] = (await rpc('resources/list')).result.resources
+  assert.equal(resource.mimeType, 'text/html;profile=mcp-app')
+  assert.equal((await rpc('resources/read', { uri: 'file:///etc/hosts' })).error.code, -32002)
+  assert.equal((await api('health')).body.api, 1)
+  assert.equal((await api('mem/archive')).status, 200)
+  assert.equal((await api('mem/graph')).status, 200)
+  assert.equal((await api('dream/status')).status, 200)
+  assert.equal((await api('config')).status, 200)
+  assert.equal((await api('setup')).body.config.agent, 'codex')
+  assert.equal((await api('setup/save', { baseUrl: cfg.baseUrl })).status, 200)
+  assert.equal((await api('../status')).status, 404)
+  assert.equal((await api('mem/recall', {})).status, 404)
+  const storage = await api('ui/storage', { op: 'set', key: 'test-theme', value: 'theme-marker' })
+  assert.equal(storage.body.persisted, true)
+  const [page] = (await rpc('resources/read', { uri: resource.uri })).result.contents
+  for (const marker of ['ui/initialize', 'theme-marker', 'ReactDOM.createRoot', 'ems-workspace', '档案', '星图', '梦境', '设置']) {
+    assert.ok(page.text.includes(marker), marker)
+  }
+  assert.ok(!page.text.includes(cfg.token))
 })
 
 test('host metadata isolates sessions, validated switch, inherit and clear across processes', async () => {

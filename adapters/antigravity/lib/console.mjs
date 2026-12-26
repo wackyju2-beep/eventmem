@@ -124,8 +124,9 @@ function buildSetupSnapshot({ cfg, net, health }) {
   const safeNet = net && typeof net === 'object' ? net : {}
   const h = health || safeNet.lastHealth || null
   const baseUrl = safeCfg.baseUrl || DEFAULT_BASE_URL
+  const version = safeCfg.adapterVersion || ADAPTER_VERSION
   const checks = [
-    checkItem('adapter', '适配器已加载', 'ok', `eventmem-antigravity ${ADAPTER_VERSION}`),
+    checkItem('adapter', '适配器已加载', 'ok', `eventmem-${safeCfg.agent || 'antigravity'} ${version}`),
   ]
 
   if (h) {
@@ -162,7 +163,7 @@ function buildSetupSnapshot({ cfg, net, health }) {
   checks.push(checkItem('tunnel', '连接模式', 'ok', baseUrl))
 
   return {
-    adapter: { loaded: true, version: ADAPTER_VERSION },
+    adapter: { loaded: true, version },
     config: {
       mode: 'local',
       baseUrl,
@@ -271,7 +272,7 @@ function handleSetupSave(net, cfg, body) {
     mkdirSync(dirname(target), { recursive: true })
     const tmp = `${target}.${process.pid}.tmp`
     try {
-      writeFileSync(tmp, JSON.stringify(merged, null, 2) + '\n', 'utf8')
+      writeFileSync(tmp, JSON.stringify(merged, null, 2) + '\n', { mode: 0o600 })
       renameSync(tmp, target)
     } catch (err) {
       try { unlinkSync(tmp) } catch { /* best-effort */ }

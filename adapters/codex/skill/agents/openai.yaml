@@ -1,5 +1,5 @@
 interface:
   display_name: "记忆后台"
-  short_description: "打开 eventmem 控制台、查看服务状态或切换项目"
+  short_description: "在应用内浏览档案、星图、梦境和设置"
   icon_small: "./assets/eventmem.svg"
-  default_prompt: "使用 $eventmem 打开记忆后台，给我可点击的链接。"
+  default_prompt: "使用 $eventmem 在应用内打开记忆后台。"

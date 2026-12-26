@@ -132,7 +132,7 @@ Details: [Antigravity adapter guide](adapters/antigravity/README.md).
 
 ### Codex
 
-Run `node adapters/codex/install.mjs` with the daemon available. Review and trust the six hooks in `/hooks`, then ask `$eventmem open the memory console` in a new thread. Automatic turn extraction uses an additional Codex model call by default. See the [Codex adapter guide](adapters/codex/README.md) for settings, opt-out and service controls.
+Run `node adapters/codex/install.mjs` with the daemon available. Review and trust the six hooks in `/hooks`. On the desktop host, run `node adapters/codex/desktop.mjs` (add `--ssh mint` for a remote Mint runtime). Pin **记忆后台** under **More → Customize sidebar** to open the shared React console inside the app. Automatic turn extraction uses an additional Codex model call by default. See the [Codex adapter guide](adapters/codex/README.md) for settings, opt-out and service controls.
 
 ### Generic MCP clients
 

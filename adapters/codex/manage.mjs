@@ -58,35 +58,10 @@ export async function manage({ cfg, net }, action, ctl = systemctl) {
   return { ok, ...result, service }
 }
 
-export async function consoleLink(rt, launch = false) {
-  const { net } = rt
-  const url = new URL(net.baseUrl + '/').href
-  const result = { ...await health(net), url, opened: false }
-  if (!result.online || !launch) return result
-  const [command, args] = process.platform === 'win32'
-    ? ['rundll32.exe', ['url.dll,FileProtocolHandler', url]]
-    : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]]
-  try {
-    if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
-      // The user's graphical session may have a display even when the stdio
-      // process does not. Launch the URL in that session without a shell.
-      const env = { ...process.env, XDG_RUNTIME_DIR: '/run/user/' + process.getuid() }
-      await run('/usr/bin/systemd-run', ['--user', '--collect', '--quiet', '--wait', '/usr/bin/xdg-open', url],
-        { env, timeout: 6000 })
-    } else {
-      await run(command, args, { windowsHide: true, timeout: 5000 })
-    }
-    result.opened = true
-  } catch {
-    result.note = 'No desktop browser available here. Open the link on the machine with the loopback endpoint.'
-  }
-  return result
-}
-
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     const action = process.argv[2] || 'status'
-    const result = action === 'open' ? await consoleLink(runtime(), true) : await manage(runtime(), action)
+    const result = await manage(runtime(), action)
     console.log(JSON.stringify(result, null, 2))
     if (!(result.ok ?? result.online)) process.exitCode = 1
   } catch (err) { console.error(err.message); process.exitCode = 1 }

@@ -38,8 +38,12 @@ export function install(remove = false) {
   for (const mod of ['runtime', 'hooks', 'extract', 'manage', 'mcp']) {
     files.set(script(mod), readFileSync(join(src, mod + '.mjs')))
   }
-  for (const mod of ['config', 'extract', 'middleware', 'net', 'redact', 'state', 'text', 'tools']) {
+  for (const mod of ['config', 'console', 'extract', 'middleware', 'net', 'redact', 'state', 'text', 'tools']) {
     const name = join('antigravity', 'lib', mod + '.mjs')
+    files.set(join(runtime, name), readFileSync(join(src, '..', name)))
+  }
+  for (const file of ['console-client.js', 'react.production.min.js', 'react-dom.production.min.js']) {
+    const name = join('antigravity', 'vendor', file)
     files.set(join(runtime, name), readFileSync(join(src, '..', name)))
   }
   for (const file of ['SKILL.md', 'agents/openai.yaml']) {

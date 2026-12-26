@@ -3,7 +3,7 @@ name: eventmem
 description: 打开 eventmem 记忆后台，管理记忆服务，查询、切换或解除会话项目，检索事件与维护偏好。Use for the eventmem memory console, daemon status and project switching.
 ---
 
-用户要打开记忆后台时，调用 eventmem 的 `open_console`，传 `launch=true`。回复中始终以「记忆后台」链接给出返回的 URL。仅在 `opened=true` 时说明已调用浏览器。远程桌面请在有 daemon 或端口转发的机器上打开链接。
+用户要打开记忆后台时，调用 eventmem 的 `open_console`，参数为 `{}`。桌面端可在左侧边栏选择「记忆后台」，直接进入完整控制台。不要启动外部浏览器或返回 daemon 的网页地址。
 
 用户询问后台运行状况时，调用 `daemon_control` 的 `status` 或 `health`。只有用户明确要求，才执行 `start`、`stop` 或 `restart`。后两项会影响所有宿主，用户已明确要求时传 `confirm=true`。不要另起 worker。
 

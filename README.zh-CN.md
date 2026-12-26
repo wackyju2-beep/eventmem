@@ -132,7 +132,7 @@ agy plugin install ./adapters/antigravity
 
 ### Codex
 
-在已有 daemon 的机器上运行 `node adapters/codex/install.mjs`。用 `/hooks` 审阅并信任六个 hook，在新会话输入「$eventmem 打开记忆后台」。默认补记会额外使用 Codex 模型额度。配置、关闭补记与服务管理见 [Codex 适配器指南](adapters/codex/README.md)。
+在已有 daemon 的机器上运行 `node adapters/codex/install.mjs`。用 `/hooks` 审阅并信任六个 hook。在桌面端运行 `node adapters/codex/desktop.mjs`（远程 Mint 加 `--ssh mint`），从 **更多 → 自定义边栏** 勾选 **记忆后台**，即可在应用内打开共享的黑白控制台。默认补记会额外使用 Codex 模型额度。配置、关闭补记与服务管理见 [Codex 适配器指南](adapters/codex/README.md)。
 
 ### 通用 MCP 客户端
 
