@@ -376,6 +376,14 @@ module.exports = `
 .ems-select {position:relative; display:inline-block; justify-self:start; width:fit-content; max-width:100%; color-scheme:inherit}
 .ems-select:has(.ems-select-list) {z-index:5}
 .ems-select > button {min-width:90px; justify-content:space-between}
+.ems-select-field {display:block; width:100%; justify-self:stretch}
+.ems-select-field > button {width:100%; min-width:0; min-height:34px; padding:8px 10px; border-radius:10px; background:var(--em-canvas-bg); color:var(--em-text-primary); font:400 13px/1.45 var(--em-mono); transition:border-color 150ms,box-shadow 150ms,background-color 150ms}
+.ems-select-field > button:hover:not(:disabled) {transform:none; background:var(--em-faint)}
+.ems-select-field > button:focus-visible {outline:none; border-color:var(--em-border-hover); box-shadow:0 0 0 2px color-mix(in srgb,var(--em-accent) 18%,transparent)}
+.ems-select-text {flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left}
+.ems-select-caret {flex:none; color:var(--em-text-secondary); font-size:11px; line-height:1}
+.ems-subcard:has(.ems-select-list), .ems-field:has(.ems-select-list), .ems-advanced:has(.ems-select-list) {position:relative; z-index:4}
+.ems-collapsible:has(.ems-select-list) {overflow:visible}
 @keyframes ems-pop-in {from {opacity:0; transform:translateY(-4px) scale(.98)} to {opacity:1; transform:translateY(0) scale(1)}}
 .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:8px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit; isolation:isolate; transform-origin:top left; animation:ems-pop-in 150ms cubic-bezier(.22,1,.36,1)}
 .ems-select-pill {position:absolute; left:0; top:0; z-index:0; width:0; height:0; pointer-events:none; border:1px solid color-mix(in srgb,var(--em-border-hover) 70%,transparent); border-radius:8px; background:color-mix(in srgb,var(--em-primary-bg) 8%,transparent); box-shadow:inset 0 1px 0 color-mix(in srgb,var(--em-text-primary) 8%,transparent); opacity:0; transform:translate3d(0,0,0)}
@@ -539,6 +547,7 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
   .ems-advanced {interpolate-size:allow-keywords}
   .ems-advanced::details-content {height:0; opacity:0; overflow:clip; transition:height 220ms cubic-bezier(.22,1,.36,1), opacity 180ms ease, content-visibility 220ms allow-discrete}
   .ems-advanced[open]::details-content {height:auto; opacity:1}
+  .ems-advanced[open]:has(.ems-select-list)::details-content {overflow:visible}
 }
 .ems-collapsible {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; background:var(--em-panel); overflow:hidden; transition:border-color 150ms}
 .ems-collapsible:hover {border-color:var(--em-border-hover)}

@@ -115,7 +115,8 @@ const UI_EN = {
   "深度": "Deep",
   "设为常规": "Set regular",
   "设为深度": "Set deep",
-  "深度沿用": "Follow regular",
+  "取消深度": "Clear deep",
+  "取消独立深度模型，改回沿用常规模型": "Clear dedicated deep model and follow regular",
   "其他可用模型": "Other available models",
   "管理": "Manage",
   "尚未配置梦境整理模型，请点击右上角「管理模型与端点」添加。": "No dreaming models configured yet. Click \"Manage models & endpoints\" to add one.",
@@ -3738,7 +3739,7 @@ function renderDreamingModelList(d, providers) {
       </button>
       <div class="ems-node-slide">
         ${!entry.isRegular ? `<button type="button" class="btn primary" data-act="set-regular">${esc(t("设为常规", "Set regular"))}</button>` : ""}
-        <button type="button" class="btn" data-act="set-deep">${esc(t(entry.isDeep ? "深度沿用" : "设为深度", entry.isDeep ? "Follow regular" : "Set deep"))}</button>
+        <button type="button" class="btn" data-act="set-deep"${entry.isDeep ? ` title="${esc(t("取消独立深度模型，改回沿用常规模型", "Clear dedicated deep model and follow regular"))}"` : ""}>${esc(t(entry.isDeep ? "取消深度" : "设为深度", entry.isDeep ? "Clear deep" : "Set deep"))}</button>
       </div>`;
     row.querySelector('[data-act="open-providers"]').onclick = () => {
       if ($("dreaming-providers-btn")) $("dreaming-providers-btn").click();
@@ -3751,7 +3752,7 @@ function renderDreamingModelList(d, providers) {
           $("dreaming-model-select").value = entry.value;
           syncDreamingSelectionUI();
         }
-        if ($("dreaming-save-btn")) $("dreaming-save-btn").click();
+        saveDreamingConfig({ quiet: true });
       };
     }
     row.querySelector('[data-act="set-deep"]').onclick = (e) => {
@@ -3760,7 +3761,7 @@ function renderDreamingModelList(d, providers) {
         $("dreaming-deep-model").value = entry.isDeep ? "__follow__" : entry.value;
         syncDreamingSelectionUI();
       }
-      if ($("dreaming-save-btn")) $("dreaming-save-btn").click();
+      saveDreamingConfig({ quiet: true });
     };
     list.appendChild(row);
   };
@@ -4347,49 +4348,61 @@ function closeDreamEndpointsModal() {
   dreamSetProviderError("");
 }
 
-if ($("engine-dreaming-card") && $("dreaming-save-btn")) {
-  $("dreaming-save-btn").onclick = async () => {
-    const btn = $("dreaming-save-btn");
-    const msg = $("dreaming-save-msg");
-    const num = (id, fallback) => {
-      const el = $(id);
-      const value = el ? Number(el.value) : NaN;
-      return Number.isFinite(value) ? value : fallback;
-    };
-    const llmPayload = dreamBuildLlmPayload();
-    const deepPayload = dreamBuildDeepPayload(llmPayload);
-    const providers = dreamEndpoints().map((p) => dreamProviderPayload(p));
-    const payload = {
-      dreaming: {
-        enabled: Boolean($("dreaming-enabled").checked),
-        events_threshold: Math.max(1, Math.round(num("dreaming-threshold", 30))),
-        idle_minutes: Math.max(0, num("dreaming-idle", 60)),
-        max_wait_hours: Math.max(0, num("dreaming-max-wait", 24)),
-        custom_prompt: $("dreaming-custom-prompt").value.trim(),
-        llm: llmPayload,
-        deep_llm: deepPayload,
-        providers,
-      },
-    };
-    btn.disabled = true;
+let dreamSaving = false;
+async function saveDreamingConfig({ quiet = false } = {}) {
+  if (dreamSaving) return;
+  const btn = $("dreaming-save-btn");
+  const msg = $("dreaming-save-msg");
+  const num = (id, fallback) => {
+    const el = $(id);
+    const value = el ? Number(el.value) : NaN;
+    return Number.isFinite(value) ? value : fallback;
+  };
+  const llmPayload = dreamBuildLlmPayload();
+  const deepPayload = dreamBuildDeepPayload(llmPayload);
+  const providers = dreamEndpoints().map((p) => dreamProviderPayload(p));
+  const payload = {
+    dreaming: {
+      enabled: Boolean($("dreaming-enabled").checked),
+      events_threshold: Math.max(1, Math.round(num("dreaming-threshold", 30))),
+      idle_minutes: Math.max(0, num("dreaming-idle", 60)),
+      max_wait_hours: Math.max(0, num("dreaming-max-wait", 24)),
+      custom_prompt: $("dreaming-custom-prompt").value.trim(),
+      llm: llmPayload,
+      deep_llm: deepPayload,
+      providers,
+    },
+  };
+  dreamSaving = true;
+  if (!quiet) {
+    if (btn) btn.disabled = true;
     liquidState(btn, "busy");
     if (msg) msg.textContent = t("保存中…", "Saving…");
-    try {
-      const saved = await api("/api/config", payload);
-      lastConfigData = saved;
-      renderDreamingConfig(saved);
+  }
+  try {
+    const saved = await api("/api/config", payload);
+    lastConfigData = saved;
+    renderDreamingConfig(saved);
+    if (!quiet) {
       if (msg) msg.textContent = t("已保存并生效", "Saved and applied");
       liquidState(btn, "done", t("已保存", "Saved"));
-      toast(t("Dreaming 配置已保存", "Dreaming settings saved"), "ok");
-      await refreshModels();
-    } catch (e) {
+    }
+    toast(t("Dreaming 配置已保存", "Dreaming settings saved"), "ok");
+    if (!quiet) await refreshModels();
+  } catch (e) {
+    if (!quiet) {
       liquidState(btn, "");
       if (msg) msg.textContent = String(e.message || e);
-      toast(String(e.message || e), "err");
-    } finally {
-      btn.disabled = false;
     }
-  };
+    toast(String(e.message || e), "err");
+  } finally {
+    dreamSaving = false;
+    if (!quiet && btn) btn.disabled = false;
+  }
+}
+
+if ($("engine-dreaming-card") && $("dreaming-save-btn")) {
+  $("dreaming-save-btn").onclick = () => saveDreamingConfig();
 }
 
 if ($("dream-open-btn")) $("dream-open-btn").onclick = () => openDreamConfigModal({});

@@ -16,7 +16,8 @@ const EN = {
   判边运行中:'Judging', 梦境整理中:'Dreaming', 已整理:'Organized', 已确认:'Confirmed', 已驳回:'Rejected', 已恢复:'Restored',
   等待计算:'Calculating', 已判:'Judged', 边:'edges', 对:'pairs', 完成:'Completed', '暂无运行记录':'No passes yet', '已在队列中':'Queued',
   后端链路:'Backend chain', 后端:'Backend', 新建后端:'New backend', 禁用:'Disable', 启用:'Enable', 已禁用:'Disabled',
-  常规:'Regular', 深度:'Deep', 设为常规:'Set regular', 设为深度:'Set deep', 深度沿用:'Follow regular',
+  常规:'Regular', 深度:'Deep', 设为常规:'Set regular', 设为深度:'Set deep', 取消深度:'Clear deep',
+  '取消独立深度模型，改回沿用常规模型':'Clear dedicated deep model and follow regular',
   其他可用模型:'Other available models',
   '尚未配置梦境整理模型，请点击右上角「管理模型与端点」添加。':'No dreaming models configured yet. Click "Manage models & endpoints" to add one.',
   运行时已就绪:'Runtime ready', 运行时未安装:'Runtime not installed',
@@ -1742,10 +1743,11 @@ function createSpaces(React) {
       setCustom(false)
       onChange(next === '__follow__' ? '__follow__' : next)
     }
-    return h('label', { className:'ems-field' },
+    return h('div', { className:'ems-field' },
       h('span', null, label),
-      h('select', { className:'ems-input', id, disabled, 'data-effort-select':'', value:selected, onChange:event => choose(event.target.value) },
-        options.map(([key, name]) => h('option', { key, value:key }, name))),
+      h(Select, { full:true, id, label, disabled, value:selected, onChange:choose,
+        options:options.map(([key, name]) => ({ value:key, label:name })),
+        attrs:{ 'data-effort-select':'' } }),
       selected === '__custom__' ? h('input', { className:'ems-input', type:'text', disabled, value:customValue,
         placeholder:t('输入自定义强度，如 minimal'), 'aria-label':t('自定义思考强度'), onChange:event => onChange(event.target.value) }) : null)
   }
@@ -1884,9 +1886,10 @@ function createSpaces(React) {
           h('div', { className:'ems-form-grid' },
             h('label', { key:'name', className:'ems-field' }, h('span', null, t('名称')),
               h('input', { className:'ems-input', 'data-provider-field':'name', value:draft.name, disabled:Boolean(busy), onChange:event => field('name', event.target.value) })),
-            h('label', { key:'protocol', className:'ems-field' }, h('span', null, t('协议')),
-              h('select', { className:'ems-input', 'data-provider-field':'protocol', value:draft.protocol, disabled:Boolean(busy), onChange:event => field('protocol', event.target.value) },
-                DREAM_PROTOCOLS.map(([value, label]) => h('option', { key:value, value }, label)))),
+            h('div', { key:'protocol', className:'ems-field' }, h('span', null, t('协议')),
+              h(Select, { full:true, label:t('协议'), value:draft.protocol, disabled:Boolean(busy), onChange:value => field('protocol', value),
+                options:DREAM_PROTOCOLS.map(([value, label]) => ({ value, label })),
+                attrs:{ 'data-provider-field':'protocol' } })),
             h('label', { key:'base_url', className:'ems-field' }, h('span', null, 'Base URL'),
               h('input', { className:'ems-input', 'data-provider-field':'base_url', type:'url', value:draft.base_url, disabled:Boolean(busy), placeholder:'http://127.0.0.1:1234', onChange:event => field('base_url', event.target.value) })),
             h('label', { key:'api_key_env', className:'ems-field' }, h('span', null, t('API Key 环境变量')),
@@ -1904,9 +1907,10 @@ function createSpaces(React) {
               h('input', { className:'ems-input', 'data-provider-field':'context_tokens', type:'number', value:draft.context_tokens, disabled:Boolean(busy), min:512, step:1, onChange:event => field('context_tokens', event.target.value) })),
             h('label', { key:'max_output_tokens', className:'ems-field' }, h('span', null, t('最大输出 token')),
               h('input', { className:'ems-input', 'data-provider-field':'max_output_tokens', type:'number', value:draft.max_output_tokens, disabled:Boolean(busy), min:64, step:1, onChange:event => field('max_output_tokens', event.target.value) })),
-            h('label', { key:'reasoning_effort', className:'ems-field' }, h('span', null, t('默认思考强度')),
-              h('select', { className:'ems-input', 'data-provider-effort':'', value:draft.reasoning_effort || '', disabled:Boolean(busy), onChange:event => field('reasoning_effort', event.target.value) },
-                [['', t('默认')], ...DREAM_EFFORTS.map(([value, name]) => [value, t(name)])].map(([value, name]) => h('option', { key:value, value }, name))))),
+            h('div', { key:'reasoning_effort', className:'ems-field' }, h('span', null, t('默认思考强度')),
+              h(Select, { full:true, label:t('默认思考强度'), value:draft.reasoning_effort || '', disabled:Boolean(busy), onChange:value => field('reasoning_effort', value),
+                options:[['', t('默认')], ...DREAM_EFFORTS.map(([value, name]) => [value, t(name)])].map(([value, label]) => ({ value, label })),
+                attrs:{ 'data-provider-effort':'' } }))),
           h('div', { className:'ems-model-head' },
             h('span', { className:'ems-field-label' }, t('模型列表')),
             h('div', { className:'ems-inline-actions' },
@@ -1955,6 +1959,7 @@ function createSpaces(React) {
     const [form, setForm] = useState(null)
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState('')
+    const quickSaving = useRef(false)
     useEffect(() => {
       const data = view.data?.effective?.dreaming
       if (!data || form) return
@@ -2102,10 +2107,9 @@ function createSpaces(React) {
         ...(attrs.min !== undefined ? { min:attrs.min } : {}), ...(attrs.max !== undefined ? { max:attrs.max } : {}),
         ...(attrs.step !== undefined ? { step:attrs.step } : {}), ...(attrs.placeholder ? { placeholder:attrs.placeholder } : {}),
         onChange:event => change(event.target.value) }))
-    const selectField = (key, label, value, change, options, attrs = {}) => h('label', { key, className:'ems-field' },
+    const selectField = (key, label, value, change, options, attrs = {}) => h('div', { key, className:'ems-field' },
       h('span', null, label),
-      h('select', { className:'ems-input', value, disabled:busy, ...(attrs.attrs || {}), onChange:event => change(event.target.value) },
-        options.map(option => h('option', { key:option.value, value:option.value }, option.label))))
+      h(Select, { full:true, label, value, disabled:busy, options, onChange:change, attrs:attrs.attrs || {} }))
     const dreamGlide = useGlide()
     const buildDreamPayload = (sourceForm, overrideActiveValue, overrideDeepChoice) => {
       const providers = sourceForm.providers.map(dreamProviderFromConfig)
@@ -2155,7 +2159,7 @@ function createSpaces(React) {
       }
     }
     const quickSaveModels = async (nextActiveValue, nextDeepChoice) => {
-      if (!form) return
+      if (!form || busy || quickSaving.current) return
       setError('')
       const parsedActive = dreamChoiceRead(nextActiveValue, form.providers)
       const nextForm = {
@@ -2164,11 +2168,11 @@ function createSpaces(React) {
         deepChoice: nextDeepChoice,
       }
       const dreaming = buildDreamPayload(form, nextActiveValue, nextDeepChoice)
+      quickSaving.current = true
       setForm(nextForm)
-      setBusy(true)
       try { await api('config', { dreaming }); notify(t('已保存梦境模型配置')); view.reload() }
       catch (e) { setForm(form); setError(`${t('保存失败')}：${String(e.message || e)}`) }
-      finally { setBusy(false) }
+      finally { quickSaving.current = false }
     }
     const providerMode = form && form.providers.length > 0
     const activeOptions = form ? dreamModelOptions(form.providers, form.llm.provider_id, form.llm.model, t) : []
@@ -2200,8 +2204,9 @@ function createSpaces(React) {
           className:'ems-button strong', disabled:busy,
           onClick:event => { event.stopPropagation(); quickSaveModels(entry.value, form.deepChoice) },
         }) : null,
-        button(t(entry.isDeep ? '深度沿用' : '设为深度'), {
+        button(t(entry.isDeep ? '取消深度' : '设为深度'), {
           className:'ems-button', disabled:busy,
+          title:entry.isDeep ? t('取消独立深度模型，改回沿用常规模型') : undefined,
           onClick:event => { event.stopPropagation(); quickSaveModels(activeValue, entry.isDeep ? '__follow__' : entry.value) },
         })))
     return h(React.Fragment, null,
@@ -2250,7 +2255,7 @@ function createSpaces(React) {
                 h('textarea', { className:'ems-input ems-textarea', rows:3, maxLength:8000, value:form.custom_prompt, disabled:busy, spellCheck:false, onChange:event => field('custom_prompt', event.target.value) })))),
           error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
           h('div', { className:'ems-form-actions' },
-            button(t(busy ? '保存中' : '保存'), { className:'ems-button strong', disabled:busy, onClick:save })))))
+            button(t('保存'), { className:'ems-button strong', disabled:busy, onClick:save })))))
   }
   function DeepDreamDialog({ api, t, locale, notify, projects, config, close, done }) {
     const providers = Array.isArray(config?.providers) ? config.providers.map(dreamProviderFromConfig) : []
@@ -2350,9 +2355,8 @@ function createSpaces(React) {
           form.mode === 'range' ? h('label', { className:'ems-field' }, h('span', null, t('结束时间')),
             h('input', { className:'ems-input', type:'datetime-local', value:form.before, onChange:event => field('before', event.target.value) })) : null,
           showModelSelect
-            ? h('label', { className:'ems-field' }, h('span', null, t('本次模型')),
-                h('select', { className:'ems-input', 'data-deep-model-select':'', value:form.model, onChange:event => setModel(event.target.value) },
-                  modelOptions.map(option => h('option', { key:option.value, value:option.value }, option.label))))
+            ? h('div', { className:'ems-field' }, h('span', null, t('本次模型')),
+                h(Select, { full:true, label:t('本次模型'), value:form.model, options:modelOptions, disabled:busy, onChange:setModel, attrs:{ 'data-deep-model-select':'' } }))
             : h('label', { className:'ems-field' }, h('span', null, t('模型覆盖（可选）')),
                 h('input', { className:'ems-input', 'data-deep-model-input':'', type:'text', value:form.model,
                   placeholder:t('留空沿用当前模型'), onChange:event => setModel(event.target.value) })),
@@ -2500,6 +2504,7 @@ function createSpaces(React) {
     const [instSkipLlama, setInstSkipLlama] = useState(false)
     const [instForce, setInstForce] = useState(false)
     const instSeeded = useRef(false)
+    const chainSaving = useRef(false)
     const jobRunning = job?.state === 'running'
     const lastJobState = useRef('')
     const pollFailures = useRef(0)
@@ -2719,8 +2724,9 @@ function createSpaces(React) {
       finally { setBusy(false) }
     }
     const saveChain = async (nextChain, message = '已保存链路顺序') => {
+      if (busy || chainSaving.current) return
       setChainLocal(nextChain)
-      setBusy(true); setActionError('')
+      chainSaving.current = true; setActionError('')
       try {
         await api('config', { decision: { backends: nextChain } })
         notify(t(message))
@@ -2729,7 +2735,7 @@ function createSpaces(React) {
         setChainLocal(null)
         setActionError(String(error.message || error))
       } finally {
-        setBusy(false)
+        chainSaving.current = false
       }
     }
     const movePack = (fromName, toName) => {
@@ -3628,7 +3634,7 @@ function createSpaces(React) {
         space === 'settings' || transition?.from === 'settings' ? h('div', { ...pageProps('settings'), className:'ems-space-page' },
           h(SettingsSpace, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested, focusDreaming, mode, setTheme:setTheme || cycleTheme, openGuide })) : null))
   }
-  function Select({ label, value, options, onChange, disabled }) {
+  function Select({ label, value, options, onChange, disabled, full, id, attrs }) {
     const root = useRef(null), toggle = useRef(null), menu = useRef(null), pill = useRef(null)
     const [open, setOpen] = useState(false)
     const place = node => {
@@ -3670,11 +3676,11 @@ function createSpaces(React) {
       nodes[event.key === 'Home' ? 0 : event.key === 'End' ? nodes.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + nodes.length) % nodes.length]?.focus()
     }
     const current = options.find(option => option.value === value)
-    return h('div', { ref:root, className:'ems-select', onKeyDown:keys, onBlur:event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) } },
-      button(h(React.Fragment, null, current?.label || '', h('span', { 'aria-hidden':true }, '▾')), { ref:toggle, disabled, 'aria-expanded':open, 'aria-label':label ? `${label}: ${current?.label || ''}` : undefined, onClick:() => setOpen(!open) }),
+    return h('div', { ref:root, className:full ? 'ems-select ems-select-field' : 'ems-select', 'data-value':value ?? '', ...(attrs || {}), onKeyDown:keys, onBlur:event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) } },
+      button(h(React.Fragment, null, h('span', { className:'ems-select-text' }, current?.label || ''), h('span', { className:'ems-select-caret', 'aria-hidden':true }, '▾')), { ref:toggle, id, disabled, 'aria-expanded':open, 'aria-label':label ? `${label}: ${current?.label || ''}` : undefined, onClick:() => setOpen(!open) }),
       open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label },
         h('i', { ref:pill, className:'ems-select-pill', 'aria-hidden':true }),
-        options.map(option => button(option.label, { key:option.value, 'aria-pressed':option.value === value, disabled:option.disabled, onMouseEnter:event => place(event.currentTarget), onFocus:event => place(event.currentTarget), onClick:() => { onChange(option.value); close() } }))) : null)
+        options.map(option => button(option.label, { key:option.value, 'data-option-value':option.value, 'aria-pressed':option.value === value, disabled:option.disabled, onMouseEnter:event => place(event.currentTarget), onFocus:event => place(event.currentTarget), onClick:() => { onChange(option.value); close() } }))) : null)
   }
   function Collapsible({ title, defaultOpen = false, className = '', style, children, ...props }) {
     const [open, setOpen] = useState(Boolean(defaultOpen))

@@ -103,6 +103,13 @@ function mount(api, { mode = 'paper' } = {}) {
   }
   const setValue = async (element, value) => {
     assert.ok(element, 'value target exists')
+    if (element.classList?.contains('ems-select')) {
+      await click(element.querySelector(':scope > button'))
+      const option = [...element.querySelectorAll('.ems-select-list button')].find(node => node.dataset.optionValue === String(value))
+      assert.ok(option, `option ${value} exists in custom select`)
+      await click(option)
+      return
+    }
     const proto = element.tagName === 'SELECT' ? window.HTMLSelectElement.prototype
       : element.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype
     const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
@@ -302,8 +309,9 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
     assert.ok(!settings.textContent.includes('02 / MODELS'))
     assert.ok(!settings.textContent.includes('03 / BUDGET'))
     assert.ok(dreamConfig)
-    assert.equal(dreamConfig.querySelector('[data-dream-model-select]').value, 'local::local-model')
-    assert.equal(dreamConfig.querySelector('[data-deep-model-select]').value, '__follow__')
+    assert.equal(dreamConfig.querySelector('[data-dream-model-select]').dataset.value, 'local::local-model')
+    assert.equal(dreamConfig.querySelector('[data-deep-model-select]').dataset.value, '__follow__')
+    assert.equal(dreamConfig.querySelectorAll('select').length, 0, 'dream settings uses unified custom selects')
     const advanced = dreamConfig.querySelector('details.ems-advanced')
     assert.ok(advanced, 'advanced options are a details block')
     assert.equal(advanced.open, false, 'advanced options start collapsed')
@@ -320,10 +328,28 @@ test('four top-level spaces, consolidated Dreaming flow, and inline Settings con
     }
     // Every form control on the Settings page uses the unified form classes.
     assertUnifiedControls(settings, 'settings')
+    const rowButtons = scope => [...scope.querySelectorAll('[data-dream-model-row] button')]
+    assert.equal(rowButtons(dreamConfig).some(node => node.textContent.trim() === '深度沿用'), false, 'deep toggle wording avoids 深度沿用 ambiguity')
+    const deepRow = dreamConfig.querySelector('[data-dream-model-row="openai::gpt-5"]')
+    assert.ok(deepRow)
+    const setDeepBtn = [...deepRow.querySelectorAll('button')].find(node => node.textContent.trim() === '设为深度')
+    assert.ok(setDeepBtn, 'non-deep model row offers 设为深度')
+    const saveBtn = ui.button('保存', dreamConfig)
+    const savesBeforeQuick = calls.filter(call => call.route === 'config' && call.body).length
+    await ui.click(setDeepBtn)
+    await ui.waitFor(() => calls.filter(call => call.route === 'config' && call.body).length > savesBeforeQuick, 'quick set-deep saves config')
+    assert.equal(saveBtn.disabled, false, 'quick toggle does not disable bottom Save button')
+    assert.equal(saveBtn.textContent.trim(), '保存', 'quick toggle does not bounce Save button label')
+    await ui.waitFor(() => [...dreamConfig.querySelector('[data-dream-model-row="openai::gpt-5"]').querySelectorAll('button')].some(node => node.textContent.trim() === '取消深度'), 'active deep row switches to 取消深度')
+    const quickDeepBtn = [...dreamConfig.querySelector('[data-dream-model-row="openai::gpt-5"]').querySelectorAll('button')].find(node => node.textContent.trim() === '取消深度')
+    await ui.click(quickDeepBtn)
+    await ui.waitFor(() => [...dreamConfig.querySelector('[data-dream-model-row="openai::gpt-5"]').querySelectorAll('button')].some(node => node.textContent.trim() === '设为深度'), '取消深度 toggles back')
+    assert.equal(saveBtn.disabled, false, 'clearing deep does not disable bottom Save button')
+    assert.equal(saveBtn.textContent.trim(), '保存', 'clearing deep keeps Save button label stable')
     assert.ok(ui.button('保存', dreamConfig))
     await ui.click(ui.button('保存', dreamConfig))
     await ui.waitFor(() => calls.some(call => call.route === 'config' && call.body), 'config save sent')
-    const saved = calls.find(call => call.route === 'config' && call.body)
+    const saved = calls.filter(call => call.route === 'config' && call.body?.dreaming?.llm).at(-1)
     assert.equal(saved.body.dreaming.enabled, true)
     assert.equal(saved.body.dreaming.llm.provider_id, 'local')
     assert.equal(saved.body.dreaming.llm.model, 'local-model')
@@ -414,6 +440,7 @@ test('provider manager splits advanced fields from extra_body JSON, clears keys 
     assert.equal(managerDialog.closest('.ems-veil')?.closest('.ems-card'), null, 'provider manager veil is not nested in a card stacking context')
     assertUnifiedControls(manager, 'provider manager')
     assert.ok(manager.querySelector('[data-provider-id="local"]'))
+    assert.equal(managerDialog.querySelectorAll('select').length, 0, 'provider manager uses unified custom selects')
     assert.ok(manager.querySelector('[data-provider-id="openai"]').textContent.includes('已保存密钥'))
 
     // New endpoint: core fields + explicit advanced JSON validation.
@@ -525,7 +552,7 @@ test('provider manager splits advanced fields from extra_body JSON, clears keys 
     assert.equal(field('api_key').placeholder, '已保存，留空沿用')
     assert.equal(field('context_tokens').value, '262144')
     assert.equal(field('max_output_tokens').value, '32768')
-    assert.equal(form.querySelector('[data-provider-effort]').value, 'high')
+    assert.equal(form.querySelector('[data-provider-effort]').dataset.value, 'high')
     let providerSaves = calls.filter(call => call.route === 'config' && call.body?.dreaming?.providers).length
     await ui.click(form.querySelector('[data-provider-save]'))
     await ui.waitFor(() => calls.filter(call => call.route === 'config' && call.body?.dreaming?.providers).length > providerSaves, 'unchanged provider saved')
@@ -568,10 +595,10 @@ test('provider manager splits advanced fields from extra_body JSON, clears keys 
 
     dreamConfig = document.querySelector('[data-settings-section="dreaming"]')
     await ui.setValue(dreamConfig.querySelector('[data-dream-model-select]'), 'openai::gpt-5')
-    await ui.waitFor(() => dreamConfig.querySelectorAll('[data-effort-select]')[0].value === 'high', 'active provider effort default applied')
+    await ui.waitFor(() => dreamConfig.querySelectorAll('[data-effort-select]')[0].dataset.value === 'high', 'active provider effort default applied')
     await ui.setValue(dreamConfig.querySelectorAll('[data-effort-select]')[0], 'low')
     await ui.setValue(dreamConfig.querySelector('[data-deep-model-select]'), 'openai::gpt-5-mini')
-    await ui.waitFor(() => dreamConfig.querySelectorAll('[data-effort-select]')[1].value === 'high', 'deep provider effort default applied')
+    await ui.waitFor(() => dreamConfig.querySelectorAll('[data-effort-select]')[1].dataset.value === 'high', 'deep provider effort default applied')
     await ui.setValue(dreamConfig.querySelectorAll('[data-effort-select]')[1], 'xhigh')
     await ui.click(ui.button('保存', dreamConfig))
     await ui.waitFor(() => calls.filter(call => call.route === 'config' && call.body?.dreaming?.llm).length > 0, 'settings config saved')
@@ -628,10 +655,11 @@ test('Deep start dialog sends per-run provider, model and effort override', asyn
     const dialog = [...document.querySelectorAll('[role="dialog"]')].at(-1)
     assert.ok(dialog)
     const modelSelect = dialog.querySelector('[data-deep-model-select]')
-    assert.equal(modelSelect.value, '__follow__')
+    assert.equal(dialog.querySelectorAll('select').length, 0, 'deep start dialog uses unified custom selects')
+    assert.equal(modelSelect.dataset.value, '__follow__')
     await ui.setValue(modelSelect, 'openai::gpt-5-mini')
     const effort = dialog.querySelector('[data-effort-select]')
-    await ui.waitFor(() => effort.value === '', 'non-follow model allows explicit effort')
+    await ui.waitFor(() => effort.dataset.value === '', 'non-follow model allows explicit effort')
     await ui.setValue(effort, 'high')
     await ui.waitFor(() => calls.some(call => call.route === 'dream/estimate' && call.body.provider_id === 'openai'), 'estimate includes override')
     const estimate = calls.filter(call => call.route === 'dream/estimate' && call.body.provider_id === 'openai').at(-1)
