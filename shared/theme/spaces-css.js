@@ -504,10 +504,24 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-conversation-empty {padding:7px 2px; font-size:12px}
 .ems-provider-advanced .ems-field {margin:0 0 6px}
 .ems-provider-advanced-json {min-height:132px; font:11px/1.55 var(--em-mono)}
-.ems-subcard {border:1px solid var(--em-border); border-radius:13px; padding:11px; background:var(--em-surface); margin:0 0 10px; min-width:0}
-.ems-subcard-head {display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:9px}
-.ems-subcard-head h3 {margin:3px 0 0; font-size:14px; line-height:1.3}
+.ems-subcard {border:1px solid var(--em-border); border-radius:13px; padding:12px; background:var(--em-surface); margin:0 0 10px; min-width:0}
+.ems-subcard-head {display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px}
+.ems-subcard-head h3 {margin:2px 0 0; font-size:14px; line-height:1.3}
 .ems-subcard-head-right {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+.ems-status-pill {display:inline-flex; align-items:center; gap:6px; min-height:26px; padding:3px 10px; border-radius:999px; border:1px solid var(--em-border); background:var(--em-panel); font:500 11.5px/1.2 var(--em-sans,inherit); color:var(--em-text-secondary); white-space:nowrap; max-width:100%}
+.ems-status-pill[data-on] {border-color:color-mix(in srgb,var(--em-success) 38%,var(--em-border)); background:color-mix(in srgb,var(--em-success) 9%,var(--em-panel)); color:var(--em-text-primary)}
+.ems-status-pill-label {font-weight:600}
+.ems-status-pill-val {font:11px/1.2 var(--em-mono); color:var(--em-text-primary); background:color-mix(in srgb,var(--em-text-primary) 8%,transparent); border-radius:999px; padding:1px 6px; overflow:hidden; text-overflow:ellipsis; max-width:200px}
+.ems-status-pill-note {font-size:11px; color:var(--em-text-secondary)}
+.ems-toggle-pill {position:relative; display:inline-flex; align-items:center; gap:7px; min-height:26px; padding:2px 9px 2px 4px; border-radius:999px; border:1px solid var(--em-border); background:var(--em-panel); font:500 11.5px/1.2 var(--em-sans,inherit); color:var(--em-text-secondary); cursor:pointer; user-select:none; white-space:nowrap; transition:border-color 150ms,background-color 150ms,color 150ms}
+.ems-toggle-pill[data-on] {border-color:color-mix(in srgb,var(--em-success) 38%,var(--em-border)); background:color-mix(in srgb,var(--em-success) 9%,var(--em-panel)); color:var(--em-text-primary)}
+.ems-toggle-pill:hover {border-color:var(--em-border-hover)}
+.ems-toggle-pill:has(.ems-toggle-input:focus-visible) {outline:2px solid var(--em-accent); outline-offset:2px}
+.ems-toggle-input {position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; margin:0}
+.ems-toggle-track {position:relative; width:28px; height:16px; border-radius:999px; background:color-mix(in srgb,var(--em-text-primary) 16%,transparent); transition:background-color 180ms ease; flex:none}
+.ems-toggle-track::after {content:''; position:absolute; top:2px; left:2px; width:12px; height:12px; border-radius:50%; background:var(--em-text-secondary); transition:transform 180ms var(--ems-spring),background-color 180ms ease}
+.ems-toggle-pill[data-on] .ems-toggle-track {background:color-mix(in srgb,var(--em-success) 35%,transparent)}
+.ems-toggle-pill[data-on] .ems-toggle-track::after {transform:translateX(12px); background:var(--em-success)}
 .ems-node-stack {display:grid; gap:7px}
 .ems-node-row {position:relative; display:flex; align-items:center; gap:8px; border:1px solid var(--em-border); border-radius:13px; background:var(--em-panel); padding:7px 10px; overflow:hidden; transition:border-color 150ms,background-color 150ms,opacity 160ms,transform 150ms}
 .ems-node-row:hover {border-color:var(--em-border-hover); background:var(--em-surface)}
@@ -543,9 +557,14 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-check-input {width:16px; height:16px; margin:0; accent-color:var(--em-primary-bg); cursor:pointer}
 .ems-form-note {margin-top:6px}
 .ems-form-actions {display:flex; justify-content:flex-end; gap:7px; flex-wrap:wrap; margin-top:10px}
-.ems-advanced {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; padding:9px 11px; background:var(--em-panel)}
-.ems-advanced summary {cursor:pointer; font-weight:600; font-size:12px}
-.ems-advanced[open] summary {margin-bottom:9px}
+.ems-advanced {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; padding:0; background:var(--em-panel); transition:border-color 150ms}
+.ems-advanced:hover {border-color:var(--em-border-hover)}
+.ems-advanced > summary {list-style:none; display:flex; align-items:center; gap:7px; padding:9px 11px; cursor:pointer; font:600 12px/1.4 var(--em-sans,inherit); user-select:none; border-radius:12px}
+.ems-advanced > summary::-webkit-details-marker {display:none}
+.ems-advanced > summary::before {content:'▸'; display:inline-flex; align-items:center; justify-content:center; width:12px; font-size:10px; color:var(--em-text-secondary); flex:none; transition:transform 220ms cubic-bezier(.22,1,.36,1)}
+.ems-advanced > summary:hover {background:color-mix(in srgb,var(--em-text-primary) 4%,transparent)}
+.ems-advanced[open] > summary::before {transform:rotate(90deg)}
+.ems-advanced > :not(summary) {margin-inline:11px; margin-bottom:11px}
 @supports (interpolate-size: allow-keywords) {
   .ems-advanced {interpolate-size:allow-keywords}
   .ems-advanced::details-content {height:0; opacity:0; overflow:clip; transition:height 220ms cubic-bezier(.22,1,.36,1), opacity 180ms ease, content-visibility 220ms allow-discrete}
@@ -571,7 +590,7 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-install-progress {margin-top:10px; display:grid; gap:6px}
 .ems-install-bar {height:6px; border-radius:999px; background:var(--em-inset); border:1px solid var(--em-border); overflow:hidden}
 .ems-install-bar > i {display:block; height:100%; border-radius:999px; background:var(--em-accent); transition:width 220ms ease}
-.ems-dream-settings-card {margin-top:10px; background:var(--em-panel); transition:border-color 180ms,box-shadow 180ms}
+.ems-dream-settings-card {transition:border-color 180ms,box-shadow 180ms}
 .ems-dream-settings-card[data-focused] {border-color:color-mix(in srgb,var(--em-accent) 55%,var(--em-border)); box-shadow:0 0 0 3px color-mix(in srgb,var(--em-accent) 14%,transparent)}
 .ems-dream-settings-card > .ems-error {margin:8px 0}
 .ems-module-unconfigured {filter:saturate(.2); opacity:.68; transition:opacity 160ms,filter 160ms}

@@ -765,10 +765,24 @@ const eventmemTheme = (() => {
     .ems-conversation-empty {padding:7px 2px; font-size:12px}
     .ems-provider-advanced .ems-field {margin:0 0 6px}
     .ems-provider-advanced-json {min-height:132px; font:11px/1.55 var(--em-mono)}
-    .ems-subcard {border:1px solid var(--em-border); border-radius:13px; padding:11px; background:var(--em-surface); margin:0 0 10px; min-width:0}
-    .ems-subcard-head {display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:9px}
-    .ems-subcard-head h3 {margin:3px 0 0; font-size:14px; line-height:1.3}
+    .ems-subcard {border:1px solid var(--em-border); border-radius:13px; padding:12px; background:var(--em-surface); margin:0 0 10px; min-width:0}
+    .ems-subcard-head {display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px}
+    .ems-subcard-head h3 {margin:2px 0 0; font-size:14px; line-height:1.3}
     .ems-subcard-head-right {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+    .ems-status-pill {display:inline-flex; align-items:center; gap:6px; min-height:26px; padding:3px 10px; border-radius:999px; border:1px solid var(--em-border); background:var(--em-panel); font:500 11.5px/1.2 var(--em-sans,inherit); color:var(--em-text-secondary); white-space:nowrap; max-width:100%}
+    .ems-status-pill[data-on] {border-color:color-mix(in srgb,var(--em-success) 38%,var(--em-border)); background:color-mix(in srgb,var(--em-success) 9%,var(--em-panel)); color:var(--em-text-primary)}
+    .ems-status-pill-label {font-weight:600}
+    .ems-status-pill-val {font:11px/1.2 var(--em-mono); color:var(--em-text-primary); background:color-mix(in srgb,var(--em-text-primary) 8%,transparent); border-radius:999px; padding:1px 6px; overflow:hidden; text-overflow:ellipsis; max-width:200px}
+    .ems-status-pill-note {font-size:11px; color:var(--em-text-secondary)}
+    .ems-toggle-pill {position:relative; display:inline-flex; align-items:center; gap:7px; min-height:26px; padding:2px 9px 2px 4px; border-radius:999px; border:1px solid var(--em-border); background:var(--em-panel); font:500 11.5px/1.2 var(--em-sans,inherit); color:var(--em-text-secondary); cursor:pointer; user-select:none; white-space:nowrap; transition:border-color 150ms,background-color 150ms,color 150ms}
+    .ems-toggle-pill[data-on] {border-color:color-mix(in srgb,var(--em-success) 38%,var(--em-border)); background:color-mix(in srgb,var(--em-success) 9%,var(--em-panel)); color:var(--em-text-primary)}
+    .ems-toggle-pill:hover {border-color:var(--em-border-hover)}
+    .ems-toggle-pill:has(.ems-toggle-input:focus-visible) {outline:2px solid var(--em-accent); outline-offset:2px}
+    .ems-toggle-input {position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; margin:0}
+    .ems-toggle-track {position:relative; width:28px; height:16px; border-radius:999px; background:color-mix(in srgb,var(--em-text-primary) 16%,transparent); transition:background-color 180ms ease; flex:none}
+    .ems-toggle-track::after {content:''; position:absolute; top:2px; left:2px; width:12px; height:12px; border-radius:50%; background:var(--em-text-secondary); transition:transform 180ms var(--ems-spring),background-color 180ms ease}
+    .ems-toggle-pill[data-on] .ems-toggle-track {background:color-mix(in srgb,var(--em-success) 35%,transparent)}
+    .ems-toggle-pill[data-on] .ems-toggle-track::after {transform:translateX(12px); background:var(--em-success)}
     .ems-node-stack {display:grid; gap:7px}
     .ems-node-row {position:relative; display:flex; align-items:center; gap:8px; border:1px solid var(--em-border); border-radius:13px; background:var(--em-panel); padding:7px 10px; overflow:hidden; transition:border-color 150ms,background-color 150ms,opacity 160ms,transform 150ms}
     .ems-node-row:hover {border-color:var(--em-border-hover); background:var(--em-surface)}
@@ -804,9 +818,14 @@ const eventmemTheme = (() => {
     .ems-check-input {width:16px; height:16px; margin:0; accent-color:var(--em-primary-bg); cursor:pointer}
     .ems-form-note {margin-top:6px}
     .ems-form-actions {display:flex; justify-content:flex-end; gap:7px; flex-wrap:wrap; margin-top:10px}
-    .ems-advanced {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; padding:9px 11px; background:var(--em-panel)}
-    .ems-advanced summary {cursor:pointer; font-weight:600; font-size:12px}
-    .ems-advanced[open] summary {margin-bottom:9px}
+    .ems-advanced {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; padding:0; background:var(--em-panel); transition:border-color 150ms}
+    .ems-advanced:hover {border-color:var(--em-border-hover)}
+    .ems-advanced > summary {list-style:none; display:flex; align-items:center; gap:7px; padding:9px 11px; cursor:pointer; font:600 12px/1.4 var(--em-sans,inherit); user-select:none; border-radius:12px}
+    .ems-advanced > summary::-webkit-details-marker {display:none}
+    .ems-advanced > summary::before {content:'▸'; display:inline-flex; align-items:center; justify-content:center; width:12px; font-size:10px; color:var(--em-text-secondary); flex:none; transition:transform 220ms cubic-bezier(.22,1,.36,1)}
+    .ems-advanced > summary:hover {background:color-mix(in srgb,var(--em-text-primary) 4%,transparent)}
+    .ems-advanced[open] > summary::before {transform:rotate(90deg)}
+    .ems-advanced > :not(summary) {margin-inline:11px; margin-bottom:11px}
     @supports (interpolate-size: allow-keywords) {
       .ems-advanced {interpolate-size:allow-keywords}
       .ems-advanced::details-content {height:0; opacity:0; overflow:clip; transition:height 220ms cubic-bezier(.22,1,.36,1), opacity 180ms ease, content-visibility 220ms allow-discrete}
@@ -832,7 +851,7 @@ const eventmemTheme = (() => {
     .ems-install-progress {margin-top:10px; display:grid; gap:6px}
     .ems-install-bar {height:6px; border-radius:999px; background:var(--em-inset); border:1px solid var(--em-border); overflow:hidden}
     .ems-install-bar > i {display:block; height:100%; border-radius:999px; background:var(--em-accent); transition:width 220ms ease}
-    .ems-dream-settings-card {margin-top:10px; background:var(--em-panel); transition:border-color 180ms,box-shadow 180ms}
+    .ems-dream-settings-card {transition:border-color 180ms,box-shadow 180ms}
     .ems-dream-settings-card[data-focused] {border-color:color-mix(in srgb,var(--em-accent) 55%,var(--em-border)); box-shadow:0 0 0 3px color-mix(in srgb,var(--em-accent) 14%,transparent)}
     .ems-dream-settings-card > .ems-error {margin:8px 0}
     .ems-module-unconfigured {filter:saturate(.2); opacity:.68; transition:opacity 160ms,filter 160ms}
@@ -909,6 +928,10 @@ const eventmemTheme = (() => {
       '尚未配置梦境整理模型，请点击右上角「管理模型与端点」添加。':'No dreaming models configured yet. Click "Manage models & endpoints" to add one.',
       运行时已就绪:'Runtime ready', 运行时未安装:'Runtime not installed',
       语义搜索已就绪:'Semantic search ready', 语义搜索未就绪:'Semantic search not ready',
+      '本地语义搜索模型，用于向量召回':'Local semantic search model for vector recall',
+      '管理定期整理的常规与深度模型':'Manage regular and deep models for periodic dreaming',
+      已生效:'Active', 未生效:'Inactive', 已停用:'Disabled', 未选模型:'No model',
+      已开启:'Enabled', 未开启:'Off', 生效:'Active',
       '尚未安装本地 GGUF 模型，请点击右上角按钮安装。':'No local GGUF models installed yet. Click the button above to install.',
       管理:'Manage', 已保存梦境模型配置:'Dreaming model updated',
       已保存链路顺序:'Chain order saved', '拖动调整优先级，靠上优先':'Drag to reorder priority (top runs first)',
@@ -1311,6 +1334,12 @@ const eventmemTheme = (() => {
       const dim = (text, props = {}) => h('div', { className:'ems-dim', ...props }, text)
       const statusDot = (on, pulse = false) => h('i', { className:'ems-dot', 'data-on':on || undefined, 'data-pulse':pulse || undefined, 'aria-hidden':true })
       const statusMark = (on, pulse = false) => h('span', { className:'ems-status-mark', 'aria-hidden':true }, statusDot(on, pulse), h('i', { className:'ems-flow' }))
+      const statusPill = (on, label, { value, note, pulse = false, className = '' } = {}) =>
+        h('span', { className:`ems-status-pill${className ? ` ${className}` : ''}`, 'data-on':on || undefined },
+          statusDot(on, pulse),
+          h('span', { className:'ems-status-pill-label' }, label),
+          value ? h('code', { className:'ems-status-pill-val' }, value) : null,
+          note ? h('span', { className:'ems-status-pill-note' }, note) : null)
       const guardDate = (ts, loc, withTime = true) => ts == null ? '—' : new Date(ts * 1000).toLocaleString(loc, withTime ? undefined : { year:'numeric', month:'short', day:'numeric' })
       const number = (n, loc) => n == null ? '—' : Number(n).toLocaleString(loc)
       function relative(ts, loc, t) {
@@ -3073,6 +3102,7 @@ const eventmemTheme = (() => {
           : []
         const activeEntries = modelEntries.filter(entry => entry.isRegular || entry.isDeep).sort((a, b) => (a.isRegular ? -1 : 1) - (b.isRegular ? -1 : 1))
         const otherEntries = modelEntries.filter(entry => !entry.isRegular && !entry.isDeep)
+        const activeEntry = activeEntries.find(entry => entry.isRegular) || null
         const renderDreamModelRow = (entry, active) => h('div', {
           key:entry.value,
           className:`ems-node-row${active ? '' : ' is-disabled'}`,
@@ -3081,7 +3111,7 @@ const eventmemTheme = (() => {
         },
           h('button', { type:'button', className:'ems-node-main', onClick:() => onOpenProviders?.(form?.providers || [], applyProviders) },
             h('span', { className:'ems-node-title' },
-              statusDot(active),
+              statusDot(active && Boolean(form?.enabled)),
               h('strong', null, `${entry.provider.name} · ${entry.model}`),
               entry.isRegular ? h('span', { className:'ems-node-badge strong' }, t('常规')) : null,
               entry.isDeep ? h('span', { className:'ems-node-badge' }, t('深度')) : null),
@@ -3096,15 +3126,22 @@ const eventmemTheme = (() => {
               title:entry.isDeep ? t('取消独立深度模型，改回沿用常规模型') : undefined,
               onClick:event => { event.stopPropagation(); quickSaveModels(activeValue, entry.isDeep ? '__follow__' : entry.value) },
             })))
+        const dreamActiveModel = providerMode
+          ? (activeEntry ? `${activeEntry.provider.name} · ${activeEntry.model}` : (form?.llm?.model || ''))
+          : (form?.llm?.model || '')
+        const dreamOn = Boolean(form?.enabled && dreamActiveModel)
         return h(React.Fragment, null,
           h('section', { className:'ems-subcard ems-dream-settings-card', 'data-settings-section':'dreaming' },
             h('div', { className:'ems-subcard-head' },
-              h('div', { className:'ems-subcard-head-right' },
-                h('h3', { style:{ margin:0 } }, t('梦境整理')),
-                form ? h('label', { className:'ems-check', style:{ fontWeight:500 } },
-                  h('input', { type:'checkbox', className:'ems-check-input', checked:form.enabled, disabled:busy, onChange:event => field('enabled', event.target.checked) }),
-                  h('span', null, t('梦境整理'))) : null),
+              h('div', null,
+                h('h3', null, t('梦境整理')),
+                dim(t('管理定期整理的常规与深度模型'))),
               h('div', { className:'ems-subcard-head-right', 'data-provider-entry':'' },
+                form ? statusPill(dreamOn, !form.enabled ? t('已停用') : dreamActiveModel ? t('已生效') : t('未选模型'), { value:dreamOn ? dreamActiveModel : undefined }) : null,
+                form ? h('label', { className:'ems-check ems-toggle-pill', 'data-on':form.enabled || undefined },
+                  h('input', { type:'checkbox', role:'switch', className:'ems-check-input ems-toggle-input', 'aria-label':t('梦境整理'), checked:form.enabled, disabled:busy, onChange:event => field('enabled', event.target.checked) }),
+                  h('i', { className:'ems-toggle-track', 'aria-hidden':true }),
+                  h('span', null, t(form.enabled ? '已开启' : '未开启'))) : null,
                 form ? dim(`${form.providers.length} ${t('个端点')}`, { className:'ems-dim ems-provider-count' }) : null,
                 button(t('管理模型与端点'), { className:'ems-button', 'data-provider-manage':'', disabled:busy || !form, onClick:() => onOpenProviders?.(form?.providers || [], applyProviders) }))),
             h(DreamNotice, { views:[view], t, retry:view.reload }),
@@ -3641,6 +3678,7 @@ const eventmemTheme = (() => {
           Rim(), h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
         const renderPackRow = (pack, idx, enabled) => {
           const running = pack.name === live?.backend || pack.running === true
+          const isCurrent = enabled && (running || pack.name === active)
           const desc = [pack.protocol, pack.model].filter(Boolean).join(' · ') || pack.kind
           const cls = `ems-node-row${enabled ? '' : ' is-disabled'}${dragName === pack.name ? ' dragging' : ''}${dragOver === pack.name ? ' drag-over' : ''}`
           return h('div', {
@@ -3670,7 +3708,10 @@ const eventmemTheme = (() => {
             enabled ? h('span', { className:'ems-drag-handle', 'aria-hidden':true }, '⋮⋮') : null,
             h('span', { className:`ems-node-rank${enabled ? '' : ' muted'}` }, enabled ? String(idx + 1) : '—'),
             h('button', { type:'button', className:'ems-node-main', onClick:() => setDrawer({ id:`pack:${pack.name}`, title:pack.name, pack }) },
-              h('span', { className:'ems-node-title' }, statusDot(running), h('strong', null, pack.name)),
+              h('span', { className:'ems-node-title' },
+                statusDot(isCurrent, running),
+                h('strong', null, pack.name),
+                isCurrent ? h('span', { className:'ems-node-badge strong' }, t(running ? '运行中' : '生效')) : null),
               dim(desc)),
             h('div', { className:'ems-node-slide' },
               button(t(enabled ? '禁用' : '启用'), {
@@ -3712,16 +3753,15 @@ const eventmemTheme = (() => {
             h('div', { className:'ems-subcard-head' },
               h('div', null,
                 h('h3', null, 'Embedding'),
-                dim(embInfo.ready ? (embInfo.dir || embInfo.model || t('语义搜索已就绪')) : (embInfo.reason || t('语义搜索未就绪')))),
+                dim(t('本地语义搜索模型，用于向量召回'))),
               h('div', { className:'ems-subcard-head-right' },
-                h('span', { className:`ems-node-badge${embedReady ? ' strong' : ''}` },
-                  statusDot(embedReady), ' ', t(embedReady ? '已就绪' : '未就绪')))),
+                statusPill(embedReady, t(embedReady ? '已就绪' : '未就绪'), { value:embInfo.backend === 'openai' ? (embInfo.model || 'OpenAI') : 'Qwen3-0.6B' }))),
             h('div', { className:'ems-node-row', 'data-embed-model':embInfo.backend === 'openai' ? (embInfo.model || 'openai') : 'qwen3-0.6b' },
               h('div', { className:'ems-node-main', style:{ cursor:'default' } },
                 h('span', { className:'ems-node-title' },
                   statusDot(embedReady),
                   h('strong', null, embedTitle),
-                  h('span', { className:`ems-node-badge${embedReady ? ' strong' : ''}` }, t(embedReady ? '已就绪' : '未就绪'))),
+                  h('span', { className:'ems-node-badge' }, embInfo.backend === 'openai' ? 'OpenAI' : 'ONNX int8')),
                 dim(embInfo.ready
                   ? (embInfo.dir || embInfo.model || t('语义搜索已就绪'))
                   : (embInfo.reason || t('本地语义搜索模型（约 0.6 GB，可直接运行于 CPU）。'))))),
@@ -3739,8 +3779,7 @@ const eventmemTheme = (() => {
             h('div', { className:'ems-subcard-head' },
               h('div', null, h('h3', null, t('关系判边')), dim(t('拖动调整优先级，靠上优先'))),
               h('div', { className:'ems-subcard-head-right' },
-                h('div', { className:'ems-chain-state' }, statusDot(Boolean(active)), h('span', null, t('当前生效链路')),
-                  h('code', null, active || t('未选择')), active ? dim(t(live ? '当前轮' : '上次使用')) : null),
+                statusPill(Boolean(active), t(active ? (live ? '运行中' : '已生效') : '未生效'), { value:active || undefined, note:active ? t(live ? '当前轮' : '上次使用') : undefined, pulse:Boolean(live) }),
                 button(`+ ${t('新建后端')}`, { className:'ems-button', 'data-new-backend':'', onClick:() => setDrawer({ id:'backends', mode:'create', title:t('新建后端') }) }))),
             h('div', { className:'ems-node-stack', 'data-decision-list':'', ...nodeGlide.container },
               nodeGlide.pill,
@@ -3753,8 +3792,7 @@ const eventmemTheme = (() => {
             h(Collapsible, { className:'ems-local-decision', 'data-decision-local':'', title:h(React.Fragment, null,
               h('span', null, t('本地判别模型与运行时')),
               h('span', { className:'ems-inline-actions' },
-                h('span', { className:`ems-node-badge${llamaInfo.build ? ' strong' : ''}` },
-                  statusDot(Boolean(llamaInfo.build)), llamaInfo.build ? `llama.cpp ${llamaInfo.build}` : t('运行时未安装')),
+                statusPill(Boolean(llamaInfo.build), llamaInfo.build ? `llama.cpp ${llamaInfo.build}` : t('运行时未安装')),
                 h('span', { className:'ems-node-badge' }, `${localModels.length} GGUF`))) },
               h('div', { className:'ems-local-decision-body' },
                 dim(llamaInfo.build
@@ -3832,7 +3870,9 @@ const eventmemTheme = (() => {
             actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
             h('div', { className:'ems-service-grid' },
               h('div', { className:'ems-service-main' },
-                h('div', { className:'ems-engine-state' }, statusDot(Boolean(status) && !paused, Boolean(live)), t(!status ? '未连接' : paused ? '已暂停' : status.busy ? '运行中' : '空闲'), active ? h('code', null, active) : null, active ? dim(t(live ? '当前轮' : '上次使用')) : null, lifecycleLabel ? h('span', { className:'ems-dim ems-lifecycle', 'data-lifecycle':lifecycle.mode }, lifecycleLabel) : null),
+                h('div', { className:'ems-engine-state' },
+                  statusPill(Boolean(status) && !paused, t(!status ? '未连接' : paused ? '已暂停' : status.busy ? '运行中' : '空闲'), { value:active || undefined, note:active ? t(live ? '当前轮' : '上次使用') : undefined, pulse:Boolean(live) }),
+                  lifecycleLabel ? h('span', { className:'ems-dim ems-lifecycle', 'data-lifecycle':lifecycle.mode }, lifecycleLabel) : null),
                 h('div', { className:'ems-metrics' },
                   h('div', null, h('strong', null, number(status?.cursor?.events, locale)), dim(t('待判事件'))),
                   h('div', null, h('strong', null, live ? typeof live.pairs_planned === 'number' ? number(Math.max(0, live.pairs_planned - (live.pairs || 0)), locale) : '…' : '0'), dim(t('待判对数'))),

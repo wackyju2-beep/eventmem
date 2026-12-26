@@ -971,8 +971,11 @@ test('idle cursor is default, drag is grabbing, hover radial falloff keeps dista
   b.emit('pointermove', hx + 10, hy + 4)
   b.settle()
   assert.equal(b.canvas.style.cursor, 'pointer', 'nearby hover outside 7px exact radius still snaps and shows pointer')
-  const reticleCalls = lastPaint(b).filter(([op, , , , , , , style, width]) => op === 'arc' && width === 1.25 && style !== palette.core)
-  assert.ok(reticleCalls.some(([, , , r, , , , , , alpha]) => r >= 10 && alpha > .2), 'magnetic reticle paints around the locked star')
+  const reticleStrokes = lastPaint(b).filter(([op, style, width, alpha]) => op === 'stroke' && width === 1.25 && style !== palette.core && alpha > .2)
+  assert.ok(reticleStrokes.length >= 1, 'crosshair reticle strokes around the locked star')
+  const reticleIdx = lastPaint(b).findLastIndex(([op, , width]) => op === 'stroke' && width === 1.25)
+  const reticleLines = lastPaint(b).slice(Math.max(0, reticleIdx - 8), reticleIdx).filter(([op]) => op === 'lineTo')
+  assert.equal(reticleLines.length, 4, 'crosshair reticle draws 4 crisp short lines')
   const painted = stars()
   const near = painted.find(([, x, y]) => Math.hypot(x - hx, y - hy) < 25)
   const far = painted.find(([, x]) => x < hx - 100)
@@ -988,7 +991,7 @@ test('idle cursor is default, drag is grabbing, hover radial falloff keeps dista
   b.settle()
   assert.equal(b.canvas.style.cursor, 'default')
   assert.equal(b.frames.size, 0)
-  const afterLeaveReticle = lastPaint(b).filter(([op, , , , , , , , width]) => op === 'arc' && width === 1.25)
+  const afterLeaveReticle = lastPaint(b).filter(([op, , width]) => op === 'stroke' && width === 1.25)
   assert.equal(afterLeaveReticle.length, 0, 'reticle disappears after pointerleave settles')
 
   // Active drag switches cursor to grabbing.

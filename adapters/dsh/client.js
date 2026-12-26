@@ -759,10 +759,24 @@ const eventmemTheme = (() => {
     .ems-conversation-empty {padding:7px 2px; font-size:12px}
     .ems-provider-advanced .ems-field {margin:0 0 6px}
     .ems-provider-advanced-json {min-height:132px; font:11px/1.55 var(--em-mono)}
-    .ems-subcard {border:1px solid var(--em-border); border-radius:13px; padding:11px; background:var(--em-surface); margin:0 0 10px; min-width:0}
-    .ems-subcard-head {display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:9px}
-    .ems-subcard-head h3 {margin:3px 0 0; font-size:14px; line-height:1.3}
+    .ems-subcard {border:1px solid var(--em-border); border-radius:13px; padding:12px; background:var(--em-surface); margin:0 0 10px; min-width:0}
+    .ems-subcard-head {display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px}
+    .ems-subcard-head h3 {margin:2px 0 0; font-size:14px; line-height:1.3}
     .ems-subcard-head-right {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+    .ems-status-pill {display:inline-flex; align-items:center; gap:6px; min-height:26px; padding:3px 10px; border-radius:999px; border:1px solid var(--em-border); background:var(--em-panel); font:500 11.5px/1.2 var(--em-sans,inherit); color:var(--em-text-secondary); white-space:nowrap; max-width:100%}
+    .ems-status-pill[data-on] {border-color:color-mix(in srgb,var(--em-success) 38%,var(--em-border)); background:color-mix(in srgb,var(--em-success) 9%,var(--em-panel)); color:var(--em-text-primary)}
+    .ems-status-pill-label {font-weight:600}
+    .ems-status-pill-val {font:11px/1.2 var(--em-mono); color:var(--em-text-primary); background:color-mix(in srgb,var(--em-text-primary) 8%,transparent); border-radius:999px; padding:1px 6px; overflow:hidden; text-overflow:ellipsis; max-width:200px}
+    .ems-status-pill-note {font-size:11px; color:var(--em-text-secondary)}
+    .ems-toggle-pill {position:relative; display:inline-flex; align-items:center; gap:7px; min-height:26px; padding:2px 9px 2px 4px; border-radius:999px; border:1px solid var(--em-border); background:var(--em-panel); font:500 11.5px/1.2 var(--em-sans,inherit); color:var(--em-text-secondary); cursor:pointer; user-select:none; white-space:nowrap; transition:border-color 150ms,background-color 150ms,color 150ms}
+    .ems-toggle-pill[data-on] {border-color:color-mix(in srgb,var(--em-success) 38%,var(--em-border)); background:color-mix(in srgb,var(--em-success) 9%,var(--em-panel)); color:var(--em-text-primary)}
+    .ems-toggle-pill:hover {border-color:var(--em-border-hover)}
+    .ems-toggle-pill:has(.ems-toggle-input:focus-visible) {outline:2px solid var(--em-accent); outline-offset:2px}
+    .ems-toggle-input {position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; margin:0}
+    .ems-toggle-track {position:relative; width:28px; height:16px; border-radius:999px; background:color-mix(in srgb,var(--em-text-primary) 16%,transparent); transition:background-color 180ms ease; flex:none}
+    .ems-toggle-track::after {content:''; position:absolute; top:2px; left:2px; width:12px; height:12px; border-radius:50%; background:var(--em-text-secondary); transition:transform 180ms var(--ems-spring),background-color 180ms ease}
+    .ems-toggle-pill[data-on] .ems-toggle-track {background:color-mix(in srgb,var(--em-success) 35%,transparent)}
+    .ems-toggle-pill[data-on] .ems-toggle-track::after {transform:translateX(12px); background:var(--em-success)}
     .ems-node-stack {display:grid; gap:7px}
     .ems-node-row {position:relative; display:flex; align-items:center; gap:8px; border:1px solid var(--em-border); border-radius:13px; background:var(--em-panel); padding:7px 10px; overflow:hidden; transition:border-color 150ms,background-color 150ms,opacity 160ms,transform 150ms}
     .ems-node-row:hover {border-color:var(--em-border-hover); background:var(--em-surface)}
@@ -798,9 +812,14 @@ const eventmemTheme = (() => {
     .ems-check-input {width:16px; height:16px; margin:0; accent-color:var(--em-primary-bg); cursor:pointer}
     .ems-form-note {margin-top:6px}
     .ems-form-actions {display:flex; justify-content:flex-end; gap:7px; flex-wrap:wrap; margin-top:10px}
-    .ems-advanced {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; padding:9px 11px; background:var(--em-panel)}
-    .ems-advanced summary {cursor:pointer; font-weight:600; font-size:12px}
-    .ems-advanced[open] summary {margin-bottom:9px}
+    .ems-advanced {margin:9px 0; border:1px solid var(--em-border); border-radius:12px; padding:0; background:var(--em-panel); transition:border-color 150ms}
+    .ems-advanced:hover {border-color:var(--em-border-hover)}
+    .ems-advanced > summary {list-style:none; display:flex; align-items:center; gap:7px; padding:9px 11px; cursor:pointer; font:600 12px/1.4 var(--em-sans,inherit); user-select:none; border-radius:12px}
+    .ems-advanced > summary::-webkit-details-marker {display:none}
+    .ems-advanced > summary::before {content:'▸'; display:inline-flex; align-items:center; justify-content:center; width:12px; font-size:10px; color:var(--em-text-secondary); flex:none; transition:transform 220ms cubic-bezier(.22,1,.36,1)}
+    .ems-advanced > summary:hover {background:color-mix(in srgb,var(--em-text-primary) 4%,transparent)}
+    .ems-advanced[open] > summary::before {transform:rotate(90deg)}
+    .ems-advanced > :not(summary) {margin-inline:11px; margin-bottom:11px}
     @supports (interpolate-size: allow-keywords) {
       .ems-advanced {interpolate-size:allow-keywords}
       .ems-advanced::details-content {height:0; opacity:0; overflow:clip; transition:height 220ms cubic-bezier(.22,1,.36,1), opacity 180ms ease, content-visibility 220ms allow-discrete}
@@ -826,7 +845,7 @@ const eventmemTheme = (() => {
     .ems-install-progress {margin-top:10px; display:grid; gap:6px}
     .ems-install-bar {height:6px; border-radius:999px; background:var(--em-inset); border:1px solid var(--em-border); overflow:hidden}
     .ems-install-bar > i {display:block; height:100%; border-radius:999px; background:var(--em-accent); transition:width 220ms ease}
-    .ems-dream-settings-card {margin-top:10px; background:var(--em-panel); transition:border-color 180ms,box-shadow 180ms}
+    .ems-dream-settings-card {transition:border-color 180ms,box-shadow 180ms}
     .ems-dream-settings-card[data-focused] {border-color:color-mix(in srgb,var(--em-accent) 55%,var(--em-border)); box-shadow:0 0 0 3px color-mix(in srgb,var(--em-accent) 14%,transparent)}
     .ems-dream-settings-card > .ems-error {margin:8px 0}
     .ems-module-unconfigured {filter:saturate(.2); opacity:.68; transition:opacity 160ms,filter 160ms}
@@ -903,6 +922,10 @@ const eventmemTheme = (() => {
       '尚未配置梦境整理模型，请点击右上角「管理模型与端点」添加。':'No dreaming models configured yet. Click "Manage models & endpoints" to add one.',
       运行时已就绪:'Runtime ready', 运行时未安装:'Runtime not installed',
       语义搜索已就绪:'Semantic search ready', 语义搜索未就绪:'Semantic search not ready',
+      '本地语义搜索模型，用于向量召回':'Local semantic search model for vector recall',
+      '管理定期整理的常规与深度模型':'Manage regular and deep models for periodic dreaming',
+      已生效:'Active', 未生效:'Inactive', 已停用:'Disabled', 未选模型:'No model',
+      已开启:'Enabled', 未开启:'Off', 生效:'Active',
       '尚未安装本地 GGUF 模型，请点击右上角按钮安装。':'No local GGUF models installed yet. Click the button above to install.',
       管理:'Manage', 已保存梦境模型配置:'Dreaming model updated',
       已保存链路顺序:'Chain order saved', '拖动调整优先级，靠上优先':'Drag to reorder priority (top runs first)',
@@ -1305,6 +1328,12 @@ const eventmemTheme = (() => {
       const dim = (text, props = {}) => h('div', { className:'ems-dim', ...props }, text)
       const statusDot = (on, pulse = false) => h('i', { className:'ems-dot', 'data-on':on || undefined, 'data-pulse':pulse || undefined, 'aria-hidden':true })
       const statusMark = (on, pulse = false) => h('span', { className:'ems-status-mark', 'aria-hidden':true }, statusDot(on, pulse), h('i', { className:'ems-flow' }))
+      const statusPill = (on, label, { value, note, pulse = false, className = '' } = {}) =>
+        h('span', { className:`ems-status-pill${className ? ` ${className}` : ''}`, 'data-on':on || undefined },
+          statusDot(on, pulse),
+          h('span', { className:'ems-status-pill-label' }, label),
+          value ? h('code', { className:'ems-status-pill-val' }, value) : null,
+          note ? h('span', { className:'ems-status-pill-note' }, note) : null)
       const guardDate = (ts, loc, withTime = true) => ts == null ? '—' : new Date(ts * 1000).toLocaleString(loc, withTime ? undefined : { year:'numeric', month:'short', day:'numeric' })
       const number = (n, loc) => n == null ? '—' : Number(n).toLocaleString(loc)
       function relative(ts, loc, t) {
@@ -3067,6 +3096,7 @@ const eventmemTheme = (() => {
           : []
         const activeEntries = modelEntries.filter(entry => entry.isRegular || entry.isDeep).sort((a, b) => (a.isRegular ? -1 : 1) - (b.isRegular ? -1 : 1))
         const otherEntries = modelEntries.filter(entry => !entry.isRegular && !entry.isDeep)
+        const activeEntry = activeEntries.find(entry => entry.isRegular) || null
         const renderDreamModelRow = (entry, active) => h('div', {
           key:entry.value,
           className:`ems-node-row${active ? '' : ' is-disabled'}`,
@@ -3075,7 +3105,7 @@ const eventmemTheme = (() => {
         },
           h('button', { type:'button', className:'ems-node-main', onClick:() => onOpenProviders?.(form?.providers || [], applyProviders) },
             h('span', { className:'ems-node-title' },
-              statusDot(active),
+              statusDot(active && Boolean(form?.enabled)),
               h('strong', null, `${entry.provider.name} · ${entry.model}`),
               entry.isRegular ? h('span', { className:'ems-node-badge strong' }, t('常规')) : null,
               entry.isDeep ? h('span', { className:'ems-node-badge' }, t('深度')) : null),
@@ -3090,15 +3120,22 @@ const eventmemTheme = (() => {
               title:entry.isDeep ? t('取消独立深度模型，改回沿用常规模型') : undefined,
               onClick:event => { event.stopPropagation(); quickSaveModels(activeValue, entry.isDeep ? '__follow__' : entry.value) },
             })))
+        const dreamActiveModel = providerMode
+          ? (activeEntry ? `${activeEntry.provider.name} · ${activeEntry.model}` : (form?.llm?.model || ''))
+          : (form?.llm?.model || '')
+        const dreamOn = Boolean(form?.enabled && dreamActiveModel)
         return h(React.Fragment, null,
           h('section', { className:'ems-subcard ems-dream-settings-card', 'data-settings-section':'dreaming' },
             h('div', { className:'ems-subcard-head' },
-              h('div', { className:'ems-subcard-head-right' },
-                h('h3', { style:{ margin:0 } }, t('梦境整理')),
-                form ? h('label', { className:'ems-check', style:{ fontWeight:500 } },
-                  h('input', { type:'checkbox', className:'ems-check-input', checked:form.enabled, disabled:busy, onChange:event => field('enabled', event.target.checked) }),
-                  h('span', null, t('梦境整理'))) : null),
+              h('div', null,
+                h('h3', null, t('梦境整理')),
+                dim(t('管理定期整理的常规与深度模型'))),
               h('div', { className:'ems-subcard-head-right', 'data-provider-entry':'' },
+                form ? statusPill(dreamOn, !form.enabled ? t('已停用') : dreamActiveModel ? t('已生效') : t('未选模型'), { value:dreamOn ? dreamActiveModel : undefined }) : null,
+                form ? h('label', { className:'ems-check ems-toggle-pill', 'data-on':form.enabled || undefined },
+                  h('input', { type:'checkbox', role:'switch', className:'ems-check-input ems-toggle-input', 'aria-label':t('梦境整理'), checked:form.enabled, disabled:busy, onChange:event => field('enabled', event.target.checked) }),
+                  h('i', { className:'ems-toggle-track', 'aria-hidden':true }),
+                  h('span', null, t(form.enabled ? '已开启' : '未开启'))) : null,
                 form ? dim(`${form.providers.length} ${t('个端点')}`, { className:'ems-dim ems-provider-count' }) : null,
                 button(t('管理模型与端点'), { className:'ems-button', 'data-provider-manage':'', disabled:busy || !form, onClick:() => onOpenProviders?.(form?.providers || [], applyProviders) }))),
             h(DreamNotice, { views:[view], t, retry:view.reload }),
@@ -3635,6 +3672,7 @@ const eventmemTheme = (() => {
           Rim(), h('small', null, type, statusDot(on)), h('strong', null, title), dim(desc))
         const renderPackRow = (pack, idx, enabled) => {
           const running = pack.name === live?.backend || pack.running === true
+          const isCurrent = enabled && (running || pack.name === active)
           const desc = [pack.protocol, pack.model].filter(Boolean).join(' · ') || pack.kind
           const cls = `ems-node-row${enabled ? '' : ' is-disabled'}${dragName === pack.name ? ' dragging' : ''}${dragOver === pack.name ? ' drag-over' : ''}`
           return h('div', {
@@ -3664,7 +3702,10 @@ const eventmemTheme = (() => {
             enabled ? h('span', { className:'ems-drag-handle', 'aria-hidden':true }, '⋮⋮') : null,
             h('span', { className:`ems-node-rank${enabled ? '' : ' muted'}` }, enabled ? String(idx + 1) : '—'),
             h('button', { type:'button', className:'ems-node-main', onClick:() => setDrawer({ id:`pack:${pack.name}`, title:pack.name, pack }) },
-              h('span', { className:'ems-node-title' }, statusDot(running), h('strong', null, pack.name)),
+              h('span', { className:'ems-node-title' },
+                statusDot(isCurrent, running),
+                h('strong', null, pack.name),
+                isCurrent ? h('span', { className:'ems-node-badge strong' }, t(running ? '运行中' : '生效')) : null),
               dim(desc)),
             h('div', { className:'ems-node-slide' },
               button(t(enabled ? '禁用' : '启用'), {
@@ -3706,16 +3747,15 @@ const eventmemTheme = (() => {
             h('div', { className:'ems-subcard-head' },
               h('div', null,
                 h('h3', null, 'Embedding'),
-                dim(embInfo.ready ? (embInfo.dir || embInfo.model || t('语义搜索已就绪')) : (embInfo.reason || t('语义搜索未就绪')))),
+                dim(t('本地语义搜索模型，用于向量召回'))),
               h('div', { className:'ems-subcard-head-right' },
-                h('span', { className:`ems-node-badge${embedReady ? ' strong' : ''}` },
-                  statusDot(embedReady), ' ', t(embedReady ? '已就绪' : '未就绪')))),
+                statusPill(embedReady, t(embedReady ? '已就绪' : '未就绪'), { value:embInfo.backend === 'openai' ? (embInfo.model || 'OpenAI') : 'Qwen3-0.6B' }))),
             h('div', { className:'ems-node-row', 'data-embed-model':embInfo.backend === 'openai' ? (embInfo.model || 'openai') : 'qwen3-0.6b' },
               h('div', { className:'ems-node-main', style:{ cursor:'default' } },
                 h('span', { className:'ems-node-title' },
                   statusDot(embedReady),
                   h('strong', null, embedTitle),
-                  h('span', { className:`ems-node-badge${embedReady ? ' strong' : ''}` }, t(embedReady ? '已就绪' : '未就绪'))),
+                  h('span', { className:'ems-node-badge' }, embInfo.backend === 'openai' ? 'OpenAI' : 'ONNX int8')),
                 dim(embInfo.ready
                   ? (embInfo.dir || embInfo.model || t('语义搜索已就绪'))
                   : (embInfo.reason || t('本地语义搜索模型（约 0.6 GB，可直接运行于 CPU）。'))))),
@@ -3733,8 +3773,7 @@ const eventmemTheme = (() => {
             h('div', { className:'ems-subcard-head' },
               h('div', null, h('h3', null, t('关系判边')), dim(t('拖动调整优先级，靠上优先'))),
               h('div', { className:'ems-subcard-head-right' },
-                h('div', { className:'ems-chain-state' }, statusDot(Boolean(active)), h('span', null, t('当前生效链路')),
-                  h('code', null, active || t('未选择')), active ? dim(t(live ? '当前轮' : '上次使用')) : null),
+                statusPill(Boolean(active), t(active ? (live ? '运行中' : '已生效') : '未生效'), { value:active || undefined, note:active ? t(live ? '当前轮' : '上次使用') : undefined, pulse:Boolean(live) }),
                 button(`+ ${t('新建后端')}`, { className:'ems-button', 'data-new-backend':'', onClick:() => setDrawer({ id:'backends', mode:'create', title:t('新建后端') }) }))),
             h('div', { className:'ems-node-stack', 'data-decision-list':'', ...nodeGlide.container },
               nodeGlide.pill,
@@ -3747,8 +3786,7 @@ const eventmemTheme = (() => {
             h(Collapsible, { className:'ems-local-decision', 'data-decision-local':'', title:h(React.Fragment, null,
               h('span', null, t('本地判别模型与运行时')),
               h('span', { className:'ems-inline-actions' },
-                h('span', { className:`ems-node-badge${llamaInfo.build ? ' strong' : ''}` },
-                  statusDot(Boolean(llamaInfo.build)), llamaInfo.build ? `llama.cpp ${llamaInfo.build}` : t('运行时未安装')),
+                statusPill(Boolean(llamaInfo.build), llamaInfo.build ? `llama.cpp ${llamaInfo.build}` : t('运行时未安装')),
                 h('span', { className:'ems-node-badge' }, `${localModels.length} GGUF`))) },
               h('div', { className:'ems-local-decision-body' },
                 dim(llamaInfo.build
@@ -3826,7 +3864,9 @@ const eventmemTheme = (() => {
             actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
             h('div', { className:'ems-service-grid' },
               h('div', { className:'ems-service-main' },
-                h('div', { className:'ems-engine-state' }, statusDot(Boolean(status) && !paused, Boolean(live)), t(!status ? '未连接' : paused ? '已暂停' : status.busy ? '运行中' : '空闲'), active ? h('code', null, active) : null, active ? dim(t(live ? '当前轮' : '上次使用')) : null, lifecycleLabel ? h('span', { className:'ems-dim ems-lifecycle', 'data-lifecycle':lifecycle.mode }, lifecycleLabel) : null),
+                h('div', { className:'ems-engine-state' },
+                  statusPill(Boolean(status) && !paused, t(!status ? '未连接' : paused ? '已暂停' : status.busy ? '运行中' : '空闲'), { value:active || undefined, note:active ? t(live ? '当前轮' : '上次使用') : undefined, pulse:Boolean(live) }),
+                  lifecycleLabel ? h('span', { className:'ems-dim ems-lifecycle', 'data-lifecycle':lifecycle.mode }, lifecycleLabel) : null),
                 h('div', { className:'ems-metrics' },
                   h('div', null, h('strong', null, number(status?.cursor?.events, locale)), dim(t('待判事件'))),
                   h('div', null, h('strong', null, live ? typeof live.pairs_planned === 'number' ? number(Math.max(0, live.pairs_planned - (live.pairs || 0)), locale) : '…' : '0'), dim(t('待判对数'))),
@@ -5468,25 +5508,19 @@ const { createGraphPage } = (() => {
       if (!reticle || reticle.alpha <= .01) return
       const { x, y, r, alpha, locked } = reticle
       const color = reticle.color || palette.accent || palette.text
+      const inner = r + 3.2 + (1 - locked) * 3.8
+      const len = 3.2 + locked * 1.8
       ctx.save()
       ctx.strokeStyle = color
       ctx.lineCap = 'round'
       ctx.lineWidth = 1.25
-      ctx.globalAlpha = alpha * (.28 + .54 * locked)
+      ctx.globalAlpha = alpha * (.32 + .56 * locked)
       ctx.beginPath()
-      for (let i = 0; i < 4; i++) {
-        const a = i * Math.PI / 2 + Math.PI / 4 - .36
-        ctx.moveTo(x + r * Math.cos(a), y + r * Math.sin(a))
-        ctx.arc(x, y, r, a, a + .72)
-      }
+      ctx.moveTo(x, y - inner); ctx.lineTo(x, y - inner - len)
+      ctx.moveTo(x, y + inner); ctx.lineTo(x, y + inner + len)
+      ctx.moveTo(x - inner, y); ctx.lineTo(x - inner - len, y)
+      ctx.moveTo(x + inner, y); ctx.lineTo(x + inner + len, y)
       ctx.stroke()
-      if (locked > .05) {
-        ctx.lineWidth = .9
-        ctx.globalAlpha = alpha * .24 * locked
-        ctx.beginPath()
-        ctx.arc(x, y, r + 4.5, 0, TAU)
-        ctx.stroke()
-      }
       ctx.restore()
     }
 
@@ -6346,7 +6380,7 @@ const { createGraphPage } = (() => {
         let targetReticle = { x: 0, y: 0, r: 10, alpha: 0, locked: 0, color: null }
         if (hoverVisible) {
           const pt = projectStar(hoverStar, focusGroupNow, viewNow, effectsNow)
-          const r = focusStarRadius(hoverStar) * (1 + .12 * (hoverWeights.get(hoverId) || 0)) + 6
+          const r = focusStarRadius(hoverStar) * (1 + .12 * (hoverWeights.get(hoverId) || 0)) + 1.6
           targetSpot = 1
           targetSpotPos = pt
           targetReticle = { x: pt.x, y: pt.y, r, alpha: 1, locked: 1, color: palette.gems?.[hoverStar.kind] || palette.accent || palette.text }
@@ -6363,7 +6397,7 @@ const { createGraphPage } = (() => {
             const nearStar = layout.byId.get(near.id)
             targetReticle = {
               x: sx, y: sy,
-              r: focusStarRadius(nearStar) + 9 - 3 * prox,
+              r: focusStarRadius(nearStar) + 2,
               alpha: .38 * prox, locked: 0,
               color: palette.accent || palette.text,
             }
@@ -7462,11 +7496,15 @@ const { createGraphPage } = (() => {
       overscroll-behavior: contain;
       pointer-events: auto;
       transition: inline-size 240ms var(--ems-fluid, cubic-bezier(.25, .8, .25, 1));
+    }
+    .em-atlas-inspector[data-enter='slide'] {
       animation: em-atlas-inspector-in 260ms cubic-bezier(.16, 1, .3, 1) both;
     }
     .em-atlas-compare {
       z-index: 1;
-      animation-name: em-atlas-compare-in;
+    }
+    .em-atlas-compare[data-enter='slide'] {
+      animation: em-atlas-compare-in 220ms cubic-bezier(.16, 1, .3, 1) both;
     }
     .em-atlas-panels:has(> .em-atlas-compare) > :is(.em-atlas-inspector, .em-atlas-compare) {
       inline-size: min(320px, calc((100cqi - 76px) / 2));
@@ -7475,12 +7513,6 @@ const { createGraphPage } = (() => {
     .em-atlas-compare[data-open='false'] {
       animation: em-atlas-inspector-out 180ms cubic-bezier(.16, 1, .3, 1) both;
       pointer-events: none;
-    }
-    .em-atlas-inspector[data-morph='expand'] {
-      animation: none !important;
-    }
-    .em-atlas-inspector[data-morph='expand'] .em-ins-body > :not(.em-ins-prose) {
-      animation: em-atlas-morph-content 240ms ease both;
     }
     .em-atlas-peek {
       align-self: end;
@@ -7554,18 +7586,6 @@ const { createGraphPage } = (() => {
     @keyframes em-atlas-inspector-out {
       from { opacity: 1; transform: translate3d(0, 0, 0); }
       to { opacity: 0; transform: translate3d(24px, 0, 0); }
-    }
-    @keyframes em-atlas-swap-to-right {
-      from { opacity: .92; transform: translate3d(calc(-100% - 10px), 0, 0); }
-      to { opacity: 1; transform: translate3d(0, 0, 0); }
-    }
-    @keyframes em-atlas-swap-to-left {
-      from { opacity: .92; transform: translate3d(calc(100% + 10px), 0, 0); }
-      to { opacity: 1; transform: translate3d(0, 0, 0); }
-    }
-    @keyframes em-atlas-morph-content {
-      from { opacity: 0; transform: translate3d(0, 4px, 0); }
-      to { opacity: 1; transform: none; }
     }
     @keyframes em-atlas-sheet-in {
       from { opacity: 0; transform: translateY(12px); }
@@ -7760,12 +7780,13 @@ const { createGraphPage } = (() => {
     .em-atlas[data-view='chart'] > .em-atlas-panels > .em-atlas-preview {
       position: relative;
       z-index: 2;
-      display: grid;
-      gap: 6px;
+      display: flex;
+      flex-direction: column;
       inline-size: min(320px, calc(100cqi - 56px));
       max-inline-size: 100%;
       min-inline-size: 0;
-      padding: 12px 14px;
+      padding: 0;
+      overflow: hidden;
       border: 1px solid var(--em-border);
       border-radius: 16px;
       background: var(--em-glass-bg);
@@ -7786,41 +7807,51 @@ const { createGraphPage } = (() => {
     @media (prefers-reduced-motion: reduce) {
       .em-atlas[data-view='chart'] > .em-atlas-panels > .em-atlas-preview { transition: none; }
     }
-    .em-atlas-preview-meta {
+    .em-atlas-preview-head {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 3px 7px;
+      gap: 8px;
       min-inline-size: 0;
+      padding: 10px 14px;
+      border-block-end: 1px solid var(--em-border);
     }
-    .em-atlas-preview-meta > i {
-      flex: none;
-      inline-size: 7px;
-      block-size: 7px;
-      border-radius: 50%;
-      background: var(--em-atlas-kind, var(--em-accent));
-    }
-    .em-atlas-preview-meta > strong, .em-atlas-preview-meta > time {
+    .em-atlas-preview-id {
       font-family: var(--em-mono);
       font-variant-numeric: tabular-nums;
+      font-size: 16px;
+      font-weight: 650;
       white-space: nowrap;
     }
-    .em-atlas-preview-meta > time { margin-inline-start: auto; color: var(--em-text-secondary); font-size: 11px; }
+    .em-atlas-preview-time {
+      margin-inline-start: auto;
+      color: var(--em-text-secondary);
+      font-family: var(--em-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 11px;
+      white-space: nowrap;
+    }
     .em-atlas-preview-kind {
-      color: color-mix(in srgb, var(--em-atlas-kind, var(--em-accent)) 74%, var(--em-text-primary));
+      padding: 1px 6px;
+      border-radius: 99px;
+      color: var(--em-text-primary);
+      background: color-mix(in srgb, var(--em-atlas-kind, var(--em-accent)) 18%, var(--em-surface));
       font-size: 12px;
+      white-space: nowrap;
     }
     .em-atlas-preview-body {
       display: -webkit-box;
       margin: 0;
+      padding: 12px 14px 10px;
       overflow: hidden;
       overflow-wrap: anywhere;
+      white-space: pre-wrap;
+      line-height: 1.68;
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 4;
     }
     .em-atlas-preview-foot {
       margin: 0;
-      padding-block-start: 5px;
+      padding: 8px 14px 10px;
       border-block-start: 1px solid var(--em-border);
       color: var(--em-text-secondary);
       font-size: 11px;
@@ -8574,10 +8605,10 @@ const { createGraphPage } = (() => {
           'aria-hidden': true,
           'data-kind': KIND_SLUG[M.KINDS.indexOf(display.kind)],
         },
-        h('div', { className: 'em-atlas-preview-meta' }, h('i'),
-          h('strong', { className: 'em-atlas-mono' }, `#${display.id}`),
+        h('div', { className: 'em-atlas-preview-head' },
+          h('strong', { className: 'em-atlas-preview-id em-atlas-mono' }, `#${display.id}`),
           h('span', { className: 'em-atlas-preview-kind' }, t(display.kind)),
-          h('time', { className: 'em-atlas-mono' }, M.stamp(display.ts))),
+          h('time', { className: 'em-atlas-preview-time em-atlas-mono' }, M.stamp(display.ts))),
         h('p', { className: 'em-atlas-preview-body' }, display.text),
         h('div', { className: 'em-atlas-preview-foot' }, mono(related), ' ', t('条显式关联')))
       }
@@ -8658,14 +8689,17 @@ const { createGraphPage } = (() => {
         }, [newHighlight])
         const [hoverAnchor, setHoverAnchor] = useState(null)
         const [pinnedCompareId, setPinnedCompareId] = useState(null)
-        const [swapAnim, setSwapAnim] = useState(null)
-        const [morphHeight, setMorphHeight] = useState(null)
+        const [enterMode, setEnterMode] = useState('slide')
+        const [compareEnterMode, setCompareEnterMode] = useState('slide')
         const [cameraTarget, setCameraTarget] = useState(null)
         const [positions, setPositions] = useState(() => new Map())
         const [actionError, setActionError] = useState('')
         const [layoutBusy, setLayoutBusy] = useState(false)
         const rootRef = useRef(null), canvasRef = useRef(null), engineRef = useRef(null), paletteRef = useRef(null)
-        const previewRef = useRef(null), lastPreviewRef = useRef(null), primaryWrapRef = useRef(null), peekRef = useRef(null), swapSeq = useRef(0)
+        const previewRef = useRef(null), lastPreviewRef = useRef(null), primaryWrapRef = useRef(null), compareWrapRef = useRef(null)
+        const pendingMorphRef = useRef(null), pendingFlipRef = useRef(null)
+        const canvasPointerDown = useRef(false), pendingAnchorNull = useRef(false)
+        const peekRef = useRef(null)
         const exitRef = useRef(null), entryFocusRef = useRef(false)
         const mounted = useRef(false), initial = useRef(true), request = useRef(0), searchRequest = useRef(0), handledIntent = useRef()
         const moves = useRef(Promise.resolve()), positionVersion = useRef(0)
@@ -8738,7 +8772,9 @@ const { createGraphPage } = (() => {
         }), [graph.events, graph.layoutEdges, graph.edges, groups, fittedEdges, positions, focus, visibleIds, showPairs, showLabels, filters.rels])
 
         const clearSelection = useCallback(() => {
-          setSelection(null); setPinnedCompareId(null); setMorphHeight(null); setSwapAnim(null); setHoverAnchor(null)
+          pendingMorphRef.current = null
+          pendingFlipRef.current = null
+          setSelection(null); setPinnedCompareId(null); setEnterMode('slide'); setCompareEnterMode('slide'); setHoverAnchor(null)
         }, [])
         const patch = (change) => { setFilters((f) => ({ ...f, ...change })); clearSelection() }
         const enter = useCallback((nextDimension, key, moveFocus = true) => {
@@ -8770,24 +8806,30 @@ const { createGraphPage } = (() => {
         const applyAtomSelection = (nextId) => {
           if (selection?.type === 'atom' && selection.id === nextId) return
           if (selection?.type === 'atom' && selection.id !== nextId) {
+            pendingFlipRef.current = {
+              rightRect: primaryWrapRef.current?.getBoundingClientRect?.() || null,
+              leftRect: compareWrapRef.current?.getBoundingClientRect?.() || null,
+              primaryFromLeft: activeCompareId === nextId,
+            }
+            pendingMorphRef.current = null
+            setEnterMode('swap')
+            setCompareEnterMode('swap')
             setPinnedCompareId(selection.id)
-            setSwapAnim({ seq: ++swapSeq.current, primaryFromLeft: activeCompareId === nextId })
-            setMorphHeight(null)
             setSelection({ type: 'atom', id: nextId })
             return
           }
-          if (!selection && lastPreviewRef.current?.id === nextId) {
-            const height = lastPreviewRef.current.height || previewRef.current?.offsetHeight || 0
-            if (height > 0) {
-              setMorphHeight(height)
-              setPinnedCompareId(null)
-              setSwapAnim(null)
-              setSelection({ type: 'atom', id: nextId })
-              return
-            }
+          if (!selection && lastPreviewRef.current?.id === nextId && lastPreviewRef.current.cardHeight > 0) {
+            pendingMorphRef.current = { ...lastPreviewRef.current }
+            pendingFlipRef.current = null
+            setEnterMode('morph')
+            setPinnedCompareId(null)
+            setSelection({ type: 'atom', id: nextId })
+            return
           }
-          setMorphHeight(null)
-          setSwapAnim(null)
+          pendingMorphRef.current = null
+          pendingFlipRef.current = null
+          setEnterMode('slide')
+          setCompareEnterMode('slide')
           if (selection?.type !== 'atom') setPinnedCompareId(null)
           setSelection({ type: 'atom', id: nextId })
         }
@@ -8807,7 +8849,8 @@ const { createGraphPage } = (() => {
             if (nextFocus && nextFocus !== focus) enter(dimension, nextFocus)
             setCameraTarget([e.src, e.dst])
           }
-          setMorphHeight(null); setSwapAnim(null); setPinnedCompareId(null)
+          pendingMorphRef.current = null; pendingFlipRef.current = null
+          setEnterMode('slide'); setCompareEnterMode('slide'); setPinnedCompareId(null)
           setSelection((prev) => !fly && prev?.type === 'edge' && prev.key === key ? null : { type: 'edge', key })
         }
         const saveMoves = useCallback((changed) => {
@@ -8837,17 +8880,51 @@ const { createGraphPage } = (() => {
         useLayoutEffect(() => observeGraphTheme(rootRef.current, { mode: theme, host, inherit: inheritTheme, onPalette(palette) {
           paletteRef.current = palette; engineRef.current?.setPalette(palette)
         } }), [theme, host, inheritTheme])
+        useEffect(() => {
+          const canvas = canvasRef.current
+          const win = rootRef.current?.ownerDocument?.defaultView || globalThis
+          const press = () => { canvasPointerDown.current = true; pendingAnchorNull.current = false }
+          const release = () => {
+            canvasPointerDown.current = false
+            if (pendingAnchorNull.current) {
+              pendingAnchorNull.current = false
+              setHoverAnchor(null)
+            }
+          }
+          canvas?.addEventListener?.('pointerdown', press, true)
+          win?.addEventListener?.('pointerup', release)
+          win?.addEventListener?.('pointercancel', release)
+          return () => {
+            canvas?.removeEventListener?.('pointerdown', press, true)
+            win?.removeEventListener?.('pointerup', release)
+            win?.removeEventListener?.('pointercancel', release)
+          }
+        }, [])
         const engineCallbacks = useRef(null)
         engineCallbacks.current = {
           onSelect({ ids, primaryId }) {
+            canvasPointerDown.current = false
+            pendingAnchorNull.current = false
             if (!ids.length) clearSelection()
             else if (ids.length === 1) applyAtomSelection(primaryId ?? ids[0])
-            else { setPinnedCompareId(null); setMorphHeight(null); setSwapAnim(null); setSelection({ type: 'batch', ids }) }
+            else { pendingMorphRef.current = null; pendingFlipRef.current = null; setEnterMode('slide'); setPinnedCompareId(null); setSelection({ type: 'batch', ids }) }
           },
-          onHoverAnchor: setHoverAnchor,
+          onHoverAnchor(next) {
+            if (next == null && canvasPointerDown.current) {
+              pendingAnchorNull.current = true
+              return
+            }
+            pendingAnchorNull.current = false
+            setHoverAnchor(next)
+          },
           onFocusGroup(key) { setFocus(key); clearSelection(); if (dimension === 'date') setMonth(key.slice(0, 7)) },
           onSelectEdge: (edge) => selectEdge(edge.key, false),
-          onMove: saveMoves,
+          onMove(changed) {
+            canvasPointerDown.current = false
+            pendingAnchorNull.current = false
+            setHoverAnchor(null)
+            saveMoves(changed)
+          },
         }
         useLayoutEffect(() => {
           if (!canvasRef.current || !paletteRef.current) return
@@ -8948,58 +9025,120 @@ const { createGraphPage } = (() => {
           return () => clearTimeout(timer)
         }, [compareOpen])
         useEffect(() => {
-          if (compareHoverId != null && pinnedCompareId != null && compareHoverId !== pinnedCompareId) setPinnedCompareId(null)
+          if (compareHoverId != null && pinnedCompareId != null && compareHoverId !== pinnedCompareId) {
+            setCompareEnterMode('slide')
+            setPinnedCompareId(null)
+          }
         }, [compareHoverId, pinnedCompareId])
         useEffect(() => {
           if (selection?.type !== 'atom' && pinnedCompareId != null) setPinnedCompareId(null)
         }, [selection, pinnedCompareId])
-        useEffect(() => {
-          if (!swapAnim) return undefined
-          const timer = setTimeout(() => setSwapAnim(null), 360)
-          return () => clearTimeout(timer)
-        }, [swapAnim])
         useLayoutEffect(() => {
           if (!showStage || inspectorOpen || !peek || !previewRef.current) return
-          const height = previewRef.current.offsetHeight || 0
-          if (height > 0) lastPreviewRef.current = { id: peek.id, height }
+          const card = previewRef.current
+          const cardHeight = card.offsetHeight || 0
+          const bodyEl = card.querySelector?.('.em-atlas-preview-body')
+          const proseTop = bodyEl && card.getBoundingClientRect ? bodyEl.getBoundingClientRect().top - card.getBoundingClientRect().top : 52
+          if (cardHeight > 0) lastPreviewRef.current = { id: peek.id, cardHeight, proseTop }
         }, [showStage, inspectorOpen, peek])
         useLayoutEffect(() => {
+          const m = pendingMorphRef.current
           const el = primaryWrapRef.current
-          if (morphHeight == null || !el) return undefined
+          if (!m || !el) return undefined
+          pendingMorphRef.current = null
           const win = el.ownerDocument?.defaultView
-          if (win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-            setMorphHeight(null)
-            return undefined
-          }
-          const target = Math.min(el.scrollHeight || morphHeight, el.parentElement?.clientHeight || el.scrollHeight || morphHeight)
-          if (!Number.isFinite(target) || target <= 0 || Math.abs(target - morphHeight) < 2) {
-            setMorphHeight(null)
-            return undefined
-          }
+          if (win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
+          const targetHeight = Math.min(el.scrollHeight || m.cardHeight, el.parentElement?.clientHeight || el.scrollHeight || m.cardHeight)
+          if (!Number.isFinite(targetHeight) || targetHeight <= 0) return undefined
+          const proseEl = el.querySelector?.('.em-ins-prose') || null
+          const metaEl = el.querySelector?.('.em-ins-meta') || null
+          const closeEl = el.querySelector?.('.em-ins-close') || null
+          const lowerEls = el.querySelectorAll ? [...el.querySelectorAll('.em-ins-actions, .em-ins-section, .em-ins-secondary, .em-ins-hint')] : []
+          const elRect = el.getBoundingClientRect?.()
+          const proseRect = proseEl?.getBoundingClientRect?.()
+          const proseDeltaY = proseRect && elRect ? m.proseTop - (proseRect.top - elRect.top) : 0
           let done = false
-          const finish = () => {
+          const clear = () => {
             if (done) return
             done = true
             el.style.height = ''
             el.style.overflow = ''
             el.style.transition = ''
-            setMorphHeight(null)
+            if (proseEl) { proseEl.style.transition = ''; proseEl.style.transform = '' }
+            if (metaEl) { metaEl.style.transition = ''; metaEl.style.opacity = ''; metaEl.style.transform = '' }
+            if (closeEl) { closeEl.style.transition = ''; closeEl.style.opacity = ''; closeEl.style.transform = '' }
+            for (const n of lowerEls) { n.style.transition = ''; n.style.opacity = ''; n.style.transform = '' }
           }
           el.style.transition = 'none'
-          el.style.height = `${morphHeight}px`
+          el.style.height = `${m.cardHeight}px`
           el.style.overflow = 'hidden'
+          if (proseEl && Math.abs(proseDeltaY) >= 1) {
+            proseEl.style.transition = 'none'
+            proseEl.style.transform = `translate3d(0, ${proseDeltaY}px, 0)`
+          }
+          if (metaEl) { metaEl.style.transition = 'none'; metaEl.style.opacity = '0'; metaEl.style.transform = 'translate3d(0, -6px, 0)' }
+          if (closeEl) { closeEl.style.transition = 'none'; closeEl.style.opacity = '0'; closeEl.style.transform = 'scale(.86)' }
+          for (const n of lowerEls) { n.style.transition = 'none'; n.style.opacity = '0'; n.style.transform = 'translate3d(0, 12px, 0)' }
           void el.offsetHeight
-          el.style.transition = 'height 280ms cubic-bezier(.16, 1, .3, 1)'
-          el.style.height = `${target}px`
+          el.style.transition = 'height 340ms cubic-bezier(.22, 1, .36, 1)'
+          el.style.height = `${targetHeight}px`
+          if (proseEl) { proseEl.style.transition = 'transform 340ms cubic-bezier(.22, 1, .36, 1)'; proseEl.style.transform = 'translate3d(0, 0, 0)' }
+          if (metaEl) { metaEl.style.transition = 'opacity 260ms ease 50ms, transform 300ms cubic-bezier(.22, 1, .36, 1) 40ms'; metaEl.style.opacity = '1'; metaEl.style.transform = 'translate3d(0, 0, 0)' }
+          if (closeEl) { closeEl.style.transition = 'opacity 200ms ease 50ms, transform 240ms cubic-bezier(.22, 1, .36, 1) 50ms'; closeEl.style.opacity = '1'; closeEl.style.transform = 'scale(1)' }
+          for (const n of lowerEls) { n.style.transition = 'opacity 260ms ease 80ms, transform 320ms cubic-bezier(.22, 1, .36, 1) 60ms'; n.style.opacity = '1'; n.style.transform = 'translate3d(0, 0, 0)' }
           const onEnd = (event) => {
             if (event.target !== el || event.propertyName !== 'height') return
-            el.removeEventListener('transitionend', onEnd)
-            finish()
+            el.removeEventListener?.('transitionend', onEnd)
+            clear()
           }
-          el.addEventListener('transitionend', onEnd)
-          const timer = setTimeout(() => { el.removeEventListener('transitionend', onEnd); finish() }, 340)
-          return () => { clearTimeout(timer); el.removeEventListener('transitionend', onEnd) }
-        }, [morphHeight])
+          el.addEventListener?.('transitionend', onEnd)
+          const timer = setTimeout(() => { el.removeEventListener?.('transitionend', onEnd); clear() }, 390)
+          return () => { clearTimeout(timer); el.removeEventListener?.('transitionend', onEnd) }
+        }, [selection])
+        useLayoutEffect(() => {
+          const flip = pendingFlipRef.current
+          if (!flip) return undefined
+          pendingFlipRef.current = null
+          const rightEl = primaryWrapRef.current
+          const leftEl = compareWrapRef.current
+          const win = (rightEl || leftEl)?.ownerDocument?.defaultView
+          if (win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
+          const cleanups = []
+          const glide = (el, dx, dy, z) => {
+            if (!el || (Math.abs(dx) < 1 && Math.abs(dy) < 1)) return
+            let finished = false
+            const done = () => {
+              if (finished) return
+              finished = true
+              el.style.transition = ''
+              el.style.transform = ''
+              el.style.zIndex = ''
+            }
+            el.style.transition = 'none'
+            el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`
+            if (z) el.style.zIndex = String(z)
+            void el.offsetWidth
+            el.style.transition = 'transform 340ms cubic-bezier(.22, 1, .36, 1)'
+            el.style.transform = 'translate3d(0, 0, 0)'
+            const onEnd = (event) => {
+              if (event.target !== el || event.propertyName !== 'transform') return
+              el.removeEventListener?.('transitionend', onEnd)
+              done()
+            }
+            el.addEventListener?.('transitionend', onEnd)
+            const timer = setTimeout(() => { el.removeEventListener?.('transitionend', onEnd); done() }, 380)
+            cleanups.push(() => { clearTimeout(timer); el.removeEventListener?.('transitionend', onEnd) })
+          }
+          const newRight = rightEl?.getBoundingClientRect?.()
+          const newLeft = leftEl?.getBoundingClientRect?.()
+          if (rightEl && flip.primaryFromLeft && flip.leftRect && newRight) {
+            glide(rightEl, flip.leftRect.left - newRight.left, flip.leftRect.top - newRight.top, 3)
+          }
+          if (leftEl && flip.rightRect && newLeft) {
+            glide(leftEl, flip.rightRect.left - newLeft.left, flip.rightRect.top - newLeft.top, 1)
+          }
+          return () => { for (const fn of cleanups) fn() }
+        }, [selection, pinnedCompareId])
 
         const showTourExample = Boolean(intent?.tour) && showStage && Boolean(data) && !loading && !loadError && graph.events.length === 0
         const tourExampleEn = intent?.locale === 'en' || t('示例') === 'Example'
@@ -9007,7 +9146,8 @@ const { createGraphPage } = (() => {
           onKeyDown: (event) => { if (event.key === 'Escape' && selection) { event.stopPropagation(); clearSelection() } } },
           h('style', null, contents),
           h('div', { className: 'em-atlas-stage', 'aria-hidden': !showStage, ref: (el) => el?.toggleAttribute('inert', !showStage) },
-            h('canvas', { ref: canvasRef, tabIndex: 0, 'data-tour': showStage ? 'graph-canvas' : undefined, 'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
+            h('canvas', { ref: canvasRef, tabIndex: 0, 'data-tour': showStage ? 'graph-canvas' : undefined,
+              'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
             showTourExample
               ? h('div', { className: 'em-atlas-tour-empty', 'data-tour-example': 'graph', 'aria-hidden': true },
                   h('span', { className: 'em-atlas-tour-badge' }, tourExampleEn ? 'Example' : '示例'),
@@ -9086,12 +9226,11 @@ const { createGraphPage } = (() => {
             loadError || actionError || t('载入记忆图谱…'), loadError && btn(t('重试'), { onClick: load })),
           (showStage || inspectorOpen || retainInspector) && h('div', { className: 'em-atlas-panels' },
             showStage && (compareOpen || retainCompare) && cachedCompare.current && h('div', {
-              key: `compare-${cachedCompare.current.id}`,
               className: 'em-atlas-compare',
               'data-open': compareOpen,
+              'data-enter': compareOpen ? compareEnterMode : undefined,
               'aria-hidden': !compareOpen,
-              style: compareOpen && swapAnim ? { animation: 'em-atlas-swap-to-left 320ms cubic-bezier(.22, 1, .36, 1) both' } : undefined,
-              ref: (el) => el?.toggleAttribute('inert', !compareOpen),
+              ref: (el) => { compareWrapRef.current = el; el?.toggleAttribute('inert', !compareOpen) },
             }, h(Inspector, {
               t, api, graph, projects, selection: cachedCompare.current,
               onSelectAtom: selectAtom, onSelectEdge: selectEdge,
@@ -9102,9 +9241,9 @@ const { createGraphPage } = (() => {
               ? h('div', {
                   className: 'em-atlas-inspector',
                   'data-open': inspectorOpen,
-                  'data-morph': morphHeight != null ? 'expand' : undefined,
+                  'data-enter': inspectorOpen ? enterMode : undefined,
+                  'data-morph': enterMode === 'morph' ? 'expand' : undefined,
                   'aria-hidden': !inspectorOpen,
-                  style: inspectorOpen && swapAnim ? { animation: 'em-atlas-swap-to-right 320ms cubic-bezier(.22, 1, .36, 1) both' } : undefined,
                   ref: (el) => { primaryWrapRef.current = el; el?.toggleAttribute('inert', !inspectorOpen) },
                 }, h(Inspector, { t, api, graph, projects, selection: cachedInspector.current,
                   onSelectAtom: selectAtom, onSelectEdge: selectEdge, onClose: clearSelection, onSaved: saved, kinds, rels,

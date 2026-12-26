@@ -1066,25 +1066,19 @@ const { createGraphPage } = (() => {
       if (!reticle || reticle.alpha <= .01) return
       const { x, y, r, alpha, locked } = reticle
       const color = reticle.color || palette.accent || palette.text
+      const inner = r + 3.2 + (1 - locked) * 3.8
+      const len = 3.2 + locked * 1.8
       ctx.save()
       ctx.strokeStyle = color
       ctx.lineCap = 'round'
       ctx.lineWidth = 1.25
-      ctx.globalAlpha = alpha * (.28 + .54 * locked)
+      ctx.globalAlpha = alpha * (.32 + .56 * locked)
       ctx.beginPath()
-      for (let i = 0; i < 4; i++) {
-        const a = i * Math.PI / 2 + Math.PI / 4 - .36
-        ctx.moveTo(x + r * Math.cos(a), y + r * Math.sin(a))
-        ctx.arc(x, y, r, a, a + .72)
-      }
+      ctx.moveTo(x, y - inner); ctx.lineTo(x, y - inner - len)
+      ctx.moveTo(x, y + inner); ctx.lineTo(x, y + inner + len)
+      ctx.moveTo(x - inner, y); ctx.lineTo(x - inner - len, y)
+      ctx.moveTo(x + inner, y); ctx.lineTo(x + inner + len, y)
       ctx.stroke()
-      if (locked > .05) {
-        ctx.lineWidth = .9
-        ctx.globalAlpha = alpha * .24 * locked
-        ctx.beginPath()
-        ctx.arc(x, y, r + 4.5, 0, TAU)
-        ctx.stroke()
-      }
       ctx.restore()
     }
 
@@ -1944,7 +1938,7 @@ const { createGraphPage } = (() => {
         let targetReticle = { x: 0, y: 0, r: 10, alpha: 0, locked: 0, color: null }
         if (hoverVisible) {
           const pt = projectStar(hoverStar, focusGroupNow, viewNow, effectsNow)
-          const r = focusStarRadius(hoverStar) * (1 + .12 * (hoverWeights.get(hoverId) || 0)) + 6
+          const r = focusStarRadius(hoverStar) * (1 + .12 * (hoverWeights.get(hoverId) || 0)) + 1.6
           targetSpot = 1
           targetSpotPos = pt
           targetReticle = { x: pt.x, y: pt.y, r, alpha: 1, locked: 1, color: palette.gems?.[hoverStar.kind] || palette.accent || palette.text }
@@ -1961,7 +1955,7 @@ const { createGraphPage } = (() => {
             const nearStar = layout.byId.get(near.id)
             targetReticle = {
               x: sx, y: sy,
-              r: focusStarRadius(nearStar) + 9 - 3 * prox,
+              r: focusStarRadius(nearStar) + 2,
               alpha: .38 * prox, locked: 0,
               color: palette.accent || palette.text,
             }
@@ -3060,11 +3054,15 @@ const { createGraphPage } = (() => {
       overscroll-behavior: contain;
       pointer-events: auto;
       transition: inline-size 240ms var(--ems-fluid, cubic-bezier(.25, .8, .25, 1));
+    }
+    .em-atlas-inspector[data-enter='slide'] {
       animation: em-atlas-inspector-in 260ms cubic-bezier(.16, 1, .3, 1) both;
     }
     .em-atlas-compare {
       z-index: 1;
-      animation-name: em-atlas-compare-in;
+    }
+    .em-atlas-compare[data-enter='slide'] {
+      animation: em-atlas-compare-in 220ms cubic-bezier(.16, 1, .3, 1) both;
     }
     .em-atlas-panels:has(> .em-atlas-compare) > :is(.em-atlas-inspector, .em-atlas-compare) {
       inline-size: min(320px, calc((100cqi - 76px) / 2));
@@ -3073,12 +3071,6 @@ const { createGraphPage } = (() => {
     .em-atlas-compare[data-open='false'] {
       animation: em-atlas-inspector-out 180ms cubic-bezier(.16, 1, .3, 1) both;
       pointer-events: none;
-    }
-    .em-atlas-inspector[data-morph='expand'] {
-      animation: none !important;
-    }
-    .em-atlas-inspector[data-morph='expand'] .em-ins-body > :not(.em-ins-prose) {
-      animation: em-atlas-morph-content 240ms ease both;
     }
     .em-atlas-peek {
       align-self: end;
@@ -3152,18 +3144,6 @@ const { createGraphPage } = (() => {
     @keyframes em-atlas-inspector-out {
       from { opacity: 1; transform: translate3d(0, 0, 0); }
       to { opacity: 0; transform: translate3d(24px, 0, 0); }
-    }
-    @keyframes em-atlas-swap-to-right {
-      from { opacity: .92; transform: translate3d(calc(-100% - 10px), 0, 0); }
-      to { opacity: 1; transform: translate3d(0, 0, 0); }
-    }
-    @keyframes em-atlas-swap-to-left {
-      from { opacity: .92; transform: translate3d(calc(100% + 10px), 0, 0); }
-      to { opacity: 1; transform: translate3d(0, 0, 0); }
-    }
-    @keyframes em-atlas-morph-content {
-      from { opacity: 0; transform: translate3d(0, 4px, 0); }
-      to { opacity: 1; transform: none; }
     }
     @keyframes em-atlas-sheet-in {
       from { opacity: 0; transform: translateY(12px); }
@@ -3358,12 +3338,13 @@ const { createGraphPage } = (() => {
     .em-atlas[data-view='chart'] > .em-atlas-panels > .em-atlas-preview {
       position: relative;
       z-index: 2;
-      display: grid;
-      gap: 6px;
+      display: flex;
+      flex-direction: column;
       inline-size: min(320px, calc(100cqi - 56px));
       max-inline-size: 100%;
       min-inline-size: 0;
-      padding: 12px 14px;
+      padding: 0;
+      overflow: hidden;
       border: 1px solid var(--em-border);
       border-radius: 16px;
       background: var(--em-glass-bg);
@@ -3384,41 +3365,51 @@ const { createGraphPage } = (() => {
     @media (prefers-reduced-motion: reduce) {
       .em-atlas[data-view='chart'] > .em-atlas-panels > .em-atlas-preview { transition: none; }
     }
-    .em-atlas-preview-meta {
+    .em-atlas-preview-head {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 3px 7px;
+      gap: 8px;
       min-inline-size: 0;
+      padding: 10px 14px;
+      border-block-end: 1px solid var(--em-border);
     }
-    .em-atlas-preview-meta > i {
-      flex: none;
-      inline-size: 7px;
-      block-size: 7px;
-      border-radius: 50%;
-      background: var(--em-atlas-kind, var(--em-accent));
-    }
-    .em-atlas-preview-meta > strong, .em-atlas-preview-meta > time {
+    .em-atlas-preview-id {
       font-family: var(--em-mono);
       font-variant-numeric: tabular-nums;
+      font-size: 16px;
+      font-weight: 650;
       white-space: nowrap;
     }
-    .em-atlas-preview-meta > time { margin-inline-start: auto; color: var(--em-text-secondary); font-size: 11px; }
+    .em-atlas-preview-time {
+      margin-inline-start: auto;
+      color: var(--em-text-secondary);
+      font-family: var(--em-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 11px;
+      white-space: nowrap;
+    }
     .em-atlas-preview-kind {
-      color: color-mix(in srgb, var(--em-atlas-kind, var(--em-accent)) 74%, var(--em-text-primary));
+      padding: 1px 6px;
+      border-radius: 99px;
+      color: var(--em-text-primary);
+      background: color-mix(in srgb, var(--em-atlas-kind, var(--em-accent)) 18%, var(--em-surface));
       font-size: 12px;
+      white-space: nowrap;
     }
     .em-atlas-preview-body {
       display: -webkit-box;
       margin: 0;
+      padding: 12px 14px 10px;
       overflow: hidden;
       overflow-wrap: anywhere;
+      white-space: pre-wrap;
+      line-height: 1.68;
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 4;
     }
     .em-atlas-preview-foot {
       margin: 0;
-      padding-block-start: 5px;
+      padding: 8px 14px 10px;
       border-block-start: 1px solid var(--em-border);
       color: var(--em-text-secondary);
       font-size: 11px;
@@ -4172,10 +4163,10 @@ const { createGraphPage } = (() => {
           'aria-hidden': true,
           'data-kind': KIND_SLUG[M.KINDS.indexOf(display.kind)],
         },
-        h('div', { className: 'em-atlas-preview-meta' }, h('i'),
-          h('strong', { className: 'em-atlas-mono' }, `#${display.id}`),
+        h('div', { className: 'em-atlas-preview-head' },
+          h('strong', { className: 'em-atlas-preview-id em-atlas-mono' }, `#${display.id}`),
           h('span', { className: 'em-atlas-preview-kind' }, t(display.kind)),
-          h('time', { className: 'em-atlas-mono' }, M.stamp(display.ts))),
+          h('time', { className: 'em-atlas-preview-time em-atlas-mono' }, M.stamp(display.ts))),
         h('p', { className: 'em-atlas-preview-body' }, display.text),
         h('div', { className: 'em-atlas-preview-foot' }, mono(related), ' ', t('条显式关联')))
       }
@@ -4256,14 +4247,17 @@ const { createGraphPage } = (() => {
         }, [newHighlight])
         const [hoverAnchor, setHoverAnchor] = useState(null)
         const [pinnedCompareId, setPinnedCompareId] = useState(null)
-        const [swapAnim, setSwapAnim] = useState(null)
-        const [morphHeight, setMorphHeight] = useState(null)
+        const [enterMode, setEnterMode] = useState('slide')
+        const [compareEnterMode, setCompareEnterMode] = useState('slide')
         const [cameraTarget, setCameraTarget] = useState(null)
         const [positions, setPositions] = useState(() => new Map())
         const [actionError, setActionError] = useState('')
         const [layoutBusy, setLayoutBusy] = useState(false)
         const rootRef = useRef(null), canvasRef = useRef(null), engineRef = useRef(null), paletteRef = useRef(null)
-        const previewRef = useRef(null), lastPreviewRef = useRef(null), primaryWrapRef = useRef(null), peekRef = useRef(null), swapSeq = useRef(0)
+        const previewRef = useRef(null), lastPreviewRef = useRef(null), primaryWrapRef = useRef(null), compareWrapRef = useRef(null)
+        const pendingMorphRef = useRef(null), pendingFlipRef = useRef(null)
+        const canvasPointerDown = useRef(false), pendingAnchorNull = useRef(false)
+        const peekRef = useRef(null)
         const exitRef = useRef(null), entryFocusRef = useRef(false)
         const mounted = useRef(false), initial = useRef(true), request = useRef(0), searchRequest = useRef(0), handledIntent = useRef()
         const moves = useRef(Promise.resolve()), positionVersion = useRef(0)
@@ -4336,7 +4330,9 @@ const { createGraphPage } = (() => {
         }), [graph.events, graph.layoutEdges, graph.edges, groups, fittedEdges, positions, focus, visibleIds, showPairs, showLabels, filters.rels])
 
         const clearSelection = useCallback(() => {
-          setSelection(null); setPinnedCompareId(null); setMorphHeight(null); setSwapAnim(null); setHoverAnchor(null)
+          pendingMorphRef.current = null
+          pendingFlipRef.current = null
+          setSelection(null); setPinnedCompareId(null); setEnterMode('slide'); setCompareEnterMode('slide'); setHoverAnchor(null)
         }, [])
         const patch = (change) => { setFilters((f) => ({ ...f, ...change })); clearSelection() }
         const enter = useCallback((nextDimension, key, moveFocus = true) => {
@@ -4368,24 +4364,30 @@ const { createGraphPage } = (() => {
         const applyAtomSelection = (nextId) => {
           if (selection?.type === 'atom' && selection.id === nextId) return
           if (selection?.type === 'atom' && selection.id !== nextId) {
+            pendingFlipRef.current = {
+              rightRect: primaryWrapRef.current?.getBoundingClientRect?.() || null,
+              leftRect: compareWrapRef.current?.getBoundingClientRect?.() || null,
+              primaryFromLeft: activeCompareId === nextId,
+            }
+            pendingMorphRef.current = null
+            setEnterMode('swap')
+            setCompareEnterMode('swap')
             setPinnedCompareId(selection.id)
-            setSwapAnim({ seq: ++swapSeq.current, primaryFromLeft: activeCompareId === nextId })
-            setMorphHeight(null)
             setSelection({ type: 'atom', id: nextId })
             return
           }
-          if (!selection && lastPreviewRef.current?.id === nextId) {
-            const height = lastPreviewRef.current.height || previewRef.current?.offsetHeight || 0
-            if (height > 0) {
-              setMorphHeight(height)
-              setPinnedCompareId(null)
-              setSwapAnim(null)
-              setSelection({ type: 'atom', id: nextId })
-              return
-            }
+          if (!selection && lastPreviewRef.current?.id === nextId && lastPreviewRef.current.cardHeight > 0) {
+            pendingMorphRef.current = { ...lastPreviewRef.current }
+            pendingFlipRef.current = null
+            setEnterMode('morph')
+            setPinnedCompareId(null)
+            setSelection({ type: 'atom', id: nextId })
+            return
           }
-          setMorphHeight(null)
-          setSwapAnim(null)
+          pendingMorphRef.current = null
+          pendingFlipRef.current = null
+          setEnterMode('slide')
+          setCompareEnterMode('slide')
           if (selection?.type !== 'atom') setPinnedCompareId(null)
           setSelection({ type: 'atom', id: nextId })
         }
@@ -4405,7 +4407,8 @@ const { createGraphPage } = (() => {
             if (nextFocus && nextFocus !== focus) enter(dimension, nextFocus)
             setCameraTarget([e.src, e.dst])
           }
-          setMorphHeight(null); setSwapAnim(null); setPinnedCompareId(null)
+          pendingMorphRef.current = null; pendingFlipRef.current = null
+          setEnterMode('slide'); setCompareEnterMode('slide'); setPinnedCompareId(null)
           setSelection((prev) => !fly && prev?.type === 'edge' && prev.key === key ? null : { type: 'edge', key })
         }
         const saveMoves = useCallback((changed) => {
@@ -4435,17 +4438,51 @@ const { createGraphPage } = (() => {
         useLayoutEffect(() => observeGraphTheme(rootRef.current, { mode: theme, host, inherit: inheritTheme, onPalette(palette) {
           paletteRef.current = palette; engineRef.current?.setPalette(palette)
         } }), [theme, host, inheritTheme])
+        useEffect(() => {
+          const canvas = canvasRef.current
+          const win = rootRef.current?.ownerDocument?.defaultView || globalThis
+          const press = () => { canvasPointerDown.current = true; pendingAnchorNull.current = false }
+          const release = () => {
+            canvasPointerDown.current = false
+            if (pendingAnchorNull.current) {
+              pendingAnchorNull.current = false
+              setHoverAnchor(null)
+            }
+          }
+          canvas?.addEventListener?.('pointerdown', press, true)
+          win?.addEventListener?.('pointerup', release)
+          win?.addEventListener?.('pointercancel', release)
+          return () => {
+            canvas?.removeEventListener?.('pointerdown', press, true)
+            win?.removeEventListener?.('pointerup', release)
+            win?.removeEventListener?.('pointercancel', release)
+          }
+        }, [])
         const engineCallbacks = useRef(null)
         engineCallbacks.current = {
           onSelect({ ids, primaryId }) {
+            canvasPointerDown.current = false
+            pendingAnchorNull.current = false
             if (!ids.length) clearSelection()
             else if (ids.length === 1) applyAtomSelection(primaryId ?? ids[0])
-            else { setPinnedCompareId(null); setMorphHeight(null); setSwapAnim(null); setSelection({ type: 'batch', ids }) }
+            else { pendingMorphRef.current = null; pendingFlipRef.current = null; setEnterMode('slide'); setPinnedCompareId(null); setSelection({ type: 'batch', ids }) }
           },
-          onHoverAnchor: setHoverAnchor,
+          onHoverAnchor(next) {
+            if (next == null && canvasPointerDown.current) {
+              pendingAnchorNull.current = true
+              return
+            }
+            pendingAnchorNull.current = false
+            setHoverAnchor(next)
+          },
           onFocusGroup(key) { setFocus(key); clearSelection(); if (dimension === 'date') setMonth(key.slice(0, 7)) },
           onSelectEdge: (edge) => selectEdge(edge.key, false),
-          onMove: saveMoves,
+          onMove(changed) {
+            canvasPointerDown.current = false
+            pendingAnchorNull.current = false
+            setHoverAnchor(null)
+            saveMoves(changed)
+          },
         }
         useLayoutEffect(() => {
           if (!canvasRef.current || !paletteRef.current) return
@@ -4546,58 +4583,120 @@ const { createGraphPage } = (() => {
           return () => clearTimeout(timer)
         }, [compareOpen])
         useEffect(() => {
-          if (compareHoverId != null && pinnedCompareId != null && compareHoverId !== pinnedCompareId) setPinnedCompareId(null)
+          if (compareHoverId != null && pinnedCompareId != null && compareHoverId !== pinnedCompareId) {
+            setCompareEnterMode('slide')
+            setPinnedCompareId(null)
+          }
         }, [compareHoverId, pinnedCompareId])
         useEffect(() => {
           if (selection?.type !== 'atom' && pinnedCompareId != null) setPinnedCompareId(null)
         }, [selection, pinnedCompareId])
-        useEffect(() => {
-          if (!swapAnim) return undefined
-          const timer = setTimeout(() => setSwapAnim(null), 360)
-          return () => clearTimeout(timer)
-        }, [swapAnim])
         useLayoutEffect(() => {
           if (!showStage || inspectorOpen || !peek || !previewRef.current) return
-          const height = previewRef.current.offsetHeight || 0
-          if (height > 0) lastPreviewRef.current = { id: peek.id, height }
+          const card = previewRef.current
+          const cardHeight = card.offsetHeight || 0
+          const bodyEl = card.querySelector?.('.em-atlas-preview-body')
+          const proseTop = bodyEl && card.getBoundingClientRect ? bodyEl.getBoundingClientRect().top - card.getBoundingClientRect().top : 52
+          if (cardHeight > 0) lastPreviewRef.current = { id: peek.id, cardHeight, proseTop }
         }, [showStage, inspectorOpen, peek])
         useLayoutEffect(() => {
+          const m = pendingMorphRef.current
           const el = primaryWrapRef.current
-          if (morphHeight == null || !el) return undefined
+          if (!m || !el) return undefined
+          pendingMorphRef.current = null
           const win = el.ownerDocument?.defaultView
-          if (win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-            setMorphHeight(null)
-            return undefined
-          }
-          const target = Math.min(el.scrollHeight || morphHeight, el.parentElement?.clientHeight || el.scrollHeight || morphHeight)
-          if (!Number.isFinite(target) || target <= 0 || Math.abs(target - morphHeight) < 2) {
-            setMorphHeight(null)
-            return undefined
-          }
+          if (win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
+          const targetHeight = Math.min(el.scrollHeight || m.cardHeight, el.parentElement?.clientHeight || el.scrollHeight || m.cardHeight)
+          if (!Number.isFinite(targetHeight) || targetHeight <= 0) return undefined
+          const proseEl = el.querySelector?.('.em-ins-prose') || null
+          const metaEl = el.querySelector?.('.em-ins-meta') || null
+          const closeEl = el.querySelector?.('.em-ins-close') || null
+          const lowerEls = el.querySelectorAll ? [...el.querySelectorAll('.em-ins-actions, .em-ins-section, .em-ins-secondary, .em-ins-hint')] : []
+          const elRect = el.getBoundingClientRect?.()
+          const proseRect = proseEl?.getBoundingClientRect?.()
+          const proseDeltaY = proseRect && elRect ? m.proseTop - (proseRect.top - elRect.top) : 0
           let done = false
-          const finish = () => {
+          const clear = () => {
             if (done) return
             done = true
             el.style.height = ''
             el.style.overflow = ''
             el.style.transition = ''
-            setMorphHeight(null)
+            if (proseEl) { proseEl.style.transition = ''; proseEl.style.transform = '' }
+            if (metaEl) { metaEl.style.transition = ''; metaEl.style.opacity = ''; metaEl.style.transform = '' }
+            if (closeEl) { closeEl.style.transition = ''; closeEl.style.opacity = ''; closeEl.style.transform = '' }
+            for (const n of lowerEls) { n.style.transition = ''; n.style.opacity = ''; n.style.transform = '' }
           }
           el.style.transition = 'none'
-          el.style.height = `${morphHeight}px`
+          el.style.height = `${m.cardHeight}px`
           el.style.overflow = 'hidden'
+          if (proseEl && Math.abs(proseDeltaY) >= 1) {
+            proseEl.style.transition = 'none'
+            proseEl.style.transform = `translate3d(0, ${proseDeltaY}px, 0)`
+          }
+          if (metaEl) { metaEl.style.transition = 'none'; metaEl.style.opacity = '0'; metaEl.style.transform = 'translate3d(0, -6px, 0)' }
+          if (closeEl) { closeEl.style.transition = 'none'; closeEl.style.opacity = '0'; closeEl.style.transform = 'scale(.86)' }
+          for (const n of lowerEls) { n.style.transition = 'none'; n.style.opacity = '0'; n.style.transform = 'translate3d(0, 12px, 0)' }
           void el.offsetHeight
-          el.style.transition = 'height 280ms cubic-bezier(.16, 1, .3, 1)'
-          el.style.height = `${target}px`
+          el.style.transition = 'height 340ms cubic-bezier(.22, 1, .36, 1)'
+          el.style.height = `${targetHeight}px`
+          if (proseEl) { proseEl.style.transition = 'transform 340ms cubic-bezier(.22, 1, .36, 1)'; proseEl.style.transform = 'translate3d(0, 0, 0)' }
+          if (metaEl) { metaEl.style.transition = 'opacity 260ms ease 50ms, transform 300ms cubic-bezier(.22, 1, .36, 1) 40ms'; metaEl.style.opacity = '1'; metaEl.style.transform = 'translate3d(0, 0, 0)' }
+          if (closeEl) { closeEl.style.transition = 'opacity 200ms ease 50ms, transform 240ms cubic-bezier(.22, 1, .36, 1) 50ms'; closeEl.style.opacity = '1'; closeEl.style.transform = 'scale(1)' }
+          for (const n of lowerEls) { n.style.transition = 'opacity 260ms ease 80ms, transform 320ms cubic-bezier(.22, 1, .36, 1) 60ms'; n.style.opacity = '1'; n.style.transform = 'translate3d(0, 0, 0)' }
           const onEnd = (event) => {
             if (event.target !== el || event.propertyName !== 'height') return
-            el.removeEventListener('transitionend', onEnd)
-            finish()
+            el.removeEventListener?.('transitionend', onEnd)
+            clear()
           }
-          el.addEventListener('transitionend', onEnd)
-          const timer = setTimeout(() => { el.removeEventListener('transitionend', onEnd); finish() }, 340)
-          return () => { clearTimeout(timer); el.removeEventListener('transitionend', onEnd) }
-        }, [morphHeight])
+          el.addEventListener?.('transitionend', onEnd)
+          const timer = setTimeout(() => { el.removeEventListener?.('transitionend', onEnd); clear() }, 390)
+          return () => { clearTimeout(timer); el.removeEventListener?.('transitionend', onEnd) }
+        }, [selection])
+        useLayoutEffect(() => {
+          const flip = pendingFlipRef.current
+          if (!flip) return undefined
+          pendingFlipRef.current = null
+          const rightEl = primaryWrapRef.current
+          const leftEl = compareWrapRef.current
+          const win = (rightEl || leftEl)?.ownerDocument?.defaultView
+          if (win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
+          const cleanups = []
+          const glide = (el, dx, dy, z) => {
+            if (!el || (Math.abs(dx) < 1 && Math.abs(dy) < 1)) return
+            let finished = false
+            const done = () => {
+              if (finished) return
+              finished = true
+              el.style.transition = ''
+              el.style.transform = ''
+              el.style.zIndex = ''
+            }
+            el.style.transition = 'none'
+            el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`
+            if (z) el.style.zIndex = String(z)
+            void el.offsetWidth
+            el.style.transition = 'transform 340ms cubic-bezier(.22, 1, .36, 1)'
+            el.style.transform = 'translate3d(0, 0, 0)'
+            const onEnd = (event) => {
+              if (event.target !== el || event.propertyName !== 'transform') return
+              el.removeEventListener?.('transitionend', onEnd)
+              done()
+            }
+            el.addEventListener?.('transitionend', onEnd)
+            const timer = setTimeout(() => { el.removeEventListener?.('transitionend', onEnd); done() }, 380)
+            cleanups.push(() => { clearTimeout(timer); el.removeEventListener?.('transitionend', onEnd) })
+          }
+          const newRight = rightEl?.getBoundingClientRect?.()
+          const newLeft = leftEl?.getBoundingClientRect?.()
+          if (rightEl && flip.primaryFromLeft && flip.leftRect && newRight) {
+            glide(rightEl, flip.leftRect.left - newRight.left, flip.leftRect.top - newRight.top, 3)
+          }
+          if (leftEl && flip.rightRect && newLeft) {
+            glide(leftEl, flip.rightRect.left - newLeft.left, flip.rightRect.top - newLeft.top, 1)
+          }
+          return () => { for (const fn of cleanups) fn() }
+        }, [selection, pinnedCompareId])
 
         const showTourExample = Boolean(intent?.tour) && showStage && Boolean(data) && !loading && !loadError && graph.events.length === 0
         const tourExampleEn = intent?.locale === 'en' || t('示例') === 'Example'
@@ -4605,7 +4704,8 @@ const { createGraphPage } = (() => {
           onKeyDown: (event) => { if (event.key === 'Escape' && selection) { event.stopPropagation(); clearSelection() } } },
           h('style', null, contents),
           h('div', { className: 'em-atlas-stage', 'aria-hidden': !showStage, ref: (el) => el?.toggleAttribute('inert', !showStage) },
-            h('canvas', { ref: canvasRef, tabIndex: 0, 'data-tour': showStage ? 'graph-canvas' : undefined, 'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
+            h('canvas', { ref: canvasRef, tabIndex: 0, 'data-tour': showStage ? 'graph-canvas' : undefined,
+              'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
             showTourExample
               ? h('div', { className: 'em-atlas-tour-empty', 'data-tour-example': 'graph', 'aria-hidden': true },
                   h('span', { className: 'em-atlas-tour-badge' }, tourExampleEn ? 'Example' : '示例'),
@@ -4684,12 +4784,11 @@ const { createGraphPage } = (() => {
             loadError || actionError || t('载入记忆图谱…'), loadError && btn(t('重试'), { onClick: load })),
           (showStage || inspectorOpen || retainInspector) && h('div', { className: 'em-atlas-panels' },
             showStage && (compareOpen || retainCompare) && cachedCompare.current && h('div', {
-              key: `compare-${cachedCompare.current.id}`,
               className: 'em-atlas-compare',
               'data-open': compareOpen,
+              'data-enter': compareOpen ? compareEnterMode : undefined,
               'aria-hidden': !compareOpen,
-              style: compareOpen && swapAnim ? { animation: 'em-atlas-swap-to-left 320ms cubic-bezier(.22, 1, .36, 1) both' } : undefined,
-              ref: (el) => el?.toggleAttribute('inert', !compareOpen),
+              ref: (el) => { compareWrapRef.current = el; el?.toggleAttribute('inert', !compareOpen) },
             }, h(Inspector, {
               t, api, graph, projects, selection: cachedCompare.current,
               onSelectAtom: selectAtom, onSelectEdge: selectEdge,
@@ -4700,9 +4799,9 @@ const { createGraphPage } = (() => {
               ? h('div', {
                   className: 'em-atlas-inspector',
                   'data-open': inspectorOpen,
-                  'data-morph': morphHeight != null ? 'expand' : undefined,
+                  'data-enter': inspectorOpen ? enterMode : undefined,
+                  'data-morph': enterMode === 'morph' ? 'expand' : undefined,
                   'aria-hidden': !inspectorOpen,
-                  style: inspectorOpen && swapAnim ? { animation: 'em-atlas-swap-to-right 320ms cubic-bezier(.22, 1, .36, 1) both' } : undefined,
                   ref: (el) => { primaryWrapRef.current = el; el?.toggleAttribute('inert', !inspectorOpen) },
                 }, h(Inspector, { t, api, graph, projects, selection: cachedInspector.current,
                   onSelectAtom: selectAtom, onSelectEdge: selectEdge, onClose: clearSelection, onSaved: saved, kinds, rels,

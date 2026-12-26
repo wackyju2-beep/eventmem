@@ -694,25 +694,19 @@ function drawReticle(ctx, reticle, palette) {
   if (!reticle || reticle.alpha <= .01) return
   const { x, y, r, alpha, locked } = reticle
   const color = reticle.color || palette.accent || palette.text
+  const inner = r + 3.2 + (1 - locked) * 3.8
+  const len = 3.2 + locked * 1.8
   ctx.save()
   ctx.strokeStyle = color
   ctx.lineCap = 'round'
   ctx.lineWidth = 1.25
-  ctx.globalAlpha = alpha * (.28 + .54 * locked)
+  ctx.globalAlpha = alpha * (.32 + .56 * locked)
   ctx.beginPath()
-  for (let i = 0; i < 4; i++) {
-    const a = i * Math.PI / 2 + Math.PI / 4 - .36
-    ctx.moveTo(x + r * Math.cos(a), y + r * Math.sin(a))
-    ctx.arc(x, y, r, a, a + .72)
-  }
+  ctx.moveTo(x, y - inner); ctx.lineTo(x, y - inner - len)
+  ctx.moveTo(x, y + inner); ctx.lineTo(x, y + inner + len)
+  ctx.moveTo(x - inner, y); ctx.lineTo(x - inner - len, y)
+  ctx.moveTo(x + inner, y); ctx.lineTo(x + inner + len, y)
   ctx.stroke()
-  if (locked > .05) {
-    ctx.lineWidth = .9
-    ctx.globalAlpha = alpha * .24 * locked
-    ctx.beginPath()
-    ctx.arc(x, y, r + 4.5, 0, TAU)
-    ctx.stroke()
-  }
   ctx.restore()
 }
 
@@ -1572,7 +1566,7 @@ function createGraphCanvas(canvas, options) {
     let targetReticle = { x: 0, y: 0, r: 10, alpha: 0, locked: 0, color: null }
     if (hoverVisible) {
       const pt = projectStar(hoverStar, focusGroupNow, viewNow, effectsNow)
-      const r = focusStarRadius(hoverStar) * (1 + .12 * (hoverWeights.get(hoverId) || 0)) + 6
+      const r = focusStarRadius(hoverStar) * (1 + .12 * (hoverWeights.get(hoverId) || 0)) + 1.6
       targetSpot = 1
       targetSpotPos = pt
       targetReticle = { x: pt.x, y: pt.y, r, alpha: 1, locked: 1, color: palette.gems?.[hoverStar.kind] || palette.accent || palette.text }
@@ -1589,7 +1583,7 @@ function createGraphCanvas(canvas, options) {
         const nearStar = layout.byId.get(near.id)
         targetReticle = {
           x: sx, y: sy,
-          r: focusStarRadius(nearStar) + 9 - 3 * prox,
+          r: focusStarRadius(nearStar) + 2,
           alpha: .38 * prox, locked: 0,
           color: palette.accent || palette.text,
         }

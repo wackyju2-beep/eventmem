@@ -557,11 +557,15 @@ const LAYOUT_CSS = `
   overscroll-behavior: contain;
   pointer-events: auto;
   transition: inline-size 240ms var(--ems-fluid, cubic-bezier(.25, .8, .25, 1));
+}
+.em-atlas-inspector[data-enter='slide'] {
   animation: em-atlas-inspector-in 260ms cubic-bezier(.16, 1, .3, 1) both;
 }
 .em-atlas-compare {
   z-index: 1;
-  animation-name: em-atlas-compare-in;
+}
+.em-atlas-compare[data-enter='slide'] {
+  animation: em-atlas-compare-in 220ms cubic-bezier(.16, 1, .3, 1) both;
 }
 .em-atlas-panels:has(> .em-atlas-compare) > :is(.em-atlas-inspector, .em-atlas-compare) {
   inline-size: min(320px, calc((100cqi - 76px) / 2));
@@ -570,12 +574,6 @@ const LAYOUT_CSS = `
 .em-atlas-compare[data-open='false'] {
   animation: em-atlas-inspector-out 180ms cubic-bezier(.16, 1, .3, 1) both;
   pointer-events: none;
-}
-.em-atlas-inspector[data-morph='expand'] {
-  animation: none !important;
-}
-.em-atlas-inspector[data-morph='expand'] .em-ins-body > :not(.em-ins-prose) {
-  animation: em-atlas-morph-content 240ms ease both;
 }
 .em-atlas-peek {
   align-self: end;
@@ -649,18 +647,6 @@ const LAYOUT_CSS = `
 @keyframes em-atlas-inspector-out {
   from { opacity: 1; transform: translate3d(0, 0, 0); }
   to { opacity: 0; transform: translate3d(24px, 0, 0); }
-}
-@keyframes em-atlas-swap-to-right {
-  from { opacity: .92; transform: translate3d(calc(-100% - 10px), 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
-}
-@keyframes em-atlas-swap-to-left {
-  from { opacity: .92; transform: translate3d(calc(100% + 10px), 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
-}
-@keyframes em-atlas-morph-content {
-  from { opacity: 0; transform: translate3d(0, 4px, 0); }
-  to { opacity: 1; transform: none; }
 }
 @keyframes em-atlas-sheet-in {
   from { opacity: 0; transform: translateY(12px); }
@@ -855,12 +841,13 @@ const LAYOUT_CSS = `
 .em-atlas[data-view='chart'] > .em-atlas-panels > .em-atlas-preview {
   position: relative;
   z-index: 2;
-  display: grid;
-  gap: 6px;
+  display: flex;
+  flex-direction: column;
   inline-size: min(320px, calc(100cqi - 56px));
   max-inline-size: 100%;
   min-inline-size: 0;
-  padding: 12px 14px;
+  padding: 0;
+  overflow: hidden;
   border: 1px solid var(--em-border);
   border-radius: 16px;
   background: var(--em-glass-bg);
@@ -881,41 +868,51 @@ const LAYOUT_CSS = `
 @media (prefers-reduced-motion: reduce) {
   .em-atlas[data-view='chart'] > .em-atlas-panels > .em-atlas-preview { transition: none; }
 }
-.em-atlas-preview-meta {
+.em-atlas-preview-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 3px 7px;
+  gap: 8px;
   min-inline-size: 0;
+  padding: 10px 14px;
+  border-block-end: 1px solid var(--em-border);
 }
-.em-atlas-preview-meta > i {
-  flex: none;
-  inline-size: 7px;
-  block-size: 7px;
-  border-radius: 50%;
-  background: var(--em-atlas-kind, var(--em-accent));
-}
-.em-atlas-preview-meta > strong, .em-atlas-preview-meta > time {
+.em-atlas-preview-id {
   font-family: var(--em-mono);
   font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  font-weight: 650;
   white-space: nowrap;
 }
-.em-atlas-preview-meta > time { margin-inline-start: auto; color: var(--em-text-secondary); font-size: 11px; }
+.em-atlas-preview-time {
+  margin-inline-start: auto;
+  color: var(--em-text-secondary);
+  font-family: var(--em-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  white-space: nowrap;
+}
 .em-atlas-preview-kind {
-  color: color-mix(in srgb, var(--em-atlas-kind, var(--em-accent)) 74%, var(--em-text-primary));
+  padding: 1px 6px;
+  border-radius: 99px;
+  color: var(--em-text-primary);
+  background: color-mix(in srgb, var(--em-atlas-kind, var(--em-accent)) 18%, var(--em-surface));
   font-size: 12px;
+  white-space: nowrap;
 }
 .em-atlas-preview-body {
   display: -webkit-box;
   margin: 0;
+  padding: 12px 14px 10px;
   overflow: hidden;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.68;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
 }
 .em-atlas-preview-foot {
   margin: 0;
-  padding-block-start: 5px;
+  padding: 8px 14px 10px;
   border-block-start: 1px solid var(--em-border);
   color: var(--em-text-secondary);
   font-size: 11px;

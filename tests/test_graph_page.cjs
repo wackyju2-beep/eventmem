@@ -229,13 +229,26 @@ test('preview docks right, morphs on select, and side-by-side compare swaps and 
     getAttribute: () => null, setAttribute() {}, removeAttribute() {},
     classList: { contains: () => false }, querySelector: () => null,
   }
+  const addListener = (map) => (n, fn, capture) => {
+    const key = capture ? `${n}:capture` : n
+    map.set(key, fn)
+  }
+  const removeListener = (map) => (n, fn, capture) => {
+    const key = capture ? `${n}:capture` : n
+    if (map.get(key) === fn) map.delete(key)
+  }
   const fakeCanvas = {
     width: 1000, height: 600, style: {}, ownerDocument: fakeDoc,
     getBoundingClientRect: () => rect, getContext: () => ctx,
-    addEventListener: (n, fn) => listeners.set(n, fn), removeEventListener: n => listeners.delete(n),
+    addEventListener: addListener(listeners), removeEventListener: removeListener(listeners),
     setPointerCapture() {}, hasPointerCapture: () => false, releasePointerCapture() {}, focus() {},
   }
-  const emit = (name, x, y, other = {}) => listeners.get(name)?.({ clientX: x, clientY: y, pointerId: 1, button: 0, preventDefault() {}, ...other })
+  const emit = (name, x, y, other = {}) => {
+    const ev = { clientX: x, clientY: y, pointerId: 1, button: 0, preventDefault() {}, ...other }
+    listeners.get(`${name}:capture`)?.(ev)
+    listeners.get(name)?.(ev)
+    winListeners.get(name)?.(ev)
+  }
   const settle = () => {
     for (let i = 0; frames.size && i < 8; i++) {
       clock += 160
@@ -356,13 +369,19 @@ test('preview docks right, morphs on select, and side-by-side compare swaps and 
   assert.equal(previewInfo(t), 2)
   assert.equal(byClass(t, 'em-atlas-inspector'), undefined, 'no inspector before click')
 
-  // Click atom 2 -> preview disappears, inspector opens with morph expand.
-  emit('pointerdown', p2.x, p2.y); emit('pointerup', p2.x, p2.y); settle()
+  // Pointerdown alone must NOT clear the preview (prevents flicker/jump before pointerup).
+  emit('pointerdown', p2.x, p2.y); settle()
+  t = render()
+  assert.equal(previewInfo(t), 2, 'preview remains steady across pointerdown')
+
+  // Release on atom 2 -> preview disappears, inspector opens with morph expand.
+  emit('pointerup', p2.x, p2.y); settle()
   t = render()
   assert.equal(previewInfo(t), null, 'preview hides while inspector is open')
   const inspector2 = byClass(t, 'em-atlas-inspector')
   assert.ok(inspector2)
   assert.equal(inspector2.children[0].props.selection.id, 2)
+  assert.equal(inspector2.props['data-enter'], 'morph', 'clicking preview enters via morph')
   assert.equal(inspector2.props['data-morph'], 'expand', 'clicking preview expands from measured height')
 
   // Hover atom 3 while #2 is open -> NO preview, left compare panel shows #3.
