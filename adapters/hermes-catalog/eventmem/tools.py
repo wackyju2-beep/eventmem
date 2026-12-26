@@ -47,6 +47,8 @@ class ToolContext:
 
 
 def as_int(value: Any) -> Optional[int]:
+    if isinstance(value, bool):
+        return None
     try:
         return int(value)
     except (TypeError, ValueError):

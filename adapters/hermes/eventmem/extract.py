@@ -202,8 +202,8 @@ def extract_events(question: str, answer: str, *, kinds: tuple[str, ...],
     except Exception as exc:  # noqa: BLE001 - surface the reason, never a fallback event
         logger.warning("eventmem: extraction call failed (%s)", exc)
         raise ExtractError(CALL_FAILED, f"{type(exc).__name__}: {exc}") from exc
-    parsed = parse_events(raw, kinds, limit)
+    parsed = parse_events(raw, kinds, limit) if isinstance(raw, str) else None
     if parsed is None:
         logger.warning("eventmem: extraction returned unparsable output")
-        raise ExtractError(UNPARSABLE, squash(raw, 300))
+        raise ExtractError(UNPARSABLE, squash(raw if isinstance(raw, str) else str(raw), 300))
     return parsed

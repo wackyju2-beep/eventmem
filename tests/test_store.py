@@ -1158,6 +1158,60 @@ def test_v071_batch_recalibrate_repeat_with_null_detail(store: Store) -> None:
     res = store.recalibrate(policy)
     assert res["skipped"] == 0, f"expected repeat pair not skipped, got {res}"
 
+
+@case
+def test_p1_p2_store_regressions(store: Store) -> None:
+    # 1. dream_changes_since unknown project returns [] (never leaks global NULL rows)
+    store.add_event("结果", "unfiled global event", ts=100.0)
+    assert store.dream_changes_since("no-such-project", 0) == []
+
+    # 2. set_edge ON CONFLICT updates conf/cross and clears probs
+    store.add_project("p1")
+    a = store.add_event("变更", "event a", ts=101.0, project="p1")
+    b = store.add_event("变更", "event b", ts=102.0, project="p1")
+    store.add_edge(b, a, "改变", 0.9, "jev", probs={"改变": 0.9})
+    store.set_edge(b, a, "改变", 0.42)
+    row = store._db.execute(
+        "SELECT conf, decided_by, probs FROM edges WHERE src=? AND dst=? AND rel='改变'", (b, a)
+    ).fetchone()
+    assert abs(float(row["conf"]) - 0.42) < 1e-9 and row["decided_by"] == "human" and row["probs"] is None
+
+    # 3. set_edge rolls back cleanly on mid-transaction failure
+    store._db.execute(
+        "CREATE TRIGGER fail_edge_insert BEFORE INSERT ON edges "
+        "WHEN NEW.rel = '否定' BEGIN SELECT RAISE(ABORT, 'boom'); END"
+    )
+    store._db.commit()
+    try:
+        store.set_edge(b, a, "否定", 0.5, old_rel="改变")
+    except Exception:
+        pass
+    assert not store._db.in_transaction, "transaction must be rolled back after failure"
+    still = store._db.execute(
+        "SELECT rel FROM edges WHERE src=? AND dst=? AND rel='改变'", (b, a)
+    ).fetchone()
+    assert still is not None, "old edge must survive rolled-back set_edge"
+    store._db.execute("DROP TRIGGER fail_edge_insert")
+    store._db.commit()
+
+    # 4. mixed ASCII + 2-char CJK query finds both via FTS + LIKE
+    c = store.add_event("结果", "foo something else", ts=103.0)
+    d = store.add_event("结果", "启用了缓存机制", ts=104.0)
+    hit_ids = {eid for eid, _ in store.fts_search("foo 缓存")}
+    assert c in hit_ids and d in hit_ids, f"expected both {c} and {d} in {hit_ids}"
+
+    # 5. dream_forget_scrub ignores non-integer float 1.5 when forgetting eid=1
+    e1 = store.add_event("结果", "target event", ts=105.0)
+    store._db.execute(
+        "INSERT INTO dream_write_intents(ts, updated_ts, kind, status, scope, claim_id, files, plan, result, error) "
+        "VALUES(1.0, 1.0, 'apply', 'pending', 'global', 'c-float', '[]', ?, '{}', '')",
+        (json.dumps({"score": float(e1) + 0.5}),),
+    )
+    store._db.commit()
+    store.dream_forget_scrub(e1, ["target event"], [], now=20.0)
+    frow = store._db.execute("SELECT status FROM dream_write_intents WHERE claim_id='c-float'").fetchone()
+    assert frow["status"] == "pending", f"float {e1}.5 must not match eid {e1}"
+
 def main() -> int:
     for fn in CASES:
         tmpdir = None

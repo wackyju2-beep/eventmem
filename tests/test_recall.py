@@ -2005,6 +2005,33 @@ def test_v071_medium2_recall_hybrid_flag_when_qvec_none():
     assert captured.get("hybrid") is True, f"expected hybrid=True, got {captured}"
 
 
+@test
+def test_p2_neighbours_reverse_bfs_marks_visited():
+    class CountingStore:
+        def __init__(self):
+            self.into_calls = []
+
+        def edges_into(self, eid):
+            self.into_calls.append(eid)
+            # Diamond/cycle: 1 <- 2, 1 <- 3, 2 <- 3, 3 <- 2
+            return {
+                1: [{"src": 2, "dst": 1, "rel": "因为", "conf": 0.9},
+                    {"src": 3, "dst": 1, "rel": "因为", "conf": 0.8}],
+                2: [{"src": 3, "dst": 2, "rel": "因为", "conf": 0.7}],
+                3: [{"src": 2, "dst": 3, "rel": "因为", "conf": 0.6}],
+            }.get(eid, [])
+
+        def edges_from(self, eid):
+            return []
+
+        def get_events(self, ids):
+            return [{"id": i, "kind": "结果", "text": f"e{i}", "ts": float(i)} for i in ids]
+
+    cs = CountingStore()
+    recall_mod.neighbours(cs, 1, depth=3, rels=["因为"])
+    assert len(cs.into_calls) == len(set(cs.into_calls)), f"duplicate BFS visits: {cs.into_calls}"
+
+
 def main() -> int:
     passed = 0
     failed = 0

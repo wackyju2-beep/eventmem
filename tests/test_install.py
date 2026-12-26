@@ -107,6 +107,12 @@ class Handler(BaseHTTPRequestHandler):
                 start = int(raw_range[6:].split("-")[0])
             except ValueError:
                 start = 0
+            if start >= len(body):
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{len(body)}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
         chunk = body[start:]
         self.send_response(206 if start else 200)
         self.send_header("Content-Type", ctype)
@@ -561,6 +567,61 @@ def test_manifest_lists_what_is_installed(capsys=None):
     finally:
         import shutil
 
+        shutil.rmtree(root, ignore_errors=True)
+
+
+@case
+def test_p1_download_416_retries_and_safe_tar_rejects_traversal():
+    import io
+    import shutil
+    import tarfile
+
+    fake = Fake()
+    fake.put("/file.bin", PAYLOAD)
+    with server(fake) as net:
+        root = Path(tempfile.mkdtemp(prefix="eventmem-dl416-"))
+        try:
+            target = root / "file.bin"
+            part = root / "file.bin.part"
+            part.write_bytes(PAYLOAD + b"extra-stale-bytes")
+            install.download(net.url("/file.bin"), target, expected_sha=SHA, label="x")
+            check_eq(target.read_bytes(), PAYLOAD, "416 cleared stale .part and re-downloaded")
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    root = Path(tempfile.mkdtemp(prefix="eventmem-tar-"))
+    try:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            info = tarfile.TarInfo("../evil.txt")
+            data = b"bad"
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+        buf.seek(0)
+        with tarfile.open(fileobj=buf, mode="r:gz") as tf:
+            try:
+                install._safe_extract_tar(tf, root)
+            except RuntimeError as exc:
+                check("traversal" in str(exc) or "unsafe" in str(exc), str(exc))
+            else:
+                raise AssertionError("expected _safe_extract_tar to reject ../evil.txt")
+        check_eq((root.parent / "evil.txt").exists(), False, "no file escaped root")
+
+        buf2 = io.BytesIO()
+        with tarfile.open(fileobj=buf2, mode="w:gz") as tf:
+            link = tarfile.TarInfo("escape")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "../../etc/passwd"
+            tf.addfile(link)
+        buf2.seek(0)
+        with tarfile.open(fileobj=buf2, mode="r:gz") as tf:
+            try:
+                install._safe_extract_tar(tf, root)
+            except RuntimeError as exc:
+                check("link" in str(exc) or "unsafe" in str(exc), str(exc))
+            else:
+                raise AssertionError("expected _safe_extract_tar to reject escaping symlink")
+    finally:
         shutil.rmtree(root, ignore_errors=True)
 
 

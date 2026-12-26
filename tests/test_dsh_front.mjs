@@ -66,7 +66,9 @@ const preStep = async (agent, decision, step = 1) => {
 }
 function holdFront() {
   assert.equal(held, null)
-  held = Promise.withResolvers()
+  let resolve
+  const promise = new Promise((res) => { resolve = res })
+  held = { promise, resolve }
   return frontRequests
 }
 function releaseFront() {

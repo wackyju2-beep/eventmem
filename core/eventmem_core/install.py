@@ -328,7 +328,18 @@ def download(url: str, dest: str | Path, *, expected_sha: str = "", label: str =
     if have:
         headers["Range"] = f"bytes={have}-"
     request = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(request, timeout=timeout) as resp:
+    try:
+        resp_ctx = urllib.request.urlopen(request, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        if have and exc.code == 416:
+            part.unlink(missing_ok=True)
+            have = 0
+            retry_headers = {"User-Agent": "eventmem-install/1"}
+            request = urllib.request.Request(url, headers=retry_headers)
+            resp_ctx = urllib.request.urlopen(request, timeout=timeout)
+        else:
+            raise
+    with resp_ctx as resp:
         status = int(getattr(resp, "status", 200) or 200)
         if have and status != 206:      # server ignored Range: start over
             have = 0
@@ -393,6 +404,38 @@ def _progress(label: str, done: int, total: int, *, done_flag: bool = False) -> 
 
 # --------------------------------------------------------------------------- llama.cpp
 
+def _safe_extract_tar(bundle: tarfile.TarFile, into: Path) -> None:
+    """Manual fallback for Python < 3.11.4 without ``tarfile`` extraction filters."""
+    root = into.resolve()
+    safe_members: list[tarfile.TarInfo] = []
+    for member in bundle.getmembers():
+        if member.isdev() or member.ischr() or member.isblk() or member.isfifo():
+            raise RuntimeError(f"refusing unsafe tar member: {member.name!r}")
+        name = member.name
+        if not name or name.startswith(("/", "\\")) or "\x00" in name:
+            raise RuntimeError(f"refusing unsafe tar member path: {name!r}")
+        parts = Path(name).parts
+        if ".." in parts:
+            raise RuntimeError(f"refusing path-traversal tar member: {name!r}")
+        dest = (root / name).resolve()
+        try:
+            dest.relative_to(root)
+        except ValueError as exc:
+            raise RuntimeError(f"refusing escaping tar member: {name!r}") from exc
+        if member.issym() or member.islnk():
+            link = member.linkname
+            if not link or link.startswith(("/", "\\")) or "\x00" in link:
+                raise RuntimeError(f"refusing unsafe tar link target: {name!r} -> {link!r}")
+            link_base = dest.parent if member.issym() else root
+            target = (link_base / link).resolve()
+            try:
+                target.relative_to(root)
+            except ValueError as exc:
+                raise RuntimeError(f"refusing escaping tar link: {name!r} -> {link!r}") from exc
+        safe_members.append(member)
+    bundle.extractall(into, members=safe_members)  # noqa: S202 - validated above
+
+
 def _extract(archive: Path, into: Path) -> None:
     into.mkdir(parents=True, exist_ok=True)
     if archive.name.lower().endswith(".zip"):
@@ -403,7 +446,7 @@ def _extract(archive: Path, into: Path) -> None:
         try:
             bundle.extractall(into, filter="data")   # 3.12+, backported to 3.11.4
         except TypeError:                             # pragma: no cover - old 3.11
-            bundle.extractall(into)
+            _safe_extract_tar(bundle, into)
 
 
 def _find_binary(root: Path) -> Optional[Path]:

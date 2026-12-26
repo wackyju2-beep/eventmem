@@ -237,7 +237,7 @@ function createInspector(React, Choice) {
       editing && h(React.Fragment, null,
       h('div', { className: 'em-ins-fields em-ins-fields-atom' },
         h(Choice, { t, fit: true, label: t('类型'), value: kind, options: choices(kinds, t), onChange: setKind, disabled: busy }),
-        h(Choice, { fit: true, label: t('所属项目'), value: project,
+        h(Choice, { t, fit: true, label: t('所属项目'), value: project,
           options: [{ value: UNFILED, label: t(UNFILED) }, ...projectChoices(projects, initialProject)],
           onChange: setProject, disabled: busy })),
       h('label', { className: 'em-ins-field' }, t('正文'), h('textarea', {
@@ -281,10 +281,10 @@ function createInspector(React, Choice) {
       closeLabel: t('取消选择'), onClose },
     hint(t('编号：') + ids.slice(0, 12).join('、') + (ids.length > 12 ? ' …' : '')),
     h('div', { className: 'em-ins-fields em-ins-fields-batch' },
-      h(Choice, { fit: true, label: t('所属项目'), value: project, options: [
+      h(Choice, { t, fit: true, label: t('所属项目'), value: project, options: [
         { value: '', label: t('— 不改项目 —') }, { value: UNFILED, label: t('未归类（清空项目）') }, ...projectChoices(projects),
       ], onChange: setProject, disabled: busy }),
-      h(Choice, { fit: true, label: t('类型'), value: kind, options: [
+      h(Choice, { t, fit: true, label: t('类型'), value: kind, options: [
         { value: '', label: t('— 不改类型 —') }, ...choices(kinds, t),
       ], onChange: setKind, disabled: busy })),
     h('div', { className: 'em-ins-actions' }, action(busy ? t('应用中…') : t('应用'), apply, busy || !dirty, 'primary')),
@@ -342,7 +342,7 @@ function createInspector(React, Choice) {
       edge.edited_ts ? h('span', null, t('✎ 人工修改于 ') + stamp(edge.edited_ts)) : null),
     h('div', { className: 'em-ins-rows' },
       h(Endpoint, { atom: src, role: t('后'), t, onSelectAtom }), h(Endpoint, { atom: dst, role: t('前'), t, onSelectAtom })),
-    h(Choice, { fit: true, label: t(existing ? '改这条边的关系' : '人工连一条边'), value: rel,
+    h(Choice, { t, fit: true, label: t(existing ? '改这条边的关系' : '人工连一条边'), value: rel,
       options: [...(!existing ? [{ value: '', label: t('— 选一个关系 —') }] : []), ...choices(rels, t)],
       onChange: setRel, disabled: busy }),
     h('div', { className: 'em-ins-actions' },

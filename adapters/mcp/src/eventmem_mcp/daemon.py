@@ -208,9 +208,7 @@ class DaemonClient:
             # unhandled-task warning when startup reports identity/HTTP errors.
             task.exception()
 
-    async def _launch_local_daemon_once(
-        self, *, client: httpx.AsyncClient | None = None
-    ) -> dict[str, Any] | None:
+    async def _launch_local_daemon_once(self) -> dict[str, Any] | None:
         """Spawn and poll once; result is shared by concurrent cold-start callers."""
 
         if not self._can_launch_local():
@@ -240,31 +238,30 @@ class DaemonClient:
         if poll_interval <= 0:
             poll_interval = 0.15
         deadline = time.monotonic() + startup_timeout
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return None
-            await asyncio.sleep(min(poll_interval, remaining))
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return None
-            try:
-                return await asyncio.wait_for(
-                    self._refresh_health_once(client=client),
-                    timeout=remaining,
-                )
-            except DaemonError as exc:
-                if exc.kind in ("unavailable", "timeout"):
-                    continue
-                # Wrong identity/service, HTTP error, or auth failure during
-                # startup: abort immediately and surface that specific error.
-                raise
-            except asyncio.TimeoutError:
-                return None
+        async with self._new_client() as poll_client:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                await asyncio.sleep(min(poll_interval, remaining))
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                try:
+                    return await asyncio.wait_for(
+                        self._refresh_health_once(client=poll_client),
+                        timeout=remaining,
+                    )
+                except DaemonError as exc:
+                    if exc.kind in ("unavailable", "timeout"):
+                        continue
+                    # Wrong identity/service, HTTP error, or auth failure during
+                    # startup: abort immediately and surface that specific error.
+                    raise
+                except asyncio.TimeoutError:
+                    return None
 
-    async def _launch_local_daemon(
-        self, *, client: httpx.AsyncClient | None = None
-    ) -> dict[str, Any] | None:
+    async def _launch_local_daemon(self) -> dict[str, Any] | None:
         """Spawn a loopback daemon at most once per cold-start burst.
 
         Called only after an explicit health probe returned ``unavailable``.
@@ -283,7 +280,7 @@ class DaemonClient:
         task = self._launch_task
         if task is not None and self._launch_task_loop is loop:
             return await asyncio.shield(task)
-        task = asyncio.create_task(self._launch_local_daemon_once(client=client))
+        task = asyncio.create_task(self._launch_local_daemon_once())
         self._launch_task = task
         self._launch_task_loop = loop
         task.add_done_callback(self._forget_launch_task)
@@ -297,7 +294,7 @@ class DaemonClient:
         except DaemonError as exc:
             self._invalidate_health()
             if exc.kind == "unavailable":
-                launched = await self._launch_local_daemon(client=client)
+                launched = await self._launch_local_daemon()
                 if launched is not None:
                     return launched
             raise

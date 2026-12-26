@@ -14,9 +14,21 @@ for (const source of [web, desktop]) {
 console.log('schedule contracts present');
 
 // Run the actual browser handlers in an isolated DOM; all API responses are fixtures.
-const { JSDOM } = require(
-  (process.env.EVENTMEM_TEST_NODE_MODULES || process.env.HERMES_NODE_MODULES
-    || require('node:os').homedir() + '/.hermes/hermes-agent/node_modules') + '/jsdom');
+const path = require('node:path');
+function loadJsdom() {
+  const candidates = [
+    process.env.EVENTMEM_TEST_NODE_MODULES && path.join(process.env.EVENTMEM_TEST_NODE_MODULES, 'jsdom'),
+    process.env.HERMES_NODE_MODULES && path.join(process.env.HERMES_NODE_MODULES, 'jsdom'),
+    path.join(root, 'tools', 'dsh-console-smoke', 'node_modules', 'jsdom'),
+    path.join(require('node:os').homedir(), '.hermes', 'hermes-agent', 'node_modules', 'jsdom'),
+    'jsdom',
+  ].filter(Boolean);
+  for (const mod of candidates) {
+    try { return require(mod); } catch (err) { if (err.code !== 'MODULE_NOT_FOUND') throw err; }
+  }
+  throw new Error('jsdom not found; set EVENTMEM_TEST_NODE_MODULES');
+}
+const { JSDOM } = loadJsdom();
 const html = fs.readFileSync(root + '/core/eventmem_core/ui/index.html', 'utf8');
 const dom = new JSDOM(html, { url: 'http://localhost/#schedule', runScripts: 'outside-only' });
 const calls = [];

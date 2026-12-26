@@ -17,11 +17,20 @@ const APP_JS = fs.readFileSync(path.join(UI_DIR, 'app.js'), 'utf8');
 const STYLE_CSS = fs.readFileSync(path.join(UI_DIR, 'style.css'), 'utf8');
 
 const require = createRequire(import.meta.url);
-const NODE_MODULES =
-  process.env.EVENTMEM_TEST_NODE_MODULES ||
-  process.env.HERMES_NODE_MODULES ||
-  path.join(os.homedir(), '.hermes/hermes-agent/node_modules');
-const { JSDOM } = require(path.join(NODE_MODULES, 'jsdom'));
+function loadJsdom() {
+  const candidates = [
+    process.env.EVENTMEM_TEST_NODE_MODULES && path.join(process.env.EVENTMEM_TEST_NODE_MODULES, 'jsdom'),
+    process.env.HERMES_NODE_MODULES && path.join(process.env.HERMES_NODE_MODULES, 'jsdom'),
+    path.join(ROOT, 'tools', 'dsh-console-smoke', 'node_modules', 'jsdom'),
+    path.join(os.homedir(), '.hermes', 'hermes-agent', 'node_modules', 'jsdom'),
+    'jsdom',
+  ].filter(Boolean);
+  for (const mod of candidates) {
+    try { return require(mod); } catch (err) { if (err.code !== 'MODULE_NOT_FOUND') throw err; }
+  }
+  throw new Error('jsdom not found; set EVENTMEM_TEST_NODE_MODULES');
+}
+const { JSDOM } = loadJsdom();
 
 const KEY = 'eventmem.onboarding.v1';
 

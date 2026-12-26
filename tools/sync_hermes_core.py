@@ -228,15 +228,15 @@ def _adapter_content(name: str) -> bytes:
              'logger.warning("eventmem: extraction call failed")'),
             ('raise ExtractError(CALL_FAILED, f"{type(exc).__name__}: {exc}") from exc',
              'raise ExtractError(CALL_FAILED) from None'),
-            ('raise ExtractError(UNPARSABLE, squash(raw, 300))',
+            ('raise ExtractError(UNPARSABLE, squash(raw if isinstance(raw, str) else str(raw), 300))',
              'raise ExtractError(UNPARSABLE)'),
-            ('    parsed = parse_events(raw, kinds, limit)',
-             '    parsed = parse_events(raw, kinds, limit) if isinstance(raw, str) else None'),
         )
         for old, new in replacements:
             if text.count(old) != 1:
                 raise ValueError("extract security boundary no longer matches expected source")
             text = text.replace(old, new)
+        if 'parsed = parse_events(raw, kinds, limit) if isinstance(raw, str) else None' not in text:
+            raise ValueError("extract security boundary missing str guard")
     # These imports must remain relative even when Hermes loads the plugin under a
     # generated namespaced package name. Do not mutate sys.path or sys.modules.
     text = re.sub(r"(?m)^(\s*)from eventmem_core(?=\.| import )", r"\1from .eventmem_core", text)

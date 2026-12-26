@@ -184,11 +184,17 @@ def language(home: Optional[str | Path] = None) -> str:
 
 
 def install_language_provider(home: Optional[str | Path] = None) -> None:
-    """Point the core's renderer at the host language, re-read on every call."""
-    base = hermes_home(home)
+    """Resolve the active Hermes profile at each call when ``home`` is omitted."""
+    explicit = hermes_home(home) if home is not None else None
 
     def provider() -> str:
-        return language(base)
+        if explicit is not None:
+            return language(explicit)
+        try:
+            from hermes_constants import get_hermes_home
+            return language(get_hermes_home())
+        except Exception:
+            return language()
 
     set_language_provider(provider)
 

@@ -55,13 +55,18 @@ function resolveToken(options) {
   }
 }
 
+export function isLoopbackHost(hostname) {
+  const host = String(hostname || '').toLowerCase()
+  return host === 'localhost' || host === '::1' || host === '[::1]' || /^127\./.test(host)
+}
+
 /** A base URL is an origin (+ optional path prefix); credentials/query/fragment are refused. */
 function normalizeBaseUrl(raw) {
   const value = String(raw || '').trim()
   try {
     const parsed = new URL(value || 'http://127.0.0.1:9123')
     if (!['http:', 'https:'].includes(parsed.protocol)) return { baseUrl: value, error: 'baseUrl must be http(s)' }
-    if (!['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)) {
+    if (!isLoopbackHost(parsed.hostname)) {
       return { baseUrl: value, error: 'baseUrl must be loopback; use an SSH tunnel for a remote daemon' }
     }
     if (parsed.username || parsed.password) return { baseUrl: value, error: 'baseUrl must not carry credentials' }

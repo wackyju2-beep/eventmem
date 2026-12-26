@@ -1547,6 +1547,7 @@ def neighbours(store, eid: Any, *, rels: "Iterable[str] | None" = None, depth: i
                     continue
                 inbound.setdefault((rel, other), float(edge.get("conf") or 0.0))
                 if other not in visited:
+                    visited.add(other)
                     nxt.append(other)
             for edge in _edge_rows(store, "edges_from", node):
                 rel = str(edge.get("rel") or "")

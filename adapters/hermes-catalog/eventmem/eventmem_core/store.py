@@ -462,33 +462,37 @@ class Store:
             raise ValueError("event text was forgotten (tombstone); refusing to re-add it")
 
         with self._lock:
-            pid = self._resolve_project(project)
-            extra_ids: list[int] = []
-            for name in extra_projects or ():
-                xid = self._resolve_project(name)
-                if xid is not None and xid != pid and xid not in extra_ids:
-                    extra_ids.append(xid)
+            try:
+                pid = self._resolve_project(project)
+                extra_ids: list[int] = []
+                for name in extra_projects or ():
+                    xid = self._resolve_project(name)
+                    if xid is not None and xid != pid and xid not in extra_ids:
+                        extra_ids.append(xid)
 
-            cur = self._db.execute(
-                "INSERT INTO events(ts, kind, text, project_id, art_id, art_path, src_msg, session, agent, vec, viewpoint, user_cue) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                (ts, kind, text, pid, art_id, art_path, src_msg, session,
-                 (agent or "").strip() or None, _as_bytes(vec), viewpoint, cue),
-            )
-            eid = int(cur.lastrowid)
-            if pid is not None:
-                self._db.execute(
-                    "INSERT INTO event_projects(event_id, project_id, is_primary) VALUES(?,?,1)",
-                    (eid, pid),
+                cur = self._db.execute(
+                    "INSERT INTO events(ts, kind, text, project_id, art_id, art_path, src_msg, session, agent, vec, viewpoint, user_cue) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (ts, kind, text, pid, art_id, art_path, src_msg, session,
+                     (agent or "").strip() or None, _as_bytes(vec), viewpoint, cue),
                 )
-            for xid in extra_ids:
-                self._db.execute(
-                    "INSERT INTO event_projects(event_id, project_id, is_primary) VALUES(?,?,0)",
-                    (eid, xid),
-                )
-            if reseat:
-                self.mark_reseat([eid])
-            self._db.commit()
+                eid = int(cur.lastrowid)
+                if pid is not None:
+                    self._db.execute(
+                        "INSERT INTO event_projects(event_id, project_id, is_primary) VALUES(?,?,1)",
+                        (eid, pid),
+                    )
+                for xid in extra_ids:
+                    self._db.execute(
+                        "INSERT INTO event_projects(event_id, project_id, is_primary) VALUES(?,?,0)",
+                        (eid, xid),
+                    )
+                if reseat:
+                    self.mark_reseat([eid])
+                self._db.commit()
+            except BaseException:
+                self._db.rollback()
+                raise
             notify_daemon(self.db_path)
             return eid
 
@@ -1109,18 +1113,22 @@ class Store:
         params.append(float(edited_ts if edited_ts is not None else time.time()))
         params.append(int(eid))
         with self._lock:
-            cur = self._db.execute(f"UPDATE events SET {', '.join(sets)} WHERE id = ?", params)
-            if move_project and cur.rowcount > 0:
-                self._db.execute(
-                    "DELETE FROM event_projects WHERE is_primary = 1 AND event_id = ?", (int(eid),)
-                )
-                if project_id is not None:
+            try:
+                cur = self._db.execute(f"UPDATE events SET {', '.join(sets)} WHERE id = ?", params)
+                if move_project and cur.rowcount > 0:
                     self._db.execute(
-                        "INSERT INTO event_projects(event_id, project_id, is_primary) "
-                        "VALUES(?,?,1) ON CONFLICT(event_id, project_id) DO UPDATE SET is_primary = 1",
-                        (int(eid), int(project_id)),
+                        "DELETE FROM event_projects WHERE is_primary = 1 AND event_id = ?", (int(eid),)
                     )
-            self._db.commit()
+                    if project_id is not None:
+                        self._db.execute(
+                            "INSERT INTO event_projects(event_id, project_id, is_primary) "
+                            "VALUES(?,?,1) ON CONFLICT(event_id, project_id) DO UPDATE SET is_primary = 1",
+                            (int(eid), int(project_id)),
+                        )
+                self._db.commit()
+            except BaseException:
+                self._db.rollback()
+                raise
         return cur.rowcount > 0
 
     def set_edge(
@@ -1138,25 +1146,30 @@ class Store:
             raise ValueError(f"rel must be one of {RELS}, got {rel!r}")
         stamp = float(edited_ts if edited_ts is not None else time.time())
         with self._lock:
-            cross = self._infer_cross(int(src), int(dst))
-            if old_rel and old_rel != rel:
+            try:
+                cross = self._infer_cross(int(src), int(dst))
+                if old_rel and old_rel != rel:
+                    self._db.execute(
+                        "INSERT OR REPLACE INTO edge_deletions(src,dst,rel,ts) "
+                        "SELECT src,dst,rel,? FROM edges WHERE src=? AND dst=? AND rel=?",
+                        (stamp, int(src), int(dst), old_rel),
+                    )
+                    self._db.execute(
+                        "DELETE FROM edges WHERE src = ? AND dst = ? AND rel = ?",
+                        (int(src), int(dst), old_rel),
+                    )
                 self._db.execute(
-                    "INSERT OR REPLACE INTO edge_deletions(src,dst,rel,ts) "
-                    "SELECT src,dst,rel,? FROM edges WHERE src=? AND dst=? AND rel=?",
-                    (stamp, int(src), int(dst), old_rel),
+                    "INSERT INTO edges(src, dst, rel, conf, decided_by, cross, probs, edited_ts) "
+                    "VALUES(?,?,?,?, 'human', ?, NULL, ?) "
+                    "ON CONFLICT(src, dst, rel) DO UPDATE SET "
+                    "conf = excluded.conf, decided_by = 'human', cross = excluded.cross, "
+                    "probs = NULL, edited_ts = excluded.edited_ts",
+                    (int(src), int(dst), rel, float(conf), int(cross), stamp),
                 )
-                self._db.execute(
-                    "DELETE FROM edges WHERE src = ? AND dst = ? AND rel = ?",
-                    (int(src), int(dst), old_rel),
-                )
-            self._db.execute(
-                "INSERT INTO edges(src, dst, rel, conf, decided_by, cross, probs, edited_ts) "
-                "VALUES(?,?,?,?, 'human', ?, NULL, ?) "
-                "ON CONFLICT(src, dst, rel) DO UPDATE SET "
-                "decided_by = 'human', edited_ts = excluded.edited_ts",
-                (int(src), int(dst), rel, float(conf), int(cross), stamp),
-            )
-            self._db.commit()
+                self._db.commit()
+            except BaseException:
+                self._db.rollback()
+                raise
 
     def delete_edge(self, src: int, dst: int, rel: str) -> bool:
         with self._lock:
@@ -1746,6 +1759,11 @@ class Store:
             prev = scores.get(eid)
             scores[eid] = score if prev is None else min(prev, score)  # more negative = better
 
+        short_cjk: list[str] = []
+        for tok in _TERM_RE.findall(q):
+            if not tok[0].isascii() and len(tok) < 3 and tok not in short_cjk:
+                short_cjk.append(tok)
+
         terms = _fts_terms(q)
         if terms:
             expr = " OR ".join('"' + t.replace('"', "") + '"' for t in terms)
@@ -1761,40 +1779,43 @@ class Store:
                         keep(int(r["eid"]), float(r["score"]))
                     self._artifact_hits(expr, limit, keep, after_ts=after_ts, before_ts=before_ts)
                 if scores:
-                    return _ranked(scores, limit)
+                    if not short_cjk:
+                        return _ranked(scores, limit)
             except sqlite3.Error:
                 pass  # malformed MATCH must degrade, not explode into the chat path
 
-        like = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like_terms = short_cjk if scores and short_cjk else [q]
         with self._lock:
-            rows = self._db.execute(
-                "SELECT e.id FROM events e WHERE (e.text LIKE ? ESCAPE '\\' OR COALESCE(e.user_cue, '') LIKE ? ESCAPE '\\')"
-                f"{win} ORDER BY length(e.text) ASC, e.id ASC LIMIT ?",
-                (f"%{like}%", f"%{like}%", *win_params, limit),
-            ).fetchall()
-            for r in rows:
-                keep(int(r["id"]), -1e-12)
-            # 同样的顺序问题：LIKE 兜底臂也要先按时间窗裁掉窗外附件再 LIMIT。
-            where = "text LIKE ? ESCAPE '\\'"
-            params: list[object] = [f"%{like}%"]
-            if win:
-                where += (" AND EXISTS (SELECT 1 FROM events e "
-                          f"WHERE e.art_id = artifacts.id{win})")
-                params.extend(win_params)
-            params.append(limit)
-            rows = self._db.execute(
-                f"SELECT id FROM artifacts WHERE {where} "
-                "ORDER BY length(text) ASC, id ASC LIMIT ?",
-                tuple(params),
-            ).fetchall()
-            aids = [int(r["id"]) for r in rows]
-            if aids:
-                ph = _placeholders(len(aids))
-                for ev in self._db.execute(
-                    f"SELECT e.id, e.art_id FROM events e WHERE e.art_id IN ({ph}){win}",
-                    (*aids, *win_params),
-                ).fetchall():
-                    keep(int(ev["id"]), -1e-12)
+            for term in like_terms:
+                like = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                rows = self._db.execute(
+                    "SELECT e.id FROM events e WHERE (e.text LIKE ? ESCAPE '\\' OR COALESCE(e.user_cue, '') LIKE ? ESCAPE '\\')"
+                    f"{win} ORDER BY length(e.text) ASC, e.id ASC LIMIT ?",
+                    (f"%{like}%", f"%{like}%", *win_params, limit),
+                ).fetchall()
+                for r in rows:
+                    keep(int(r["id"]), -1e-12)
+                # 同样的顺序问题：LIKE 兜底臂也要先按时间窗裁掉窗外附件再 LIMIT。
+                where = "text LIKE ? ESCAPE '\\'"
+                params: list[object] = [f"%{like}%"]
+                if win:
+                    where += (" AND EXISTS (SELECT 1 FROM events e "
+                              f"WHERE e.art_id = artifacts.id{win})")
+                    params.extend(win_params)
+                params.append(limit)
+                rows = self._db.execute(
+                    f"SELECT id FROM artifacts WHERE {where} "
+                    "ORDER BY length(text) ASC, id ASC LIMIT ?",
+                    tuple(params),
+                ).fetchall()
+                aids = [int(r["id"]) for r in rows]
+                if aids:
+                    ph = _placeholders(len(aids))
+                    for ev in self._db.execute(
+                        f"SELECT e.id, e.art_id FROM events e WHERE e.art_id IN ({ph}){win}",
+                        (*aids, *win_params),
+                    ).fetchall():
+                        keep(int(ev["id"]), -1e-12)
         return _ranked(scores, limit)
 
     def _artifact_hits(self, expr: str, limit: int, keep: Callable[[int, float], None], *,
@@ -1939,6 +1960,8 @@ class Store:
     def dream_changes_since(self, scope: str, after_seq: int = 0, limit: int = 1000) -> list[dict]:
         """Change-log rows relevant to one scope with ``seq > after_seq``."""
         project_id = self.dream_project_scope(scope)
+        if scope and scope != "*" and project_id is None:
+            return []
         limit = max(1, int(limit))
         with self._lock:
             if project_id is None:
@@ -2599,8 +2622,10 @@ class Store:
         def is_eid_ref(value: Any) -> bool:
             if isinstance(value, bool):
                 return False
-            if isinstance(value, (int, float)):
-                return math.isfinite(float(value)) and int(value) == eid
+            if isinstance(value, int):
+                return value == eid
+            if isinstance(value, float):
+                return math.isfinite(value) and value.is_integer() and int(value) == eid
             if isinstance(value, str):
                 return value.strip().isdigit() and int(value.strip()) == eid
             if isinstance(value, dict):

@@ -7,7 +7,7 @@
  * editor, so a user never has to edit `cordis.patch.yml` to point at their own machine.
  */
 
-import { Net } from './net.js'
+import { Net, isLoopbackHost } from './net.js'
 import { ADAPTER_VERSION, normalizeDraft, publicConfig } from './config.js'
 
 export const INSTALL_COMMANDS = Object.freeze({
@@ -19,11 +19,6 @@ export const DEFAULT_LOCAL_CONSOLE_URL = 'http://127.0.0.1:9123'
 
 function check(id, label, state, detail) {
   return { id, label, state, detail: String(detail || '') }
-}
-
-function isLoopbackHost(hostname) {
-  const host = String(hostname || '').toLowerCase()
-  return host === 'localhost' || host === '::1' || host === '[::1]' || /^127\./.test(host)
 }
 
 function endpointOf(baseUrl) {

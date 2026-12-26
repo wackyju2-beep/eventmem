@@ -20,6 +20,7 @@ PORT="${EVENTMEM_DAEMON_PORT:-$DEFAULT_PORT}"
 NO_VECTOR="0"
 NO_SERVICE="0"
 REQUIRE_TOKEN="0"
+ROTATE_TOKEN="0"
 SHOW_HELP="0"
 
 say_step() { printf '==> %s\n' "$1"; }
@@ -39,7 +40,8 @@ Options:
   --port PORT           Daemon loopback port (default: 9123)
   --no-vector           Install eventmem-core without [vector] extras (FTS5 only)
   --no-service          Install venv and packages without starting the daemon service
-  --require-token       Generate daemon.token and require Bearer auth on daemon routes
+  --require-token       Generate daemon.token if missing and require Bearer auth on daemon routes
+  --rotate-token        Replace daemon.token with a new random token and require Bearer auth
   --uninstall           Stop owned daemon and remove autostart/launcher (keeps database)
   -h, --help            Show this help message
 EOF
@@ -99,6 +101,9 @@ parse_args() {
         ;;
       --require-token)
         REQUIRE_TOKEN="1"
+        ;;
+      --rotate-token)
+        ROTATE_TOKEN="1"
         ;;
       -h|--help)
         SHOW_HELP="1"
@@ -197,16 +202,23 @@ bootstrap_repo() {
 
 find_python() {
   if [ -n "${EVENTMEM_PYTHON:-}" ]; then
-    if ! command -v "$EVENTMEM_PYTHON" >/dev/null 2>&1 && [ ! -x "$EVENTMEM_PYTHON" ]; then
+    _py_path=""
+    case "$EVENTMEM_PYTHON" in
+      */*)
+        if [ -f "$EVENTMEM_PYTHON" ] && [ -x "$EVENTMEM_PYTHON" ]; then
+          _py_path="$EVENTMEM_PYTHON"
+        fi
+        ;;
+      *)
+        _py_path=$(command -v "$EVENTMEM_PYTHON" 2>/dev/null || true)
+        ;;
+    esac
+    if [ -z "$_py_path" ]; then
       say_err "EVENTMEM_PYTHON not found or not executable: $EVENTMEM_PYTHON"
       return 1
     fi
-    if "$EVENTMEM_PYTHON" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
-      if [ -x "$EVENTMEM_PYTHON" ]; then
-        printf '%s\n' "$EVENTMEM_PYTHON"
-      else
-        command -v "$EVENTMEM_PYTHON"
-      fi
+    if "$_py_path" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+      printf '%s\n' "$_py_path"
       return 0
     fi
     say_err "EVENTMEM_PYTHON must be Python 3.11 or newer: $EVENTMEM_PYTHON"
@@ -1143,9 +1155,9 @@ say_ok "python $BASE_VER ($BASE_PY)"
 mkdir -p "$DATA_DIR"
 
 USE_TOKEN="0"
-if [ "$REQUIRE_TOKEN" = "1" ] || [ -f "$TOKEN_PATH" ]; then
+if [ "$REQUIRE_TOKEN" = "1" ] || [ "$ROTATE_TOKEN" = "1" ] || [ -f "$TOKEN_PATH" ]; then
   USE_TOKEN="1"
-  if [ "$REQUIRE_TOKEN" = "1" ] || [ ! -f "$TOKEN_PATH" ]; then
+  if [ "$ROTATE_TOKEN" = "1" ] || [ ! -f "$TOKEN_PATH" ]; then
     (
       umask 077
       "$BASE_PY" - "$TOKEN_PATH" <<'PY'
@@ -1155,7 +1167,11 @@ with open(sys.argv[1], "w", encoding="ascii") as fh:
     fh.write(secrets.token_hex(32))
 PY
     )
-    say_ok "generated API token at $TOKEN_PATH"
+    if [ "$ROTATE_TOKEN" = "1" ]; then
+      say_ok "rotated API token at $TOKEN_PATH"
+    else
+      say_ok "generated API token at $TOKEN_PATH"
+    fi
   fi
 fi
 

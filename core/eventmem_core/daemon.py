@@ -178,7 +178,12 @@ def is_loopback_host(host: str) -> bool:
     if value.lower() == "localhost":
         return True
     try:
-        return ipaddress.ip_address(value).is_loopback
+        addr = ipaddress.ip_address(value)
+        return addr.is_loopback or (
+            isinstance(addr, ipaddress.IPv6Address)
+            and addr.ipv4_mapped is not None
+            and addr.ipv4_mapped.is_loopback
+        )
     except ValueError:
         return False
 
@@ -1373,7 +1378,7 @@ class Daemon:
         if not path or not os.path.exists(path):
             return empty
         try:
-            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2.0)
+            conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0)
             try:
                 count = lambda sql: int(conn.execute(sql).fetchone()[0])  # noqa: E731
                 kinds = dict(conn.execute(
@@ -1764,7 +1769,11 @@ class Daemon:
                 pack = packs_mod.parse_text(name, folder, text, warn=warnings.append)
                 packs_mod.save_text(folder, text, create_only=True)
                 if activate:
-                    self._activate_pack(name)
+                    try:
+                        self._activate_pack(name)
+                    except BaseException:
+                        shutil.rmtree(folder, ignore_errors=True)
+                        raise
         except ValueError as exc:
             return 400, {"error": str(exc)}
         _log.info("eventmem daemon: pack %s created (%s)", name, pack.kind)
@@ -2513,7 +2522,10 @@ class Daemon:
         """Edit one event's text / kind / project, then re-encode and re-mark its candidates."""
         payload = body if isinstance(body, dict) else {}
         try:
-            event_id = int(payload["id"])
+            raw_id = payload["id"]
+            if isinstance(raw_id, bool):
+                raise TypeError("bool is not a valid event id")
+            event_id = int(raw_id)
         except (KeyError, TypeError, ValueError):
             return 400, {"error": "id 必须是事件编号"}
         text = payload.get("text")
@@ -3007,6 +3019,9 @@ class _Handler(BaseHTTPRequestHandler):
         is_api = parts[:1] == ["api"]
         if method == "GET" and not is_api:
             return self._serve_static(path)
+        if not is_api:
+            self._drain_body()
+            return self._send_json(404, {"error": "not found"})
 
         is_restart = method == "POST" and parts == ["api", "restart"]
         is_shutdown = method == "POST" and parts == ["api", "shutdown"]
@@ -3219,6 +3234,19 @@ def _stop_own_user_unit() -> None:
         _log.warning("eventmem daemon: could not notify its user service manager (%s)", exc)
 
 
+def _env_port(raw: Optional[str], default: int) -> int:
+    text = (raw or "").strip()
+    if not text:
+        return default
+    try:
+        port = int(text)
+    except ValueError as exc:
+        raise ValueError(f"EVENTMEM_DAEMON_PORT must be an integer, got {raw!r}") from exc
+    if not (1 <= port <= 65535):
+        raise ValueError(f"EVENTMEM_DAEMON_PORT must be in 1..65535, got {port}")
+    return port
+
+
 def main(argv: Optional[list[str]] = None, *, settings: Optional[CoreSettings] = None,
          settings_store: Optional[Any] = None) -> int:
     parser = argparse.ArgumentParser(description="eventmem daemon (passes + backend supervision)")
@@ -3226,8 +3254,13 @@ def main(argv: Optional[list[str]] = None, *, settings: Optional[CoreSettings] =
     parser.add_argument("--db", default=settings.db_path if settings and settings.db_path
                         else os.environ.get("EVENTMEM_DB", ""))
     parser.add_argument("--host", default=os.environ.get("EVENTMEM_DAEMON_HOST", "127.0.0.1"))
-    parser.add_argument("--port", type=int,
-                        default=int(os.environ.get("EVENTMEM_DAEMON_PORT", API_PORT)))
+    env_port_default: int = API_PORT
+    env_port_error: Optional[str] = None
+    try:
+        env_port_default = _env_port(os.environ.get("EVENTMEM_DAEMON_PORT"), API_PORT)
+    except ValueError as exc:
+        env_port_error = str(exc)
+    parser.add_argument("--port", type=int, default=env_port_default)
     parser.add_argument("--poll", type=float, default=None)
     parser.add_argument("--idle-timeout", type=_idle_seconds,
                         default=os.environ.get("EVENTMEM_IDLE_TIMEOUT") or "0",
@@ -3239,6 +3272,8 @@ def main(argv: Optional[list[str]] = None, *, settings: Optional[CoreSettings] =
     parser.add_argument("--once", action="store_true", help="跑一轮就退出（调试用）")
     parser.add_argument("--print-settings", action="store_true")
     args = parser.parse_args(argv)
+    if env_port_error and "--port" not in (argv if argv is not None else sys.argv[1:]):
+        parser.error(env_port_error)
 
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")

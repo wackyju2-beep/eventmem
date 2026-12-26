@@ -337,6 +337,10 @@ def _atomic_write(path: Path, payload: bytes) -> None:
             pass
 
 
+class _InvalidScopeError(Exception):
+    """Raised when a refresh_token request asks for scopes beyond its grant."""
+
+
 class OAuthStateStore:
     """Durable hashed refresh-token store (one process, atomic replace)."""
 
@@ -428,6 +432,7 @@ class OAuthStateStore:
         default_scope: str,
         allowed_scopes: tuple[str, ...],
         expires_at: float,
+        requested_scope: str = "",
     ) -> dict[str, Any] | None:
         """Atomically validate and replace one refresh token in a single write."""
         with self._lock, self._file_lock():
@@ -441,8 +446,18 @@ class OAuthStateStore:
             if not _safe_eq(str(record.get("client_id") or ""), client_id):
                 return None
             scope = str(record.get("scope") or default_scope)
-            if not set(scope.split()) <= set(allowed_scopes):
+            granted = set(scope.split())
+            if not granted <= set(allowed_scopes):
                 return None
+            if requested_scope:
+                wanted = requested_scope.split()
+                if not wanted or not (set(wanted) <= granted):
+                    raise _InvalidScopeError("requested scope exceeds grant")
+                deduped: list[str] = []
+                for item in wanted:
+                    if item not in deduped:
+                        deduped.append(item)
+                scope = " ".join(deduped)
 
             new_record = {
                 "client_id": client_id,
@@ -589,6 +604,16 @@ class OAuthProvider:
         self._codes: dict[str, _AuthCode] = {}
         self._csrf: dict[str, float] = {}
         self._lock = threading.Lock()
+        self._auth_locks: dict[int, asyncio.Lock] = {}
+
+    def _get_auth_lock(self) -> asyncio.Lock:
+        loop_id = id(asyncio.get_running_loop())
+        with self._lock:
+            lock = self._auth_locks.get(loop_id)
+            if lock is None:
+                lock = asyncio.Lock()
+                self._auth_locks[loop_id] = lock
+            return lock
 
     # -- metadata / challenge ---------------------------------------------
     @property
@@ -975,7 +1000,9 @@ input[type=password] {{ font: inherit; padding: .5rem; width: 100%; box-sizing: 
                 error=error or "invalid_request",
                 status=400,
             )
-        if not self._check_csrf(request, form):
+        if not self._consume_csrf(
+            request.cookies.get(_CSRF_COOKIE, ""), _form_value(form, "csrf")
+        ):
             return self._page(
                 values=values,
                 csrf="",
@@ -983,33 +1010,40 @@ input[type=password] {{ font: inherit; padding: .5rem; width: 100%; box-sizing: 
                 error="CSRF 校验失败，请重新打开授权页",
                 status=403,
             )
-        locked = self.rate_limiter.locked_for()
-        if locked:
-            return self._page(
-                values=values,
-                csrf="",
-                title="尝试次数过多",
-                error="密码错误次数过多，请稍后再试。",
-                status=429,
-                retry_after=locked,
-            )
         password = _form_value(form, "password")
-        if not await asyncio.to_thread(self.config.password.verify, password):
-            self.rate_limiter.record_failure()
-            logger.warning("OAuth owner password check failed")
-            response = self._page(
-                values=values,
-                csrf=_form_value(form, "csrf"),
-                title="授权 eventmem 访问",
-                error="密码错误。",
-                status=401,
-            )
-            # Keep the one-time CSRF token usable for a retry; it expires with
-            # the cookie and is removed after a successful authorization.
-            return response
-        self.rate_limiter.reset()
-        csrf = _form_value(form, "csrf")
-        self._take_csrf(csrf)
+        async with self._get_auth_lock():
+            locked = self.rate_limiter.locked_for()
+            if locked:
+                return self._page(
+                    values=values,
+                    csrf="",
+                    title="尝试次数过多",
+                    error="密码错误次数过多，请稍后再试。",
+                    status=429,
+                    retry_after=locked,
+                )
+            if not await asyncio.to_thread(self.config.password.verify, password):
+                self.rate_limiter.record_failure()
+                logger.warning("OAuth owner password check failed")
+                next_csrf = self._new_csrf()
+                response = self._page(
+                    values=values,
+                    csrf=next_csrf,
+                    title="授权 eventmem 访问",
+                    error="密码错误。",
+                    status=401,
+                )
+                response.set_cookie(
+                    _CSRF_COOKIE,
+                    next_csrf,
+                    max_age=_CSRF_TTL,
+                    httponly=True,
+                    samesite="lax",
+                    secure=self.public_url.startswith("https://"),
+                    path="/oauth",
+                )
+                return response
+            self.rate_limiter.reset()
         code = secrets.token_urlsafe(32)
         now = self.clock()
         with self._lock:
@@ -1110,6 +1144,7 @@ input[type=password] {{ font: inherit; padding: .5rem; width: 100%; box-sizing: 
             token = _form_value(form, "refresh_token")
             if not token.startswith(_REFRESH_PREFIX):
                 return self._token_error("invalid_grant", "刷新令牌无效")
+            requested_scope = _form_value(form, "scope").strip()
             digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
             new_refresh = _REFRESH_PREFIX + secrets.token_urlsafe(32)
             new_digest = hashlib.sha256(new_refresh.encode("utf-8")).hexdigest()
@@ -1122,7 +1157,10 @@ input[type=password] {{ font: inherit; padding: .5rem; width: 100%; box-sizing: 
                     default_scope=self.scope,
                     allowed_scopes=self.scopes,
                     expires_at=now + self.config.refresh_ttl,
+                    requested_scope=requested_scope,
                 )
+            except _InvalidScopeError:
+                return self._token_error("invalid_scope", "请求的 scope 超出原授权范围")
             except OAuthError as exc:
                 logger.error("OAuth token rotation failed: %s", exc)
                 return self._token_error("server_error", "无法保存刷新令牌", status=500)

@@ -72,7 +72,7 @@ export function createProvider(overrides = {}, deps = {}) {
   if (net.tokenError) warn(net.tokenError)
 
   const store = new SessionStore(cfg.stateDir)
-  const inFlightSteps = new Set()
+  const extractClaimTtlMs = Math.max(60_000, (cfg.auxTimeoutMs || 30_000) + 30_000)
   const tag = (raw) => tagSession(raw, cfg.agent)
   const projects = makeProjectCache(net, cfg)
   const sticky = makeSticky({ net, cfg, store, tag, warn })
@@ -399,6 +399,15 @@ export function createProvider(overrides = {}, deps = {}) {
         warn(`turn-end extraction failed (${error?.message || error})`)
       }
       return { ok: false, error: error?.message || String(error) }
+    } finally {
+      if (userStepIndex >= 0) {
+        store.update(rawSession, (s) => {
+          if (s.extractingStep === userStepIndex) {
+            s.extractingStep = -1
+            s.extractingAt = 0
+          }
+        })
+      }
     }
   }
 
@@ -487,16 +496,40 @@ export function createProvider(overrides = {}, deps = {}) {
       const runInline = cfg.extractSync || options.spawnWorker === false
       if (runInline) {
         await runTurnEndExtraction(job)
-      } else if (!stepKey || !inFlightSteps.has(stepKey)) {
-        if (stepKey) inFlightSteps.add(stepKey)
-        const rollback = () => {
-          if (stepKey) inFlightSteps.delete(stepKey)
+      } else {
+        let claimed = false
+        if (turn.userStepIndex >= 0) {
+          const now = Date.now()
+          store.update(rawSession, (s) => {
+            if (s.lastExtractedStep === turn.userStepIndex) return
+            const active = s.extractingStep === turn.userStepIndex
+              && s.extractingAt > 0
+              && (now - s.extractingAt) < extractClaimTtlMs
+            if (active) return
+            s.extractingStep = turn.userStepIndex
+            s.extractingAt = now
+            claimed = true
+          })
+        } else {
+          claimed = true
         }
-        try {
-          spawnExtractWorker(job, rollback)
-        } catch (error) {
-          rollback()
-          throw error
+        if (claimed) {
+          const rollback = () => {
+            if (turn.userStepIndex >= 0) {
+              store.update(rawSession, (s) => {
+                if (s.extractingStep === turn.userStepIndex) {
+                  s.extractingStep = -1
+                  s.extractingAt = 0
+                }
+              })
+            }
+          }
+          try {
+            spawnExtractWorker(job, rollback)
+          } catch (error) {
+            rollback()
+            throw error
+          }
         }
       }
       return {}

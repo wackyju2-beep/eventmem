@@ -332,7 +332,10 @@ export function apply(ctx, rawConfig) {
         const raw = session && session.id !== undefined ? String(session.id) : ''
         if (!raw || !event || typeof event.type !== 'string') return
         if (event.type === 'turn/start') {
-          book.get(raw).wrote = false
+          const st = book.get(raw)
+          st.wrote = false
+          const turn = Number(event.data && event.data.turn)
+          if (Number.isFinite(turn)) st.turn = turn
           return
         }
         if (event.type === 'compaction/end') {

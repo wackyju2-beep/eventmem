@@ -213,6 +213,7 @@ function callAgyCli({ cfg, systemPrompt, userMessage }) {
         timeout: cfg.auxTimeoutMs + 5000,
         maxBuffer: 2 * 1024 * 1024,
         windowsHide: true,
+        shell: process.platform === 'win32',
         env: { ...process.env, EVENTMEM_ANTIGRAVITY_INTERNAL: '1' },
       },
       (error, stdout, stderr) => {

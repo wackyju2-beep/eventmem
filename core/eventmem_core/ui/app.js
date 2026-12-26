@@ -1367,11 +1367,11 @@ function renderArchive() {
       listEl.innerHTML = visibleNotes.map((note) => {
         const checked = archiveSelectedIds.has(note.id) ? " checked" : "";
         return `<div class="pref-row">
-          <button type="button" class="pref-item" data-note-id="${note.id}">
+          <button type="button" class="pref-item" data-note-id="${esc(note.id)}">
             <small>${esc(note.category || t("未分类", "Uncategorized"))}</small>
             <span>${esc(note.text)}</span>
           </button>
-          ${archiveSelecting ? `<input type="checkbox" class="pref-check ems-check-input" data-note-check="${note.id}" aria-label="${esc(t("勾选删除", "Select for deletion"))}"${checked}>` : ""}
+          ${archiveSelecting ? `<input type="checkbox" class="pref-check ems-check-input" data-note-check="${esc(note.id)}" aria-label="${esc(t("勾选删除", "Select for deletion"))}"${checked}>` : ""}
         </div>`;
       }).join("");
 
@@ -2041,11 +2041,11 @@ function renderDreamPanel() {
   const busy = ["running", "paused"].includes(shown.status);
   if ($("dream-cancel-btn")) $("dream-cancel-btn").style.display = busy ? "" : "none";
   const options = dreamRuns.slice(0, 12).map((r) =>
-    `<option value="${r.id}"${r.id === shown.id ? " selected" : ""}>#${r.id} · ${esc(dreamStatusLabel(r.status))} · ${esc(when(r.started_ts))}</option>`
+    `<option value="${esc(r.id)}"${r.id === shown.id ? " selected" : ""}>#${esc(r.id)} · ${esc(dreamStatusLabel(r.status))} · ${esc(when(r.started_ts))}</option>`
   ).join("");
   panel.innerHTML = `
     <div class="row" style="gap:8px;margin-bottom:8px">
-      <strong>#${shown.id}</strong>
+      <strong>#${esc(shown.id)}</strong>
       <span class="sub">${esc(dreamScopeLabel(d.scope || { project: shown.scope }))}</span>
       <span class="sub">${esc(when(shown.started_ts))}</span>
       <span class="spacer"></span>
@@ -2497,7 +2497,7 @@ function openDreamClaimModal(claimId, opts = {}) {
           </div>`).join("") || `<div class="sub">—</div>`}</div>
         <label class="ems-label" style="margin-top:10px">${esc(t("证据", "Evidence"))} (${evidence.length})</label>
         <div class="dream-evidence" id="dream-claim-evidence">${evidence.length
-          ? evidence.map((ev) => `<div class="dream-evidence-item"><button type="button" class="link-btn" data-peek-event="${ev.event_id}">#${ev.event_id}</button>${ev.role ? ` <span class="sub">${esc(ev.role)}</span>` : ""}</div>`).join("")
+          ? evidence.map((ev) => `<div class="dream-evidence-item"><button type="button" class="link-btn" data-peek-event="${esc(ev.event_id)}">#${esc(ev.event_id)}</button>${ev.role ? ` <span class="sub">${esc(ev.role)}</span>` : ""}</div>`).join("")
           : `<div class="sub">—</div>`}</div>
         <label class="ems-label" style="margin-top:10px">${esc(t("变更记录", "Changes"))} (${changes.length})</label>
         <div class="dream-claim-changes">${changes.slice().reverse().map((ch) => `
@@ -5480,7 +5480,7 @@ function renderPacks(dir) {
     row.dataset.enabled = String(isEnabled);
     if (isEnabled && enabled.length > 1) row.draggable = true;
 
-    const up = p.running === true ? `<span class="tag up">${esc(t("运行中", "running"))} :${p.port ?? "?"}</span>`
+    const up = p.running === true ? `<span class="tag up">${esc(t("运行中", "running"))} :${esc(p.port ?? "?")}</span>`
       : p.kind === "self" ? `<span class="tag down">${esc(t("未运行", "not running"))}</span>`
       : p.needs_key ? `<span class="tag down">${esc(t("缺 key", "needs key"))}</span>` : "";
     const meta = [p.protocol, p.model || "?", p.url || p.weights || "", p.license || ""].filter(Boolean).join(" · ");
@@ -6519,9 +6519,11 @@ $("backfill-stop").onclick = async () => { try { await api("/api/stop", {}); toa
 
 async function refreshLogs() {
   const { logs } = await api("/api/logs");
-  const body = logs.map((l) =>
-    `<span class="lv-${esc(l.level)}">${when(l.ts)} ${esc(l.level[0])} ${esc(l.name.split(".").pop())}  ${esc(l.message)}</span>`
-  ).join("\n");
+  const body = logs.map((l) => {
+    const lv = String(l?.level || "");
+    const name = String(l?.name || "");
+    return `<span class="lv-${esc(lv)}">${when(l?.ts)} ${esc(lv.slice(0, 1))} ${esc(name.split(".").pop() || "")}  ${esc(l?.message ?? "")}</span>`;
+  }).join("\n");
   const pre = $("log-body");
   const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 40;
   pre.innerHTML = body || `<span class="sub">${esc(t("（还没有日志）", "(no logs yet)"))}</span>`;

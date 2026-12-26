@@ -983,11 +983,19 @@ def _apply_dreaming(current: DreamingPolicy, values: Mapping[str, Any], emit) ->
 
     if not changes:
         return None
-    candidate = DreamingPolicy(**{
-        **{f.name: getattr(current, f.name) for f in fields(DreamingPolicy)},
-        **changes,
-    })
-    return candidate if _validate(candidate, "dreaming", emit) else None
+    base_kwargs = {f.name: getattr(current, f.name) for f in fields(DreamingPolicy)}
+    candidate = DreamingPolicy(**{**base_kwargs, **changes})
+    if _validate(candidate, "dreaming", emit):
+        return candidate
+    valid_changes: dict[str, Any] = {}
+    for k, v in changes.items():
+        single = DreamingPolicy(**{**base_kwargs, k: v})
+        if _validate(single, "dreaming", lambda _msg: None):
+            valid_changes[k] = v
+    if not valid_changes:
+        return None
+    fallback = DreamingPolicy(**{**base_kwargs, **valid_changes})
+    return fallback if _validate(fallback, "dreaming", lambda _msg: None) else None
 
 
 def apply(base: CoreSettings, mapping: Mapping[str, Any], *, warn=None,
@@ -1035,17 +1043,6 @@ def apply(base: CoreSettings, mapping: Mapping[str, Any], *, warn=None,
         changes: dict[str, Any] = {}
         nested_changes: dict[str, dict[str, Any]] = {}
         for key, value in values.items():
-            if name == "dreaming" and key.startswith("llm."):
-                leaf = key[4:]
-                llm_types = _field_types(DreamingLLM)
-                if leaf not in llm_types:
-                    emit(f"未知配置项 {name}.{key}（已忽略）")
-                    continue
-                try:
-                    nested_changes.setdefault("llm", {})[leaf] = coerce(llm_types[leaf], value)
-                except (TypeError, ValueError) as exc:
-                    emit(f"{name}.{key}={value!r} 无法解析（{exc}）；用默认值")
-                continue
             if key.startswith("has_"):
                 continue
             if key not in types:

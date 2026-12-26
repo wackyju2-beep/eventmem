@@ -1112,6 +1112,30 @@ def test_v071_batch_dream_ssrf_and_env_allowlist() -> None:
     assert not _is_blocked_dream_api_key_env("OPENAI_API_KEY")
     assert not _is_blocked_dream_api_key_env("DRAFT_ENV")
 
+
+@case
+def test_p1_p2_daemon_security_and_id_guards() -> None:
+    import http.client
+    assert daemon_mod.is_loopback_host("::ffff:127.0.0.1")
+    assert not daemon_mod.is_loopback_host("::ffff:8.8.8.8")
+    db = fresh_db()
+    try:
+        d = daemon_mod.Daemon(settings_for(db), api_token="secret-token")
+        status, body = d.mem_graph_event({"id": True, "text": "nope"})
+        check_eq(status, 400, f"bool id rejected, got {status}: {body}")
+
+        # Non-/api/* POST must return 404 without calling _read_body
+        with running_server(d) as api:
+            conn = http.client.HTTPConnection("127.0.0.1", api.port, timeout=5)
+            conn.request("POST", "/nonexistent", body=b"{not-json",
+                         headers={"Content-Type": "application/json", "Content-Length": "9"})
+            resp = conn.getresponse()
+            resp.read()
+            check_eq(resp.status, 404, f"non-api POST rejected before body parse: {resp.status}")
+            conn.close()
+    finally:
+        remove(db)
+
 def main() -> int:
     passed = failed = skipped = 0
     for fn in CASES:

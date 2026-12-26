@@ -78,6 +78,8 @@ function defaultState(id) {
     lastCompactionStep: -1,
     lastCompactionCount: 0,
     lastExtractedStep: -1,
+    extractingStep: -1,
+    extractingAt: 0,
     turnSeq: 0,
     lastUserPrefsHash: '',
     updatedAt: 0,
@@ -101,6 +103,8 @@ function normalizeState(id, raw) {
       ? raw.lastCompactionCount
       : 0,
     lastExtractedStep: Number.isInteger(raw.lastExtractedStep) ? raw.lastExtractedStep : -1,
+    extractingStep: Number.isInteger(raw.extractingStep) ? raw.extractingStep : -1,
+    extractingAt: Number.isFinite(raw.extractingAt) ? raw.extractingAt : 0,
     turnSeq: Number.isInteger(raw.turnSeq) && raw.turnSeq >= 0 ? raw.turnSeq : 0,
     lastUserPrefsHash: typeof raw.lastUserPrefsHash === 'string' ? raw.lastUserPrefsHash : '',
     updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0,

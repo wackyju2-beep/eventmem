@@ -13,7 +13,8 @@
     -NoAutostart removes installer-owned autostart registrations (keeping data) and runs
       detached with --idle-timeout 600.
     -Uninstall stops the owned daemon and removes installer-owned registrations; data is kept.
-    -RequireToken generates <home>\eventmem\daemon.token and makes the daemon require it.
+    -RequireToken generates <home>\eventmem\daemon.token if missing and makes the daemon require it.
+    -RotateToken replaces <home>\eventmem\daemon.token with a new random token and requires it.
     The DSH bundle is installed from the app: Plugins -> Add plugin -> <repo>\adapters\dsh.
 #>
 [CmdletBinding()]
@@ -26,6 +27,7 @@ param(
     [switch]$NoAutostart,
     [switch]$NoPythonInstall,
     [switch]$RequireToken,
+    [switch]$RotateToken,
     [switch]$Uninstall
 )
 
@@ -492,21 +494,29 @@ if (-not $explicitRepoRoot) {
     }
 }
 
-$RepoRoot = (Resolve-Path $RepoRoot).Path
+if (-not (Test-Path -LiteralPath $RepoRoot)) {
+    Exit-Installer 1 "repository path not found: $RepoRoot"
+}
+$RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
 
 # A token file from an earlier run is kept: once the daemon requires a token, dropping it
-# would silently reopen every management route on the next login.
-$UseToken = (-not $Uninstall) -and ($RequireToken -or (Test-Path $TokenPath))
+# would silently reopen every management route on the next login, and rotating it without
+# -RotateToken would break already-configured clients.
+$UseToken = (-not $Uninstall) -and ($RequireToken -or $RotateToken -or (Test-Path $TokenPath))
 $script:Token = ''
 if ($UseToken) {
     if (-not (Test-Path $DataDir)) { New-Item -ItemType Directory -Force -Path $DataDir | Out-Null }
-    if ($RequireToken -or -not (Test-Path $TokenPath)) {
+    if ($RotateToken -or -not (Test-Path $TokenPath)) {
         $bytes = New-Object byte[] 32
         $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
         try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
         $token = -join ($bytes | ForEach-Object { $_.ToString('x2') })
         [IO.File]::WriteAllText($TokenPath, $token, [Text.Encoding]::ASCII)
-        Write-Host "    generated API token at $TokenPath" -ForegroundColor Green
+        if ($RotateToken) {
+            Write-Host "    rotated API token at $TokenPath" -ForegroundColor Green
+        } else {
+            Write-Host "    generated API token at $TokenPath" -ForegroundColor Green
+        }
     }
     $script:Token = ([IO.File]::ReadAllText($TokenPath)).Trim()
 }
@@ -732,7 +742,7 @@ if ($Autostart) {
             if ($useHiddenPyw) {
                 $tr = '\"' + $PywExe + '\" \"' + $LauncherPywPath + '\" --idle-timeout 0'
             } else {
-                $tr = '"' + $CmdPath + '"'
+                $tr = '\"' + $CmdPath + '\"'
             }
             $created = Invoke-Native 'schtasks' @('/create', '/tn', $TaskName, '/tr', $tr, '/sc', 'onlogon', '/f') -Silent
         }
@@ -744,6 +754,8 @@ if ($Autostart) {
             } elseif (-not $lnkNow.LnkPath) {
                 Write-Warn 'scheduled task failed and Startup folder is unavailable; autostart could not be applied'
             } else {
+                $shell = $null
+                $shortcut = $null
                 try {
                     $shell = New-Object -ComObject WScript.Shell
                     $shortcut = $shell.CreateShortcut($lnkNow.LnkPath)
@@ -761,6 +773,13 @@ if ($Autostart) {
                     Write-Ok "autostart: $($lnkNow.LnkPath) (scheduled tasks need admin, so the Startup folder is used)"
                 } catch {
                     Write-Warn "failed to register autostart shortcut $($lnkNow.LnkPath): $_"
+                } finally {
+                    if ($null -ne $shortcut) {
+                        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($shortcut)
+                    }
+                    if ($null -ne $shell) {
+                        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
+                    }
                 }
             }
         }

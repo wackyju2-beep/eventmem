@@ -397,6 +397,7 @@ class OAuthFlowTests(unittest.TestCase):
         for _ in range(5):
             response = self._authorize_post(csrf, "wrong-password")
             self.assertEqual(response.status_code, 401)
+            csrf = self._csrf(response)
         locked = self._authorize_post(csrf)
         self.assertEqual(locked.status_code, 429)
         self.assertIn("Retry-After", locked.headers)
@@ -877,6 +878,57 @@ class OAuthFlowTests(unittest.TestCase):
         with self.assertRaises(ConfigError) as ctx:
             load_oauth_config(bad_path)
         self.assertIn("access_ttl", str(ctx.exception))
+
+    def test_refresh_token_scope_narrowing_and_rejection(self):
+        first = self._token_pair()
+        refresh = first["refresh_token"]
+
+        # Requesting a scope outside the grant fails with invalid_scope and keeps refresh intact.
+        bad = self.client.post(
+            "/oauth/token",
+            auth=(CLIENT_ID, CLIENT_SECRET),
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": refresh,
+                "scope": "eventmem:read eventmem:admin",
+            },
+        )
+        self.assertEqual(bad.status_code, 400, bad.text)
+        self.assertEqual(bad.json()["error"], "invalid_scope")
+
+        # Narrowing scope succeeds and persists the narrowed scope.
+        narrow = self.client.post(
+            "/oauth/token",
+            auth=(CLIENT_ID, CLIENT_SECRET),
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": refresh,
+                "scope": "eventmem:read",
+            },
+        )
+        self.assertEqual(narrow.status_code, 200, narrow.text)
+        self.assertEqual(narrow.json()["scope"], "eventmem:read")
+
+        # Attempting to re-expand beyond the narrowed grant fails.
+        expand = self.client.post(
+            "/oauth/token",
+            auth=(CLIENT_ID, CLIENT_SECRET),
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": narrow.json()["refresh_token"],
+                "scope": "eventmem:read eventmem:write",
+            },
+        )
+        self.assertEqual(expand.status_code, 400, expand.text)
+        self.assertEqual(expand.json()["error"], "invalid_scope")
+
+    def test_csrf_cannot_be_reused_after_success(self):
+        page = self._authorize_get()
+        csrf = self._csrf(page)
+        first = self._authorize_post(csrf)
+        self.assertEqual(first.status_code, 302, first.text)
+        replay = self._authorize_post(csrf)
+        self.assertEqual(replay.status_code, 403, replay.text)
 
 
 if __name__ == "__main__":

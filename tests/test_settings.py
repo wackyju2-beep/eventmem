@@ -348,6 +348,19 @@ def test_embedding_policy_defaults_and_validation() -> None:
 
 
 @case
+def test_p2_apply_dreaming_nonstrict_keeps_valid_siblings() -> None:
+    warnings: list[str] = []
+    updated = apply(CoreSettings(), {
+        "dreaming": {
+            "enabled": True,
+            "max_events": -999,
+        }
+    }, warn=warnings.append, strict=False)
+    check(warnings, "invalid sibling emitted a warning")
+    check_eq(updated.dreaming.enabled, True, "valid sibling preserved in non-strict mode")
+
+
+@case
 def test_core_never_imports_a_host() -> None:
     pattern = re.compile(r"^\s*(?:from|import)\s+(agent|hermes_cli|plugins|tools)\b")
     offenders = []
