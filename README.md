@@ -25,7 +25,7 @@ When recall finds the older decision and that link exists, it resolves the `[cur
 
 **Events distill into living notes.** Optional **Dreaming** reads incremental change cursors (or runs windowed **Deep Dreaming**) with an independent LLM, producing versioned claims tied to source event IDs and syncing them into managed Markdown (`user-preferences.md` and per-project `summary.md` / `context.md`) without overwriting manual edits.
 
-**One memory across hosts.** Hermes, DSH, Antigravity, and generic MCP clients can share the same local SQLite database over loopback HTTP or an SSH tunnel. They share recorded events and relations, not raw conversation transcripts.
+**One memory across hosts.** Hermes, DSH, Antigravity, Codex, and generic MCP clients can share the same local SQLite database over loopback HTTP or an SSH tunnel. They share recorded events and relations, not raw conversation transcripts.
 
 ## Console: four workspaces
 
@@ -130,6 +130,10 @@ agy plugin install ./adapters/antigravity
 
 Details: [Antigravity adapter guide](adapters/antigravity/README.md).
 
+### Codex
+
+Run `node adapters/codex/install.mjs` with the daemon available. Review and trust the six hooks in `/hooks`, then ask `$eventmem open the memory console` in a new thread. Automatic turn extraction uses an additional Codex model call by default. See the [Codex adapter guide](adapters/codex/README.md) for settings, opt-out and service controls.
+
 ### Generic MCP clients
 
 [`adapters/mcp/`](adapters/mcp/README.md) is a thin stdio or Streamable HTTP proxy for Cursor, Claude Desktop, Gemini web, and other MCP clients. It never opens SQLite, supports a physical `--read-only` mode, and includes Bearer auth plus single-user OAuth 2.0 (PKCE, refresh rotation, scrypt password hash) for remote HTTP clients.
@@ -155,7 +159,7 @@ When managing your own forward, set `EVENTMEM_NO_LOCAL_LAUNCH=1` in the client h
 3. **Recall.** Starting in v0.7.0, recall defaults to **pure vector ranking** (`rrf_vec_weight: 1.0`, `rrf_fts_weight: 0.0`, `min_score: 0.62`, `top1_margin: 0.05`) with project-rank recency decay, automatically falling back to FTS5 when no encoder is available. Set `rrf_fts_weight > 0` to enable weighted hybrid RRF. Temporal queries support `after`, `before`, `around` (`window_days`), and `include_stale`. Stale hits resolve their `[current]` head to the hit's original rank and take a soft penalty (`STALE_RANK_PENALTY = 6`). The legacy project skeleton segment has been removed in favor of `summary.md` + `context.md`; `project_hint` and `project_context` are deduplicated per session.
 4. **Dream.** Incremental and Deep Dreaming read the monotonic `dream_change_log` cursor, attach structured event evidence, maintain versioned claims, and apply crash-safe updates to managed Markdown files. Incremental Dreaming permits cross-scope read-only reference while keeping writes and `evidence` strictly scoped.
 
-`eventmem_core` owns storage (**SQLite schema v17** + Markdown front memory), recall, relations, and Dreaming. Hermes accesses it in-process (except dashboard Archive/Dreaming/Settings routes, which proxy through the daemon); DSH, Antigravity, and MCP talk solely to the daemon's HTTP data plane (`/api/mem/*`) without opening SQLite. Shared UI assets live in `shared/graph` and `shared/theme`.
+`eventmem_core` owns storage (**SQLite schema v17** + Markdown front memory), recall, relations, and Dreaming. Hermes accesses it in-process (except dashboard Archive/Dreaming/Settings routes, which proxy through the daemon); DSH, Antigravity, Codex, and MCP talk solely to the daemon's HTTP data plane (`/api/mem/*`) without opening SQLite. Shared UI assets live in `shared/graph` and `shared/theme`.
 
 Canonical stored/API labels remain Chinese in both UI languages: kinds `决定 / 尝试 / 结果 / 变更 / 教训` (decision, attempt, result, change, lesson) and relations `改变 / 否定 / 重复 / 因为 / 细化` (change, negate, repeat, because, refine).
 
@@ -195,7 +199,7 @@ On `conv-26` (1,550 pairs judged by the local 4B model), `margin` stays `0.15`. 
 | Decision protocols, packs, and models | [Backends](docs/backends.md) · [Example packs](examples/backends/) |
 | Configuration layers, budgets, and Dreaming | [Settings](docs/settings.md) · [`examples/dreaming.yaml`](examples/dreaming.yaml) |
 | HTTP data plane and authentication | [API](docs/api.md) |
-| Host adapters | [DSH](adapters/dsh/README.md) · [Antigravity](adapters/antigravity/README.md) · [MCP](adapters/mcp/README.md) · [Hermes catalog](adapters/hermes-catalog/eventmem/README.md) · [Historical brief](docs/ADAPTER-BRIEF.md) |
+| Host adapters | [DSH](adapters/dsh/README.md) · [Antigravity](adapters/antigravity/README.md) · [Codex](adapters/codex/README.md) · [MCP](adapters/mcp/README.md) · [Hermes catalog](adapters/hermes-catalog/eventmem/README.md) · [Historical brief](docs/ADAPTER-BRIEF.md) |
 | Benchmarks | [Smoke suite](benchmarks/README.md) · [LoCoMo](benchmarks/locomo/README.md) |
 | Release history | [CHANGELOG](CHANGELOG.md) |
 

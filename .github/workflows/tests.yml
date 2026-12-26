@@ -56,7 +56,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: adapter contract (defaults, identity, token, setup, on-demand launch)
-        run: node --test tests/test_dsh_adapter.mjs tests/test_dsh_console.mjs tests/test_dsh_daemon_launch.mjs tests/test_antigravity_adapter.mjs
+        run: node --test tests/test_codex_adapter.mjs tests/test_dsh_adapter.mjs tests/test_dsh_console.mjs tests/test_dsh_daemon_launch.mjs tests/test_antigravity_adapter.mjs
       - name: install setup and console smoke test dependencies
         run: npm ci --prefix tools/dsh-console-smoke
       - name: adapter setup UI

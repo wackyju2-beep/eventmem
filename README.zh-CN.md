@@ -25,7 +25,7 @@
 
 **事件可沉淀为持续演进的文档。** 可选的 **Dreaming** 使用独立配置的 LLM 读取单调变更游标（或运行分窗 **Deep Dreaming**），生成带来源事件 ID 的版本化认知条目，并以崩溃安全的原子事务同步到受管 Markdown（`user-preferences.md` 及项目 `summary.md` / `context.md`），遇到外部手动编辑冲突时绝不覆盖。
 
-**跨宿主共享同一份记忆。** Hermes、DSH、Antigravity 和通用 MCP 客户端可以通过本机回环 HTTP 或 SSH 隧道共用同一个 SQLite 数据库；共享的是记录下的事件和关系，而不是聊天记录。
+**跨宿主共享同一份记忆。** Hermes、DSH、Antigravity、Codex 和通用 MCP 客户端可以通过本机回环 HTTP 或 SSH 隧道共用同一个 SQLite 数据库；共享的是记录下的事件和关系，而不是聊天记录。
 
 ## 控制台：四个工作空间
 
@@ -130,6 +130,10 @@ agy plugin install ./adapters/antigravity
 
 详见 [Antigravity 适配器指南](adapters/antigravity/README.md)。
 
+### Codex
+
+在已有 daemon 的机器上运行 `node adapters/codex/install.mjs`。用 `/hooks` 审阅并信任六个 hook，在新会话输入「$eventmem 打开记忆后台」。默认补记会额外使用 Codex 模型额度。配置、关闭补记与服务管理见 [Codex 适配器指南](adapters/codex/README.md)。
+
 ### 通用 MCP 客户端
 
 [`adapters/mcp/`](adapters/mcp/README.zh-CN.md) 是面向 Cursor、Claude Desktop、Gemini 网页版等 MCP 客户端的 stdio / Streamable HTTP 薄壳代理。它不直接打开 SQLite，支持物理 `--read-only` 模式，并在 HTTP 模式下内建 Bearer 鉴权与单用户 OAuth 2.0（PKCE、刷新令牌轮换、scrypt 口令哈希）。
@@ -155,7 +159,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9124:127.0.0.1:9123 my-server
 3. **召回。** 自 v0.7.0 起默认启用**纯向量排序**（`rrf_vec_weight: 1.0`、`rrf_fts_weight: 0.0`、`min_score: 0.62`、`top1_margin: 0.05`）并叠加项目内近因衰减；编码器不可用时自动退回 FTS5，显式设置 `rrf_fts_weight > 0` 可恢复加权混合 RRF。支持时间查询 `after`、`before`、`around`（`window_days`）与 `include_stale`。命中失效事件时，解析出的 `[当前]` 末端提升到原顺位，失效直命中本身软降权（`STALE_RANK_PENALTY = 6`）。旧版项目骨架段已移除（由 `summary.md` + `context.md` 替代），`project_hint` 与 `project_context` 按会话去重。
 4. **沉淀（Dreaming）。** 增量与深度整理消费 `dream_change_log` 单调游标，挂载结构化事件证据，维护版本化认知，并以崩溃安全事务更新受管 Markdown。增量整理允许跨作用域只读参考，写入与 `evidence` 仍严格限于当前作用域。
 
-`eventmem_core` 负责存储（**SQLite schema v17** + Markdown 前置记忆）、召回、判边与 Dreaming。Hermes 本机进程内调用 core（dashboard 的档案/梦境/设置走 daemon 代理）；DSH、Antigravity 与 MCP 仅通过 daemon HTTP 数据面（`/api/mem/*`）访问，不直接打开 SQLite。共享前端资源位于 `shared/graph` 与 `shared/theme`。
+`eventmem_core` 负责存储（**SQLite schema v17** + Markdown 前置记忆）、召回、判边与 Dreaming。Hermes 本机进程内调用 core（dashboard 的档案/梦境/设置走 daemon 代理）；DSH、Antigravity、Codex 与 MCP 仅通过 daemon HTTP 数据面（`/api/mem/*`）访问，不直接打开 SQLite。共享前端资源位于 `shared/graph` 与 `shared/theme`。
 
 数据库与 API 取值在中英界面下统一保持中文：类型 `决定 / 尝试 / 结果 / 变更 / 教训`；关系 `改变 / 否定 / 重复 / 因为 / 细化`。
 
@@ -195,7 +199,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9124:127.0.0.1:9123 my-server
 | 决策协议、后端包与模型 | [后端](docs/backends.md) · [后端包示例](examples/backends/) |
 | 配置优先级、预算与 Dreaming | [设置](docs/settings.md) · [`examples/dreaming.yaml`](examples/dreaming.yaml) |
 | HTTP 数据面与鉴权 | [API](docs/api.md) |
-| 宿主适配器 | [DSH](adapters/dsh/README.md) · [Antigravity](adapters/antigravity/README.md) · [MCP](adapters/mcp/README.zh-CN.md) · [Hermes 目录版](adapters/hermes-catalog/eventmem/README.md) · [早期交接（历史资料）](docs/ADAPTER-BRIEF.md) |
+| 宿主适配器 | [DSH](adapters/dsh/README.md) · [Antigravity](adapters/antigravity/README.md) · [Codex](adapters/codex/README.md) · [MCP](adapters/mcp/README.zh-CN.md) · [Hermes 目录版](adapters/hermes-catalog/eventmem/README.md) · [早期交接（历史资料）](docs/ADAPTER-BRIEF.md) |
 | 基准测试 | [冒烟测试](benchmarks/README.md) · [LoCoMo 评测](benchmarks/locomo/README.md) |
 | 版本记录 | [CHANGELOG](CHANGELOG.md) |
 
