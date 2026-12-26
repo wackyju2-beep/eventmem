@@ -799,14 +799,84 @@ class OAuthFlowTests(unittest.TestCase):
                 200,
             )
 
+    def test_verify_access_token_scopes_and_read_only_token_write_guard(self):
+        read_token = self.provider.issue_access_token("eventmem:read")
+        self.assertEqual(
+            self.provider.verify_access_token_scopes(read_token),
+            frozenset({"eventmem:read"}),
+        )
+        self.assertTrue(self.provider.verify_access_token(read_token))
+        self.assertIsNone(self.provider.verify_access_token_scopes(read_token + ".extra"))
+        self.assertIsNone(self.provider.verify_access_token_scopes("v1.bad"))
+        self.assertIsNone(self.provider.verify_access_token_scopes("v1.é.sig"))
+        forged = read_token[:-1] + ("A" if read_token[-1] != "A" else "B")
+        self.assertIsNone(self.provider.verify_access_token_scopes(forged))
+
+        seen_paths: list[str] = []
+
+        def daemon(request: httpx.Request) -> httpx.Response:
+            seen_paths.append(request.url.path)
+            if request.url.path == "/api/mem/events":
+                return httpx.Response(200, json={"id": 42})
+            return self._daemon(request)
+
+        server = build_server(
+            self.settings,
+            DaemonClient(
+                "http://daemon.test",
+                timeout=0.5,
+                transport=httpx.MockTransport(daemon),
+            ),
+        )
+        app = build_http_app(server, self.settings, oauth_provider=self.provider)
+        call_payload = {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "evt_add",
+                "arguments": {"kind": "结果", "text": "scope check"},
+            },
+        }
+        with TestClient(app, base_url=BASE_URL) as client:
+            ro_res = client.post(
+                self.settings.http_path,
+                json=call_payload,
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {read_token}",
+                },
+            )
+            self.assertEqual(ro_res.status_code, 200, ro_res.text)
+            self.assertIn("eventmem:write", ro_res.text)
+            self.assertNotIn("/api/mem/events", seen_paths)
+
+            rw_token = self.provider.issue_access_token("eventmem:read eventmem:write")
+            rw_res = client.post(
+                self.settings.http_path,
+                json=call_payload,
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {rw_token}",
+                },
+            )
+            self.assertEqual(rw_res.status_code, 200, rw_res.text)
+            self.assertIn("/api/mem/events", seen_paths)
+            self.assertIn("#42", rw_res.text)
+
     def test_oauth_config_zero_ttl_raises_instead_of_defaulting(self):
         from eventmem_mcp.oauth import load_oauth_config
         data = json.loads(self.config_path.read_text(encoding="utf-8"))
         data["access_ttl"] = 0
         bad_path = self.config_path.with_name("bad-zero-ttl.json")
         bad_path.write_text(json.dumps(data), encoding="utf-8")
-        with self.assertRaises(ConfigError):
+        if os.name != "nt":
+            os.chmod(bad_path, 0o600)
+        with self.assertRaises(ConfigError) as ctx:
             load_oauth_config(bad_path)
+        self.assertIn("access_ttl", str(ctx.exception))
 
 
 if __name__ == "__main__":

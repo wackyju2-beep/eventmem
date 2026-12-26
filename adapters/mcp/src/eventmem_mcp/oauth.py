@@ -362,11 +362,12 @@ class OAuthStateStore:
 
     @contextmanager
     def _file_lock(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        lock_path = self.path.with_name(self.path.name + ".lock")
-        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(lock_path, flags, 0o600)
+        fd: int | None = None
         try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path = self.path.with_name(self.path.name + ".lock")
+            flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(lock_path, flags, 0o600)
             if os.name == "nt":
                 import msvcrt
 
@@ -383,6 +384,11 @@ class OAuthStateStore:
                 import fcntl
 
                 fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError as exc:
+            if fd is not None:
+                os.close(fd)
+            raise OAuthError("OAuth state file is not writable") from exc
+        try:
             yield
         finally:
             os.close(fd)
@@ -659,18 +665,18 @@ class OAuthProvider:
         ).digest()
         return f"{signing_input}.{_b64e(signature)}"
 
-    def verify_access_token(self, token: str) -> bool:
+    def verify_access_token_scopes(self, token: str) -> frozenset[str] | None:
         if not isinstance(token, str) or not token.startswith(_ACCESS_PREFIX):
-            return False
+            return None
         parts = token.split(".")
         if len(parts) != 3:
-            return False
+            return None
         _, body, supplied = parts
         signing_input = f"{_ACCESS_PREFIX}{body}"
         try:
             signing_bytes = signing_input.encode("ascii")
         except UnicodeEncodeError:
-            return False
+            return None
         expected = _b64e(
             hmac.new(
                 self.config.signing_key.encode("utf-8"),
@@ -679,34 +685,6 @@ class OAuthProvider:
             ).digest()
         )
         if not _safe_eq(supplied, expected):
-            return False
-        try:
-            payload = json.loads(_b64d(body).decode("utf-8"))
-        except (ValueError, TypeError, UnicodeDecodeError):
-            return False
-        if not isinstance(payload, dict):
-            return False
-        if payload.get("typ") != "access" or payload.get("sub") != "owner":
-            return False
-        if payload.get("cid") != self.config.client_id:
-            return False
-        try:
-            expires = float(payload["exp"])
-        except (KeyError, TypeError, ValueError):
-            return False
-        if expires <= self.clock():
-            return False
-        token_scope = str(payload.get("scope") or "")
-        return set(token_scope.split()) <= set(self.scopes)
-
-    def verify_access_token_scopes(self, token: str) -> frozenset[str] | None:
-        if not token or not token.startswith(_ACCESS_PREFIX):
-            return None
-        body, dot, sig = token[len(_ACCESS_PREFIX):].partition(".")
-        if not dot or not body or not sig:
-            return None
-        expected = _b64e(hmac.new(self._access_key, body.encode("ascii"), hashlib.sha256).digest())
-        if not _safe_eq(sig, expected):
             return None
         try:
             payload = json.loads(_b64d(body).decode("utf-8"))
@@ -728,6 +706,9 @@ class OAuthProvider:
         if not (scopes <= set(self.scopes)):
             return None
         return scopes
+
+    def verify_access_token(self, token: str) -> bool:
+        return self.verify_access_token_scopes(token) is not None
 
     def _new_refresh_token(self, scope: str, *, now: float) -> str:
         token = _REFRESH_PREFIX + secrets.token_urlsafe(32)
