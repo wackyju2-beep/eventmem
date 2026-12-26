@@ -1199,6 +1199,7 @@ const eventmemTheme = (() => {
       '区间间隔':'Range interval', '固定间隔':'Fixed interval',
       '固定间隔（分钟）':'Fixed interval (min)', '最短间隔（分钟）':'Min interval (min)', '最长间隔（小时）':'Max interval (hours)',
       '变更缩短倍率':'Change/decision multiplier', '条数缩减起算阈值':'Count decay start', '每超 1 条缩减倍率':'Per-extra-item multiplier',
+      '缩减倍率必须在 (0, 1] 之间，起算阈值须 ≥ 1。':'Multipliers must be in (0, 1] and the count threshold must be at least 1.',
       '有教训时自动拉到最短间隔':'Lessons pull interval down to minimum',
       '强制触发阈值（条）':'Force threshold (events)',
       '每周整理日':'Weekly days', '整理时间':'Run time', '自动深度整理':'Auto deep organize',
