@@ -807,6 +807,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     $("restart-modal")?.classList.remove("on");
     $("shutdown-modal")?.classList.remove("on");
+    const archiveModal = $("archive-detail-modal");
+    if (archiveModal && !archiveModal.hidden && archiveModal.classList.contains("on")) closeArchiveModal();
   }
 });
 
@@ -927,6 +929,7 @@ function setFlip(el, value) {
   const text = value === null || value === undefined || value === "" ? "—" : String(value);
   if (el.dataset.flip === text) return;
   const before = el.dataset.flip || "";
+  if (el._flipTimer) { clearTimeout(el._flipTimer); el._flipTimer = null; }
   el.dataset.flip = text;
   if (!before) {
     el.innerHTML = [...text]
@@ -946,7 +949,8 @@ function setFlip(el, value) {
     }<span class="to${changed ? " on" : ""}">${esc(b[i])}</span></span>`;
   }
   el.innerHTML = html;
-  window.setTimeout(() => {
+  el._flipTimer = window.setTimeout(() => {
+    el._flipTimer = null;
     el.querySelectorAll(".flip-cell .out").forEach((node) => node.remove());
     el.querySelectorAll(".flip-cell .to.on").forEach((node) => node.classList.remove("on"));
   }, 460);
@@ -1316,21 +1320,25 @@ function renderArchive() {
 
   const catsEl = $("archive-pref-cats");
   if (catsEl) {
-    if (cats.length > 1) {
-      catsEl.innerHTML = [null, ...cats].map((cat) => {
+    const catsHtml = cats.length > 1
+      ? [null, ...cats].map((cat) => {
         const label = cat === null ? t("全部", "All") : (cat || t("未分类", "Uncategorized"));
         const on = cat === archiveCategory;
         return `<button type="button" class="chip${on ? " on" : ""}" data-cat="${cat === null ? "__all" : esc(cat)}">${esc(label)}</button>`;
-      }).join("");
-      catsEl.querySelectorAll("button[data-cat]").forEach((btn) => {
-        btn.onclick = () => {
-          archiveCategory = btn.dataset.cat === "__all" ? null : btn.dataset.cat;
-          archiveSelectedIds.clear();
-          renderArchive();
-        };
-      });
-    } else {
-      catsEl.innerHTML = "";
+      }).join("")
+      : "";
+    if (catsEl.dataset.lastHtml !== catsHtml) {
+      catsEl.innerHTML = catsHtml;
+      catsEl.dataset.lastHtml = catsHtml;
+      if (cats.length > 1) {
+        catsEl.querySelectorAll("button[data-cat]").forEach((btn) => {
+          btn.onclick = () => {
+            archiveCategory = btn.dataset.cat === "__all" ? null : btn.dataset.cat;
+            archiveSelectedIds.clear();
+            renderArchive();
+          };
+        });
+      }
     }
   }
 
@@ -1350,8 +1358,9 @@ function renderArchive() {
 
   const listEl = $("archive-pref-list");
   if (listEl) {
+    let listHtml;
     if (!archiveData || archiveLoading) {
-      listEl.innerHTML = `<div class="sub">${esc(archiveError ? "—" : t("载入中…", "Loading…"))}</div>`;
+      listHtml = `<div class="sub">${esc(archiveError ? "—" : t("载入中…", "Loading…"))}</div>`;
     } else if (!visibleNotes.length) {
       // Samples never replace the real empty notice; it stays visible beside them.
       const sample = showPrefsExample ? SAMPLE_PREFS.map(([cat, text]) => `<div class="pref-row">
@@ -1360,11 +1369,11 @@ function renderArchive() {
           <span>${esc(text)}</span>
         </div>
       </div>`).join("") : "";
-      listEl.innerHTML = sample + `<div class="sub">${esc(configured
+      listHtml = sample + `<div class="sub">${esc(configured
         ? t("暂无常驻偏好，点「新增」添加一条。", "No standing preferences yet. Click Add to create one.")
         : t("未配置前置记忆目录。", "No front-memory directory configured."))}</div>`;
     } else {
-      listEl.innerHTML = visibleNotes.map((note) => {
+      listHtml = visibleNotes.map((note) => {
         const checked = archiveSelectedIds.has(note.id) ? " checked" : "";
         return `<div class="pref-row">
           <button type="button" class="pref-item" data-note-id="${esc(note.id)}">
@@ -1374,49 +1383,59 @@ function renderArchive() {
           ${archiveSelecting ? `<input type="checkbox" class="pref-check ems-check-input" data-note-check="${esc(note.id)}" aria-label="${esc(t("勾选删除", "Select for deletion"))}"${checked}>` : ""}
         </div>`;
       }).join("");
-
-      listEl.querySelectorAll("button[data-note-id]").forEach((btn) => {
-        btn.onclick = () => {
-          const id = Number(btn.dataset.noteId);
-          const note = archivePrefNotes.find((n) => n.id === id);
-          if (!note) return;
-          if (archiveSelecting) {
-            if (archiveSelectedIds.has(id)) archiveSelectedIds.delete(id);
-            else archiveSelectedIds.add(id);
+    }
+    if (listEl.dataset.lastHtml !== listHtml) {
+      listEl.innerHTML = listHtml;
+      listEl.dataset.lastHtml = listHtml;
+      if (archiveData && !archiveLoading && visibleNotes.length) {
+        listEl.querySelectorAll("button[data-note-id]").forEach((btn) => {
+          btn.onclick = () => {
+            const id = Number(btn.dataset.noteId);
+            const note = archivePrefNotes.find((n) => n.id === id);
+            if (!note) return;
+            if (archiveSelecting) {
+              if (archiveSelectedIds.has(id)) archiveSelectedIds.delete(id);
+              else archiveSelectedIds.add(id);
+              renderArchive();
+              return;
+            }
+            openPreferenceModal(note, original);
+          };
+        });
+        listEl.querySelectorAll("input[data-note-check]").forEach((cb) => {
+          cb.onchange = () => {
+            const id = Number(cb.dataset.noteCheck);
+            if (cb.checked) archiveSelectedIds.add(id);
+            else archiveSelectedIds.delete(id);
             renderArchive();
-            return;
-          }
-          openPreferenceModal(note, original);
-        };
-      });
-      listEl.querySelectorAll("input[data-note-check]").forEach((cb) => {
-        cb.onchange = () => {
-          const id = Number(cb.dataset.noteCheck);
-          if (cb.checked) archiveSelectedIds.add(id);
-          else archiveSelectedIds.delete(id);
-          renderArchive();
-        };
-      });
+          };
+        });
+      }
     }
   }
 
   const sessionsEl = $("archive-session-list");
   if (sessionsEl) {
     const sessions = archiveData?.sessions || [];
-    sessionsEl.innerHTML = sessions.length
+    const sessionsHtml = sessions.length
       ? sessions.map((s) => `<div class="session-row">
           <div class="row"><strong>${esc(s.id)}</strong><span class="spacer"></span><span class="pill">${esc(String(s.count))} ${esc(t("条", "events"))}</span></div>
           <div class="sub">${esc(when(s.first))} → ${esc(when(s.last))}</div>
         </div>`).join("")
       : `<div class="sub">${esc(t("暂无会话活动", "No session activity yet"))}</div>`;
+    if (sessionsEl.dataset.lastHtml !== sessionsHtml) {
+      sessionsEl.innerHTML = sessionsHtml;
+      sessionsEl.dataset.lastHtml = sessionsHtml;
+    }
   }
 
   const projGrid = $("archive-project-grid");
   if (projGrid) {
+    let projHtml;
     if (!archiveData || archiveLoading) {
-      projGrid.innerHTML = `<div class="sub">${esc(archiveError ? "—" : t("载入中…", "Loading…"))}</div>`;
+      projHtml = `<div class="sub">${esc(archiveError ? "—" : t("载入中…", "Loading…"))}</div>`;
     } else if (!projects.length && showProjectsExample) {
-      projGrid.innerHTML = SAMPLE_PROJECTS.map((p) => {
+      projHtml = SAMPLE_PROJECTS.map((p) => {
         const countText = `${p.count} ${t("条", "events")}`;
         return `<div class="project-card example-card" data-tour-example="projects" aria-hidden="true">
           <div class="project-card-head">
@@ -1428,9 +1447,9 @@ function renderArchive() {
         </div>`;
       }).join("");
     } else if (!projects.length) {
-      projGrid.innerHTML = `<div class="sub">${esc(t("暂无项目", "No projects yet"))}</div>`;
+      projHtml = `<div class="sub">${esc(t("暂无项目", "No projects yet"))}</div>`;
     } else {
-      projGrid.innerHTML = projects.map((p) => {
+      projHtml = projects.map((p) => {
         const desc = p.description || p.summary || t("暂无项目简介", "No project description");
         const countText = `${p.events ?? 0} ${t("条", "events")}`;
         return `<button type="button" class="project-card" data-project-name="${esc(p.name)}">
@@ -1442,12 +1461,18 @@ function renderArchive() {
           <div class="sub">${esc(t("最近活跃", "Last active"))}: ${esc(when(p.last))}</div>
         </button>`;
       }).join("");
-      projGrid.querySelectorAll("button[data-project-name]").forEach((btn) => {
-        btn.onclick = () => {
-          const p = (archiveData?.projects || []).find((row) => row.name === btn.dataset.projectName);
-          if (p) openProjectModal(p);
-        };
-      });
+    }
+    if (projGrid.dataset.lastHtml !== projHtml) {
+      projGrid.innerHTML = projHtml;
+      projGrid.dataset.lastHtml = projHtml;
+      if (archiveData && !archiveLoading && projects.length) {
+        projGrid.querySelectorAll("button[data-project-name]").forEach((btn) => {
+          btn.onclick = () => {
+            const p = (archiveData?.projects || []).find((row) => row.name === btn.dataset.projectName);
+            if (p) openProjectModal(p);
+          };
+        });
+      }
     }
   }
   if (onboardingOpen && activeTab === "archive") scheduleSpotlightReposition();
@@ -1729,6 +1754,8 @@ let dreamClaims = [];
 let dreamClaimsLoading = false;
 let dreamClaimsError = "";
 let dreamClaimsPromise = null;
+let dreamClaimsInFlightKey = "";
+let dreamClaimsSeq = 0;
 let dreamClaimFilter = "open";
 let dreamProjectFilter = "";
 let dreamRejectingClaimId = "";
@@ -2008,7 +2035,12 @@ function renderDreamPanel() {
   if (dreamUnavailable) {
     if (pill) { pill.textContent = "—"; pill.className = "pill"; }
     if ($("dream-cancel-btn")) $("dream-cancel-btn").style.display = "none";
-    panel.innerHTML = `<div class="sub">${esc(t("梦境数据暂不可用。", "Dreaming data is unavailable."))}</div>`;
+    const html = `<div class="sub">${esc(t("梦境数据暂不可用。", "Dreaming data is unavailable."))}</div>`;
+    if (panel.dataset.lastHtml !== html || panel.dataset.lastShownId !== "") {
+      panel.innerHTML = html;
+      panel.dataset.lastHtml = html;
+      panel.dataset.lastShownId = "";
+    }
     return;
   }
   const active = dreamActiveRunId
@@ -2025,7 +2057,12 @@ function renderDreamPanel() {
   }
   if (!shown) {
     if ($("dream-cancel-btn")) $("dream-cancel-btn").style.display = "none";
-    panel.innerHTML = `<div class="sub">${esc(t("还没有深度整理运行记录。", "No deep run yet."))}</div>`;
+    const html = `<div class="sub">${esc(t("还没有深度整理运行记录。", "No deep run yet."))}</div>`;
+    if (panel.dataset.lastHtml !== html || panel.dataset.lastShownId !== "") {
+      panel.innerHTML = html;
+      panel.dataset.lastHtml = html;
+      panel.dataset.lastShownId = "";
+    }
     return;
   }
   const d = shown.detail || {};
@@ -2043,7 +2080,7 @@ function renderDreamPanel() {
   const options = dreamRuns.slice(0, 12).map((r) =>
     `<option value="${esc(r.id)}"${r.id === shown.id ? " selected" : ""}>#${esc(r.id)} · ${esc(dreamStatusLabel(r.status))} · ${esc(when(r.started_ts))}</option>`
   ).join("");
-  panel.innerHTML = `
+  const html = `
     <div class="row" style="gap:8px;margin-bottom:8px">
       <strong>#${esc(shown.id)}</strong>
       <span class="sub">${esc(dreamScopeLabel(d.scope || { project: shown.scope }))}</span>
@@ -2070,6 +2107,12 @@ function renderDreamPanel() {
       ${!busy ? `<button type="button" class="btn" data-dream-action="rerun">${esc(t("使用相同配置重跑", "Re-run with same scope"))}</button>` : ""}
     </div>
     ${proposals.length ? `<div class="sub" style="margin-top:8px">${esc(t("正文修改、新增、删除等提案都会进入审阅队列，确认后才会写入 Markdown。", "All text-change proposals enter the review queue and are written only after you accept them."))}</div>` : ""}`;
+  const shownId = String(shown.id ?? "");
+  if (panel.dataset.lastHtml === html && panel.dataset.lastShownId === shownId) return;
+  if (document.activeElement === panel.querySelector("#dream-run-select") && panel.dataset.lastShownId === shownId) return;
+  panel.innerHTML = html;
+  panel.dataset.lastHtml = html;
+  panel.dataset.lastShownId = shownId;
   const select = panel.querySelector("#dream-run-select");
   if (select) select.onchange = () => {
     const found = dreamRuns.find((r) => String(r.id) === select.value);
@@ -2268,8 +2311,11 @@ function dreamConversationHtml(messages, opts = {}) {
 async function refreshDreamClaims() {
   const containers = dreamClaimContainers();
   if (!containers.length) return;
-  if (dreamClaimsPromise) return dreamClaimsPromise;
-  dreamClaimsPromise = (async () => {
+  const filterKey = `${dreamClaimFilter}\0${dreamProjectFilter}`;
+  if (dreamClaimsPromise && dreamClaimsInFlightKey === filterKey) return dreamClaimsPromise;
+  const seq = ++dreamClaimsSeq;
+  dreamClaimsInFlightKey = filterKey;
+  const promise = (async () => {
     try {
       const params = new URLSearchParams();
       if (dreamClaimFilter === "open") params.set("statuses", "pending,candidate,proposed");
@@ -2278,21 +2324,29 @@ async function refreshDreamClaims() {
       params.set("limit", "200");
       const q = `?${params.toString()}`;
       const r = await api(`/api/dream/claims${q}`);
+      if (seq !== dreamClaimsSeq) return;
       dreamClaims = Array.isArray(r.claims) ? r.claims : [];
       dreamClaimsError = "";
       if (dreamUnavailable) { dreamUnavailable = false; hideDreamError(); }
       syncDreamClaimFilters();
     } catch (e) {
+      if (seq !== dreamClaimsSeq) return;
       dreamClaims = [];
       noteDreamError(e);
       dreamClaimsError = dreamUnavailable ? "" : String(e.message || e);
     }
     renderDreamClaims();
-  })().finally(() => { dreamClaimsPromise = null; });
-  return dreamClaimsPromise;
+  })().finally(() => {
+    if (seq === dreamClaimsSeq) {
+      dreamClaimsPromise = null;
+      dreamClaimsInFlightKey = "";
+    }
+  });
+  dreamClaimsPromise = promise;
+  return promise;
 }
 
-function renderDreamClaims() {
+function renderDreamClaims({ force = false } = {}) {
   const containers = dreamClaimContainers();
   if (!containers.length) return;
   if ($("dream-claims-count")) $("dream-claims-count").textContent = String(dreamClaims.length);
@@ -2343,7 +2397,13 @@ function renderDreamClaims() {
         </div>`;
       }).join("");
   containers.forEach((list) => {
+    if (!force) {
+      if (list.dataset.lastHtml === html) return;
+      if (dreamRejectingClaimId && list.querySelector("[data-claim-reject-reason]")) return;
+      if (document.activeElement?.closest?.("[data-claim-reject-confirm]")) return;
+    }
     list.innerHTML = html;
+    list.dataset.lastHtml = html;
     if (dreamClaimsError) return;
     list.querySelectorAll(".dream-claim-item").forEach((row) => {
       const claimId = row.dataset.claimId;
@@ -2356,7 +2416,7 @@ function renderDreamClaims() {
         if (dreamClaimBusyKey) return;
         dreamClaimBusyKey = `${claimId}:${action}`;
         showDreamClaimActionError("");
-        renderDreamClaims();
+        renderDreamClaims({ force: true });
         try {
           const body = action === "confirm" || action === "reject" ? { version: renderedVersion, ...(extra || {}) } : (extra || {});
           await api(`/api/dream/claims/${encodeURIComponent(claimId)}/${action}`, body);
@@ -2368,7 +2428,7 @@ function renderDreamClaims() {
           if (dreamConflictFailure(e)) await refreshDreaming().catch(() => {});
         } finally {
           dreamClaimBusyKey = "";
-          renderDreamClaims();
+          renderDreamClaims({ force: true });
         }
       };
       row.querySelectorAll("[data-claim-action]").forEach((btn) => {
@@ -2388,7 +2448,7 @@ function renderDreamClaims() {
             showDreamClaimActionError("");
             dreamRejectingClaimId = claimId;
             dreamRejectReasonText = "";
-            renderDreamClaims();
+            renderDreamClaims({ force: true });
             return;
           }
           if (action === "confirm") return act("confirm");
@@ -2405,7 +2465,7 @@ function renderDreamClaims() {
           dreamRejectingClaimId = "";
           dreamRejectReasonText = "";
           dreamClaimActionErrorText = "";
-          renderDreamClaims();
+          renderDreamClaims({ force: true });
         };
       }
       const rejectSubmit = row.querySelector("[data-claim-reject-confirm-submit]");
@@ -6525,8 +6585,13 @@ async function refreshLogs() {
     return `<span class="lv-${esc(lv)}">${when(l?.ts)} ${esc(lv.slice(0, 1))} ${esc(name.split(".").pop() || "")}  ${esc(l?.message ?? "")}</span>`;
   }).join("\n");
   const pre = $("log-body");
+  const nextHtml = body || `<span class="sub">${esc(t("（还没有日志）", "(no logs yet)"))}</span>`;
   const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 40;
-  pre.innerHTML = body || `<span class="sub">${esc(t("（还没有日志）", "(no logs yet)"))}</span>`;
+  const sel = window.getSelection?.();
+  const hasSelection = Boolean(sel && !sel.isCollapsed && sel.rangeCount > 0 && (pre.contains(sel.anchorNode) || pre.contains(sel.focusNode)));
+  if (pre.dataset.lastHtml === nextHtml || hasSelection) return;
+  pre.innerHTML = nextHtml;
+  pre.dataset.lastHtml = nextHtml;
   if (atBottom) pre.scrollTop = pre.scrollHeight;
 }
 
@@ -7485,12 +7550,14 @@ window.setUiLanguage = (lang) => { manualLangOverride = true; applyLanguage(lang
     el.appendChild(layer);
   };
   document.addEventListener("pointerover", (e) => {
+    if (host && !host.isConnected) clear();
     const el = e.target && e.target.closest ? e.target.closest(selector) : null;
     if (el) ensure(el);
     else if (host && !host.contains(e.target)) clear();
   });
   document.addEventListener("pointermove", (e) => {
     if (!host || !light) return;
+    if (!host.isConnected) { clear(); return; }
     const r = host.getBoundingClientRect ? host.getBoundingClientRect() : null;
     if (!r || !r.width || !r.height) return;
     light.style.transform = `translate3d(${e.clientX - r.left}px, ${e.clientY - r.top}px, 0)`;

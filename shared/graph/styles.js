@@ -82,6 +82,7 @@ const LAYOUT_CSS = `
   grid-area: hud / 1 / hud-second / 2;
   z-index: 20;
   justify-self: start;
+  flex-wrap: wrap;
   max-inline-size: 100%;
 }
 .em-atlas-command {
@@ -567,8 +568,10 @@ const LAYOUT_CSS = `
 .em-atlas-compare[data-enter='slide'] {
   animation: em-atlas-compare-in 220ms cubic-bezier(.16, 1, .3, 1) both;
 }
-.em-atlas-panels:has(> .em-atlas-compare) > :is(.em-atlas-inspector, .em-atlas-compare) {
-  inline-size: min(320px, calc((100cqi - 76px) / 2));
+@container em-atlas (min-width: 681px) {
+  .em-atlas-panels:has(> .em-atlas-compare) > :is(.em-atlas-inspector, .em-atlas-compare) {
+    inline-size: min(320px, calc((100cqi - 76px) / 2));
+  }
 }
 .em-atlas-inspector[data-open='false'],
 .em-atlas-compare[data-open='false'] {

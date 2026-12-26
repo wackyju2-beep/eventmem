@@ -611,6 +611,25 @@ function createSpaces(React) {
     // dialog, so they animate exactly like the close button instead of unmounting
     // the panel mid-render.
     const finish = useRef(null)
+    const completedRef = useRef(false)
+    const completeLeave = () => {
+      if (completedRef.current) return
+      completedRef.current = true
+      const run = finish.current || closeRef.current
+      finish.current = null
+      run()
+      // Let the host's decision commit before deciding the panel survived it.
+      const view = panel.current?.ownerDocument?.defaultView
+      const restore = () => { if (alive.current) setLeaving(false) }
+      if (view?.requestAnimationFrame) view.requestAnimationFrame(() => view.requestAnimationFrame(restore))
+      else setTimeout(restore, 32)
+    }
+    useEffect(() => {
+      if (!leaving) return undefined
+      completedRef.current = false
+      const timer = setTimeout(() => { if (alive.current) completeLeave() }, 260)
+      return () => clearTimeout(timer)
+    }, [leaving])
     const leave = next => {
       if (leaving) return
       const node = panel.current
@@ -622,18 +641,12 @@ function createSpaces(React) {
       if (typeof next !== 'function' && busy) return
       if (!duration || view?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) { settleWith(); return }
       finish.current = settleWith
+      completedRef.current = false
       setLeaving(true)
     }
     const settle = event => {
       if (event.target !== panel.current || (event.animationName !== 'ems-undock' && event.animationName !== 'ems-undock-center')) return
-      const run = finish.current || closeRef.current
-      finish.current = null
-      run()
-      // Let the host's decision commit before deciding the panel survived it.
-      const view = panel.current?.ownerDocument?.defaultView
-      const restore = () => { if (alive.current) setLeaving(false) }
-      if (view?.requestAnimationFrame) view.requestAnimationFrame(() => view.requestAnimationFrame(restore))
-      else setTimeout(restore, 32)
+      completeLeave()
     }
     const keys = event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); leave(); return }
@@ -3416,6 +3429,11 @@ function createSpaces(React) {
     const [space, setSpace] = useState('archive')
     const [graphSeen, setGraphSeen] = useState(false)
     const [transition, setTransition] = useState(null)
+    useEffect(() => {
+      if (!transition) return undefined
+      const timer = setTimeout(() => setTransition(null), 400)
+      return () => clearTimeout(timer)
+    }, [transition])
     const projection = useAmbientGlow()
     const [intent, setIntent] = useState(null)
     const [requested, setRequested] = useState(null)
@@ -3670,6 +3688,7 @@ function createSpaces(React) {
   function Select({ label, value, options, onChange, disabled, full, id, attrs }) {
     const root = useRef(null), toggle = useRef(null), menu = useRef(null), pill = useRef(null)
     const [open, setOpen] = useState(false)
+    const [placement, setPlacement] = useState({ side: 'down', maxHeight: null })
     const place = node => {
       const menuNode = menu.current, pillNode = pill.current
       if (!menuNode || !pillNode || !node) return
@@ -3689,7 +3708,23 @@ function createSpaces(React) {
       const view = menu.current.ownerDocument.defaultView
       const frame = view.requestAnimationFrame(() => pillNode.style.removeProperty('transition'))
       return () => view.cancelAnimationFrame(frame)
-    }, [open])
+    }, [open, placement.side])
+    useLayoutEffect(() => {
+      if (!open || !toggle.current || !root.current) return
+      const rect = toggle.current?.getBoundingClientRect?.()
+      if (!rect || (!rect.width && !rect.height)) return
+      const view = root.current.ownerDocument?.defaultView
+      const bounds = root.current?.closest?.('.ems-scroll, .ems-drawer, .ems-workspace')?.getBoundingClientRect?.()
+      const topBound = Math.max(0, bounds?.top ?? 0)
+      const bottomBound = Math.min(view?.innerHeight || Infinity, bounds?.bottom || Infinity)
+      if (!(bottomBound > topBound)) return
+      const below = bottomBound - rect.bottom - 12
+      const above = rect.top - topBound - 12
+      const side = below < 160 && above > below ? 'up' : 'down'
+      const avail = side === 'up' ? above : below
+      const maxHeight = avail > 40 ? Math.min(240, Math.floor(avail)) : null
+      setPlacement(prev => (prev.side === side && prev.maxHeight === maxHeight ? prev : { side, maxHeight }))
+    }, [open, options.length])
     useEffect(() => {
       if (!open) return undefined
       const doc = root.current.ownerDocument
@@ -3711,7 +3746,7 @@ function createSpaces(React) {
     const current = options.find(option => option.value === value)
     return h('div', { ref:root, className:full ? 'ems-select ems-select-field' : 'ems-select', 'data-value':value ?? '', ...(attrs || {}), onKeyDown:keys, onBlur:event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) } },
       button(h(React.Fragment, null, h('span', { className:'ems-select-text' }, current?.label || ''), h('span', { className:'ems-select-caret', 'aria-hidden':true }, '▾')), { ref:toggle, id, disabled, 'aria-expanded':open, 'aria-label':label ? `${label}: ${current?.label || ''}` : undefined, onClick:() => setOpen(!open) }),
-      open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label },
+      open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label, 'data-side':placement.side, style:placement.maxHeight ? { maxHeight:`${placement.maxHeight}px` } : undefined },
         h('i', { ref:pill, className:'ems-select-pill', 'aria-hidden':true }),
         options.map(option => button(option.label, { key:option.value, 'data-option-value':option.value, 'aria-pressed':option.value === value, disabled:option.disabled, onMouseEnter:event => place(event.currentTarget), onFocus:event => place(event.currentTarget), onClick:() => { onChange(option.value); close() } }))) : null)
   }

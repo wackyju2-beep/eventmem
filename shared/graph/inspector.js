@@ -398,6 +398,8 @@ const INSPECTOR_CSS = String.raw`
 .em-ins-fields-batch>*{flex:1 1 16rem}
 .em-ins-fields-batch .em-atlas-pop>.em-atlas-btn{inline-size:100%;justify-content:space-between}
 .em-ins-fields-batch .em-atlas-menu{box-sizing:border-box;inline-size:100%;min-inline-size:0;max-inline-size:100%}
+.em-ins-drawer .em-atlas-pop{min-inline-size:0;max-inline-size:100%}
+.em-ins-drawer .em-atlas-menu{box-sizing:border-box;max-inline-size:100%}
 /* Grow the drawer while a menu is open so the menu lands inside the rounded
    clip; the menu itself is capped to the measured room by Pop.fitMenu. */
 .em-ins-drawer:has(.em-atlas-menu){min-block-size:min(100%,480px)}

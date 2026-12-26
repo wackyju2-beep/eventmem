@@ -52,3 +52,34 @@ test('select options share a spring pill that follows focus and hover', async ()
   await act(async () => root.unmount())
   dom.window.close()
 })
+
+test('select flips upward when near the bottom of its scroll container', async () => {
+  const dom = new JSDOM('<!doctype html><div class="ems-scroll" id="root"></div>', { url:'http://localhost/', pretendToBeVisual:true })
+  global.window = dom.window; global.document = dom.window.document
+  Object.defineProperty(global, 'navigator', { value:dom.window.navigator, configurable:true })
+  global.HTMLElement = dom.window.HTMLElement
+  global.IS_REACT_ACT_ENVIRONMENT = true
+  window.matchMedia = () => ({ matches:false })
+  window.innerHeight = 600
+  window.HTMLElement.prototype.getBoundingClientRect = function () {
+    if (this.classList?.contains('ems-scroll')) return rect(0, 0, 400, 560)
+    if (this.classList?.contains('ems-select-list')) return rect(20, 470, 180, 120)
+    if (this.tagName === 'BUTTON' && !this.closest?.('.ems-select-list')) return rect(20, 500, 180, 34)
+    return rect(0, 0, 0, 0)
+  }
+  const React = load('react')
+  const { createRoot } = load('react-dom/client')
+  const { act } = React
+  const { Select } = createSpaces(React)
+  const options = [{ value:'a', label:'A' }, { value:'b', label:'B' }]
+  const root = createRoot(document.getElementById('root'))
+  await act(async () => root.render(React.createElement(Select, { label:'测试', value:'a', options, onChange:() => {} })))
+  const toggle = document.querySelector('.ems-select > button')
+  await act(async () => toggle.dispatchEvent(new window.MouseEvent('click', { bubbles:true })))
+  const menu = document.querySelector('.ems-select-list')
+  assert.ok(menu, 'dropdown opened')
+  assert.equal(menu.getAttribute('data-side'), 'up', 'dropdown flips upward when below space is tight')
+  assert.ok(parseInt(menu.style.maxHeight, 10) > 40, 'dropdown caps maxHeight to available upward room')
+  await act(async () => root.unmount())
+  dom.window.close()
+})

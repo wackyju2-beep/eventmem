@@ -1673,6 +1673,7 @@ const { createGraphPage } = (() => {
       let pointerPos = null, spot = 0, spotPos = null
       let reticle = { x: 0, y: 0, r: 10, alpha: 0, locked: 0, color: null }
       const hoverWeights = new Map()
+      let pendingFocusIds = null
       let unfold = 1, depthAnimation = null, dialFlight = null, dialAngle = 0
       let pointerTime = -Infinity
       const gridHost = canvas.closest?.('.ems-workspace') || canvas.closest?.('.em-atlas')
@@ -1742,6 +1743,58 @@ const { createGraphPage } = (() => {
         updateHover(null); updateGroupHover(null)
         resolveHover = false
         aimCamera(to)
+      }
+      function applyFocusIds(ids) {
+        if (disposed) return
+        const stars = [...ids].map(id => layout.byId.get(id)).filter(s => s?.visible)
+        if (!stars.length) return
+        const group = stars[0].group
+        if (group.id !== focusId) { focusId = group.id; updateHover(null) }
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+        const satellites = new Set()
+        const include = (x, y, r = 0) => {
+          x0 = Math.min(x0, x - r); y0 = Math.min(y0, y - r); x1 = Math.max(x1, x + r); y1 = Math.max(y1, y + r)
+        }
+        for (const star of stars) {
+          include(projectX(star, group), projectY(star, group))
+          if (star.group !== group) satellites.add(star.group)
+        }
+        const zoom = clamp(Math.min(width * .76 / Math.max(40, x1 - x0), height * .76 / Math.max(40, y1 - y0)), .035, stars.length === 1 ? 2.45 : 3.15)
+        const target = { x: (x0 + x1) * .5, y: (y0 + y1) * .5, zoom }
+        // A hit must land where it can be seen: with a wrapping command bar or dock
+        // the canvas center can sit under the HUD. Nudge the camera just enough to
+        // bring the framed hits into the safe band, never more than needed.
+        const safeArea = outerSafeBounds(width, height, hudInsets)
+        const halfW = Math.max(20, x1 - x0) * .5 * zoom, halfH = Math.max(20, y1 - y0) * .5 * zoom
+        const axis = (lo, hi, half, size) => half * 2 >= hi - lo ? (lo + hi) * .5
+          : clamp(size * .5, lo + half, hi - half)
+        const shiftX = axis(safeArea.x0, safeArea.x1, halfW, width) - width * .5
+        const shiftY = axis(safeArea.y0, safeArea.y1, halfH, height) - height * .5
+        // Screen = (world - camera) * zoom + size / 2, so moving the marks by `shift`
+        // means moving the camera the other way.
+        if (shiftX || shiftY) { target.x -= shiftX / zoom; target.y -= shiftY / zoom }
+        if (satellites.size) {
+          // A hit in an outer group only paints if its whole cloud and label fit.
+          // Frame the cloud footprints and text gutters, not just the hit centers.
+          const safe = outerSafeBounds(width, height, hudInsets)
+          const previousFont = ctx.font
+          ctx.font = OUTER_FONT
+          let pad = 18
+          for (const other of satellites) {
+            include(other.x, other.y, (other.extent || other.radius) * OUTER_SCALE * 1.1)
+            pad = Math.max(pad, ctx.measureText(outerTitle(other)).width * .5 + 5)
+          }
+          ctx.font = previousFont
+          const usable = { x0: safe.x0 + pad, x1: safe.x1 - pad, y0: safe.y0 + 18, y1: safe.y1 - 32 }
+          const safeZoom = Math.min(zoom, (usable.x1 - usable.x0) / Math.max(40, x1 - x0),
+            (usable.y1 - usable.y0) / Math.max(40, y1 - y0))
+          if (safeZoom >= .035) {
+            target.x = (x0 + x1) * .5 + (width - usable.x0 - usable.x1) * .5 / safeZoom
+            target.y = (y0 + y1) * .5 + (height - usable.y0 - usable.y1) * .5 / safeZoom
+            target.zoom = safeZoom
+          }
+        }
+        fly(target)
       }
       // The live astrolabe pose, used as the take-off point for a new flight so a
       // retarget mid-flight continues from the painted ring instead of jumping.
@@ -1932,7 +1985,7 @@ const { createGraphPage } = (() => {
         const focusGroupNow = layout.byGroup.get(focusId)
         const hoverStar = hoverId != null ? layout.byId.get(hoverId) : null
         const hoverVisible = Boolean(hoverStar?.visible && hoverStar.group === focusGroupNow)
-        const viewNow = frame?.view || viewFor(camera, width, height)
+        const viewNow = viewFor(camera, width, height)
         const effectsNow = frame?.effects
         let targetSpot = 0, targetSpotPos = null
         let targetReticle = { x: 0, y: 0, r: 10, alpha: 0, locked: 0, color: null }
@@ -2081,7 +2134,11 @@ const { createGraphPage } = (() => {
         const pixelW = Math.round(width * dpr), pixelH = Math.round(height * dpr)
         if (canvas.width !== pixelW) canvas.width = pixelW
         if (canvas.height !== pixelH) canvas.height = pixelH
-        if (shouldFit && moving()) targetCamera = fit(focus)
+        if (pendingFocusIds) {
+          const queued = pendingFocusIds
+          pendingFocusIds = null
+          applyFocusIds(queued)
+        } else if (shouldFit && moving()) targetCamera = fit(focus)
         else if (shouldFit || firstSize && !moving()) snapCamera(fit(focus))
         resolveHover = !!lastPoint
         if (!width || !height) { updateHover(null); updateGroupHover(null) }
@@ -2311,62 +2368,17 @@ const { createGraphPage } = (() => {
           invalidate()
         },
         setPalette(next) { if (!disposed) { palette = next; invalidate() } },
-        resetView() { if (!disposed) fly(fit(layout.byGroup.get(focusId))) },
+        resetView() { if (!disposed) { pendingFocusIds = null; fly(fit(layout.byGroup.get(focusId))) } },
         focusIds(ids) {
           if (disposed) return
-          const stars = [...ids].map(id => layout.byId.get(id)).filter(s => s?.visible)
-          if (!stars.length) return
-          const group = stars[0].group
-          if (group.id !== focusId) { focusId = group.id; updateHover(null) }
-          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
-          const satellites = new Set()
-          const include = (x, y, r = 0) => {
-            x0 = Math.min(x0, x - r); y0 = Math.min(y0, y - r); x1 = Math.max(x1, x + r); y1 = Math.max(y1, y + r)
-          }
-          for (const star of stars) {
-            include(projectX(star, group), projectY(star, group))
-            if (star.group !== group) satellites.add(star.group)
-          }
-          const zoom = clamp(Math.min(width * .76 / Math.max(40, x1 - x0), height * .76 / Math.max(40, y1 - y0)), .035, stars.length === 1 ? 2.45 : 3.15)
-          const target = { x: (x0 + x1) * .5, y: (y0 + y1) * .5, zoom }
-          // A hit must land where it can be seen: with a wrapping command bar or dock
-          // the canvas center can sit under the HUD. Nudge the camera just enough to
-          // bring the framed hits into the safe band, never more than needed.
-          const safeArea = outerSafeBounds(width, height, hudInsets)
-          const halfW = Math.max(20, x1 - x0) * .5 * zoom, halfH = Math.max(20, y1 - y0) * .5 * zoom
-          const axis = (lo, hi, half, size) => half * 2 >= hi - lo ? (lo + hi) * .5
-            : clamp(size * .5, lo + half, hi - half)
-          const shiftX = axis(safeArea.x0, safeArea.x1, halfW, width) - width * .5
-          const shiftY = axis(safeArea.y0, safeArea.y1, halfH, height) - height * .5
-          // Screen = (world - camera) * zoom + size / 2, so moving the marks by `shift`
-          // means moving the camera the other way.
-          if (shiftX || shiftY) { target.x -= shiftX / zoom; target.y -= shiftY / zoom }
-          if (satellites.size) {
-            // A hit in an outer group only paints if its whole cloud and label fit.
-            // Frame the cloud footprints and text gutters, not just the hit centers.
-            const safe = outerSafeBounds(width, height, hudInsets)
-            const previousFont = ctx.font
-            ctx.font = OUTER_FONT
-            let pad = 18
-            for (const other of satellites) {
-              include(other.x, other.y, (other.extent || other.radius) * OUTER_SCALE * 1.1)
-              pad = Math.max(pad, ctx.measureText(outerTitle(other)).width * .5 + 5)
-            }
-            ctx.font = previousFont
-            const usable = { x0: safe.x0 + pad, x1: safe.x1 - pad, y0: safe.y0 + 18, y1: safe.y1 - 32 }
-            const safeZoom = Math.min(zoom, (usable.x1 - usable.x0) / Math.max(40, x1 - x0),
-              (usable.y1 - usable.y0) / Math.max(40, y1 - y0))
-            if (safeZoom >= .035) {
-              target.x = (x0 + x1) * .5 + (width - usable.x0 - usable.x1) * .5 / safeZoom
-              target.y = (y0 + y1) * .5 + (height - usable.y0 - usable.y1) * .5 / safeZoom
-              target.zoom = safeZoom
-            }
-          }
-          fly(target)
+          if (!width || !height) { pendingFocusIds = [...ids]; return }
+          pendingFocusIds = null
+          applyFocusIds(ids)
         },
         dispose() {
           if (disposed) return
           disposed = true
+          pendingFocusIds = null
           if (request !== null) win.cancelAnimationFrame(request)
           media?.removeEventListener?.('change', watchDpr)
           motion?.removeEventListener?.('change', updateMotion)
@@ -2579,6 +2591,7 @@ const { createGraphPage } = (() => {
       grid-area: hud / 1 / hud-second / 2;
       z-index: 20;
       justify-self: start;
+      flex-wrap: wrap;
       max-inline-size: 100%;
     }
     .em-atlas-command {
@@ -3064,8 +3077,10 @@ const { createGraphPage } = (() => {
     .em-atlas-compare[data-enter='slide'] {
       animation: em-atlas-compare-in 220ms cubic-bezier(.16, 1, .3, 1) both;
     }
-    .em-atlas-panels:has(> .em-atlas-compare) > :is(.em-atlas-inspector, .em-atlas-compare) {
-      inline-size: min(320px, calc((100cqi - 76px) / 2));
+    @container em-atlas (min-width: 681px) {
+      .em-atlas-panels:has(> .em-atlas-compare) > :is(.em-atlas-inspector, .em-atlas-compare) {
+        inline-size: min(320px, calc((100cqi - 76px) / 2));
+      }
     }
     .em-atlas-inspector[data-open='false'],
     .em-atlas-compare[data-open='false'] {
@@ -3855,6 +3870,8 @@ const { createGraphPage } = (() => {
     .em-ins-fields-batch>*{flex:1 1 16rem}
     .em-ins-fields-batch .em-atlas-pop>.em-atlas-btn{inline-size:100%;justify-content:space-between}
     .em-ins-fields-batch .em-atlas-menu{box-sizing:border-box;inline-size:100%;min-inline-size:0;max-inline-size:100%}
+    .em-ins-drawer .em-atlas-pop{min-inline-size:0;max-inline-size:100%}
+    .em-ins-drawer .em-atlas-menu{box-sizing:border-box;max-inline-size:100%}
     /* Grow the drawer while a menu is open so the menu lands inside the rounded
        clip; the menu itself is capped to the measured room by Pop.fitMenu. */
     .em-ins-drawer:has(.em-atlas-menu){min-block-size:min(100%,480px)}
@@ -4629,6 +4646,7 @@ const { createGraphPage } = (() => {
             if (closeEl) { closeEl.style.transition = ''; closeEl.style.opacity = ''; closeEl.style.transform = '' }
             for (const n of lowerEls) { n.style.transition = ''; n.style.opacity = ''; n.style.transform = '' }
           }
+          if (Math.abs(targetHeight - m.cardHeight) < 1) { clear(); return undefined }
           el.style.transition = 'none'
           el.style.height = `${m.cardHeight}px`
           el.style.overflow = 'hidden'
@@ -4654,7 +4672,7 @@ const { createGraphPage } = (() => {
           }
           el.addEventListener?.('transitionend', onEnd)
           const timer = setTimeout(() => { el.removeEventListener?.('transitionend', onEnd); clear() }, 390)
-          return () => { clearTimeout(timer); el.removeEventListener?.('transitionend', onEnd) }
+          return () => { clearTimeout(timer); el.removeEventListener?.('transitionend', onEnd); clear() }
         }, [selection])
         useLayoutEffect(() => {
           const flip = pendingFlipRef.current
@@ -4688,7 +4706,7 @@ const { createGraphPage } = (() => {
             }
             el.addEventListener?.('transitionend', onEnd)
             const timer = setTimeout(() => { el.removeEventListener?.('transitionend', onEnd); done() }, 380)
-            cleanups.push(() => { clearTimeout(timer); el.removeEventListener?.('transitionend', onEnd) })
+            cleanups.push(() => { clearTimeout(timer); el.removeEventListener?.('transitionend', onEnd); done() })
           }
           const newRight = rightEl?.getBoundingClientRect?.()
           const newLeft = leftEl?.getBoundingClientRect?.()

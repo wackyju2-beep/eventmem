@@ -720,6 +720,7 @@ function createGraphPage(React) {
         if (closeEl) { closeEl.style.transition = ''; closeEl.style.opacity = ''; closeEl.style.transform = '' }
         for (const n of lowerEls) { n.style.transition = ''; n.style.opacity = ''; n.style.transform = '' }
       }
+      if (Math.abs(targetHeight - m.cardHeight) < 1) { clear(); return undefined }
       el.style.transition = 'none'
       el.style.height = `${m.cardHeight}px`
       el.style.overflow = 'hidden'
@@ -745,7 +746,7 @@ function createGraphPage(React) {
       }
       el.addEventListener?.('transitionend', onEnd)
       const timer = setTimeout(() => { el.removeEventListener?.('transitionend', onEnd); clear() }, 390)
-      return () => { clearTimeout(timer); el.removeEventListener?.('transitionend', onEnd) }
+      return () => { clearTimeout(timer); el.removeEventListener?.('transitionend', onEnd); clear() }
     }, [selection])
     useLayoutEffect(() => {
       const flip = pendingFlipRef.current
@@ -779,7 +780,7 @@ function createGraphPage(React) {
         }
         el.addEventListener?.('transitionend', onEnd)
         const timer = setTimeout(() => { el.removeEventListener?.('transitionend', onEnd); done() }, 380)
-        cleanups.push(() => { clearTimeout(timer); el.removeEventListener?.('transitionend', onEnd) })
+        cleanups.push(() => { clearTimeout(timer); el.removeEventListener?.('transitionend', onEnd); done() })
       }
       const newRight = rightEl?.getBoundingClientRect?.()
       const newLeft = leftEl?.getBoundingClientRect?.()

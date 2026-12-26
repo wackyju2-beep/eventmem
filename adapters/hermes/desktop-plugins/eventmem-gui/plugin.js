@@ -538,8 +538,8 @@ const eventmemTheme = (() => {
       position:fixed; inset:0; z-index:13; display:grid; place-items:center; box-sizing:border-box;
       padding:14px; background:var(--em-overlay, rgba(0,0,0,.58)); backdrop-filter:blur(6px); overflow:hidden;
     }
-    .ems-workspace[data-em-theme="dark"] .ems-onboarding-backdrop,
-    .ems-workspace:not([data-em-theme="light"]) .ems-onboarding-backdrop {
+    [data-em-theme="dark"] .ems-onboarding-backdrop,
+    .em-console:not([data-em-theme="light"]) .ems-onboarding-backdrop {
       --onb-dark-vec: #111318;
       --onb-dark-halo: rgba(232,235,242,.58);
     }
@@ -650,6 +650,7 @@ const eventmemTheme = (() => {
     .ems-collapsible:has(.ems-select-list) {overflow:visible}
     @keyframes ems-pop-in {from {opacity:0; transform:translateY(-4px) scale(.98)} to {opacity:1; transform:translateY(0) scale(1)}}
     .ems-select-list {position:absolute; z-index:4; top:calc(100% + 5px); inset-inline-start:0; min-width:100%; width:max-content; max-width:min(280px,80vw); max-height:240px; overflow:auto; display:grid; gap:2px; padding:8px; border:1px solid var(--em-border-hover); background:var(--em-elevated); border-radius:12px; box-shadow:var(--em-shadow), var(--em-rim-top); color-scheme:inherit; isolation:isolate; transform-origin:top left; animation:ems-pop-in 150ms cubic-bezier(.22,1,.36,1)}
+    .ems-select-list[data-side='up'] {top:auto; bottom:calc(100% + 5px); transform-origin:bottom left}
     .ems-select-pill {position:absolute; left:0; top:0; z-index:0; width:0; height:0; pointer-events:none; border:1px solid color-mix(in srgb,var(--em-border-hover) 70%,transparent); border-radius:8px; background:color-mix(in srgb,var(--em-primary-bg) 8%,transparent); box-shadow:inset 0 1px 0 color-mix(in srgb,var(--em-text-primary) 8%,transparent); opacity:0; transform:translate3d(0,0,0)}
     .ems-select-pill[data-on] {opacity:1; transition:transform 300ms var(--ems-spring), width 300ms var(--ems-spring), height 300ms var(--ems-spring), opacity 140ms var(--ems-fluid)}
     .ems-select-list > button {position:relative; z-index:1; border-radius:8px; justify-content:start; white-space:normal; text-align:left; border-color:transparent; background:transparent; transition:color 150ms}
@@ -1517,6 +1518,25 @@ const eventmemTheme = (() => {
         // dialog, so they animate exactly like the close button instead of unmounting
         // the panel mid-render.
         const finish = useRef(null)
+        const completedRef = useRef(false)
+        const completeLeave = () => {
+          if (completedRef.current) return
+          completedRef.current = true
+          const run = finish.current || closeRef.current
+          finish.current = null
+          run()
+          // Let the host's decision commit before deciding the panel survived it.
+          const view = panel.current?.ownerDocument?.defaultView
+          const restore = () => { if (alive.current) setLeaving(false) }
+          if (view?.requestAnimationFrame) view.requestAnimationFrame(() => view.requestAnimationFrame(restore))
+          else setTimeout(restore, 32)
+        }
+        useEffect(() => {
+          if (!leaving) return undefined
+          completedRef.current = false
+          const timer = setTimeout(() => { if (alive.current) completeLeave() }, 260)
+          return () => clearTimeout(timer)
+        }, [leaving])
         const leave = next => {
           if (leaving) return
           const node = panel.current
@@ -1528,18 +1548,12 @@ const eventmemTheme = (() => {
           if (typeof next !== 'function' && busy) return
           if (!duration || view?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) { settleWith(); return }
           finish.current = settleWith
+          completedRef.current = false
           setLeaving(true)
         }
         const settle = event => {
           if (event.target !== panel.current || (event.animationName !== 'ems-undock' && event.animationName !== 'ems-undock-center')) return
-          const run = finish.current || closeRef.current
-          finish.current = null
-          run()
-          // Let the host's decision commit before deciding the panel survived it.
-          const view = panel.current?.ownerDocument?.defaultView
-          const restore = () => { if (alive.current) setLeaving(false) }
-          if (view?.requestAnimationFrame) view.requestAnimationFrame(() => view.requestAnimationFrame(restore))
-          else setTimeout(restore, 32)
+          completeLeave()
         }
         const keys = event => {
           if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); leave(); return }
@@ -4322,6 +4336,11 @@ const eventmemTheme = (() => {
         const [space, setSpace] = useState('archive')
         const [graphSeen, setGraphSeen] = useState(false)
         const [transition, setTransition] = useState(null)
+        useEffect(() => {
+          if (!transition) return undefined
+          const timer = setTimeout(() => setTransition(null), 400)
+          return () => clearTimeout(timer)
+        }, [transition])
         const projection = useAmbientGlow()
         const [intent, setIntent] = useState(null)
         const [requested, setRequested] = useState(null)
@@ -4576,6 +4595,7 @@ const eventmemTheme = (() => {
       function Select({ label, value, options, onChange, disabled, full, id, attrs }) {
         const root = useRef(null), toggle = useRef(null), menu = useRef(null), pill = useRef(null)
         const [open, setOpen] = useState(false)
+        const [placement, setPlacement] = useState({ side: 'down', maxHeight: null })
         const place = node => {
           const menuNode = menu.current, pillNode = pill.current
           if (!menuNode || !pillNode || !node) return
@@ -4595,7 +4615,23 @@ const eventmemTheme = (() => {
           const view = menu.current.ownerDocument.defaultView
           const frame = view.requestAnimationFrame(() => pillNode.style.removeProperty('transition'))
           return () => view.cancelAnimationFrame(frame)
-        }, [open])
+        }, [open, placement.side])
+        useLayoutEffect(() => {
+          if (!open || !toggle.current || !root.current) return
+          const rect = toggle.current?.getBoundingClientRect?.()
+          if (!rect || (!rect.width && !rect.height)) return
+          const view = root.current.ownerDocument?.defaultView
+          const bounds = root.current?.closest?.('.ems-scroll, .ems-drawer, .ems-workspace')?.getBoundingClientRect?.()
+          const topBound = Math.max(0, bounds?.top ?? 0)
+          const bottomBound = Math.min(view?.innerHeight || Infinity, bounds?.bottom || Infinity)
+          if (!(bottomBound > topBound)) return
+          const below = bottomBound - rect.bottom - 12
+          const above = rect.top - topBound - 12
+          const side = below < 160 && above > below ? 'up' : 'down'
+          const avail = side === 'up' ? above : below
+          const maxHeight = avail > 40 ? Math.min(240, Math.floor(avail)) : null
+          setPlacement(prev => (prev.side === side && prev.maxHeight === maxHeight ? prev : { side, maxHeight }))
+        }, [open, options.length])
         useEffect(() => {
           if (!open) return undefined
           const doc = root.current.ownerDocument
@@ -4617,7 +4653,7 @@ const eventmemTheme = (() => {
         const current = options.find(option => option.value === value)
         return h('div', { ref:root, className:full ? 'ems-select ems-select-field' : 'ems-select', 'data-value':value ?? '', ...(attrs || {}), onKeyDown:keys, onBlur:event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) } },
           button(h(React.Fragment, null, h('span', { className:'ems-select-text' }, current?.label || ''), h('span', { className:'ems-select-caret', 'aria-hidden':true }, '▾')), { ref:toggle, id, disabled, 'aria-expanded':open, 'aria-label':label ? `${label}: ${current?.label || ''}` : undefined, onClick:() => setOpen(!open) }),
-          open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label },
+          open ? h('div', { ref:menu, className:'ems-select-list', role:'group', 'aria-label':label, 'data-side':placement.side, style:placement.maxHeight ? { maxHeight:`${placement.maxHeight}px` } : undefined },
             h('i', { ref:pill, className:'ems-select-pill', 'aria-hidden':true }),
             options.map(option => button(option.label, { key:option.value, 'data-option-value':option.value, 'aria-pressed':option.value === value, disabled:option.disabled, onMouseEnter:event => place(event.currentTarget), onFocus:event => place(event.currentTarget), onClick:() => { onChange(option.value); close() } }))) : null)
       }

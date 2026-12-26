@@ -1848,3 +1848,63 @@ test('v0.7.1 Medium-6/7/8/9/10 UI regressions', () => {
   const archSlice = APP_JS.slice(archStart, archStart + 400);
   assert.match(archSlice, /refreshOverview\(\)/);
 });
+
+test('Polling preserves focused reject reason & run select, Escape closes detail modal, flip cancels prior timer, and Paper CSS uses theme vars', async (t) => {
+  const twoRuns = [deepRun({ id: 8, status: 'error' }), deepRun({ id: 7, status: 'ok' })];
+  const app = mountApp({ lang: 'zh', runs: twoRuns });
+  t.after(() => app.close());
+  await app.tick(40);
+  app.el('nav button[data-tab="dreaming"]').click();
+  await app.tick(80);
+
+  // (a) Reject textarea node & IME/focus survive a background refreshDreaming() poll.
+  app.el('#dream-claims-list [data-claim-id="c1"] [data-claim-action="reject"]').click();
+  await app.tick(20);
+  const textarea = app.el('#dream-claims-list [data-claim-reject-reason]');
+  assert.ok(textarea, 'reject reason textarea opened');
+  textarea.value = '正在输入的中文';
+  textarea.dispatchEvent(new app.window.Event('input'));
+  textarea.focus();
+  app.el('#dream-claims-refresh').click();
+  await app.tick(100);
+  assert.equal(app.el('#dream-claims-list [data-claim-reject-reason]'), textarea, 'poll does not replace reject textarea node');
+  assert.equal(textarea.value, '正在输入的中文', 'typed reject reason is preserved');
+
+  // (b) #dream-run-select stays attached across an unchanged refreshDreamPanel().
+  const select = app.el('#dream-run-select');
+  assert.ok(select, 'run selector rendered with multiple runs');
+  select.focus();
+  app.el('#dream-claims-refresh').click();
+  await app.tick(100);
+  assert.equal(app.el('#dream-run-select'), select, 'run select node survives unchanged panel refresh');
+
+  // (c) Escape closes the archive/dream detail modal.
+  app.el('#dream-claims-list [data-claim-id="c1"] [data-claim-action="details"]').click();
+  await app.tick(40);
+  assert.equal(app.el('#archive-detail-modal').classList.contains('on'), true);
+  app.window.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(app.el('#archive-detail-modal').classList.contains('on'), false, 'Escape closes detail modal');
+  assert.equal(app.el('#archive-detail-modal').hidden, true);
+
+  // (d) setFlip cancels a previous 460ms timer on rapid count updates.
+  const probe = app.window.document.createElement('span');
+  app.window.setFlip(probe, '10');
+  app.window.setFlip(probe, '20');
+  const firstTimer = probe._flipTimer;
+  app.window.setFlip(probe, '30');
+  assert.notEqual(probe._flipTimer, firstTimer, 'rapid setFlip cancels previous timer');
+  await app.tick(480);
+  assert.equal(probe.querySelector('.flip-cell .out'), null, 'final flip cleanup runs after its own timer');
+
+  // (e) Paper/light CSS uses theme vars and wraps wide tables/log headers.
+  assert.match(STYLE_CSS, /:root\[data-em-theme="light"\] \.onboarding-layer/);
+  assert.doesNotMatch(STYLE_CSS, /:root\[data-theme="light"\] \.onboarding-layer/);
+  assert.match(STYLE_CSS, /pre\.log\s*\{[^}]*overflow-wrap:\s*anywhere[^}]*color:\s*var\(--text\)/);
+  assert.match(STYLE_CSS, /\.toast\.err\s*\{[^}]*var\(--err\)/);
+  assert.match(STYLE_CSS, /\.archive-error\s*\{[^}]*var\(--err\)/);
+  assert.match(STYLE_CSS, /\.table-wrap\s*\{[^}]*overflow-x:\s*auto/);
+  assert.match(STYLE_CSS, /\.pack \.head\s*\{[^}]*flex-wrap:\s*wrap/);
+  for (const id of ['kinds', 'projects', 'runs', 'model-table', 'notices']) {
+    assert.match(HTML, new RegExp(`<div class="table-wrap">\\s*<table id="${id}"`), `#${id} wrapped in .table-wrap`);
+  }
+});

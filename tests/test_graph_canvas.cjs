@@ -1002,3 +1002,18 @@ test('idle cursor is default, drag is grabbing, hover radial falloff keeps dista
   b.settle()
   engine.dispose()
 })
+
+test('focusIds called before canvas has non-zero size queues and frames on first resize', () => {
+  const b = fakeBrowser()
+  b.rect.width = 0; b.rect.height = 0
+  const engine = createGraphCanvas(b.canvas, { palette, animateEntrance: false })
+  engine.setScene(scene)
+  engine.focusIds([1])
+  b.rect.width = 1000; b.rect.height = 600
+  b.resize()
+  b.settle()
+  const [x, y] = hubPoint(b)
+  assert.ok(Math.abs(x - 500) < 1.5 && Math.abs(y - 300) < 1.5, `queued focusIds should center star #1, got (${x}, ${y})`)
+  engine.dispose()
+  assert.equal(b.frames.size, 0)
+})

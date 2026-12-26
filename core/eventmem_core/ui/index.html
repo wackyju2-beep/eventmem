@@ -109,16 +109,22 @@
       <div class="grid c2" style="margin-top:10px">
         <div>
           <h3 data-i18n="kind 分布">kind 分布</h3>
-          <table id="kinds"><tbody></tbody></table>
+          <div class="table-wrap">
+            <table id="kinds"><tbody></tbody></table>
+          </div>
         </div>
         <div>
           <h3 data-i18n="项目（按事件数）">项目（按事件数）</h3>
-          <table id="projects"><tbody></tbody></table>
+          <div class="table-wrap">
+            <table id="projects"><tbody></tbody></table>
+          </div>
         </div>
       </div>
       <div style="margin-top:12px">
         <h3 data-i18n="最近几轮 pass">最近几轮 pass</h3>
-        <table id="runs"><tbody></tbody></table>
+        <div class="table-wrap">
+          <table id="runs"><tbody></tbody></table>
+        </div>
         <div class="hint" data-i18n="一轮 pass 只处理游标之后的积压事件；一对判定约 6–12 秒（CPU 小主机）。">一轮 pass 只处理游标之后的积压事件；一对判定约 6–12 秒（CPU 小主机）。</div>
       </div>
       <div style="margin-top:12px">
@@ -364,7 +370,9 @@
                 </div>
                 <div class="card">
                   <h2 data-i18n="已装本地判别模型">已装本地判别模型</h2>
-                  <table id="model-table"><tbody></tbody></table>
+                  <div class="table-wrap">
+                    <table id="model-table"><tbody></tbody></table>
+                  </div>
                 </div>
               </div>
 
@@ -698,7 +706,9 @@
           <button class="btn ghost" id="notice-clear" data-i18n="清除">清除</button>
         </div>
         <div class="sub" style="margin-top:6px" data-i18n="这些回合没有写进任何记忆。修好抽取模型后点「清除」。">这些回合没有写进任何记忆。修好抽取模型后点「清除」。</div>
-        <table id="notices"><tbody></tbody></table>
+        <div class="table-wrap">
+          <table id="notices"><tbody></tbody></table>
+        </div>
       </div>
     </div>
 
