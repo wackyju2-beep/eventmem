@@ -29,7 +29,7 @@
 
 ## 控制台：四个工作空间
 
-从 DSH 侧栏或 Hermes 桌面版状态栏打开**记忆后台**；Antigravity 则内置同名 MCP App 交互式控制台。宿主控制台支持简体中文和英文（Hermes 星图内仍有中文控件）。外观可跟随宿主深浅色，也可固定为**浅色**（Paper）或**暗黑**（Obsidian），不继承宿主强调色。
+从 DSH 侧栏或 Hermes 桌面版状态栏打开**记忆后台**；Antigravity 则内置同名 MCP App 交互式控制台。控制台提供可随时在设置里重开的 **8 步图文使用指南**弹窗（`记忆后台使用指南`）与可点击的顶栏运行状态读数。宿主控制台支持简体中文和英文（Hermes 星图内仍有中文控件）。外观可跟随宿主深浅色，也可固定为**浅色**（Paper）或**暗黑**（Obsidian），不继承宿主强调色。
 
 ### 档案
 
@@ -39,7 +39,7 @@
 
 ### 星图
 
-从「按日期探索」和「按项目探索」叠卡进入（见顶部主图），选择热力日历的某一天或某个项目，飞入对应的螺旋星系。支持平移缩放、底栏按类型与关系筛选、按日期/项目/会话收窄范围；有编码器时支持语义搜索，无编码器也能按 `#56` 或 `30-42` 精确查询。
+从「按日期探索」和「按项目探索」叠卡进入（见顶部主图），选择热力日历的某一天或某个项目，飞入对应的径向/螺旋星系。交互支持平滑的预览变形与切换（FLIP）、悬停十字准星（reticle）以及检查某个原子时悬停或固定另一颗原子的**右侧并排对比面板**。支持平移缩放、底栏按类型与关系筛选、按日期/项目/会话收窄范围；有编码器时支持语义搜索，无编码器也能按 `#56` 或 `30-42` 精确查询。
 
 选中原子（事件）或关系边即可查看与编辑；**新建**会自动带入当前聚焦的日期和项目。多选原子可批量修改类型或项目。遗忘/删除原子需二次确认，并在同一事务中清理关联边，以及 Dreaming 派生的受管 Markdown、证据、版本与提案。
 
@@ -47,22 +47,22 @@
 
 **梦境**是独立顶级空间，用于审核和维护沉淀出的长期认知：
 
-- **增量整理（Incremental Dreaming）**：按单调变更游标触发（默认累计 30 条变化、空闲 60 分钟或最长等待 24 小时）。
+- **增量整理（Incremental Dreaming）**：按单调变更游标触发（默认累计 30 条变化、空闲 60 分钟或最长等待 24 小时）。只读工具允许跨项目参考（明确标注 `outside_scope` / `reference_only`），但写入与 `evidence` 仍严格限定在当前作用域；可恢复的工具参数错误会作为工具结果返回给模型，而非直接中止整轮整理。
 - **深度整理（Deep Dreaming）**：支持分窗发现、交叉核验、提案审阅、带批注修订、批量确认/驳回/应用/回滚、预算控制以及中断/恢复（Cancel / Resume）。
-- **多协议独立 LLM**：支持 OpenAI Chat Completions、OpenAI Responses 与 Anthropic Messages，支持多端点/多模型、`reasoning_effort`、可选 `extra_body`，默认 256K 上下文 / 32K 输出预算，并兼容旧版单端点 `dreaming.llm` 配置。
+- **多协议独立 LLM**：支持 OpenAI Chat Completions、OpenAI Responses 与 Anthropic Messages，支持多端点/多模型、`reasoning_effort`、可选 `extra_body`，默认 256K 上下文 / 32K 输出预算；常规与深度整理采用统一的模型选择（可为深度整理单独指定模型，也可清除以沿用常规模型），并兼容旧版单端点 `dreaming.llm` 配置。
 - **安全边界**：受管 Markdown 写入走带乐观锁的写意图日志与启动恢复，外部手动修改不会被静默覆盖；关闭 Dreaming 或未配置模型时，普通读写与召回不受影响。
 
 ![梦境空间中的待审核队列、批量操作与整理记录](docs/img/dreaming.png)
 
 ### 设置
 
-**设置**整合了**运行与配置**与**实时日志**：
+**设置**重组为五个子标签页，整合了运行配置、维护与实时日志：
 
-- **服务与调度**：队列与运行控制、服务连接、自动调度模式（`immediate` / `interval` / `daily` / `weekly` / `off`）及最近几轮运行。
-- **模型与后端**：有序关系判边链路（后端包节点）、本地运行时与 GGUF 模型管理抽屉，以及内嵌的梦境整理模型选择与多端点管理。
-- **记忆预算**：分别控制常驻偏好字符上限（`3,000`）、项目基本信息字符上限（`4,000`）和事件召回估算 token 预算（`600`）。（`skeleton_budget` 在旧版项目骨架移除后作为兼容字段保留。）调低预算不会截断磁盘原文，超限的偏好写入会被拒绝。
-
-保存未来的判边规则不会改写历史：历史**重校准**基于已有概率预览影响，必须携带匹配的预览令牌才能执行，并尊重已留痕的人工断边；历史**补算**则是独立操作，调用后端判定此前未判过的事件对。
+- **模型与后端**：统一的**向量嵌入（Embedding）/ 判边（Decision）/ 梦境（Dreaming）**三页签配置。本地 Embedding 与本地 GGUF 判边模型可独立安装管理；判边链路采用纵向可拖拽节点列表（靠上优先）；梦境整理内嵌多端点模型管理器。
+- **调度与策略**：队列与运行控制、服务连接、自动调度模式（`immediate` / `interval` / `daily` / `weekly` / `off`）、最近几轮运行，以及记忆预算——分别控制常驻偏好字符上限（`3,000`）、项目基本信息字符上限（`4,000`）和事件召回估算 token 预算（`600`）。（`skeleton_budget` 在旧版项目骨架移除后作为兼容字段保留。）调低预算不会截断磁盘原文，超限的偏好写入会被拒绝。
+- **维护与重建**：集中提供历史**重校准**（基于已有概率预览影响，必须携带匹配的预览令牌才能执行，并尊重已留痕的人工断边）、历史**补算**（调用后端判定此前未判过的事件对）、向量重建与清空连边重跑。
+- **外观**：切换跟随宿主、浅色（Paper）或暗黑（Obsidian）主题。
+- **实时日志**：流式查看 daemon 日志，支持关键词搜索、级别筛选与跟随最新。
 
 ![设置页中的服务调度、后端链路、梦境模型配置与记忆预算](docs/img/settings.png)
 
@@ -117,7 +117,7 @@ Set-Location D:\eventmem
 
 安装器会创建虚拟环境、安装 core / PyYAML / 可选向量运行时、在 `127.0.0.1:9123` 启动 daemon 并自检。新安装默认按需运行（空闲 10 分钟退出）；`-Autostart` 开启登录常驻，`-NoPythonInstall` / `-NoVector` 跳过可选项，`-RequireToken` 开启 Bearer 鉴权。数据目录为 `%HERMES_HOME%\eventmem`（缺省 `%USERPROFILE%\.hermes\eventmem`）。
 
-在 DSH 打开**插件 → 添加插件**并选择 `D:\eventmem\adapters\dsh`。如启用了 `-RequireToken`，请在**设置 → 服务连接**将 `tokenFile` 指向安装器输出的 `daemon.token`。详见 [DSH 适配器指南](adapters/dsh/README.md)。
+在 DSH 打开**插件 → 添加插件**并选择 `D:\eventmem\adapters\dsh`。如启用了 `-RequireToken`，请在**设置 → 调度与策略 → 服务连接**将 `tokenFile` 指向安装器输出的 `daemon.token`。详见 [DSH 适配器指南](adapters/dsh/README.md)。
 
 ### Antigravity
 
@@ -136,7 +136,7 @@ agy plugin install ./adapters/antigravity
 
 ### 通过 SSH 跨机共享
 
-在数据库所在机器启动一个 daemon。DSH 中选择**记忆后台 → 设置 → 服务连接 → 远程记忆**，填写可非交互登录的 SSH 别名，测试并保存。若本地 `9123` 已占用，可改用 `http://127.0.0.1:9124`（手动配置需同步修改 `baseUrl` 与 `tunnelLocalPort`），并用 `/api/health` 的数据库 ID 固定 `expectDbId`。
+在数据库所在机器启动一个 daemon。DSH 中选择**记忆后台 → 设置 → 调度与策略 → 服务连接 → 远程记忆**，填写可非交互登录的 SSH 别名，测试并保存。若本地 `9123` 已占用，可改用 `http://127.0.0.1:9124`（手动配置需同步修改 `baseUrl` 与 `tunnelLocalPort`），并用 `/api/health` 的数据库 ID 固定 `expectDbId`。
 
 也可手动维护转发：
 
@@ -151,9 +151,9 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9124:127.0.0.1:9123 my-server
 ## 工作流程与架构
 
 1. **记录。** Agent 通过 `evt_add` 显式写入事件（支持可选 `user_cue`、项目、`links` 及长 `artifact`），或由适配器在回合末请宿主辅助模型抽取 0–3 条。
-2. **连边。** worker 选取候选对，每轮开始探测一次有序决策链路并锁定首个可用后端跑完整轮；失败不推进游标，也不在轮中混用模型分布。
-3. **召回。** v0.7.0 默认启用**纯向量排序**（`rrf_vec_weight: 1.0`、`rrf_fts_weight: 0.0`、`min_score: 0.62`、`top1_margin: 0.05`）并叠加项目内近因衰减；编码器不可用时自动退回 FTS5，显式设置 `rrf_fts_weight > 0` 可恢复加权混合 RRF。支持时间查询 `after`、`before`、`around`（`window_days`）与 `include_stale`。命中失效事件时，解析出的 `[当前]` 末端提升到原顺位，失效直命中本身软降权（`STALE_RANK_PENALTY = 6`）。旧版项目骨架段已移除（由 `summary.md` + `context.md` 替代），`project_hint` 与 `project_context` 按会话去重。
-4. **沉淀（Dreaming）。** 增量与深度整理消费 `dream_change_log` 单调游标，挂载结构化事件证据，维护版本化认知，并以崩溃安全事务更新受管 Markdown。
+2. **连边。** worker 选取候选对，在送入判边模型时连同事件正文一并传入可选的 `user_cue` 语义上下文；每轮开始探测一次有序决策链路并锁定首个可用后端跑完整轮，失败不推进游标，也不在轮中混用模型分布。
+3. **召回。** 自 v0.7.0 起默认启用**纯向量排序**（`rrf_vec_weight: 1.0`、`rrf_fts_weight: 0.0`、`min_score: 0.62`、`top1_margin: 0.05`）并叠加项目内近因衰减；编码器不可用时自动退回 FTS5，显式设置 `rrf_fts_weight > 0` 可恢复加权混合 RRF。支持时间查询 `after`、`before`、`around`（`window_days`）与 `include_stale`。命中失效事件时，解析出的 `[当前]` 末端提升到原顺位，失效直命中本身软降权（`STALE_RANK_PENALTY = 6`）。旧版项目骨架段已移除（由 `summary.md` + `context.md` 替代），`project_hint` 与 `project_context` 按会话去重。
+4. **沉淀（Dreaming）。** 增量与深度整理消费 `dream_change_log` 单调游标，挂载结构化事件证据，维护版本化认知，并以崩溃安全事务更新受管 Markdown。增量整理允许跨作用域只读参考，写入与 `evidence` 仍严格限于当前作用域。
 
 `eventmem_core` 负责存储（**SQLite schema v17** + Markdown 前置记忆）、召回、判边与 Dreaming。Hermes 本机进程内调用 core（dashboard 的档案/梦境/设置走 daemon 代理）；DSH、Antigravity 与 MCP 仅通过 daemon HTTP 数据面（`/api/mem/*`）访问，不直接打开 SQLite。共享前端资源位于 `shared/graph` 与 `shared/theme`。
 

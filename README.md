@@ -29,7 +29,7 @@ When recall finds the older decision and that link exists, it resolves the `[cur
 
 ## Console: four workspaces
 
-Open **Memory console** (`记忆后台`) from the DSH sidebar or the Hermes desktop status bar; Antigravity ships an embedded MCP App console with the same workspace model. The host console supports English and Simplified Chinese (Hermes Star chart controls are still Chinese). Appearance can follow the host theme or lock to **Light** (Paper) or **Dark** (Obsidian), without inheriting host accent colors.
+Open **Memory console** (`记忆后台`) from the DSH sidebar or the Hermes desktop status bar; Antigravity ships an embedded MCP App console with the same workspace model. The console includes an **8-step illustrated onboarding guide modal** (`Memory Console Guide`, reopenable anytime from **Settings → Guide**) and a clickable top-bar run readout. The host console supports English and Simplified Chinese (Hermes Star chart controls are still Chinese). Appearance can follow the host theme or lock to **Light** (Paper) or **Dark** (Obsidian), without inheriting host accent colors.
 
 ### Archive
 
@@ -39,7 +39,7 @@ Browse and edit standing preferences in place (grouped by Markdown heading), ope
 
 ### Star chart
 
-Enter through the **Calendar** and **Projects** card stack (see the hero screenshot above). Pick a day on the activity heatmap or a project to fly into its spiral galaxy. Pan and zoom, filter by kind or relation in the bottom dock, or narrow by date, project, and session. Search supports semantic queries when an encoder is configured, and exact IDs or ranges (`#56`, `30-42`) even without one.
+Enter through the **Calendar** and **Projects** card stack (see the hero screenshot above). Pick a day on the activity heatmap or a project to fly into its radial/spiral galaxy. Interactions include smooth FLIP preview morph/swap transitions, a hover crosshair reticle, and a **right-docked side-by-side compare panel** when hovering or pinning a second atom while inspecting an atom. Pan and zoom, filter by kind or relation in the bottom dock, or narrow by date, project, and session. Search supports semantic queries when an encoder is configured, and exact IDs or ranges (`#56`, `30-42`) even without one.
 
 Select an atom (event) or edge to inspect and edit it; **New** pre-fills the focused date and project. Multi-select atoms to update kind or project in bulk. Forgetting/deleting an atom requires inline confirmation and runs in a transaction—removing connected edges and cascading into Dreaming's derived Markdown, evidence, versions, and proposals.
 
@@ -47,22 +47,22 @@ Select an atom (event) or edge to inspect and edit it; **New** pre-fills the foc
 
 Dreaming is a top-level workspace for reviewing and maintaining distilled knowledge:
 
-- **Incremental Dreaming** triggers on change thresholds (defaults: 30 changes, 60 minutes idle, or 24 hours max wait) using a monotonic change cursor.
+- **Incremental Dreaming** triggers on change thresholds (defaults: 30 changes, 60 minutes idle, or 24 hours max wait) using a monotonic change cursor. Read-only tools allow cross-scope reference (explicitly tagged `outside_scope` / `reference_only`) while all writes and `evidence` remain strictly confined to the current scope; recoverable tool-input errors are returned to the model instead of aborting the run.
 - **Deep Dreaming** performs windowed discovery, cross-verification, proposal review, comment-based revision, bulk confirm/reject/apply/rollback, token/call budgets, and Cancel/Resume.
-- **Multi-protocol LLM setup** supports OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages, with multiple reusable providers/models, per-run `reasoning_effort`, optional `extra_body`, and default 256K context / 32K output budgets. Legacy single-endpoint `dreaming.llm` configs remain compatible.
+- **Multi-protocol LLM setup** supports OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages, with multiple reusable providers/models, per-run `reasoning_effort`, optional `extra_body`, and default 256K context / 32K output budgets. Regular and deep runs share a unified model picker (an optional dedicated deep model can be cleared to follow the regular model). Legacy single-endpoint `dreaming.llm` configs remain compatible.
 - **Safety invariants**: managed Markdown writes go through a crash-recoverable write-intent journal with optimistic locking; external manual edits are preserved on conflict. Turning Dreaming off or leaving the model unconfigured leaves ordinary reads, writes, and recall unchanged.
 
 ![Dreaming workspace with pending review queue, bulk actions and run history](docs/img/dreaming.png)
 
 ### Settings
 
-**Settings** consolidates **Run & settings** and **Live logs**:
+**Settings** is reorganized into five subtabs consolidating configuration, maintenance, and live logs:
 
-- **Service & schedule**: queue and run controls, service connection, schedule modes (`immediate`, `interval`, `daily`, `weekly`, or `off`), and recent passes.
-- **Models & backends**: ordered relation-judgment chain (pack nodes), local runtime and GGUF model management drawer, and inline Dreaming model selection with a multi-provider manager.
-- **Memory budget**: character caps for standing preferences (`3,000`) and injected project context (`4,000`), plus the estimated token cap for event recall (`600`). (`skeleton_budget` remains in older configs and the UI as a compatibility no-op after the legacy project skeleton was removed.) Lowering a limit never truncates stored Markdown; over-budget preference writes are rejected.
-
-Saving future judgment settings does not rewrite history. Historical **recalibration** previews impact against saved probabilities and requires a matching preview token to apply; recorded manual edge deletions are respected. Historical **backfill** is separate and asks a backend to judge previously unjudged pairs.
+- **Models & backends**: unified **Embedding / Decision / Dreaming** tabs. Install local Embedding and local GGUF judge models independently, reorder the vertical draggable decision-chain node list (top runs first), and manage multi-provider Dreaming endpoints inline.
+- **Schedule & policy**: queue and run controls, service connection, schedule modes (`immediate`, `interval`, `daily`, `weekly`, or `off`), recent passes, and memory budgets—character caps for standing preferences (`3,000`) and injected project context (`4,000`), plus the estimated token cap for event recall (`600`). (`skeleton_budget` remains in older configs and the UI as a compatibility no-op after the legacy project skeleton was removed.) Lowering a limit never truncates stored Markdown; over-budget preference writes are rejected.
+- **Maintenance & rebuild**: historical **recalibration** (previews impact against saved probabilities, requires a matching preview token to apply, and respects recorded manual edge deletions), historical **backfill** (asks a backend to judge previously unjudged pairs), vector re-embedding, and clear-edges-and-rerun.
+- **Appearance**: choose Follow host, Light (Paper), or Dark (Obsidian).
+- **Live logs**: streaming daemon logs with search, level filter, and tail follow.
 
 ![Settings with service schedule, backend chain, Dreaming models and memory budgets](docs/img/settings.png)
 
@@ -117,7 +117,7 @@ Set-Location D:\eventmem
 
 The installer sets up a venv, installs core, PyYAML, and the optional vector runtime, starts the daemon on `127.0.0.1:9123`, and runs a self-check. New installs run on demand (10-minute idle timeout); pass `-Autostart` for always-on startup, `-NoPythonInstall` or `-NoVector` to skip optional steps, and `-RequireToken` to require Bearer auth. Data lives in `%HERMES_HOME%\eventmem` (or `%USERPROFILE%\.hermes\eventmem`).
 
-In DSH, go to **Plugins → Add plugin** and select `D:\eventmem\adapters\dsh`. If you used `-RequireToken`, point `tokenFile` under **Settings → Service connection** to the printed `daemon.token` path. Details: [DSH adapter guide](adapters/dsh/README.md).
+In DSH, go to **Plugins → Add plugin** and select `D:\eventmem\adapters\dsh`. If you used `-RequireToken`, point `tokenFile` under **Settings → Schedule & policy → Service connection** to the printed `daemon.token` path. Details: [DSH adapter guide](adapters/dsh/README.md).
 
 ### Antigravity
 
@@ -136,7 +136,7 @@ Details: [Antigravity adapter guide](adapters/antigravity/README.md).
 
 ### Share over SSH
 
-Run one daemon on the machine owning the database. In DSH, select **Memory console → Settings → Service connection → Remote memory**, enter a non-interactive SSH alias, test, and save. If local port `9123` is busy, use `http://127.0.0.1:9124` (updating both `baseUrl` and `tunnelLocalPort` when editing config manually). Pin `expectDbId` from `/api/health` to avoid silently connecting to another database.
+Run one daemon on the machine owning the database. In DSH, select **Memory console → Settings → Schedule & policy → Service connection → Remote memory**, enter a non-interactive SSH alias, test, and save. If local port `9123` is busy, use `http://127.0.0.1:9124` (updating both `baseUrl` and `tunnelLocalPort` when editing config manually). Pin `expectDbId` from `/api/health` to avoid silently connecting to another database.
 
 Or maintain the tunnel yourself:
 
@@ -151,9 +151,9 @@ When managing your own forward, set `EVENTMEM_NO_LOCAL_LAUNCH=1` in the client h
 ## How it works and architecture
 
 1. **Record.** Agents write events explicitly via `evt_add` (with optional `user_cue`, `project`, `links`, and long `artifact` payloads), or adapters ask the host's auxiliary model to extract 0–3 events at turn end.
-2. **Relate.** The worker selects candidate pairs and probes the ordered decision chain once per pass. It sticks to the first available backend for the whole pass; failures never advance the cursor or mix distributions mid-pass.
+2. **Relate.** The worker selects candidate pairs and passes optional `user_cue` context alongside event text to the decision model. It probes the ordered decision chain once per pass and sticks to the first available backend for the whole pass; failures never advance the cursor or mix distributions mid-pass.
 3. **Recall.** Starting in v0.7.0, recall defaults to **pure vector ranking** (`rrf_vec_weight: 1.0`, `rrf_fts_weight: 0.0`, `min_score: 0.62`, `top1_margin: 0.05`) with project-rank recency decay, automatically falling back to FTS5 when no encoder is available. Set `rrf_fts_weight > 0` to enable weighted hybrid RRF. Temporal queries support `after`, `before`, `around` (`window_days`), and `include_stale`. Stale hits resolve their `[current]` head to the hit's original rank and take a soft penalty (`STALE_RANK_PENALTY = 6`). The legacy project skeleton segment has been removed in favor of `summary.md` + `context.md`; `project_hint` and `project_context` are deduplicated per session.
-4. **Dream.** Incremental and Deep Dreaming read the monotonic `dream_change_log` cursor, attach structured event evidence, maintain versioned claims, and apply crash-safe updates to managed Markdown files.
+4. **Dream.** Incremental and Deep Dreaming read the monotonic `dream_change_log` cursor, attach structured event evidence, maintain versioned claims, and apply crash-safe updates to managed Markdown files. Incremental Dreaming permits cross-scope read-only reference while keeping writes and `evidence` strictly scoped.
 
 `eventmem_core` owns storage (**SQLite schema v17** + Markdown front memory), recall, relations, and Dreaming. Hermes accesses it in-process (except dashboard Archive/Dreaming/Settings routes, which proxy through the daemon); DSH, Antigravity, and MCP talk solely to the daemon's HTTP data plane (`/api/mem/*`) without opening SQLite. Shared UI assets live in `shared/graph` and `shared/theme`.
 
