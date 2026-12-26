@@ -5270,7 +5270,7 @@ if ($("graph-canvas")) {
     if (nextNode !== graphState.hoverNodeId || nextEdge !== graphState.hoverEdgeKey) {
       graphState.hoverNodeId = nextNode;
       graphState.hoverEdgeKey = nextEdge;
-      canvas.style.cursor = hit ? "pointer" : "grab";
+      canvas.style.cursor = hit ? "pointer" : "default";
       drawGraph();
     }
   });

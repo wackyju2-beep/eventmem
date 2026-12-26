@@ -21,6 +21,7 @@ const LIMITS = Object.freeze({ localStars: 1450, outerStars: 540, localEdges: 22
 const SPRITES = new WeakMap()
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
 const ENTRANCE_MS = 520, EXIT_MS = 220, FLIGHT_MS = 520, POINTER_MS = 300, BREATHE_MS = 620
+const SNAP_PICK_R = 14, SNAP_PICK_HYSTERESIS = 16, MAGNET_PULL_R = 34
 const MIN_ZOOM = .035, MAX_ZOOM = 6
 // Light-mode dial ticks: the spec's slate, not a dimmed text ink.
 const PAPER_DIAL = 'rgba(15, 23, 42, 0.16)'
@@ -689,6 +690,40 @@ function microHalo(ctx, color) {
   return canvas
 }
 
+function drawReticle(ctx, reticle, palette) {
+  if (!reticle || reticle.alpha <= .01) return
+  const { x, y, r, alpha, locked } = reticle
+  const color = reticle.color || palette.accent || palette.text
+  ctx.save()
+  ctx.strokeStyle = color
+  ctx.lineCap = 'round'
+  ctx.lineWidth = 1.25
+  ctx.globalAlpha = alpha * (.28 + .54 * locked)
+  ctx.beginPath()
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2 + Math.PI / 4 - .36
+    ctx.moveTo(x + r * Math.cos(a), y + r * Math.sin(a))
+    ctx.arc(x, y, r, a, a + .72)
+  }
+  ctx.stroke()
+  if (locked > .05) {
+    ctx.lineWidth = .9
+    ctx.globalAlpha = alpha * .24 * locked
+    ctx.beginPath()
+    ctx.arc(x, y, r + 4.5, 0, TAU)
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+function focusStarRadius(star) {
+  if (!star) return 3.5
+  const hub = star.degree >= Math.max(3, Math.ceil(star.group.peakDegree * .55))
+  const density = star.group.densityScale || 1
+  const base = hub ? 6.25 : star.degree ? 4.25 : 3.5
+  return density < 1 ? Math.max(1.8, base * density) : base
+}
+
 function drawGraph(ctx, layout, state) {
   const { width, height, camera, focusGroupId, palette, hoverId, hoverGroupId, selection = EMPTY, dim, box, movingStar } = state
   const effects = state.effects || EMPTY
@@ -721,6 +756,22 @@ function drawGraph(ctx, layout, state) {
     return band
   }
   const attenuation = 1 - .78 * (dim ?? Number(!!(highlight.selected.size || hoverId != null)))
+  const hoveredStar = hoverId != null ? layout.byId.get(hoverId) : null
+  const primaryStar = selection.primaryId != null ? layout.byId.get(selection.primaryId) : null
+  const defaultAnchor = hoveredStar?.visible ? hoveredStar : primaryStar?.visible ? primaryStar : null
+  const spotPos = state.spotPos ?? (defaultAnchor ? projectStar(defaultAnchor, focus, view, effects) : null)
+  const spotStrength = state.spot ?? Number(!!(highlight.selected.size || hoverId != null))
+  const focusDim = dim ?? spotStrength
+  const spotR = clamp(Math.min(width, height) * .44, 190, 440)
+  const radialFactor = (px, py) => {
+    if (!spotPos || spotStrength <= 0) return 1
+    const u = clamp(Math.hypot(px - spotPos.x, py - spotPos.y) / spotR, 0, 1)
+    const bell = .5 * (1 + Math.cos(Math.PI * u))
+    const floor = .66 * (1 - focusDim) + .40 * focusDim
+    const peak = 1.00 * (1 - focusDim) + .82 * focusDim
+    return 1 - spotStrength * (1 - (floor + (peak - floor) * bell))
+  }
+  const edgeBase = spotStrength > 0 ? 1 - .42 * focusDim : 1
   const groupSeen = new Set()
   ctx.save()
   ctx.globalCompositeOperation = 'source-over'
@@ -824,22 +875,54 @@ function drawGraph(ctx, layout, state) {
     ctx.stroke()
   }
   const pairInk = palette.dark ? .07 : .11
+  const strokeRadial = (curves, color, scale, weight) => {
+    if (!curves.length) return
+    if (!spotPos || spotStrength <= 0) { strokeCurves(curves, color, scale, weight); return }
+    const buckets = new Map()
+    for (const c of curves) {
+      const mid = cubicAt(c, .5)
+      const level = Math.max(.38, Math.round(radialFactor(mid.x, mid.y) * 4) / 4)
+      let list = buckets.get(level)
+      if (!list) buckets.set(level, list = [])
+      list.push(c)
+    }
+    for (const [level, list] of buckets) strokeCurves(list, color, scale * level, weight)
+  }
   if (!banded) {
-    strokeCurves(grayEdges, palette.gray, pairInk * attenuation, .7)
-    strokeCurves(focusEdges, palette.edge, attenuation, 1.5)
+    strokeRadial(grayEdges, palette.gray, pairInk * edgeBase, .7)
+    strokeRadial(focusEdges, palette.edge, edgeBase, 1.5)
     if ((effects.unfold ?? 1) > .8 && focusEdges.length) {
-      ctx.strokeStyle = palette.edge; ctx.globalAlpha = attenuation; ctx.lineWidth = 1.2; ctx.beginPath()
-      for (const c of focusEdges) pathArrow(ctx, c)
-      ctx.stroke()
+      const arrows = () => {
+        if (!spotPos || spotStrength <= 0) {
+          ctx.strokeStyle = palette.edge; ctx.globalAlpha = edgeBase; ctx.lineWidth = 1.2; ctx.beginPath()
+          for (const c of focusEdges) pathArrow(ctx, c)
+          ctx.stroke()
+          return
+        }
+        const buckets = new Map()
+        for (const c of focusEdges) {
+          const mid = cubicAt(c, .5)
+          const level = Math.max(.38, Math.round(radialFactor(mid.x, mid.y) * 4) / 4)
+          let list = buckets.get(level)
+          if (!list) buckets.set(level, list = [])
+          list.push(c)
+        }
+        for (const [level, list] of buckets) {
+          ctx.strokeStyle = palette.edge; ctx.globalAlpha = edgeBase * level; ctx.lineWidth = 1.2; ctx.beginPath()
+          for (const c of list) pathArrow(ctx, c)
+          ctx.stroke()
+        }
+      }
+      arrows()
     }
   } else {
     // One stroke call per alpha band keeps a 200-edge filter animation cheap.
     const bands = [...edgeBands.values()].sort((a, b) => b.v - a.v)
     for (const band of bands) {
-      strokeCurves(band.pair, palette.gray, pairInk * attenuation * band.v, .7)
-      strokeCurves(band.rel, palette.edge, attenuation * band.v, 1.5)
+      strokeRadial(band.pair, palette.gray, pairInk * edgeBase * band.v, .7)
+      strokeRadial(band.rel, palette.edge, edgeBase * band.v, 1.5)
       if ((effects.unfold ?? 1) > .8 && band.v >= .8 && band.rel.length) {
-        ctx.strokeStyle = palette.edge; ctx.globalAlpha = attenuation * band.v; ctx.lineWidth = 1.2; ctx.beginPath()
+        ctx.strokeStyle = palette.edge; ctx.globalAlpha = edgeBase * band.v; ctx.lineWidth = 1.2; ctx.beginPath()
         for (const c of band.rel) pathArrow(ctx, c)
         ctx.stroke()
       }
@@ -858,12 +941,12 @@ function drawGraph(ctx, layout, state) {
       if (!overlaps(curveBounds(sc), { x0: 0, y0: 0, x1: width, y1: height }, 3)) continue
       ghosts++
       strokeCurves([sc], link.pair ? palette.gray : palette.edge,
-        link.pair ? pairInk * attenuation * fade.v : attenuation * fade.v, link.pair ? .7 : 1.5)
+        link.pair ? pairInk * edgeBase * fade.v : edgeBase * fade.v, link.pair ? .7 : 1.5)
     }
   }
-  for (const { curve, weight } of incidentPairs) strokeCurves([curve], palette.gray, (palette.dark ? .07 : .11) * attenuation * (1 - weight) + .46 * weight, .9)
+  for (const { curve, weight } of incidentPairs) strokeCurves([curve], palette.gray, (palette.dark ? .07 : .11) * edgeBase * (1 - weight) + .46 * weight, .9)
   for (const { color, weight, curves } of incidentEdges.values()) {
-    strokeCurves(curves, color, attenuation * (1 - weight) + .9 * weight, 1.5 + .7 * weight)
+    strokeCurves(curves, color, edgeBase * (1 - weight) + .9 * weight, 1.5 + .7 * weight)
     if ((effects.unfold ?? 1) > .8) {
       ctx.lineWidth = 1.2; ctx.beginPath()
       for (const c of curves) pathArrow(ctx, c)
@@ -930,9 +1013,10 @@ function drawGraph(ctx, layout, state) {
     // factor is that ratio: the colour carries no alpha of its own (squaring it made
     // the ring 0.033), and hover dimming is already carried by `attenuation`.
     const hush = searching && !semantic && !hot
-    const quiet = hush || (dim > .5 && !semantic && !hot)
-    const alpha = (.94 * attenuation + (1 - .94 * attenuation) * emphasis) * gain * ink *
-      (hush ? .22 / .94 : 1)
+    const quiet = hush
+    const rad = radialFactor(x, y)
+    const baseAlpha = (.94 * rad + (1 - .94 * rad) * emphasis) * gain * ink * (hush ? .22 / .94 : 1)
+    const alpha = Math.abs(baseAlpha - .94) < .005 ? .94 : Math.round(baseAlpha * 25) / 25
     // A search hit is the one moment the chart is allowed saturated gem colour;
     // hovering a hit keeps it. Everything else stays mineral ink.
     const gem = (over > 0 || semantic) && palette.gems?.[star.kind]
@@ -1052,6 +1136,7 @@ function drawGraph(ctx, layout, state) {
     }
     ctx.fill()
   }
+  drawReticle(ctx, state.reticle, palette)
   // A star the filter just dropped still has a position and a last alpha, so it
   // dissolves in place instead of vanishing. Ghosts are paint-only: no halo, no
   // needle, no stats, and no hit point, so budgets and picking stay unchanged.
@@ -1131,7 +1216,7 @@ function drawGraph(ctx, layout, state) {
   ctx.font = '500 11px system-ui, sans-serif'
   for (const p of relationLabels) {
     if (stats.relationLabels >= LIMITS.relationLabels) break
-    if (paintLabel(p.label, p.x, p.y, p.incident ? palette.text : palette.muted, p.incident ? .98 : .62 * attenuation)) stats.relationLabels++
+    if (paintLabel(p.label, p.x, p.y, p.incident ? palette.text : palette.muted, p.incident ? .98 : .62 * Math.max(.42, 1 - .58 * focusDim))) stats.relationLabels++
   }
   for (const g of groupLabels) { if (stats.groupLabels >= LIMITS.groupLabels) break; paintGroup(g) }
   if (box) {
@@ -1142,15 +1227,28 @@ function drawGraph(ctx, layout, state) {
   return frame
 }
 
-function pickStar(frame, x, y, { focusOnly = false } = {}) {
+function pickStar(frame, x, y, { focusOnly = false, radius = 0 } = {}) {
   let best = null, distance = Infinity
-  frame?.points.scan(x - 9, y - 9, x + 9, y + 9, p => {
+  const reach = radius > 0 ? Math.max(radius, 7) : 9
+  frame?.points.scan(x - reach, y - reach, x + reach, y + reach, p => {
     if (focusOnly && !p.isFocus) return
     const d = (p.x - x) ** 2 + (p.y - y) ** 2
-    if (d > Math.max(7, p.r + 3) ** 2) return
+    const limit = radius > 0 ? Math.max(radius, p.r + 4) : Math.max(7, p.r + 3)
+    if (d > limit ** 2) return
     if (d < distance || d === distance && compare(p.id, best.id) < 0) { best = p; distance = d }
   })
   return best?.id ?? null
+}
+
+function nearestFocusStar(frame, x, y, maxR = MAGNET_PULL_R) {
+  let best = null, bestDist = Infinity
+  frame?.points.scan(x - maxR, y - maxR, x + maxR, y + maxR, p => {
+    if (!p.isFocus) return
+    const d = Math.hypot(p.x - x, p.y - y)
+    if (d > maxR) return
+    if (d < bestDist) { best = p; bestDist = d }
+  })
+  return best
 }
 
 function pickGroup(frame, x, y) {
@@ -1206,6 +1304,8 @@ function createGraphCanvas(canvas, options) {
   let wheelTarget = false, depthOpen = true, request = null, disposed = false, suspended = false
   let drag = null, box = null, lastPoint = null, externalFocusId, ready = false
   let resolveHover = false, media = null, dim = 0, hoverTime = null
+  let pointerPos = null, spot = 0, spotPos = null
+  let reticle = { x: 0, y: 0, r: 10, alpha: 0, locked: 0, color: null }
   const hoverWeights = new Map()
   let unfold = 1, depthAnimation = null, dialFlight = null, dialAngle = 0
   let pointerTime = -Infinity
@@ -1380,14 +1480,28 @@ function createGraphCanvas(canvas, options) {
     const { x, y } = lastPoint
     // Hover identity is focus-only: a satellite dot may brighten its galaxy, but
     // it must not hijack the preview card or the selection cursor.
-    const id = pickStar(frame, x, y, { focusOnly: true })
+    let id = pickStar(frame, x, y, { focusOnly: true, radius: SNAP_PICK_R })
+    if (hoverId != null && id !== hoverId) {
+      const locked = nearestFocusStar(frame, x, y, SNAP_PICK_HYSTERESIS)
+      if (locked && (id == null || locked.id === hoverId)) id = hoverId
+      else if (id != null) {
+        const view = frame?.view || viewFor(camera, width, height)
+        const curStar = layout.byId.get(hoverId), nextStar = layout.byId.get(id)
+        if (curStar?.visible && nextStar?.visible) {
+          const curPt = projectStar(curStar, layout.byGroup.get(focusId), view, frame?.effects)
+          const nextPt = projectStar(nextStar, layout.byGroup.get(focusId), view, frame?.effects)
+          const curD = Math.hypot(curPt.x - x, curPt.y - y), nextD = Math.hypot(nextPt.x - x, nextPt.y - y)
+          if (curD <= SNAP_PICK_HYSTERESIS && curD <= nextD + 2) id = hoverId
+        }
+      }
+    }
     // Keep an arc picked while crossing from its hovered source. Requiring the
     // arc to have been incident to that source prevents stale unrelated picks.
     const edge = id == null && onSelectEdge ? pickEdge(frame, x, y) : null
     const group = id == null && !edge ? pickGroup(frame, x, y) : null
     updateHover(id ?? (edge && (edge.src === hoverId || edge.dst === hoverId) ? hoverId : null))
     updateGroupHover(group)
-    cursor(id != null || group != null || edge ? 'pointer' : 'grab')
+    cursor(id != null || group != null || edge ? 'pointer' : 'default')
   }
   function updateMotion() {
     reducedMotion = !!motion.matches
@@ -1433,12 +1547,13 @@ function createGraphCanvas(canvas, options) {
         camera = { x: (camera.x * camera.zoom + dx * p) / zoom, y: (camera.y * camera.zoom + dy * p) / zoom, zoom }
       }
     }
-    const target = Number(hoverId != null || selection.ids?.size > 0)
-    const dt = Math.max(0, now - (hoverTime ?? (now - 16))) / 1000
+    const prevHoverTime = hoverTime
+    const dt = Math.max(0, now - (prevHoverTime ?? (now - 16))) / 1000
     const factor = reducedMotion ? 1 : 1 - Math.exp(-dt * 16)
     let hoverAnimating = false
-    dim += (target - dim) * factor
-    if (Math.abs(target - dim) < .015) dim = target
+    const targetDim = Number(hoverId != null || selection.ids?.size > 0)
+    dim += (targetDim - dim) * factor
+    if (Math.abs(targetDim - dim) < .015) dim = targetDim
     else hoverAnimating = true
     for (const [id, value] of hoverWeights) {
       const goal = Number(id === hoverId)
@@ -1448,7 +1563,91 @@ function createGraphCanvas(canvas, options) {
       if (!next && !goal) hoverWeights.delete(id)
       else hoverWeights.set(id, next)
     }
-    hoverTime = hoverAnimating ? now : null
+    const focusGroupNow = layout.byGroup.get(focusId)
+    const hoverStar = hoverId != null ? layout.byId.get(hoverId) : null
+    const hoverVisible = Boolean(hoverStar?.visible && hoverStar.group === focusGroupNow)
+    const viewNow = frame?.view || viewFor(camera, width, height)
+    const effectsNow = frame?.effects
+    let targetSpot = 0, targetSpotPos = null
+    let targetReticle = { x: 0, y: 0, r: 10, alpha: 0, locked: 0, color: null }
+    if (hoverVisible) {
+      const pt = projectStar(hoverStar, focusGroupNow, viewNow, effectsNow)
+      const r = focusStarRadius(hoverStar) * (1 + .12 * (hoverWeights.get(hoverId) || 0)) + 6
+      targetSpot = 1
+      targetSpotPos = pt
+      targetReticle = { x: pt.x, y: pt.y, r, alpha: 1, locked: 1, color: palette.gems?.[hoverStar.kind] || palette.accent || palette.text }
+    } else if (!drag && depthOpen && pointerPos && frame) {
+      const near = nearestFocusStar(frame, pointerPos.x, pointerPos.y, MAGNET_PULL_R)
+      if (near) {
+        const d = Math.hypot(near.x - pointerPos.x, near.y - pointerPos.y)
+        const prox = clamp(1 - d / MAGNET_PULL_R, 0, 1)
+        const pull = .45 * prox
+        const sx = pointerPos.x + (near.x - pointerPos.x) * pull
+        const sy = pointerPos.y + (near.y - pointerPos.y) * pull
+        targetSpot = 1
+        targetSpotPos = { x: sx, y: sy }
+        const nearStar = layout.byId.get(near.id)
+        targetReticle = {
+          x: sx, y: sy,
+          r: focusStarRadius(nearStar) + 9 - 3 * prox,
+          alpha: .38 * prox, locked: 0,
+          color: palette.accent || palette.text,
+        }
+      } else if (selection.primaryId != null) {
+        const selStar = layout.byId.get(selection.primaryId)
+        if (selStar?.visible && selStar.group === focusGroupNow) {
+          targetSpot = 1
+          targetSpotPos = projectStar(selStar, focusGroupNow, viewNow, effectsNow)
+        }
+      } else {
+        targetSpot = 1
+        targetSpotPos = pointerPos
+      }
+    } else if (!drag && selection.primaryId != null) {
+      const selStar = layout.byId.get(selection.primaryId)
+      if (selStar?.visible && selStar.group === focusGroupNow) {
+        targetSpot = 1
+        targetSpotPos = projectStar(selStar, focusGroupNow, viewNow, effectsNow)
+      }
+    }
+    let spotAnimating = false
+    spot += (targetSpot - spot) * factor
+    if (Math.abs(targetSpot - spot) < .015) spot = targetSpot
+    else spotAnimating = true
+    if (targetSpotPos) {
+      if (!spotPos) spotPos = { x: targetSpotPos.x, y: targetSpotPos.y }
+      else {
+        const pk = reducedMotion ? 1 : 1 - Math.exp(-dt * 22)
+        spotPos.x += (targetSpotPos.x - spotPos.x) * pk
+        spotPos.y += (targetSpotPos.y - spotPos.y) * pk
+        if (Math.hypot(targetSpotPos.x - spotPos.x, targetSpotPos.y - spotPos.y) < .25) {
+          spotPos.x = targetSpotPos.x; spotPos.y = targetSpotPos.y
+        } else spotAnimating = true
+      }
+    }
+    let reticleAnimating = false
+    if (targetReticle.alpha > 0) {
+      if (reticle.alpha < .01) {
+        reticle.x = targetReticle.x; reticle.y = targetReticle.y; reticle.r = targetReticle.r
+      } else {
+        const rk = reducedMotion ? 1 : 1 - Math.exp(-dt * 24)
+        reticle.x += (targetReticle.x - reticle.x) * rk
+        reticle.y += (targetReticle.y - reticle.y) * rk
+        reticle.r += (targetReticle.r - reticle.r) * rk
+        if (Math.hypot(targetReticle.x - reticle.x, targetReticle.y - reticle.y) < .2 && Math.abs(targetReticle.r - reticle.r) < .15) {
+          reticle.x = targetReticle.x; reticle.y = targetReticle.y; reticle.r = targetReticle.r
+        } else reticleAnimating = true
+      }
+    }
+    const ra = reducedMotion ? 1 : 1 - Math.exp(-dt * 18)
+    reticle.alpha += (targetReticle.alpha - reticle.alpha) * ra
+    reticle.locked += (targetReticle.locked - reticle.locked) * ra
+    if (Math.abs(targetReticle.alpha - reticle.alpha) < .015) reticle.alpha = targetReticle.alpha
+    else reticleAnimating = true
+    if (Math.abs(targetReticle.locked - reticle.locked) < .015) reticle.locked = targetReticle.locked
+    else reticleAnimating = true
+    reticle.color = targetReticle.color || reticle.color
+    hoverTime = (hoverAnimating || spotAnimating || reticleAnimating) ? now : null
     if (fadeAnimating) {
       const fdt = Math.max(0, now - (fadeTime ?? (now - 16))) / 1000
       // ~180ms to settle: an exponential with a 45ms time constant crosses the 2%
@@ -1482,11 +1681,11 @@ function createGraphCanvas(canvas, options) {
     const effects = { unfold, closing: !depthOpen, dial, pulse, breathe,
       flow: !reducedMotion && hoverId != null && age >= 0 && age < POINTER_MS ? age / POINTER_MS : null }
     frame = drawGraph(ctx, layout, { width, height, camera, focusGroupId: focusId, hoverId, hoverWeights, hoverGroupId, selection, palette, dim, hudInsets, effects,
-      fadeStars, fadeEdges, box, movingStar: drag?.moved && drag.mode === 'star' ? drag.star : null })
+      spot, spotPos, reticle, fadeStars, fadeEdges, box, movingStar: drag?.moved && drag.mode === 'star' ? drag.star : null })
     if (depthOpen && gridOrigin) gridOffset((gridOrigin.x - camera.x * camera.zoom) * .25, (gridOrigin.y - camera.y * camera.zoom) * .25)
     if (!moving() && resolveHover) { resolveHover = false; if (depthOpen) refreshHover() }
     publishHoverAnchor()
-    if (moving() || hoverAnimating || fadeAnimating || breatheTime != null || depthAnimation || dialFlight || effects.flow != null) invalidate()
+    if (moving() || hoverAnimating || spotAnimating || reticleAnimating || fadeAnimating || breatheTime != null || depthAnimation || dialFlight || effects.flow != null) invalidate()
   }
   function resize() {
     const rect = canvas.getBoundingClientRect()
@@ -1547,7 +1746,8 @@ function createGraphCanvas(canvas, options) {
     canvas.focus?.({ preventScroll: true })
     // Single-star picking is a focus-galaxy gesture only. A dot in a satellite is
     // not addressable, so the click falls through to pickGroup and flies there.
-    const start = position(e), id = pickStar(frame, start.x, start.y, { focusOnly: true })
+    const start = position(e), id = pickStar(frame, start.x, start.y, { focusOnly: true, radius: SNAP_PICK_R })
+    pointerPos = null
     resolveHover = false
     pointerTime = -Infinity
     const star = layout.byId.get(id)
@@ -1564,6 +1764,7 @@ function createGraphCanvas(canvas, options) {
   function pointermove(e) {
     lastPoint = position(e)
     if (!drag) {
+      pointerPos = lastPoint
       if (!reducedMotion) {
         pointerTime = win.performance?.now() ?? 0
         invalidate()
@@ -1647,7 +1848,7 @@ function createGraphCanvas(canvas, options) {
       else emitSelection([], null, 'replace')
     }
     resolveHover = !canceled
-    if (canceled) { lastPoint = null; updateHover(null); cursor('grab') }
+    if (canceled) { lastPoint = null; pointerPos = null; updateHover(null); cursor('default') }
     invalidate()
   }
   function wheel(e) {
@@ -1673,9 +1874,9 @@ function createGraphCanvas(canvas, options) {
     pointerdown, pointermove, pointerup: endPointer,
     pointercancel: e => endPointer(e, true), lostpointercapture: e => endPointer(e, true),
     pointerleave: () => {
-      lastPoint = null
+      lastPoint = null; pointerPos = null
       if (!drag) {
-        updateHover(null); updateGroupHover(null); cursor('grab')
+        updateHover(null); updateGroupHover(null); cursor('default')
         pointerTime = -Infinity
       }
     },
@@ -1727,7 +1928,7 @@ function createGraphCanvas(canvas, options) {
       depthOpen = open
       if (!open) {
         if (drag) endPointer({ pointerId: drag.pointer }, true)
-        lastPoint = null; updateHover(null); updateGroupHover(null); snapCamera(camera)
+        lastPoint = null; pointerPos = null; updateHover(null); updateGroupHover(null); snapCamera(camera)
         pointerTime = -Infinity; gridOffset(0, 0)
       }
       if (reducedMotion) { unfold = open ? 1 : 0; depthAnimation = null }

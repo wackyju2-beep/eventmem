@@ -241,46 +241,24 @@ function createGraphPage(React) {
   }
   const Inspector = createInspector(React, Choice)
 
-  function StarPreview({ atom, anchor, graph, t, rootRef, canvasRef, drawerRef, drawerOpen }) {
-    const cardRef = useRef(null), cached = useRef(null)
-    const [visible, setVisible] = useState(false)
-    if (atom && anchor) cached.current = { atom, anchor }
+  function StarPreview({ atom, graph, t, previewRef }) {
+    const cached = useRef(null)
+    if (atom) cached.current = atom
     const item = cached.current
-    useLayoutEffect(() => {
-      if (!atom || !anchor) { setVisible(false); return }
-      const root = rootRef.current, canvas = canvasRef.current, card = cardRef.current
-      if (!root || !canvas || !card) return
-      const win = card.ownerDocument.defaultView
-      let frame = 0
-      const place = () => {
-        const r = root.getBoundingClientRect(), c = canvas.getBoundingClientRect()
-        const drawer = drawerOpen && drawerRef.current
-        // offsetLeft is the final grid position, unlike the animated bounding rect.
-        const safeWidth = drawer ? Math.max(0, Math.min(root.clientWidth, drawer.offsetLeft - 16)) : root.clientWidth
-        card.style.maxWidth = `${Math.max(0, safeWidth - 20)}px`
-        if (safeWidth < 100) { card.style.visibility = 'hidden'; setVisible(false); return }
-        card.style.visibility = ''
-        const placement = placePreview(c.left - r.left + anchor.x, c.top - r.top + anchor.y,
-          safeWidth, root.clientHeight, card.offsetWidth, card.offsetHeight, Boolean(drawer))
-        card.style.left = `${placement.left}px`; card.style.top = `${placement.top}px`
-        win.cancelAnimationFrame(frame)
-        frame = win.requestAnimationFrame(() => setVisible(true))
-      }
-      place()
-      const observer = new win.ResizeObserver(place)
-      observer.observe(root)
-      return () => { observer.disconnect(); win.cancelAnimationFrame(frame) }
-    }, [anchor, atom, rootRef, canvasRef, drawerRef, drawerOpen])
     if (!item) return null
-    atom = item.atom
-    const related = (graph.adjacency.get(atom.id) || []).filter((edge) => edge.kind === 'rel').length
-    return h('div', { className: `em-atlas-preview${visible ? ' is-visible' : ''}`, ref: cardRef, 'aria-hidden': true,
-      'data-kind': KIND_SLUG[M.KINDS.indexOf(atom.kind)] },
+    const display = atom || item
+    const related = (graph.adjacency.get(display.id) || []).filter((edge) => edge.kind === 'rel').length
+    return h('div', {
+      ref: previewRef,
+      className: `em-atlas-preview${atom ? ' is-visible' : ''}`,
+      'aria-hidden': true,
+      'data-kind': KIND_SLUG[M.KINDS.indexOf(display.kind)],
+    },
     h('div', { className: 'em-atlas-preview-meta' }, h('i'),
-      h('strong', { className: 'em-atlas-mono' }, `#${atom.id}`),
-      h('span', { className: 'em-atlas-preview-kind' }, t(atom.kind)),
-      h('time', { className: 'em-atlas-mono' }, M.stamp(atom.ts))),
-    h('p', { className: 'em-atlas-preview-body' }, atom.text),
+      h('strong', { className: 'em-atlas-mono' }, `#${display.id}`),
+      h('span', { className: 'em-atlas-preview-kind' }, t(display.kind)),
+      h('time', { className: 'em-atlas-mono' }, M.stamp(display.ts))),
+    h('p', { className: 'em-atlas-preview-body' }, display.text),
     h('div', { className: 'em-atlas-preview-foot' }, mono(related), ' ', t('条显式关联')))
   }
 
@@ -359,12 +337,16 @@ function createGraphPage(React) {
       return () => clearTimeout(timer)
     }, [newHighlight])
     const [hoverAnchor, setHoverAnchor] = useState(null)
+    const [pinnedCompareId, setPinnedCompareId] = useState(null)
+    const [swapAnim, setSwapAnim] = useState(null)
+    const [morphHeight, setMorphHeight] = useState(null)
     const [cameraTarget, setCameraTarget] = useState(null)
     const [positions, setPositions] = useState(() => new Map())
     const [actionError, setActionError] = useState('')
     const [layoutBusy, setLayoutBusy] = useState(false)
     const rootRef = useRef(null), canvasRef = useRef(null), engineRef = useRef(null), paletteRef = useRef(null)
-    const drawerRef = useRef(null), exitRef = useRef(null), entryFocusRef = useRef(false)
+    const previewRef = useRef(null), lastPreviewRef = useRef(null), primaryWrapRef = useRef(null), peekRef = useRef(null), swapSeq = useRef(0)
+    const exitRef = useRef(null), entryFocusRef = useRef(false)
     const mounted = useRef(false), initial = useRef(true), request = useRef(0), searchRequest = useRef(0), handledIntent = useRef()
     const moves = useRef(Promise.resolve()), positionVersion = useRef(0)
 
@@ -426,11 +408,18 @@ function createGraphPage(React) {
       return { atoms: ids.size, edges: fittedEdges.edges.filter((e) => ids.has(e.src) && ids.has(e.dst)).length }
     }, [focus, sourceGroups, visibleIds, fittedEdges])
     const showStage = focus !== null
+    const peek = hoverAnchor && visibleIds.has(hoverAnchor.id) ? graph.byId.get(hoverAnchor.id) : null
+    peekRef.current = peek
+    const compareHoverId = showStage && selection?.type === 'atom' && hoverAnchor && hoverAnchor.id !== selection.id && graph.byId.has(hoverAnchor.id) && visibleIds.has(hoverAnchor.id) ? hoverAnchor.id : null
+    const pinnedValid = showStage && selection?.type === 'atom' && pinnedCompareId != null && pinnedCompareId !== selection.id && graph.byId.has(pinnedCompareId) && visibleIds.has(pinnedCompareId) ? pinnedCompareId : null
+    const activeCompareId = compareHoverId ?? pinnedValid
     const scene = useMemo(() => ({ events: graph.events, layoutEdges: graph.layoutEdges, allEdges: graph.edges, groups, ...fittedEdges, positions, focusGroupId: focus,
       visibleIds, showPairs: showPairs || filters.rels.includes('none'), showLabels,
     }), [graph.events, graph.layoutEdges, graph.edges, groups, fittedEdges, positions, focus, visibleIds, showPairs, showLabels, filters.rels])
 
-    const clearSelection = useCallback(() => { setSelection(null); setHoverAnchor(null) }, [])
+    const clearSelection = useCallback(() => {
+      setSelection(null); setPinnedCompareId(null); setMorphHeight(null); setSwapAnim(null); setHoverAnchor(null)
+    }, [])
     const patch = (change) => { setFilters((f) => ({ ...f, ...change })); clearSelection() }
     const enter = useCallback((nextDimension, key, moveFocus = true) => {
       setDimension(nextDimension); setFocus(key); clearSelection(); setCameraTarget(null)
@@ -458,12 +447,36 @@ function createGraphPage(React) {
       else rootRef.current?.querySelector('.em-atlas-card[data-active="true"] .em-atlas-tab')?.focus()
     }, [showStage, dimension])
 
+    const applyAtomSelection = (nextId) => {
+      if (selection?.type === 'atom' && selection.id === nextId) return
+      if (selection?.type === 'atom' && selection.id !== nextId) {
+        setPinnedCompareId(selection.id)
+        setSwapAnim({ seq: ++swapSeq.current, primaryFromLeft: activeCompareId === nextId })
+        setMorphHeight(null)
+        setSelection({ type: 'atom', id: nextId })
+        return
+      }
+      if (!selection && lastPreviewRef.current?.id === nextId) {
+        const height = lastPreviewRef.current.height || previewRef.current?.offsetHeight || 0
+        if (height > 0) {
+          setMorphHeight(height)
+          setPinnedCompareId(null)
+          setSwapAnim(null)
+          setSelection({ type: 'atom', id: nextId })
+          return
+        }
+      }
+      setMorphHeight(null)
+      setSwapAnim(null)
+      if (selection?.type !== 'atom') setPinnedCompareId(null)
+      setSelection({ type: 'atom', id: nextId })
+    }
     const selectAtom = (id, inspect = true) => {
       const ev = graph.byId.get(id)
       if (!ev) return
       const nextFocus = M.facetValue(ev, dimension)
       if (nextFocus && nextFocus !== focus) enter(dimension, nextFocus)
-      if (inspect) setSelection({ type: 'atom', id })
+      if (inspect) applyAtomSelection(id)
       setCameraTarget([id])
     }
     const selectEdge = (key, fly = true) => {
@@ -474,6 +487,7 @@ function createGraphPage(React) {
         if (nextFocus && nextFocus !== focus) enter(dimension, nextFocus)
         setCameraTarget([e.src, e.dst])
       }
+      setMorphHeight(null); setSwapAnim(null); setPinnedCompareId(null)
       setSelection((prev) => !fly && prev?.type === 'edge' && prev.key === key ? null : { type: 'edge', key })
     }
     const saveMoves = useCallback((changed) => {
@@ -507,8 +521,8 @@ function createGraphPage(React) {
     engineCallbacks.current = {
       onSelect({ ids, primaryId }) {
         if (!ids.length) clearSelection()
-        else if (ids.length === 1) setSelection({ type: 'atom', id: primaryId ?? ids[0] })
-        else setSelection({ type: 'batch', ids })
+        else if (ids.length === 1) applyAtomSelection(primaryId ?? ids[0])
+        else { setPinnedCompareId(null); setMorphHeight(null); setSwapAnim(null); setSelection({ type: 'batch', ids }) }
       },
       onHoverAnchor: setHoverAnchor,
       onFocusGroup(key) { setFocus(key); clearSelection(); if (dimension === 'date') setMonth(key.slice(0, 7)) },
@@ -582,7 +596,6 @@ function createGraphPage(React) {
         return { value: v, label: title, count: row.n, title: v }
       })]
     }
-    const peek = hoverAnchor && visibleIds.has(hoverAnchor.id) ? graph.byId.get(hoverAnchor.id) : null
     const stats = focusStats || { atoms: filtered.visible.size, edges: fittedEdges.edges.length }
     const icon = (name, label, onClick, extra = {}) => btn(svg(name, name === 'back' ? 22 : 16), {
       className: 'em-atlas-icon', title: t(label), 'aria-label': t(label), onClick, ...extra,
@@ -604,6 +617,69 @@ function createGraphPage(React) {
       const timer = setTimeout(() => setRetainInspector(false), 180)
       return () => clearTimeout(timer)
     }, [inspectorOpen])
+    const compareSelection = activeCompareId != null ? { type: 'atom', id: activeCompareId } : null
+    const compareOpen = Boolean(showStage && selection?.type === 'atom' && compareSelection)
+    const cachedCompare = useRef(null)
+    const [retainCompare, setRetainCompare] = useState(false)
+    if (compareOpen) cachedCompare.current = compareSelection
+    useLayoutEffect(() => {
+      if (compareOpen) { setRetainCompare(true); return }
+      const timer = setTimeout(() => setRetainCompare(false), 180)
+      return () => clearTimeout(timer)
+    }, [compareOpen])
+    useEffect(() => {
+      if (compareHoverId != null && pinnedCompareId != null && compareHoverId !== pinnedCompareId) setPinnedCompareId(null)
+    }, [compareHoverId, pinnedCompareId])
+    useEffect(() => {
+      if (selection?.type !== 'atom' && pinnedCompareId != null) setPinnedCompareId(null)
+    }, [selection, pinnedCompareId])
+    useEffect(() => {
+      if (!swapAnim) return undefined
+      const timer = setTimeout(() => setSwapAnim(null), 360)
+      return () => clearTimeout(timer)
+    }, [swapAnim])
+    useLayoutEffect(() => {
+      if (!showStage || inspectorOpen || !peek || !previewRef.current) return
+      const height = previewRef.current.offsetHeight || 0
+      if (height > 0) lastPreviewRef.current = { id: peek.id, height }
+    }, [showStage, inspectorOpen, peek])
+    useLayoutEffect(() => {
+      const el = primaryWrapRef.current
+      if (morphHeight == null || !el) return undefined
+      const win = el.ownerDocument?.defaultView
+      if (win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        setMorphHeight(null)
+        return undefined
+      }
+      const target = Math.min(el.scrollHeight || morphHeight, el.parentElement?.clientHeight || el.scrollHeight || morphHeight)
+      if (!Number.isFinite(target) || target <= 0 || Math.abs(target - morphHeight) < 2) {
+        setMorphHeight(null)
+        return undefined
+      }
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        el.style.height = ''
+        el.style.overflow = ''
+        el.style.transition = ''
+        setMorphHeight(null)
+      }
+      el.style.transition = 'none'
+      el.style.height = `${morphHeight}px`
+      el.style.overflow = 'hidden'
+      void el.offsetHeight
+      el.style.transition = 'height 280ms cubic-bezier(.16, 1, .3, 1)'
+      el.style.height = `${target}px`
+      const onEnd = (event) => {
+        if (event.target !== el || event.propertyName !== 'height') return
+        el.removeEventListener('transitionend', onEnd)
+        finish()
+      }
+      el.addEventListener('transitionend', onEnd)
+      const timer = setTimeout(() => { el.removeEventListener('transitionend', onEnd); finish() }, 340)
+      return () => { clearTimeout(timer); el.removeEventListener('transitionend', onEnd) }
+    }, [morphHeight])
 
     const showTourExample = Boolean(intent?.tour) && showStage && Boolean(data) && !loading && !loadError && graph.events.length === 0
     const tourExampleEn = intent?.locale === 'en' || t('示例') === 'Example'
@@ -688,27 +764,47 @@ function createGraphPage(React) {
           (!themeMode || onCycleTheme) && icon(theme, MODE_TITLE[theme], cycleTheme))),
       (loadError || actionError || !data && loading) && h('div', { className: 'em-atlas-status', role: loadError || actionError ? 'alert' : 'status' },
         loadError || actionError || t('载入记忆图谱…'), loadError && btn(t('重试'), { onClick: load })),
-      (inspectorOpen || retainInspector) && cachedInspector.current && h('div', { className: 'em-atlas-inspector',
-        'data-open': inspectorOpen, 'aria-hidden': !inspectorOpen, onPointerEnter: () => setHoverAnchor(null),
-        ref: (el) => { drawerRef.current = el; el?.toggleAttribute('inert', !inspectorOpen) } }, h(Inspector, { t, api, graph, projects, selection: cachedInspector.current,
-        onSelectAtom: selectAtom, onSelectEdge: selectEdge, onClose: clearSelection, onSaved: saved, kinds, rels,
-        onCreated: async (id, fields) => {
-          clearSelection()
-          try {
-            await load(true)
-            setFilters((f) => ({ ...f,
-              project: f.project && f.project !== fields.project ? '' : f.project,
-              date: f.date && f.date !== fields.date ? '' : f.date,
-              session: '', rels: [], kinds: f.kinds && !f.kinds.includes(fields.kind) ? null : f.kinds,
-            }))
-            setOnlyHits(false)
-            const target = dimension === 'project' ? fields.project : fields.date
-            setFocus(target); setNewHighlight(id); setCameraTarget([id])
-          } catch (err) {
-            setActionError(t('记忆已创建，但刷新失败：') + String(err?.message || err))
-          }
-        } })),
-      showStage && h(StarPreview, { atom: peek, anchor: hoverAnchor, graph, t, rootRef, canvasRef, drawerRef, drawerOpen: inspectorOpen || retainInspector }))
+      (showStage || inspectorOpen || retainInspector) && h('div', { className: 'em-atlas-panels' },
+        showStage && (compareOpen || retainCompare) && cachedCompare.current && h('div', {
+          key: `compare-${cachedCompare.current.id}`,
+          className: 'em-atlas-compare',
+          'data-open': compareOpen,
+          'aria-hidden': !compareOpen,
+          style: compareOpen && swapAnim ? { animation: 'em-atlas-swap-to-left 320ms cubic-bezier(.22, 1, .36, 1) both' } : undefined,
+          ref: (el) => el?.toggleAttribute('inert', !compareOpen),
+        }, h(Inspector, {
+          t, api, graph, projects, selection: cachedCompare.current,
+          onSelectAtom: selectAtom, onSelectEdge: selectEdge,
+          onClose: () => { setPinnedCompareId(null); setHoverAnchor(null) },
+          onSaved: saved, kinds, rels,
+        })),
+        (inspectorOpen || retainInspector) && cachedInspector.current
+          ? h('div', {
+              className: 'em-atlas-inspector',
+              'data-open': inspectorOpen,
+              'data-morph': morphHeight != null ? 'expand' : undefined,
+              'aria-hidden': !inspectorOpen,
+              style: inspectorOpen && swapAnim ? { animation: 'em-atlas-swap-to-right 320ms cubic-bezier(.22, 1, .36, 1) both' } : undefined,
+              ref: (el) => { primaryWrapRef.current = el; el?.toggleAttribute('inert', !inspectorOpen) },
+            }, h(Inspector, { t, api, graph, projects, selection: cachedInspector.current,
+              onSelectAtom: selectAtom, onSelectEdge: selectEdge, onClose: clearSelection, onSaved: saved, kinds, rels,
+              onCreated: async (id, fields) => {
+                clearSelection()
+                try {
+                  await load(true)
+                  setFilters((f) => ({ ...f,
+                    project: f.project && f.project !== fields.project ? '' : f.project,
+                    date: f.date && f.date !== fields.date ? '' : f.date,
+                    session: '', rels: [], kinds: f.kinds && !f.kinds.includes(fields.kind) ? null : f.kinds,
+                  }))
+                  setOnlyHits(false)
+                  const target = dimension === 'project' ? fields.project : fields.date
+                  setFocus(target); setNewHighlight(id); setCameraTarget([id])
+                } catch (err) {
+                  setActionError(t('记忆已创建，但刷新失败：') + String(err?.message || err))
+                }
+              } }))
+          : showStage ? h(StarPreview, { atom: inspectorOpen ? null : peek, graph, t, previewRef }) : null))
   }
 
   // The inspector renders the same Choice, so expose both for the layout probe

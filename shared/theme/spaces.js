@@ -13,7 +13,7 @@ const EN = {
   '在星图中探索 →':'Explore in star chart →', 最近活跃:'Last active', 创建时间:'Created', 未活跃:'No activity', 项目基本信息:'Project context', 项目简介:'Project description',
   事件:'Events', 活跃:'Active', 归档:'Archived', 'kind 分布':'Kind distribution', 决定:'Decision', 尝试:'Attempt', 结果:'Result', 变更:'Change', 教训:'Lesson',
   当前轮:'This pass', 上次使用:'Last used', 待判事件:'Pending events', 待判对数:'Pairs remaining', 自动调度:'Schedule', 空闲:'Idle', 运行中:'Running', 已暂停:'Paused',
-  判边运行中:'Judging', 梦境整理中:'Dreaming', 已整理:'Organized', 已确认:'Confirmed', 已驳回:'Rejected', 已恢复:'Restored',
+  判边运行中:'Judging', 梦境整理中:'Dreaming', '前往设置 · 调度与策略':'Open Settings · Schedule & policy', '前往梦境整理':'Open Dreaming', 已整理:'Organized', 已确认:'Confirmed', 已驳回:'Rejected', 已恢复:'Restored',
   等待计算:'Calculating', 已判:'Judged', 边:'edges', 对:'pairs', 完成:'Completed', '暂无运行记录':'No passes yet', '已在队列中':'Queued',
   后端链路:'Backend chain', 后端:'Backend', 新建后端:'New backend', 禁用:'Disable', 启用:'Enable', 已禁用:'Disabled',
   常规:'Regular', 深度:'Deep', 设为常规:'Set regular', 设为深度:'Set deep', 取消深度:'Clear deep',
@@ -2454,8 +2454,8 @@ function createSpaces(React) {
       h('div', { className:'ems-edit-actions' },
         button(t('保存预算'), { className:'ems-button strong', disabled:busy || !dirty || !config.data || config.data.writable === false, onClick:save })))
   }
-  function SettingsSpace({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, openFirst, requestView, focusDreaming, mode, setTheme, openGuide }) {
-    const [sub, setSub] = useState('models')
+  function SettingsSpace({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, openFirst, requestView, focusDreaming, focusSchedule, mode, setTheme, openGuide }) {
+    const [sub, setSub] = useState(focusSchedule ? 'schedule' : 'models')
     const [modelTab, setModelTab] = useState('embed')
     const [drawer, setDrawer] = useState(openFirst || null)
     useEffect(() => {
@@ -2466,6 +2466,7 @@ function createSpaces(React) {
       setDrawer(requestView.id ? requestView : null)
     }, [requestView])
     useEffect(() => { if (focusDreaming) { setSub('models'); setModelTab('dreaming') } }, [focusDreaming])
+    useEffect(() => { if (!focusSchedule) return; setSub('schedule'); setDrawer(null) }, [focusSchedule])
     return h('div', { className:`ems-engine ems-settings${sub === 'logs' ? ' logs' : ''}` },
       h('div', { className:'ems-settings-bar' },
         h('div', { className:'ems-settings-tools' },
@@ -3398,6 +3399,7 @@ function createSpaces(React) {
     const [intent, setIntent] = useState(null)
     const [requested, setRequested] = useState(null)
     const [focusDreaming, setFocusDreaming] = useState(null)
+    const [focusSchedule, setFocusSchedule] = useState(null)
     const [popped, setPopped] = useState(false)
     const [islandOpen, setIslandOpen] = useState(false)
     const [confirmRestart, setConfirmRestart] = useState(false)
@@ -3548,7 +3550,7 @@ function createSpaces(React) {
         setSpace(key)
       }
       if (key === 'graph') setGraphSeen(true)
-      if (key !== 'settings') { setRequested(null); setFocusDreaming(null) }
+      if (key !== 'settings') { setRequested(null); setFocusDreaming(null); setFocusSchedule(null) }
     }
     const goToTourStep = step => {
       setTourStep(Math.max(1, Math.min(TOUR.length, step)))
@@ -3560,7 +3562,13 @@ function createSpaces(React) {
     }
     const openDreamSettings = () => {
       choose('settings', false)
+      setFocusSchedule(null)
       setFocusDreaming({ seq:++serial.current })
+    }
+    const openScheduleSettings = () => {
+      choose('settings', true)
+      setFocusDreaming(null)
+      setFocusSchedule({ seq:++serial.current })
     }
     const finishMotion = (key, event) => {
       // In archive/settings the scroll surfaces, not the dialog ancestor, animate.
@@ -3613,7 +3621,11 @@ function createSpaces(React) {
         h('div', { className:'ems-island-menu' }, h('div', { className:'ems-island-menu-inner', ref:menuInnerRef },
           h(Segments, { entries:[['archive',t('档案')],['graph',t('星图')],['dreaming',t('梦境')],['settings',t('设置')]], value:space, change:choose, label:'EVENTMEM', groupRef:navigation, controls:true }),
           runText || queuePending || queued ? h('div', { className:'ems-command-actions' },
-            runText ? h('span', { className:'ems-run-readout', 'data-running':runActive || undefined, role:'status', 'aria-live':'polite' }, runText) : null,
+            runText ? h('button', {
+              type:'button', className:'ems-run-readout', 'data-running':runActive || undefined, role:'status', 'aria-live':'polite',
+              title:edgeRunning ? t('前往设置 · 调度与策略') : t('前往梦境整理'),
+              onClick:event => { event.stopPropagation(); setPopped(false); if (edgeRunning) openScheduleSettings(); else if (dreamActive) choose('dreaming') },
+            }, runText) : null,
             queuePending || queued ? button(t(queued ? '已在队列中' : '应用切换并排队重算'), { className:'ems-button strong ems-queue', disabled:queueBusy || queued || offline, onClick:queue }) : null) : null))),
       effectiveServiceState ? h('div', { className:'ems-restart', role:'status' }, effectiveServiceState) : null,
       confirmRestart ? h(Dialog, { title:t('重启服务'), center:true, closeLabel:t('关闭'), close:() => setConfirmRestart(false) }, dismiss => h(React.Fragment, null,
@@ -3632,7 +3644,7 @@ function createSpaces(React) {
         space === 'dreaming' || transition?.from === 'dreaming' ? h('div', { ...pageProps('dreaming'), className:'ems-space-page' },
           h(DreamingPage, { api, t, locale, version:`${health?.instance_id}:${configVersion}`, notify, openSettings:openDreamSettings, onRunning:setDreamRun })) : null,
         space === 'settings' || transition?.from === 'settings' ? h('div', { ...pageProps('settings'), className:'ems-space-page' },
-          h(SettingsSpace, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested, focusDreaming, mode, setTheme:setTheme || cycleTheme, openGuide })) : null))
+          h(SettingsSpace, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested, focusDreaming, focusSchedule, mode, setTheme:setTheme || cycleTheme, openGuide })) : null))
   }
   function Select({ label, value, options, onChange, disabled, full, id, attrs }) {
     const root = useRef(null), toggle = useRef(null), menu = useRef(null), pill = useRef(null)

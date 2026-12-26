@@ -822,7 +822,8 @@ test('only the focused galaxy publishes a single-star anchor; a satellite stays 
     }
   }
   b.settle()
-  assert.ok(anchors.every(a => a === null), `satellite hits never publish an anchor, got ${JSON.stringify(anchors.filter(Boolean))}`)
+  const focusIds = new Set(groups.find(g => g.id === 'A').ids)
+  assert.ok(anchors.every(a => a === null || focusIds.has(a.id)), `satellite hits never publish an anchor, got ${JSON.stringify(anchors.filter(Boolean))}`)
   const dot = (isFocus) => ({ points: { scan: (x0, y0, x1, y1, visit) => visit({ x: 0, y: 0, r: 3, id: 4, isFocus }) } })
   assert.equal(pickStar(dot(false), 0, 0, { focusOnly: true }), null, 'focus-only picking rejects a satellite dot')
   assert.equal(pickStar(dot(true), 0, 0, { focusOnly: true }), 4, 'and still resolves a focus dot')
@@ -949,5 +950,52 @@ test('hover smoothly grows and recovers, then lets animation frames sleep', () =
   assert.ok(departing < full && departing > original, `${full}, ${departing}, ${original}`)
   b.settle(); assert.equal(coreRadius(), original)
   assert.equal(b.frames.size, 0)
+  engine.dispose()
+})
+
+test('idle cursor is default, drag is grabbing, hover radial falloff keeps distant stars colored above floor, and magnetic reticle settles', () => {
+  const b = fakeBrowser(), engine = createGraphCanvas(b.canvas, { palette })
+  const testEvents = [...events, event(8)]
+  const testGroups = [{ id: 'A', label: 'Alpha', ids: [6, 3, 1, 2, 8] }, ...groups.slice(1)]
+  const positions = [encodePosition(1, 0, 0), encodePosition(2, 160, 0), encodePosition(8, -220, -140)]
+  engine.setScene({ ...scene, events: testEvents, groups: testGroups, positions }); b.settle()
+  const [hx, hy] = hubPoint(b)
+  const stars = () => lastPaint(b).filter(([op, , , r, , , fill]) => op === 'arc' && r >= 1.8 && r <= 7.5 && fill === palette.core)
+
+  // Idle hover over empty space keeps default cursor.
+  b.emit('pointermove', 30, 30)
+  b.settle()
+  assert.equal(b.canvas.style.cursor, 'default', 'empty space uses default cursor')
+
+  // Idle hover near hub 1 locks via magnetic radius and shows a reticle + radial falloff.
+  b.emit('pointermove', hx + 10, hy + 4)
+  b.settle()
+  assert.equal(b.canvas.style.cursor, 'pointer', 'nearby hover outside 7px exact radius still snaps and shows pointer')
+  const reticleCalls = lastPaint(b).filter(([op, , , , , , , style, width]) => op === 'arc' && width === 1.25 && style !== palette.core)
+  assert.ok(reticleCalls.some(([, , , r, , , , , , alpha]) => r >= 10 && alpha > .2), 'magnetic reticle paints around the locked star')
+  const painted = stars()
+  const near = painted.find(([, x, y]) => Math.hypot(x - hx, y - hy) < 25)
+  const far = painted.find(([, x]) => x < hx - 100)
+  assert.ok(near && far, 'both near and far stars painted')
+  // Star arc tuples: [op, x, y, r, startAngle, endAngle, fillStyle, strokeStyle, lineWidth, globalAlpha]
+  assert.ok(near[9] > far[9], `near star alpha ${near[9]} must exceed far star alpha ${far[9]}`)
+  assert.ok(far[9] >= .35, `far star stays above harsh cliff, got ${far[9]}`)
+  const mutedStarStroke = lastPaint(b).some(([op, , , , , , , style]) => op === 'arc' && style === palette.mute)
+  assert.equal(mutedStarStroke, false, 'hover spotlight no longer washes non-searched stars to muted gray')
+
+  // Pointer leaves canvas: returns to default cursor, reticle fades, and RAF sleeps.
+  b.emit('pointerleave')
+  b.settle()
+  assert.equal(b.canvas.style.cursor, 'default')
+  assert.equal(b.frames.size, 0)
+  const afterLeaveReticle = lastPaint(b).filter(([op, , , , , , , , width]) => op === 'arc' && width === 1.25)
+  assert.equal(afterLeaveReticle.length, 0, 'reticle disappears after pointerleave settles')
+
+  // Active drag switches cursor to grabbing.
+  b.emit('pointerdown', 80, 90, { button: 1 })
+  b.emit('pointermove', 110, 120, { button: 1 })
+  assert.equal(b.canvas.style.cursor, 'grabbing')
+  b.emit('pointerup', 110, 120, { button: 1 })
+  b.settle()
   engine.dispose()
 })

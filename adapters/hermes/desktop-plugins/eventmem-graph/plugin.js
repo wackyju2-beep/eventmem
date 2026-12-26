@@ -393,6 +393,7 @@ const { createGraphPage } = (() => {
     const SPRITES = new WeakMap()
     const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
     const ENTRANCE_MS = 520, EXIT_MS = 220, FLIGHT_MS = 520, POINTER_MS = 300, BREATHE_MS = 620
+    const SNAP_PICK_R = 14, SNAP_PICK_HYSTERESIS = 16, MAGNET_PULL_R = 34
     const MIN_ZOOM = .035, MAX_ZOOM = 6
     // Light-mode dial ticks: the spec's slate, not a dimmed text ink.
     const PAPER_DIAL = 'rgba(15, 23, 42, 0.16)'
@@ -1061,6 +1062,40 @@ const { createGraphPage } = (() => {
       return canvas
     }
 
+    function drawReticle(ctx, reticle, palette) {
+      if (!reticle || reticle.alpha <= .01) return
+      const { x, y, r, alpha, locked } = reticle
+      const color = reticle.color || palette.accent || palette.text
+      ctx.save()
+      ctx.strokeStyle = color
+      ctx.lineCap = 'round'
+      ctx.lineWidth = 1.25
+      ctx.globalAlpha = alpha * (.28 + .54 * locked)
+      ctx.beginPath()
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 2 + Math.PI / 4 - .36
+        ctx.moveTo(x + r * Math.cos(a), y + r * Math.sin(a))
+        ctx.arc(x, y, r, a, a + .72)
+      }
+      ctx.stroke()
+      if (locked > .05) {
+        ctx.lineWidth = .9
+        ctx.globalAlpha = alpha * .24 * locked
+        ctx.beginPath()
+        ctx.arc(x, y, r + 4.5, 0, TAU)
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
+
+    function focusStarRadius(star) {
+      if (!star) return 3.5
+      const hub = star.degree >= Math.max(3, Math.ceil(star.group.peakDegree * .55))
+      const density = star.group.densityScale || 1
+      const base = hub ? 6.25 : star.degree ? 4.25 : 3.5
+      return density < 1 ? Math.max(1.8, base * density) : base
+    }
+
     function drawGraph(ctx, layout, state) {
       const { width, height, camera, focusGroupId, palette, hoverId, hoverGroupId, selection = EMPTY, dim, box, movingStar } = state
       const effects = state.effects || EMPTY
@@ -1093,6 +1128,22 @@ const { createGraphPage } = (() => {
         return band
       }
       const attenuation = 1 - .78 * (dim ?? Number(!!(highlight.selected.size || hoverId != null)))
+      const hoveredStar = hoverId != null ? layout.byId.get(hoverId) : null
+      const primaryStar = selection.primaryId != null ? layout.byId.get(selection.primaryId) : null
+      const defaultAnchor = hoveredStar?.visible ? hoveredStar : primaryStar?.visible ? primaryStar : null
+      const spotPos = state.spotPos ?? (defaultAnchor ? projectStar(defaultAnchor, focus, view, effects) : null)
+      const spotStrength = state.spot ?? Number(!!(highlight.selected.size || hoverId != null))
+      const focusDim = dim ?? spotStrength
+      const spotR = clamp(Math.min(width, height) * .44, 190, 440)
+      const radialFactor = (px, py) => {
+        if (!spotPos || spotStrength <= 0) return 1
+        const u = clamp(Math.hypot(px - spotPos.x, py - spotPos.y) / spotR, 0, 1)
+        const bell = .5 * (1 + Math.cos(Math.PI * u))
+        const floor = .66 * (1 - focusDim) + .40 * focusDim
+        const peak = 1.00 * (1 - focusDim) + .82 * focusDim
+        return 1 - spotStrength * (1 - (floor + (peak - floor) * bell))
+      }
+      const edgeBase = spotStrength > 0 ? 1 - .42 * focusDim : 1
       const groupSeen = new Set()
       ctx.save()
       ctx.globalCompositeOperation = 'source-over'
@@ -1196,22 +1247,54 @@ const { createGraphPage } = (() => {
         ctx.stroke()
       }
       const pairInk = palette.dark ? .07 : .11
+      const strokeRadial = (curves, color, scale, weight) => {
+        if (!curves.length) return
+        if (!spotPos || spotStrength <= 0) { strokeCurves(curves, color, scale, weight); return }
+        const buckets = new Map()
+        for (const c of curves) {
+          const mid = cubicAt(c, .5)
+          const level = Math.max(.38, Math.round(radialFactor(mid.x, mid.y) * 4) / 4)
+          let list = buckets.get(level)
+          if (!list) buckets.set(level, list = [])
+          list.push(c)
+        }
+        for (const [level, list] of buckets) strokeCurves(list, color, scale * level, weight)
+      }
       if (!banded) {
-        strokeCurves(grayEdges, palette.gray, pairInk * attenuation, .7)
-        strokeCurves(focusEdges, palette.edge, attenuation, 1.5)
+        strokeRadial(grayEdges, palette.gray, pairInk * edgeBase, .7)
+        strokeRadial(focusEdges, palette.edge, edgeBase, 1.5)
         if ((effects.unfold ?? 1) > .8 && focusEdges.length) {
-          ctx.strokeStyle = palette.edge; ctx.globalAlpha = attenuation; ctx.lineWidth = 1.2; ctx.beginPath()
-          for (const c of focusEdges) pathArrow(ctx, c)
-          ctx.stroke()
+          const arrows = () => {
+            if (!spotPos || spotStrength <= 0) {
+              ctx.strokeStyle = palette.edge; ctx.globalAlpha = edgeBase; ctx.lineWidth = 1.2; ctx.beginPath()
+              for (const c of focusEdges) pathArrow(ctx, c)
+              ctx.stroke()
+              return
+            }
+            const buckets = new Map()
+            for (const c of focusEdges) {
+              const mid = cubicAt(c, .5)
+              const level = Math.max(.38, Math.round(radialFactor(mid.x, mid.y) * 4) / 4)
+              let list = buckets.get(level)
+              if (!list) buckets.set(level, list = [])
+              list.push(c)
+            }
+            for (const [level, list] of buckets) {
+              ctx.strokeStyle = palette.edge; ctx.globalAlpha = edgeBase * level; ctx.lineWidth = 1.2; ctx.beginPath()
+              for (const c of list) pathArrow(ctx, c)
+              ctx.stroke()
+            }
+          }
+          arrows()
         }
       } else {
         // One stroke call per alpha band keeps a 200-edge filter animation cheap.
         const bands = [...edgeBands.values()].sort((a, b) => b.v - a.v)
         for (const band of bands) {
-          strokeCurves(band.pair, palette.gray, pairInk * attenuation * band.v, .7)
-          strokeCurves(band.rel, palette.edge, attenuation * band.v, 1.5)
+          strokeRadial(band.pair, palette.gray, pairInk * edgeBase * band.v, .7)
+          strokeRadial(band.rel, palette.edge, edgeBase * band.v, 1.5)
           if ((effects.unfold ?? 1) > .8 && band.v >= .8 && band.rel.length) {
-            ctx.strokeStyle = palette.edge; ctx.globalAlpha = attenuation * band.v; ctx.lineWidth = 1.2; ctx.beginPath()
+            ctx.strokeStyle = palette.edge; ctx.globalAlpha = edgeBase * band.v; ctx.lineWidth = 1.2; ctx.beginPath()
             for (const c of band.rel) pathArrow(ctx, c)
             ctx.stroke()
           }
@@ -1230,12 +1313,12 @@ const { createGraphPage } = (() => {
           if (!overlaps(curveBounds(sc), { x0: 0, y0: 0, x1: width, y1: height }, 3)) continue
           ghosts++
           strokeCurves([sc], link.pair ? palette.gray : palette.edge,
-            link.pair ? pairInk * attenuation * fade.v : attenuation * fade.v, link.pair ? .7 : 1.5)
+            link.pair ? pairInk * edgeBase * fade.v : edgeBase * fade.v, link.pair ? .7 : 1.5)
         }
       }
-      for (const { curve, weight } of incidentPairs) strokeCurves([curve], palette.gray, (palette.dark ? .07 : .11) * attenuation * (1 - weight) + .46 * weight, .9)
+      for (const { curve, weight } of incidentPairs) strokeCurves([curve], palette.gray, (palette.dark ? .07 : .11) * edgeBase * (1 - weight) + .46 * weight, .9)
       for (const { color, weight, curves } of incidentEdges.values()) {
-        strokeCurves(curves, color, attenuation * (1 - weight) + .9 * weight, 1.5 + .7 * weight)
+        strokeCurves(curves, color, edgeBase * (1 - weight) + .9 * weight, 1.5 + .7 * weight)
         if ((effects.unfold ?? 1) > .8) {
           ctx.lineWidth = 1.2; ctx.beginPath()
           for (const c of curves) pathArrow(ctx, c)
@@ -1302,9 +1385,10 @@ const { createGraphPage } = (() => {
         // factor is that ratio: the colour carries no alpha of its own (squaring it made
         // the ring 0.033), and hover dimming is already carried by `attenuation`.
         const hush = searching && !semantic && !hot
-        const quiet = hush || (dim > .5 && !semantic && !hot)
-        const alpha = (.94 * attenuation + (1 - .94 * attenuation) * emphasis) * gain * ink *
-          (hush ? .22 / .94 : 1)
+        const quiet = hush
+        const rad = radialFactor(x, y)
+        const baseAlpha = (.94 * rad + (1 - .94 * rad) * emphasis) * gain * ink * (hush ? .22 / .94 : 1)
+        const alpha = Math.abs(baseAlpha - .94) < .005 ? .94 : Math.round(baseAlpha * 25) / 25
         // A search hit is the one moment the chart is allowed saturated gem colour;
         // hovering a hit keeps it. Everything else stays mineral ink.
         const gem = (over > 0 || semantic) && palette.gems?.[star.kind]
@@ -1424,6 +1508,7 @@ const { createGraphPage } = (() => {
         }
         ctx.fill()
       }
+      drawReticle(ctx, state.reticle, palette)
       // A star the filter just dropped still has a position and a last alpha, so it
       // dissolves in place instead of vanishing. Ghosts are paint-only: no halo, no
       // needle, no stats, and no hit point, so budgets and picking stay unchanged.
@@ -1503,7 +1588,7 @@ const { createGraphPage } = (() => {
       ctx.font = '500 11px system-ui, sans-serif'
       for (const p of relationLabels) {
         if (stats.relationLabels >= LIMITS.relationLabels) break
-        if (paintLabel(p.label, p.x, p.y, p.incident ? palette.text : palette.muted, p.incident ? .98 : .62 * attenuation)) stats.relationLabels++
+        if (paintLabel(p.label, p.x, p.y, p.incident ? palette.text : palette.muted, p.incident ? .98 : .62 * Math.max(.42, 1 - .58 * focusDim))) stats.relationLabels++
       }
       for (const g of groupLabels) { if (stats.groupLabels >= LIMITS.groupLabels) break; paintGroup(g) }
       if (box) {
@@ -1514,15 +1599,28 @@ const { createGraphPage } = (() => {
       return frame
     }
 
-    function pickStar(frame, x, y, { focusOnly = false } = {}) {
+    function pickStar(frame, x, y, { focusOnly = false, radius = 0 } = {}) {
       let best = null, distance = Infinity
-      frame?.points.scan(x - 9, y - 9, x + 9, y + 9, p => {
+      const reach = radius > 0 ? Math.max(radius, 7) : 9
+      frame?.points.scan(x - reach, y - reach, x + reach, y + reach, p => {
         if (focusOnly && !p.isFocus) return
         const d = (p.x - x) ** 2 + (p.y - y) ** 2
-        if (d > Math.max(7, p.r + 3) ** 2) return
+        const limit = radius > 0 ? Math.max(radius, p.r + 4) : Math.max(7, p.r + 3)
+        if (d > limit ** 2) return
         if (d < distance || d === distance && compare(p.id, best.id) < 0) { best = p; distance = d }
       })
       return best?.id ?? null
+    }
+
+    function nearestFocusStar(frame, x, y, maxR = MAGNET_PULL_R) {
+      let best = null, bestDist = Infinity
+      frame?.points.scan(x - maxR, y - maxR, x + maxR, y + maxR, p => {
+        if (!p.isFocus) return
+        const d = Math.hypot(p.x - x, p.y - y)
+        if (d > maxR) return
+        if (d < bestDist) { best = p; bestDist = d }
+      })
+      return best
     }
 
     function pickGroup(frame, x, y) {
@@ -1578,6 +1676,8 @@ const { createGraphPage } = (() => {
       let wheelTarget = false, depthOpen = true, request = null, disposed = false, suspended = false
       let drag = null, box = null, lastPoint = null, externalFocusId, ready = false
       let resolveHover = false, media = null, dim = 0, hoverTime = null
+      let pointerPos = null, spot = 0, spotPos = null
+      let reticle = { x: 0, y: 0, r: 10, alpha: 0, locked: 0, color: null }
       const hoverWeights = new Map()
       let unfold = 1, depthAnimation = null, dialFlight = null, dialAngle = 0
       let pointerTime = -Infinity
@@ -1752,14 +1852,28 @@ const { createGraphPage } = (() => {
         const { x, y } = lastPoint
         // Hover identity is focus-only: a satellite dot may brighten its galaxy, but
         // it must not hijack the preview card or the selection cursor.
-        const id = pickStar(frame, x, y, { focusOnly: true })
+        let id = pickStar(frame, x, y, { focusOnly: true, radius: SNAP_PICK_R })
+        if (hoverId != null && id !== hoverId) {
+          const locked = nearestFocusStar(frame, x, y, SNAP_PICK_HYSTERESIS)
+          if (locked && (id == null || locked.id === hoverId)) id = hoverId
+          else if (id != null) {
+            const view = frame?.view || viewFor(camera, width, height)
+            const curStar = layout.byId.get(hoverId), nextStar = layout.byId.get(id)
+            if (curStar?.visible && nextStar?.visible) {
+              const curPt = projectStar(curStar, layout.byGroup.get(focusId), view, frame?.effects)
+              const nextPt = projectStar(nextStar, layout.byGroup.get(focusId), view, frame?.effects)
+              const curD = Math.hypot(curPt.x - x, curPt.y - y), nextD = Math.hypot(nextPt.x - x, nextPt.y - y)
+              if (curD <= SNAP_PICK_HYSTERESIS && curD <= nextD + 2) id = hoverId
+            }
+          }
+        }
         // Keep an arc picked while crossing from its hovered source. Requiring the
         // arc to have been incident to that source prevents stale unrelated picks.
         const edge = id == null && onSelectEdge ? pickEdge(frame, x, y) : null
         const group = id == null && !edge ? pickGroup(frame, x, y) : null
         updateHover(id ?? (edge && (edge.src === hoverId || edge.dst === hoverId) ? hoverId : null))
         updateGroupHover(group)
-        cursor(id != null || group != null || edge ? 'pointer' : 'grab')
+        cursor(id != null || group != null || edge ? 'pointer' : 'default')
       }
       function updateMotion() {
         reducedMotion = !!motion.matches
@@ -1805,12 +1919,13 @@ const { createGraphPage } = (() => {
             camera = { x: (camera.x * camera.zoom + dx * p) / zoom, y: (camera.y * camera.zoom + dy * p) / zoom, zoom }
           }
         }
-        const target = Number(hoverId != null || selection.ids?.size > 0)
-        const dt = Math.max(0, now - (hoverTime ?? (now - 16))) / 1000
+        const prevHoverTime = hoverTime
+        const dt = Math.max(0, now - (prevHoverTime ?? (now - 16))) / 1000
         const factor = reducedMotion ? 1 : 1 - Math.exp(-dt * 16)
         let hoverAnimating = false
-        dim += (target - dim) * factor
-        if (Math.abs(target - dim) < .015) dim = target
+        const targetDim = Number(hoverId != null || selection.ids?.size > 0)
+        dim += (targetDim - dim) * factor
+        if (Math.abs(targetDim - dim) < .015) dim = targetDim
         else hoverAnimating = true
         for (const [id, value] of hoverWeights) {
           const goal = Number(id === hoverId)
@@ -1820,7 +1935,91 @@ const { createGraphPage } = (() => {
           if (!next && !goal) hoverWeights.delete(id)
           else hoverWeights.set(id, next)
         }
-        hoverTime = hoverAnimating ? now : null
+        const focusGroupNow = layout.byGroup.get(focusId)
+        const hoverStar = hoverId != null ? layout.byId.get(hoverId) : null
+        const hoverVisible = Boolean(hoverStar?.visible && hoverStar.group === focusGroupNow)
+        const viewNow = frame?.view || viewFor(camera, width, height)
+        const effectsNow = frame?.effects
+        let targetSpot = 0, targetSpotPos = null
+        let targetReticle = { x: 0, y: 0, r: 10, alpha: 0, locked: 0, color: null }
+        if (hoverVisible) {
+          const pt = projectStar(hoverStar, focusGroupNow, viewNow, effectsNow)
+          const r = focusStarRadius(hoverStar) * (1 + .12 * (hoverWeights.get(hoverId) || 0)) + 6
+          targetSpot = 1
+          targetSpotPos = pt
+          targetReticle = { x: pt.x, y: pt.y, r, alpha: 1, locked: 1, color: palette.gems?.[hoverStar.kind] || palette.accent || palette.text }
+        } else if (!drag && depthOpen && pointerPos && frame) {
+          const near = nearestFocusStar(frame, pointerPos.x, pointerPos.y, MAGNET_PULL_R)
+          if (near) {
+            const d = Math.hypot(near.x - pointerPos.x, near.y - pointerPos.y)
+            const prox = clamp(1 - d / MAGNET_PULL_R, 0, 1)
+            const pull = .45 * prox
+            const sx = pointerPos.x + (near.x - pointerPos.x) * pull
+            const sy = pointerPos.y + (near.y - pointerPos.y) * pull
+            targetSpot = 1
+            targetSpotPos = { x: sx, y: sy }
+            const nearStar = layout.byId.get(near.id)
+            targetReticle = {
+              x: sx, y: sy,
+              r: focusStarRadius(nearStar) + 9 - 3 * prox,
+              alpha: .38 * prox, locked: 0,
+              color: palette.accent || palette.text,
+            }
+          } else if (selection.primaryId != null) {
+            const selStar = layout.byId.get(selection.primaryId)
+            if (selStar?.visible && selStar.group === focusGroupNow) {
+              targetSpot = 1
+              targetSpotPos = projectStar(selStar, focusGroupNow, viewNow, effectsNow)
+            }
+          } else {
+            targetSpot = 1
+            targetSpotPos = pointerPos
+          }
+        } else if (!drag && selection.primaryId != null) {
+          const selStar = layout.byId.get(selection.primaryId)
+          if (selStar?.visible && selStar.group === focusGroupNow) {
+            targetSpot = 1
+            targetSpotPos = projectStar(selStar, focusGroupNow, viewNow, effectsNow)
+          }
+        }
+        let spotAnimating = false
+        spot += (targetSpot - spot) * factor
+        if (Math.abs(targetSpot - spot) < .015) spot = targetSpot
+        else spotAnimating = true
+        if (targetSpotPos) {
+          if (!spotPos) spotPos = { x: targetSpotPos.x, y: targetSpotPos.y }
+          else {
+            const pk = reducedMotion ? 1 : 1 - Math.exp(-dt * 22)
+            spotPos.x += (targetSpotPos.x - spotPos.x) * pk
+            spotPos.y += (targetSpotPos.y - spotPos.y) * pk
+            if (Math.hypot(targetSpotPos.x - spotPos.x, targetSpotPos.y - spotPos.y) < .25) {
+              spotPos.x = targetSpotPos.x; spotPos.y = targetSpotPos.y
+            } else spotAnimating = true
+          }
+        }
+        let reticleAnimating = false
+        if (targetReticle.alpha > 0) {
+          if (reticle.alpha < .01) {
+            reticle.x = targetReticle.x; reticle.y = targetReticle.y; reticle.r = targetReticle.r
+          } else {
+            const rk = reducedMotion ? 1 : 1 - Math.exp(-dt * 24)
+            reticle.x += (targetReticle.x - reticle.x) * rk
+            reticle.y += (targetReticle.y - reticle.y) * rk
+            reticle.r += (targetReticle.r - reticle.r) * rk
+            if (Math.hypot(targetReticle.x - reticle.x, targetReticle.y - reticle.y) < .2 && Math.abs(targetReticle.r - reticle.r) < .15) {
+              reticle.x = targetReticle.x; reticle.y = targetReticle.y; reticle.r = targetReticle.r
+            } else reticleAnimating = true
+          }
+        }
+        const ra = reducedMotion ? 1 : 1 - Math.exp(-dt * 18)
+        reticle.alpha += (targetReticle.alpha - reticle.alpha) * ra
+        reticle.locked += (targetReticle.locked - reticle.locked) * ra
+        if (Math.abs(targetReticle.alpha - reticle.alpha) < .015) reticle.alpha = targetReticle.alpha
+        else reticleAnimating = true
+        if (Math.abs(targetReticle.locked - reticle.locked) < .015) reticle.locked = targetReticle.locked
+        else reticleAnimating = true
+        reticle.color = targetReticle.color || reticle.color
+        hoverTime = (hoverAnimating || spotAnimating || reticleAnimating) ? now : null
         if (fadeAnimating) {
           const fdt = Math.max(0, now - (fadeTime ?? (now - 16))) / 1000
           // ~180ms to settle: an exponential with a 45ms time constant crosses the 2%
@@ -1854,11 +2053,11 @@ const { createGraphPage } = (() => {
         const effects = { unfold, closing: !depthOpen, dial, pulse, breathe,
           flow: !reducedMotion && hoverId != null && age >= 0 && age < POINTER_MS ? age / POINTER_MS : null }
         frame = drawGraph(ctx, layout, { width, height, camera, focusGroupId: focusId, hoverId, hoverWeights, hoverGroupId, selection, palette, dim, hudInsets, effects,
-          fadeStars, fadeEdges, box, movingStar: drag?.moved && drag.mode === 'star' ? drag.star : null })
+          spot, spotPos, reticle, fadeStars, fadeEdges, box, movingStar: drag?.moved && drag.mode === 'star' ? drag.star : null })
         if (depthOpen && gridOrigin) gridOffset((gridOrigin.x - camera.x * camera.zoom) * .25, (gridOrigin.y - camera.y * camera.zoom) * .25)
         if (!moving() && resolveHover) { resolveHover = false; if (depthOpen) refreshHover() }
         publishHoverAnchor()
-        if (moving() || hoverAnimating || fadeAnimating || breatheTime != null || depthAnimation || dialFlight || effects.flow != null) invalidate()
+        if (moving() || hoverAnimating || spotAnimating || reticleAnimating || fadeAnimating || breatheTime != null || depthAnimation || dialFlight || effects.flow != null) invalidate()
       }
       function resize() {
         const rect = canvas.getBoundingClientRect()
@@ -1919,7 +2118,8 @@ const { createGraphPage } = (() => {
         canvas.focus?.({ preventScroll: true })
         // Single-star picking is a focus-galaxy gesture only. A dot in a satellite is
         // not addressable, so the click falls through to pickGroup and flies there.
-        const start = position(e), id = pickStar(frame, start.x, start.y, { focusOnly: true })
+        const start = position(e), id = pickStar(frame, start.x, start.y, { focusOnly: true, radius: SNAP_PICK_R })
+        pointerPos = null
         resolveHover = false
         pointerTime = -Infinity
         const star = layout.byId.get(id)
@@ -1936,6 +2136,7 @@ const { createGraphPage } = (() => {
       function pointermove(e) {
         lastPoint = position(e)
         if (!drag) {
+          pointerPos = lastPoint
           if (!reducedMotion) {
             pointerTime = win.performance?.now() ?? 0
             invalidate()
@@ -2019,7 +2220,7 @@ const { createGraphPage } = (() => {
           else emitSelection([], null, 'replace')
         }
         resolveHover = !canceled
-        if (canceled) { lastPoint = null; updateHover(null); cursor('grab') }
+        if (canceled) { lastPoint = null; pointerPos = null; updateHover(null); cursor('default') }
         invalidate()
       }
       function wheel(e) {
@@ -2045,9 +2246,9 @@ const { createGraphPage } = (() => {
         pointerdown, pointermove, pointerup: endPointer,
         pointercancel: e => endPointer(e, true), lostpointercapture: e => endPointer(e, true),
         pointerleave: () => {
-          lastPoint = null
+          lastPoint = null; pointerPos = null
           if (!drag) {
-            updateHover(null); updateGroupHover(null); cursor('grab')
+            updateHover(null); updateGroupHover(null); cursor('default')
             pointerTime = -Infinity
           }
         },
@@ -2099,7 +2300,7 @@ const { createGraphPage } = (() => {
           depthOpen = open
           if (!open) {
             if (drag) endPointer({ pointerId: drag.pointer }, true)
-            lastPoint = null; updateHover(null); updateGroupHover(null); snapCamera(camera)
+            lastPoint = null; pointerPos = null; updateHover(null); updateGroupHover(null); snapCamera(camera)
             pointerTime = -Infinity; gridOffset(0, 0)
           }
           if (reducedMotion) { unfold = open ? 1 : 0; depthAnimation = null }
@@ -2827,25 +3028,57 @@ const { createGraphPage } = (() => {
       background: transparent;
     }
 
-    .em-atlas-inspector {
+    .em-atlas-panels {
       grid-area: view / 1 / dock / -1;
-      z-index: 3;
+      z-index: 4;
       position: relative;
       justify-self: end;
       align-self: stretch;
       display: flex;
-      flex-direction: column;
-      inline-size: min(100%, 340px);
+      flex-direction: row;
+      align-items: flex-start;
+      justify-content: flex-end;
+      gap: 10px;
+      max-inline-size: calc(100% - 56px);
       min-block-size: 0;
       margin-block: var(--em-atlas-gap);
+      pointer-events: none;
+    }
+    .em-atlas-inspector,
+    .em-atlas-compare {
+      position: relative;
+      z-index: 2;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      flex: 0 1 auto;
+      inline-size: min(320px, 100%);
+      max-block-size: 100%;
+      min-block-size: 0;
       border-radius: var(--em-atlas-radius);
       overflow: auto;
       overscroll-behavior: contain;
+      pointer-events: auto;
+      transition: inline-size 240ms var(--ems-fluid, cubic-bezier(.25, .8, .25, 1));
       animation: em-atlas-inspector-in 260ms cubic-bezier(.16, 1, .3, 1) both;
     }
-    .em-atlas-inspector[data-open='false'] {
+    .em-atlas-compare {
+      z-index: 1;
+      animation-name: em-atlas-compare-in;
+    }
+    .em-atlas-panels:has(> .em-atlas-compare) > :is(.em-atlas-inspector, .em-atlas-compare) {
+      inline-size: min(320px, calc((100cqi - 76px) / 2));
+    }
+    .em-atlas-inspector[data-open='false'],
+    .em-atlas-compare[data-open='false'] {
       animation: em-atlas-inspector-out 180ms cubic-bezier(.16, 1, .3, 1) both;
       pointer-events: none;
+    }
+    .em-atlas-inspector[data-morph='expand'] {
+      animation: none !important;
+    }
+    .em-atlas-inspector[data-morph='expand'] .em-ins-body > :not(.em-ins-prose) {
+      animation: em-atlas-morph-content 240ms ease both;
     }
     .em-atlas-peek {
       align-self: end;
@@ -2912,9 +3145,25 @@ const { createGraphPage } = (() => {
       from { opacity: 0; transform: translate3d(24px, 0, 0); }
       to { opacity: 1; transform: translate3d(0, 0, 0); }
     }
+    @keyframes em-atlas-compare-in {
+      from { opacity: 0; transform: translate3d(18px, 0, 0); }
+      to { opacity: 1; transform: translate3d(0, 0, 0); }
+    }
     @keyframes em-atlas-inspector-out {
       from { opacity: 1; transform: translate3d(0, 0, 0); }
       to { opacity: 0; transform: translate3d(24px, 0, 0); }
+    }
+    @keyframes em-atlas-swap-to-right {
+      from { opacity: .92; transform: translate3d(calc(-100% - 10px), 0, 0); }
+      to { opacity: 1; transform: translate3d(0, 0, 0); }
+    }
+    @keyframes em-atlas-swap-to-left {
+      from { opacity: .92; transform: translate3d(calc(100% + 10px), 0, 0); }
+      to { opacity: 1; transform: translate3d(0, 0, 0); }
+    }
+    @keyframes em-atlas-morph-content {
+      from { opacity: 0; transform: translate3d(0, 4px, 0); }
+      to { opacity: 1; transform: none; }
     }
     @keyframes em-atlas-sheet-in {
       from { opacity: 0; transform: translateY(12px); }
@@ -2932,6 +3181,13 @@ const { createGraphPage } = (() => {
         --em-atlas-rear-y: -22px;
         --em-atlas-reveal-top: 48px;
         --em-atlas-reveal-side: 12px;
+      }
+      .em-atlas-panels {
+        max-inline-size: 100%;
+        gap: 0;
+      }
+      .em-atlas-compare {
+        display: none;
       }
       .em-atlas-inspector {
         justify-self: center;
@@ -3096,39 +3352,37 @@ const { createGraphPage } = (() => {
       translate: -50% 0;
       max-inline-size: min(22rem, 100%);
     }
-    .em-atlas[data-view='chart'] > .em-atlas-inspector {
-      inline-size: min(calc(100% - 56px), 320px);
+    .em-atlas[data-view='chart'] > .em-atlas-panels {
       max-block-size: calc(100% - 2 * var(--em-atlas-gap));
     }
-
-    .em-atlas[data-view='chart'] > .em-atlas-preview {
-      position: absolute;
-      z-index: 4;
+    .em-atlas[data-view='chart'] > .em-atlas-panels > .em-atlas-preview {
+      position: relative;
+      z-index: 2;
       display: grid;
       gap: 6px;
-      inline-size: 280px;
-      max-inline-size: calc(100cqi - 12px);
+      inline-size: min(320px, calc(100cqi - 56px));
+      max-inline-size: 100%;
       min-inline-size: 0;
-      padding: 10px 12px;
+      padding: 12px 14px;
       border: 1px solid var(--em-border);
-      border-radius: 14px;
+      border-radius: 16px;
       background: var(--em-glass-bg);
       box-shadow: var(--em-shadow);
       backdrop-filter: blur(var(--em-blur));
       color: var(--em-text-primary);
       font-size: 13px;
-      line-height: 1.4;
+      line-height: 1.45;
       pointer-events: none;
       opacity: 0;
-      transform: translate3d(0, 4px, 0);
+      transform: translate3d(10px, 0, 0);
       transition: opacity 160ms var(--ems-fluid), transform 160ms var(--ems-fluid);
     }
-    .em-atlas[data-view='chart'] > .em-atlas-preview.is-visible {
+    .em-atlas[data-view='chart'] > .em-atlas-panels > .em-atlas-preview.is-visible {
       opacity: 1;
       transform: none;
     }
     @media (prefers-reduced-motion: reduce) {
-      .em-atlas[data-view='chart'] > .em-atlas-preview { transition: none; }
+      .em-atlas[data-view='chart'] > .em-atlas-panels > .em-atlas-preview { transition: none; }
     }
     .em-atlas-preview-meta {
       display: flex;
@@ -3183,7 +3437,7 @@ const { createGraphPage } = (() => {
       }
     }
     @container em-atlas (max-width: 680px) {
-      .em-atlas[data-view='chart'] > .em-atlas-inspector { justify-self: end; }
+      .em-atlas[data-view='chart'] > .em-atlas-panels > .em-atlas-inspector { justify-self: end; }
     }
     @container em-atlas (max-width: 680px) and (max-height: 360px) {
       .em-atlas[data-view='chart'] > .em-atlas-context > .em-atlas-pop > .em-atlas-btn {
@@ -3199,7 +3453,7 @@ const { createGraphPage } = (() => {
       }
     }
     @media (prefers-reduced-motion: reduce) {
-      .em-atlas[data-view] :is(.em-atlas-stage, .em-atlas-stack, .em-atlas-card, .em-atlas-menu, .em-atlas-inspector, .em-atlas-back, .em-atlas-context, .em-atlas-command, .em-atlas-dock, .em-atlas-day, .em-atlas-project) { animation: none; transition: none; }
+      .em-atlas[data-view] :is(.em-atlas-stage, .em-atlas-stack, .em-atlas-card, .em-atlas-menu, .em-atlas-inspector, .em-atlas-compare, .em-atlas-preview, .em-atlas-back, .em-atlas-context, .em-atlas-command, .em-atlas-dock, .em-atlas-day, .em-atlas-project) { animation: none; transition: none; }
     }
     `;
 
@@ -3905,46 +4159,24 @@ const { createGraphPage } = (() => {
       }
       const Inspector = createInspector(React, Choice)
 
-      function StarPreview({ atom, anchor, graph, t, rootRef, canvasRef, drawerRef, drawerOpen }) {
-        const cardRef = useRef(null), cached = useRef(null)
-        const [visible, setVisible] = useState(false)
-        if (atom && anchor) cached.current = { atom, anchor }
+      function StarPreview({ atom, graph, t, previewRef }) {
+        const cached = useRef(null)
+        if (atom) cached.current = atom
         const item = cached.current
-        useLayoutEffect(() => {
-          if (!atom || !anchor) { setVisible(false); return }
-          const root = rootRef.current, canvas = canvasRef.current, card = cardRef.current
-          if (!root || !canvas || !card) return
-          const win = card.ownerDocument.defaultView
-          let frame = 0
-          const place = () => {
-            const r = root.getBoundingClientRect(), c = canvas.getBoundingClientRect()
-            const drawer = drawerOpen && drawerRef.current
-            // offsetLeft is the final grid position, unlike the animated bounding rect.
-            const safeWidth = drawer ? Math.max(0, Math.min(root.clientWidth, drawer.offsetLeft - 16)) : root.clientWidth
-            card.style.maxWidth = `${Math.max(0, safeWidth - 20)}px`
-            if (safeWidth < 100) { card.style.visibility = 'hidden'; setVisible(false); return }
-            card.style.visibility = ''
-            const placement = placePreview(c.left - r.left + anchor.x, c.top - r.top + anchor.y,
-              safeWidth, root.clientHeight, card.offsetWidth, card.offsetHeight, Boolean(drawer))
-            card.style.left = `${placement.left}px`; card.style.top = `${placement.top}px`
-            win.cancelAnimationFrame(frame)
-            frame = win.requestAnimationFrame(() => setVisible(true))
-          }
-          place()
-          const observer = new win.ResizeObserver(place)
-          observer.observe(root)
-          return () => { observer.disconnect(); win.cancelAnimationFrame(frame) }
-        }, [anchor, atom, rootRef, canvasRef, drawerRef, drawerOpen])
         if (!item) return null
-        atom = item.atom
-        const related = (graph.adjacency.get(atom.id) || []).filter((edge) => edge.kind === 'rel').length
-        return h('div', { className: `em-atlas-preview${visible ? ' is-visible' : ''}`, ref: cardRef, 'aria-hidden': true,
-          'data-kind': KIND_SLUG[M.KINDS.indexOf(atom.kind)] },
+        const display = atom || item
+        const related = (graph.adjacency.get(display.id) || []).filter((edge) => edge.kind === 'rel').length
+        return h('div', {
+          ref: previewRef,
+          className: `em-atlas-preview${atom ? ' is-visible' : ''}`,
+          'aria-hidden': true,
+          'data-kind': KIND_SLUG[M.KINDS.indexOf(display.kind)],
+        },
         h('div', { className: 'em-atlas-preview-meta' }, h('i'),
-          h('strong', { className: 'em-atlas-mono' }, `#${atom.id}`),
-          h('span', { className: 'em-atlas-preview-kind' }, t(atom.kind)),
-          h('time', { className: 'em-atlas-mono' }, M.stamp(atom.ts))),
-        h('p', { className: 'em-atlas-preview-body' }, atom.text),
+          h('strong', { className: 'em-atlas-mono' }, `#${display.id}`),
+          h('span', { className: 'em-atlas-preview-kind' }, t(display.kind)),
+          h('time', { className: 'em-atlas-mono' }, M.stamp(display.ts))),
+        h('p', { className: 'em-atlas-preview-body' }, display.text),
         h('div', { className: 'em-atlas-preview-foot' }, mono(related), ' ', t('条显式关联')))
       }
 
@@ -4023,12 +4255,16 @@ const { createGraphPage } = (() => {
           return () => clearTimeout(timer)
         }, [newHighlight])
         const [hoverAnchor, setHoverAnchor] = useState(null)
+        const [pinnedCompareId, setPinnedCompareId] = useState(null)
+        const [swapAnim, setSwapAnim] = useState(null)
+        const [morphHeight, setMorphHeight] = useState(null)
         const [cameraTarget, setCameraTarget] = useState(null)
         const [positions, setPositions] = useState(() => new Map())
         const [actionError, setActionError] = useState('')
         const [layoutBusy, setLayoutBusy] = useState(false)
         const rootRef = useRef(null), canvasRef = useRef(null), engineRef = useRef(null), paletteRef = useRef(null)
-        const drawerRef = useRef(null), exitRef = useRef(null), entryFocusRef = useRef(false)
+        const previewRef = useRef(null), lastPreviewRef = useRef(null), primaryWrapRef = useRef(null), peekRef = useRef(null), swapSeq = useRef(0)
+        const exitRef = useRef(null), entryFocusRef = useRef(false)
         const mounted = useRef(false), initial = useRef(true), request = useRef(0), searchRequest = useRef(0), handledIntent = useRef()
         const moves = useRef(Promise.resolve()), positionVersion = useRef(0)
 
@@ -4090,11 +4326,18 @@ const { createGraphPage } = (() => {
           return { atoms: ids.size, edges: fittedEdges.edges.filter((e) => ids.has(e.src) && ids.has(e.dst)).length }
         }, [focus, sourceGroups, visibleIds, fittedEdges])
         const showStage = focus !== null
+        const peek = hoverAnchor && visibleIds.has(hoverAnchor.id) ? graph.byId.get(hoverAnchor.id) : null
+        peekRef.current = peek
+        const compareHoverId = showStage && selection?.type === 'atom' && hoverAnchor && hoverAnchor.id !== selection.id && graph.byId.has(hoverAnchor.id) && visibleIds.has(hoverAnchor.id) ? hoverAnchor.id : null
+        const pinnedValid = showStage && selection?.type === 'atom' && pinnedCompareId != null && pinnedCompareId !== selection.id && graph.byId.has(pinnedCompareId) && visibleIds.has(pinnedCompareId) ? pinnedCompareId : null
+        const activeCompareId = compareHoverId ?? pinnedValid
         const scene = useMemo(() => ({ events: graph.events, layoutEdges: graph.layoutEdges, allEdges: graph.edges, groups, ...fittedEdges, positions, focusGroupId: focus,
           visibleIds, showPairs: showPairs || filters.rels.includes('none'), showLabels,
         }), [graph.events, graph.layoutEdges, graph.edges, groups, fittedEdges, positions, focus, visibleIds, showPairs, showLabels, filters.rels])
 
-        const clearSelection = useCallback(() => { setSelection(null); setHoverAnchor(null) }, [])
+        const clearSelection = useCallback(() => {
+          setSelection(null); setPinnedCompareId(null); setMorphHeight(null); setSwapAnim(null); setHoverAnchor(null)
+        }, [])
         const patch = (change) => { setFilters((f) => ({ ...f, ...change })); clearSelection() }
         const enter = useCallback((nextDimension, key, moveFocus = true) => {
           setDimension(nextDimension); setFocus(key); clearSelection(); setCameraTarget(null)
@@ -4122,12 +4365,36 @@ const { createGraphPage } = (() => {
           else rootRef.current?.querySelector('.em-atlas-card[data-active="true"] .em-atlas-tab')?.focus()
         }, [showStage, dimension])
 
+        const applyAtomSelection = (nextId) => {
+          if (selection?.type === 'atom' && selection.id === nextId) return
+          if (selection?.type === 'atom' && selection.id !== nextId) {
+            setPinnedCompareId(selection.id)
+            setSwapAnim({ seq: ++swapSeq.current, primaryFromLeft: activeCompareId === nextId })
+            setMorphHeight(null)
+            setSelection({ type: 'atom', id: nextId })
+            return
+          }
+          if (!selection && lastPreviewRef.current?.id === nextId) {
+            const height = lastPreviewRef.current.height || previewRef.current?.offsetHeight || 0
+            if (height > 0) {
+              setMorphHeight(height)
+              setPinnedCompareId(null)
+              setSwapAnim(null)
+              setSelection({ type: 'atom', id: nextId })
+              return
+            }
+          }
+          setMorphHeight(null)
+          setSwapAnim(null)
+          if (selection?.type !== 'atom') setPinnedCompareId(null)
+          setSelection({ type: 'atom', id: nextId })
+        }
         const selectAtom = (id, inspect = true) => {
           const ev = graph.byId.get(id)
           if (!ev) return
           const nextFocus = M.facetValue(ev, dimension)
           if (nextFocus && nextFocus !== focus) enter(dimension, nextFocus)
-          if (inspect) setSelection({ type: 'atom', id })
+          if (inspect) applyAtomSelection(id)
           setCameraTarget([id])
         }
         const selectEdge = (key, fly = true) => {
@@ -4138,6 +4405,7 @@ const { createGraphPage } = (() => {
             if (nextFocus && nextFocus !== focus) enter(dimension, nextFocus)
             setCameraTarget([e.src, e.dst])
           }
+          setMorphHeight(null); setSwapAnim(null); setPinnedCompareId(null)
           setSelection((prev) => !fly && prev?.type === 'edge' && prev.key === key ? null : { type: 'edge', key })
         }
         const saveMoves = useCallback((changed) => {
@@ -4171,8 +4439,8 @@ const { createGraphPage } = (() => {
         engineCallbacks.current = {
           onSelect({ ids, primaryId }) {
             if (!ids.length) clearSelection()
-            else if (ids.length === 1) setSelection({ type: 'atom', id: primaryId ?? ids[0] })
-            else setSelection({ type: 'batch', ids })
+            else if (ids.length === 1) applyAtomSelection(primaryId ?? ids[0])
+            else { setPinnedCompareId(null); setMorphHeight(null); setSwapAnim(null); setSelection({ type: 'batch', ids }) }
           },
           onHoverAnchor: setHoverAnchor,
           onFocusGroup(key) { setFocus(key); clearSelection(); if (dimension === 'date') setMonth(key.slice(0, 7)) },
@@ -4246,7 +4514,6 @@ const { createGraphPage } = (() => {
             return { value: v, label: title, count: row.n, title: v }
           })]
         }
-        const peek = hoverAnchor && visibleIds.has(hoverAnchor.id) ? graph.byId.get(hoverAnchor.id) : null
         const stats = focusStats || { atoms: filtered.visible.size, edges: fittedEdges.edges.length }
         const icon = (name, label, onClick, extra = {}) => btn(svg(name, name === 'back' ? 22 : 16), {
           className: 'em-atlas-icon', title: t(label), 'aria-label': t(label), onClick, ...extra,
@@ -4268,6 +4535,69 @@ const { createGraphPage } = (() => {
           const timer = setTimeout(() => setRetainInspector(false), 180)
           return () => clearTimeout(timer)
         }, [inspectorOpen])
+        const compareSelection = activeCompareId != null ? { type: 'atom', id: activeCompareId } : null
+        const compareOpen = Boolean(showStage && selection?.type === 'atom' && compareSelection)
+        const cachedCompare = useRef(null)
+        const [retainCompare, setRetainCompare] = useState(false)
+        if (compareOpen) cachedCompare.current = compareSelection
+        useLayoutEffect(() => {
+          if (compareOpen) { setRetainCompare(true); return }
+          const timer = setTimeout(() => setRetainCompare(false), 180)
+          return () => clearTimeout(timer)
+        }, [compareOpen])
+        useEffect(() => {
+          if (compareHoverId != null && pinnedCompareId != null && compareHoverId !== pinnedCompareId) setPinnedCompareId(null)
+        }, [compareHoverId, pinnedCompareId])
+        useEffect(() => {
+          if (selection?.type !== 'atom' && pinnedCompareId != null) setPinnedCompareId(null)
+        }, [selection, pinnedCompareId])
+        useEffect(() => {
+          if (!swapAnim) return undefined
+          const timer = setTimeout(() => setSwapAnim(null), 360)
+          return () => clearTimeout(timer)
+        }, [swapAnim])
+        useLayoutEffect(() => {
+          if (!showStage || inspectorOpen || !peek || !previewRef.current) return
+          const height = previewRef.current.offsetHeight || 0
+          if (height > 0) lastPreviewRef.current = { id: peek.id, height }
+        }, [showStage, inspectorOpen, peek])
+        useLayoutEffect(() => {
+          const el = primaryWrapRef.current
+          if (morphHeight == null || !el) return undefined
+          const win = el.ownerDocument?.defaultView
+          if (win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+            setMorphHeight(null)
+            return undefined
+          }
+          const target = Math.min(el.scrollHeight || morphHeight, el.parentElement?.clientHeight || el.scrollHeight || morphHeight)
+          if (!Number.isFinite(target) || target <= 0 || Math.abs(target - morphHeight) < 2) {
+            setMorphHeight(null)
+            return undefined
+          }
+          let done = false
+          const finish = () => {
+            if (done) return
+            done = true
+            el.style.height = ''
+            el.style.overflow = ''
+            el.style.transition = ''
+            setMorphHeight(null)
+          }
+          el.style.transition = 'none'
+          el.style.height = `${morphHeight}px`
+          el.style.overflow = 'hidden'
+          void el.offsetHeight
+          el.style.transition = 'height 280ms cubic-bezier(.16, 1, .3, 1)'
+          el.style.height = `${target}px`
+          const onEnd = (event) => {
+            if (event.target !== el || event.propertyName !== 'height') return
+            el.removeEventListener('transitionend', onEnd)
+            finish()
+          }
+          el.addEventListener('transitionend', onEnd)
+          const timer = setTimeout(() => { el.removeEventListener('transitionend', onEnd); finish() }, 340)
+          return () => { clearTimeout(timer); el.removeEventListener('transitionend', onEnd) }
+        }, [morphHeight])
 
         const showTourExample = Boolean(intent?.tour) && showStage && Boolean(data) && !loading && !loadError && graph.events.length === 0
         const tourExampleEn = intent?.locale === 'en' || t('示例') === 'Example'
@@ -4352,27 +4682,47 @@ const { createGraphPage } = (() => {
               (!themeMode || onCycleTheme) && icon(theme, MODE_TITLE[theme], cycleTheme))),
           (loadError || actionError || !data && loading) && h('div', { className: 'em-atlas-status', role: loadError || actionError ? 'alert' : 'status' },
             loadError || actionError || t('载入记忆图谱…'), loadError && btn(t('重试'), { onClick: load })),
-          (inspectorOpen || retainInspector) && cachedInspector.current && h('div', { className: 'em-atlas-inspector',
-            'data-open': inspectorOpen, 'aria-hidden': !inspectorOpen, onPointerEnter: () => setHoverAnchor(null),
-            ref: (el) => { drawerRef.current = el; el?.toggleAttribute('inert', !inspectorOpen) } }, h(Inspector, { t, api, graph, projects, selection: cachedInspector.current,
-            onSelectAtom: selectAtom, onSelectEdge: selectEdge, onClose: clearSelection, onSaved: saved, kinds, rels,
-            onCreated: async (id, fields) => {
-              clearSelection()
-              try {
-                await load(true)
-                setFilters((f) => ({ ...f,
-                  project: f.project && f.project !== fields.project ? '' : f.project,
-                  date: f.date && f.date !== fields.date ? '' : f.date,
-                  session: '', rels: [], kinds: f.kinds && !f.kinds.includes(fields.kind) ? null : f.kinds,
-                }))
-                setOnlyHits(false)
-                const target = dimension === 'project' ? fields.project : fields.date
-                setFocus(target); setNewHighlight(id); setCameraTarget([id])
-              } catch (err) {
-                setActionError(t('记忆已创建，但刷新失败：') + String(err?.message || err))
-              }
-            } })),
-          showStage && h(StarPreview, { atom: peek, anchor: hoverAnchor, graph, t, rootRef, canvasRef, drawerRef, drawerOpen: inspectorOpen || retainInspector }))
+          (showStage || inspectorOpen || retainInspector) && h('div', { className: 'em-atlas-panels' },
+            showStage && (compareOpen || retainCompare) && cachedCompare.current && h('div', {
+              key: `compare-${cachedCompare.current.id}`,
+              className: 'em-atlas-compare',
+              'data-open': compareOpen,
+              'aria-hidden': !compareOpen,
+              style: compareOpen && swapAnim ? { animation: 'em-atlas-swap-to-left 320ms cubic-bezier(.22, 1, .36, 1) both' } : undefined,
+              ref: (el) => el?.toggleAttribute('inert', !compareOpen),
+            }, h(Inspector, {
+              t, api, graph, projects, selection: cachedCompare.current,
+              onSelectAtom: selectAtom, onSelectEdge: selectEdge,
+              onClose: () => { setPinnedCompareId(null); setHoverAnchor(null) },
+              onSaved: saved, kinds, rels,
+            })),
+            (inspectorOpen || retainInspector) && cachedInspector.current
+              ? h('div', {
+                  className: 'em-atlas-inspector',
+                  'data-open': inspectorOpen,
+                  'data-morph': morphHeight != null ? 'expand' : undefined,
+                  'aria-hidden': !inspectorOpen,
+                  style: inspectorOpen && swapAnim ? { animation: 'em-atlas-swap-to-right 320ms cubic-bezier(.22, 1, .36, 1) both' } : undefined,
+                  ref: (el) => { primaryWrapRef.current = el; el?.toggleAttribute('inert', !inspectorOpen) },
+                }, h(Inspector, { t, api, graph, projects, selection: cachedInspector.current,
+                  onSelectAtom: selectAtom, onSelectEdge: selectEdge, onClose: clearSelection, onSaved: saved, kinds, rels,
+                  onCreated: async (id, fields) => {
+                    clearSelection()
+                    try {
+                      await load(true)
+                      setFilters((f) => ({ ...f,
+                        project: f.project && f.project !== fields.project ? '' : f.project,
+                        date: f.date && f.date !== fields.date ? '' : f.date,
+                        session: '', rels: [], kinds: f.kinds && !f.kinds.includes(fields.kind) ? null : f.kinds,
+                      }))
+                      setOnlyHits(false)
+                      const target = dimension === 'project' ? fields.project : fields.date
+                      setFocus(target); setNewHighlight(id); setCameraTarget([id])
+                    } catch (err) {
+                      setActionError(t('记忆已创建，但刷新失败：') + String(err?.message || err))
+                    }
+                  } }))
+              : showStage ? h(StarPreview, { atom: inspectorOpen ? null : peek, graph, t, previewRef }) : null))
       }
 
       // The inspector renders the same Choice, so expose both for the layout probe

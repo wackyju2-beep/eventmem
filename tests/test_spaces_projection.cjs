@@ -13,7 +13,7 @@ const deps = process.env.EVENTMEM_TEST_NODE_MODULES
 const load = name => require(deps ? path.join(deps, name) : name)
 const { JSDOM } = load('jsdom')
 
-async function mount({ reduced = false, mutatePreference } = {}) {
+async function mount({ reduced = false, mutatePreference, status = {} } = {}) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url:'http://localhost/', pretendToBeVisual:true })
   global.window = dom.window; global.document = dom.window.document
   Object.defineProperty(global, 'navigator', { value:dom.window.navigator, configurable:true })
@@ -38,7 +38,7 @@ async function mount({ reduced = false, mutatePreference } = {}) {
     return {}
   }
   const root = createRoot(document.getElementById('root'))
-  const props = { api, t:x => x, host:'test', mode:'paper', health:{ instance_id:'x' }, status:{}, renderGraph:() => React.createElement(GraphFixture), renderControl:() => null, cycleTheme:()=>{}, restart:()=>{}, notify:()=>{}, configVersion:0 }
+  const props = { api, t:x => x, host:'test', mode:'paper', health:{ instance_id:'x' }, status, renderGraph:() => React.createElement(GraphFixture), renderControl:() => null, cycleTheme:()=>{}, restart:()=>{}, notify:()=>{}, configVersion:0 }
   await act(async () => root.render(React.createElement(ConsoleSpaces, props)))
   const click = async element => { assert.ok(element); await act(async () => element.dispatchEvent(new window.MouseEvent('click', { bubbles:true }))) }
   const end = async (element, name) => {
@@ -282,5 +282,36 @@ test('archive project grid and pulse kind strip share 2D glide pills without the
     assert.equal(document.querySelector('.ems-gauge-sweep'), null)
     assert.match(css, /\.ems-glide-pill\s*\{[^}]*transition:[^}]*transform 360ms cubic-bezier\(0\.34,1\.24,0\.64,1\)[^}]*width 360ms cubic-bezier\(0\.34,1\.24,0\.64,1\)[^}]*height 360ms cubic-bezier\(0\.34,1\.24,0\.64,1\)[^}]*opacity 320ms var\(--ems-fluid\)/s)
     assert.match(css, /\.ems-project-grid > \.ems-glide-pill::before\s*,\s*\.ems-kind-strip > \.ems-glide-pill::before\s*\{display:none\}/)
+  } finally { await act(async () => root.unmount()); dom.window.close() }
+})
+
+test('clicking the live judging readout jumps to Settings · Schedule from any space or sub-tab without opening a drawer', async () => {
+  const { dom, root, act, click, end } = await mount({ status: { live: { pairs: 46, pairs_planned: 243 } } })
+  const tab = name => document.querySelector(`[data-segment="${name}"]`)
+  try {
+    const readout = document.querySelector('.ems-run-readout')
+    assert.ok(readout, 'live run readout is rendered')
+    assert.equal(readout.tagName, 'BUTTON', 'run readout is a clickable button')
+    assert.ok(readout.hasAttribute('data-running'))
+    assert.match(readout.textContent, /判边运行中/)
+    assert.match(readout.textContent, /46\/243/)
+
+    // Click from archive -> settings space, schedule sub-tab active, no modal drawer.
+    await click(readout)
+    assert.equal(tab('settings').getAttribute('aria-pressed'), 'true')
+    const settingsPage = document.querySelector('[data-space="settings"]')
+    assert.ok(settingsPage)
+    assert.equal(settingsPage.querySelector('.ems-engine-switch [data-segment="schedule"]').getAttribute('aria-pressed'), 'true')
+    assert.equal(settingsPage.querySelector('.ems-veil'), null, 'clicking run readout must not open a modal drawer')
+    await end(document.querySelector('.ems-scroll'), 'ems-space-in')
+
+    // Switch to another settings sub-tab (appearance), then click readout again -> returns to schedule.
+    await click(settingsPage.querySelector('.ems-engine-switch [data-segment="appearance"]'))
+    assert.equal(settingsPage.querySelector('.ems-engine-switch [data-segment="appearance"]').getAttribute('aria-pressed'), 'true')
+    const readoutInSettings = document.querySelector('.ems-run-readout')
+    assert.ok(readoutInSettings && readoutInSettings.tagName === 'BUTTON')
+    await click(readoutInSettings)
+    assert.equal(settingsPage.querySelector('.ems-engine-switch [data-segment="schedule"]').getAttribute('aria-pressed'), 'true')
+    assert.equal(settingsPage.querySelector('.ems-veil'), null)
   } finally { await act(async () => root.unmount()); dom.window.close() }
 })

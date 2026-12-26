@@ -193,3 +193,221 @@ test('create starts with project context and refreshes the focused galaxy', asyn
   assert.equal(stats(tree), '3 原子 · 0 边')
   assert.equal(byClass(tree, 'em-atlas-inspector').props['data-open'], false, 'the creation card begins its exit without opening an atom editor')
 })
+
+test('preview docks right, morphs on select, and side-by-side compare swaps and pins until hover or close', async () => {
+  const harbor3 = {
+    ...data,
+    events: [...data.events, { id: 4, kind: '变更', ts: newer + 86400, project: 'Harbor', session: 's2', text: 'Fourth atom in Harbor' }],
+  }
+  const frames = new Map(), listeners = new Map(), winListeners = new Map()
+  let clock = 0, seq = 0
+  const rect = { width: 1000, height: 600, left: 0, top: 0, right: 1000, bottom: 600 }
+  const ctxCalls = []
+  const log = name => (...args) => ctxCalls.push([name, ...args])
+  const ctx = { calls: ctxCalls, measureText: t => ({ width: String(t).length * 7 }) }
+  for (const m of ['save', 'restore', 'setTransform', 'clearRect', 'fillRect', 'strokeRect', 'beginPath', 'rect', 'clip', 'moveTo', 'lineTo', 'arc', 'ellipse', 'setLineDash', 'stroke', 'fill', 'bezierCurveTo']) ctx[m] = log(m)
+  ctx.fillText = (...args) => log('fillText')(...args, ctx.fillStyle, ctx.globalAlpha)
+  ctx.arc = (...args) => log('arc')(...args, ctx.fillStyle, ctx.strokeStyle, ctx.lineWidth, ctx.globalAlpha)
+  ctx.stroke = () => log('stroke')(ctx.strokeStyle, ctx.lineWidth, ctx.globalAlpha)
+  ctx.createRadialGradient = () => ({ addColorStop() {} })
+  const fakeView = {
+    devicePixelRatio: 1, performance: { now: () => clock },
+    requestAnimationFrame(fn) { frames.set(++seq, fn); return seq },
+    cancelAnimationFrame(id) { frames.delete(id) },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    addEventListener: (n, fn) => winListeners.set(n, fn), removeEventListener: n => winListeners.delete(n),
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    getComputedStyle: () => ({ getPropertyValue: () => '', backgroundColor: '' }),
+  }
+  const fakeDoc = {
+    defaultView: fakeView,
+    documentElement: { getAttribute: () => null, setAttribute() {}, classList: { contains: () => false } },
+    body: { getAttribute: () => null, hasAttribute: () => false, classList: { contains: () => false } },
+  }
+  const fakeRoot = {
+    ownerDocument: fakeDoc, parentElement: null, getRootNode: () => null,
+    getAttribute: () => null, setAttribute() {}, removeAttribute() {},
+    classList: { contains: () => false }, querySelector: () => null,
+  }
+  const fakeCanvas = {
+    width: 1000, height: 600, style: {}, ownerDocument: fakeDoc,
+    getBoundingClientRect: () => rect, getContext: () => ctx,
+    addEventListener: (n, fn) => listeners.set(n, fn), removeEventListener: n => listeners.delete(n),
+    setPointerCapture() {}, hasPointerCapture: () => false, releasePointerCapture() {}, focus() {},
+  }
+  const emit = (name, x, y, other = {}) => listeners.get(name)?.({ clientX: x, clientY: y, pointerId: 1, button: 0, preventDefault() {}, ...other })
+  const settle = () => {
+    for (let i = 0; frames.size && i < 8; i++) {
+      clock += 160
+      const pending = [...frames.values()]; frames.clear()
+      for (const fn of pending) fn(clock)
+    }
+  }
+  const lastArcPoints = () => {
+    const start = ctxCalls.findLastIndex(([op]) => op === 'setTransform')
+    const slice = start >= 0 ? ctxCalls.slice(start) : ctxCalls
+    const seen = []
+    for (const [op, x, y, r, a0, a1] of slice) {
+      if (op !== 'arc' || r < 3 || r > 8 || Math.abs((a1 - a0) - Math.PI * 2) > .05) continue
+      if (!seen.some(p => Math.hypot(p.x - x, p.y - y) < 5)) seen.push({ x, y })
+    }
+    return seen
+  }
+
+  // Custom React runner so rootRef and canvasRef are populated before mount effects run.
+  const hooks = []
+  let index, dirty, effects, layouts, props = { api: { read: async () => harbor3 } }, tree, seeded = false
+  const slot = create => hooks[index] ?? (hooks[index] = create())
+  const memo = (create, deps) => {
+    const i = index++, old = hooks[i]
+    if (old && deps.length === old.deps.length && deps.every((d, j) => Object.is(d, old.deps[j]))) return old.value
+    const value = create(); hooks[i] = { deps, value }; return value
+  }
+  const effect = (queue, run, deps) => {
+    const s = slot(() => ({})); index++
+    if (deps && s.deps && deps.every((d, i) => Object.is(d, s.deps[i]))) return
+    queue.push(() => { s.cleanup?.(); s.deps = deps; s.cleanup = run() })
+  }
+  const ReactMock = {
+    createElement: (type, p, ...children) => ({ type, props: p || {}, children }),
+    Fragment: Symbol('Fragment'), useMemo: memo, useCallback: (fn, deps) => memo(() => fn, deps),
+    useEffect: (fn, deps) => effect(effects, fn, deps), useLayoutEffect: (fn, deps) => effect(layouts, fn, deps),
+    useRef(value) { const ref = slot(() => ({ current: value })); index++; return ref },
+    useState(init) {
+      const s = slot(() => ({ value: typeof init === 'function' ? init() : init })); index++
+      return [s.value, update => { const next = typeof update === 'function' ? update(s.value) : update; dirty ||= !Object.is(next, s.value); s.value = next }]
+    },
+  }
+  const Graph = createGraphPage(ReactMock)
+  const render = (next = {}) => {
+    props = { ...props, ...next }
+    for (let i = 0; i < 12; i++) {
+      index = 0; layouts = []; effects = []; dirty = false
+      tree = Graph(props)
+      if (!seeded) {
+        seeded = true
+        tree.props.ref.current = fakeRoot
+        const canvasNode = find(tree, n => n.type === 'canvas')
+        if (canvasNode?.props?.ref) canvasNode.props.ref.current = fakeCanvas
+      }
+      for (const run of [...layouts, ...effects]) run()
+      if (!dirty) return tree
+    }
+    throw new Error('GraphPage did not settle')
+  }
+  const waitReady = async (t = render()) => {
+    t = render()
+    await tick(); t = render()
+    return t
+  }
+
+  // 1. Clicking + 新建 from entry view must still mount the create inspector panel.
+  let t = render()
+  byClass(t, 'em-atlas-create').props.onClick()
+  t = render()
+  const createInspector = byClass(t, 'em-atlas-inspector')
+  assert.ok(createInspector, 'create inspector renders on entry view')
+  assert.equal(createInspector.children[0].props.selection.type, 'create')
+  // Cancel/close create before entering chart.
+  createInspector.children[0].props.onClose()
+  t = render()
+  assert.equal(byClass(t, 'em-atlas-inspector').props['data-open'], false)
+  await new Promise(r => setTimeout(r, 220))
+  t = render()
+  assert.equal(byClass(t, 'em-atlas-inspector'), undefined)
+
+  // 2. Enter Harbor galaxy (3 atoms: 2, 3, 4) and discover star coordinates from painted cores.
+  t = render({ intent: { seq: 1, project: { id: 2, name: 'Harbor' } } })
+  await tick(); t = render()
+  settle()
+  const starPts = lastArcPoints()
+  assert.equal(starPts.length, 3, `expected 3 painted focus stars, got ${starPts.length}`)
+
+  const previewNode = cur => find(cur, n => n.type?.name === 'StarPreview')
+  const previewInfo = cur => {
+    const node = previewNode(cur)
+    if (!node) return null
+    if (node.props.previewRef && !node.props.previewRef.current) {
+      node.props.previewRef.current = { offsetHeight: 120 }
+    }
+    return node.props.atom?.id ?? null
+  }
+  const idAt = pt => {
+    emit('pointermove', pt.x, pt.y); settle()
+    t = render()
+    return previewInfo(t)
+  }
+  const seedPreview = cur => {
+    const node = previewNode(cur)
+    if (node?.props?.previewRef && !node.props.previewRef.current) node.props.previewRef.current = { offsetHeight: 120 }
+  }
+  seedPreview(t)
+  const byId = new Map()
+  for (const pt of starPts) {
+    const id = idAt(pt)
+    if (id) byId.set(id, pt)
+  }
+  assert.equal(byId.size, 3, `all 3 Harbor atoms should be hover-discoverable, got [${[...byId.keys()]}]`)
+
+  // Hover atom 2 -> right-docked preview shows #2, no inspector.
+  const p2 = byId.get(2)
+  emit('pointermove', p2.x, p2.y); settle()
+  t = render()
+  assert.equal(previewInfo(t), 2)
+  assert.equal(byClass(t, 'em-atlas-inspector'), undefined, 'no inspector before click')
+
+  // Click atom 2 -> preview disappears, inspector opens with morph expand.
+  emit('pointerdown', p2.x, p2.y); emit('pointerup', p2.x, p2.y); settle()
+  t = render()
+  assert.equal(previewInfo(t), null, 'preview hides while inspector is open')
+  const inspector2 = byClass(t, 'em-atlas-inspector')
+  assert.ok(inspector2)
+  assert.equal(inspector2.children[0].props.selection.id, 2)
+  assert.equal(inspector2.props['data-morph'], 'expand', 'clicking preview expands from measured height')
+
+  // Hover atom 3 while #2 is open -> NO preview, left compare panel shows #3.
+  const p3 = byId.get(3)
+  emit('pointermove', p3.x, p3.y); settle()
+  t = render()
+  assert.equal(previewNode(t), undefined, 'no standalone preview while inspector is open')
+  const compare3 = byClass(t, 'em-atlas-compare')
+  assert.ok(compare3, 'hovering another star opens left compare panel')
+  assert.equal(compare3.children[0].props.selection.id, 3)
+  assert.equal(compare3.props['data-open'], true)
+  assert.equal(byClass(t, 'em-atlas-inspector').children[0].props.selection.id, 2, 'primary stays #2')
+
+  // Click atom 3 -> swap: primary becomes #3, left compare becomes pinned #2.
+  emit('pointerdown', p3.x, p3.y); emit('pointerup', p3.x, p3.y); settle()
+  t = render()
+  assert.equal(byClass(t, 'em-atlas-inspector').children[0].props.selection.id, 3, 'primary swaps to clicked #3')
+  assert.equal(byClass(t, 'em-atlas-compare').children[0].props.selection.id, 2, 'compare becomes old primary #2')
+  assert.equal(byClass(t, 'em-atlas-inspector').props['data-morph'], undefined, 'swap clears morph state')
+
+  // Move pointer away to empty space -> pinned swapped compare #2 STAYS open.
+  emit('pointermove', 40, 40); settle()
+  t = render()
+  assert.equal(byClass(t, 'em-atlas-compare').children[0].props.selection.id, 2)
+  assert.equal(byClass(t, 'em-atlas-compare').props['data-open'], true, 'swapped left panel stays pinned after hover leaves')
+
+  // Hover a third star #4 -> compare switches to #4; move away without clicking -> compare closes.
+  const p4 = byId.get(4)
+  emit('pointermove', p4.x, p4.y); settle()
+  t = render()
+  assert.equal(byClass(t, 'em-atlas-compare').children[0].props.selection.id, 4)
+  emit('pointermove', 40, 40); settle()
+  t = render()
+  assert.equal(byClass(t, 'em-atlas-compare').props['data-open'], false, 'hovering a third star clears pinned swap so it closes on leave')
+
+  // Close primary inspector -> clears selection and compare cleanly.
+  byClass(t, 'em-atlas-inspector').children[0].props.onClose()
+  t = render()
+  assert.equal(byClass(t, 'em-atlas-inspector').props['data-open'], false)
+  assert.equal(byClass(t, 'em-atlas-compare').props['data-open'], false)
+  await new Promise(r => setTimeout(r, 220))
+  t = render()
+  assert.equal(byClass(t, 'em-atlas-compare'), undefined)
+
+  byId.clear()
+  emit('pointerleave')
+  settle()
+})
