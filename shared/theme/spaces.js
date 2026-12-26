@@ -134,6 +134,7 @@ const EN = {
   待审核:'Review', 整理记录:'Run history', 待确认:'Pending review', 待决定:'To decide', 全部待审:'All pending',
   '梦境整理已开启':'Dreaming on', '已是最新':'Up to date', '条待整理':'to organize', '梦境整理已关闭':'Dreaming off', '未配置模型':'Model not configured',
   条待审核:'to review', 目标项目:'Project', 改动内容:'Change', 来源事件:'Source events', 暂无来源事件:'No source events', 详情:'Details',
+  全文编辑:'Full-doc edit', 字:'chars',
   整理新增:'Organize new', 整理中:'Organizing…', 已整理新增:'New changes organized', 没有待整理的新内容:'No new changes to organize',
   梦境整理未开启:'Dreaming is off', 档案未启用:'Archive is not enabled', 已有整理任务正在运行:'A run is already in progress',
   当前无法整理:'Cannot organize right now', 整理未完成:'Organize failed', 驳回:'Reject', 已驳回:'Rejected', 驳回并让模型重改:'Reject & ask model to revise',
@@ -1096,6 +1097,22 @@ function createSpaces(React) {
               h('pre', { className:'ems-dream-diff ems-conversation-args' }, conversationArguments(toolCall))))) : null)
       })) : h('div', { className:'ems-conversation-empty ems-dim' }, t(loading ? '加载对话中…' : '暂无对话记录')))
   }
+  function renderUnifiedDiff(diffText) {
+    const raw = String(diffText || '')
+    if (!raw.trim()) return null
+    const lines = raw.split('\n')
+    return h('pre', { className:'ems-dream-diff ems-dream-doc-diff', 'data-dream-doc-diff':'' },
+      lines.map((line, idx) => {
+        const cls = line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@')
+          ? 'ems-dream-diff-line ems-dream-diff-hunk'
+          : line.startsWith('+')
+            ? 'ems-dream-diff-line ems-dream-diff-add'
+            : line.startsWith('-')
+              ? 'ems-dream-diff-line ems-dream-diff-del'
+              : 'ems-dream-diff-line'
+        return h('span', { key:idx, className:cls }, `${line}\n`)
+      }))
+  }
   function ClaimDialog({ claimId, api, t, locale, notify, close, onChanged, startRevise = false }) {
     const view = useResource(api, `dream/claims/${claimId}`)
     const [busy, setBusy] = useState(false)
@@ -1193,9 +1210,15 @@ function createSpaces(React) {
         claim ? h(React.Fragment, null,
           h('div', { className:'ems-chips' },
             h(DreamStatus, { status:claim.status, t }),
-            dim(`${claim.scope}${claim.project ? ` · ${claim.project}` : ''} · ${claim.file}${claim.section ? ` / ${claim.section}` : ''}`, { className:'ems-dim ems-mono' }),
-            dim(`${t('版本')} ${claim.version}`, { className:'ems-dim ems-mono' })),
-          h('div', { className:'ems-dream-text', 'data-dream-claim-text':claim.id }, claim.text || '—'),
+            dim(claim.doc_edit || claim.section === '__doc__'
+              ? `${claim.scope}${claim.project ? ` · ${claim.project}` : ''} · ${claim.file} · ${t('全文编辑')}`
+              : `${claim.scope}${claim.project ? ` · ${claim.project}` : ''} · ${claim.file}${claim.section ? ` / ${claim.section}` : ''}`, { className:'ems-dim ems-mono' }),
+            dim(`${t('版本')} ${claim.version}`, { className:'ems-dim ems-mono' }),
+            (claim.doc_edit || claim.section === '__doc__') && claim.after_chars !== undefined
+              ? dim(`${claim.before_chars ?? 0} → ${claim.after_chars} ${t('字')}`, { className:'ems-dim ems-mono' })
+              : null),
+          h('div', { className:'ems-dream-text', 'data-dream-claim-text':claim.id }, claim.reason || claim.text || '—'),
+          (claim.doc_edit || claim.section === '__doc__') && claim.diff ? renderUnifiedDiff(claim.diff) : null,
           h('div', { className:'ems-edit-actions' },
             reviewable ? button(t('确认此版本'), { className:'ems-button strong', disabled:busy, 'data-claim-confirm':'', onClick:() => runAction('confirm', { version:claim.version }, '已确认') }) : null,
             reviewable && !rejecting ? button(t('驳回'), { disabled:busy, 'data-claim-reject':'', onClick:() => { setActionError(''); setRejecting(true); setRejectReason('') } }) : null,
@@ -1566,18 +1589,25 @@ function createSpaces(React) {
                     } }))) : null,
             claims.length ? h('div', { className:'ems-dream-list ems-dream-review-list', ...claimGlide.container }, claimGlide.pill, claims.map((claim, idx) => {
               const target = claim.scope === '*' ? t('全局偏好') : (claim.project || claim.scope || t('项目'))
-              const place = claim.file ? `${claim.project || claim.scope || t('项目')} / ${claim.file}${claim.section ? ` / ${claim.section}` : ''}` : target
+              const isDocEdit = Boolean(claim.doc_edit || claim.section === '__doc__')
+              const place = isDocEdit
+                ? `${claim.project || claim.scope || t('项目')} / ${claim.file || ''} · ${t('全文编辑')}`
+                : (claim.file ? `${claim.project || claim.scope || t('项目')} / ${claim.file}${claim.section ? ` / ${claim.section}` : ''}` : target)
               const evidence = (claim.evidence || []).map(item => `#${item.event_id}`).filter(label => label !== '#undefined')
               const reviewable = ['pending', 'candidate', 'proposed'].includes(claim.status)
-              return h('div', { key:claim.id, className:'ems-dream-row ems-dream-claim ems-dream-claim-row', 'data-claim-id':claim.id, style:{ '--ems-n':idx } },
+              return h('div', { key:claim.id, className:'ems-dream-row ems-dream-claim ems-dream-claim-row', 'data-claim-id':claim.id, 'data-doc-edit':isDocEdit ? 'true' : undefined, style:{ '--ems-n':idx } },
                 h('div', { className:'ems-dream-row-main' },
                   h(DreamStatus, { status:claim.status, t }),
                   h('strong', null, target),
                   h('span', { className:'ems-dim ems-mono' }, place),
                   dim(guardDate(claim.updated_ts, locale), { className:'ems-dim ems-mono' })),
-                h('div', { className:'ems-dream-row-text', 'data-dream-claim-text':claim.id }, claim.text || ''),
+                h('div', { className:'ems-dream-row-text', 'data-dream-claim-text':claim.id }, (isDocEdit ? (claim.reason || claim.text) : claim.text) || ''),
+                isDocEdit && claim.diff ? renderUnifiedDiff(claim.diff) : null,
                 h('div', { className:'ems-dream-row-foot' },
                   dim(`${t('来源事件')} · ${evidence.length ? evidence.join(' ') : t('暂无来源事件')}`, { className:'ems-dim ems-mono' }),
+                  isDocEdit && claim.after_chars !== undefined
+                    ? dim(`${claim.before_chars ?? 0} → ${claim.after_chars} ${t('字')}`, { className:'ems-dim ems-mono' })
+                    : null,
                   dim(`${t('版本')} v${claim.version}`, { className:'ems-dim ems-mono' })),
                 h('div', { className:'ems-dream-row-actions' },
                   button(t('确认'), { className:'ems-button strong', disabled:reviewBusy || !reviewable, 'data-claim-confirm':'', onClick:event => actClaim(claim, 'confirm', null, event.currentTarget) }),

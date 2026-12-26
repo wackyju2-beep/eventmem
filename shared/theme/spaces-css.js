@@ -459,6 +459,11 @@ button.ems-dream-row:hover {border-color:var(--em-border-hover); transform:trans
 .ems-dream-check {display:flex; align-items:center; gap:7px; cursor:pointer}
 .ems-dream-check input {width:16px; height:16px; accent-color:var(--em-primary-bg)}
 .ems-dream-diff {margin:0; padding:9px 10px; border-radius:10px; background:var(--ems-inset); border:1px solid var(--em-border); font:11px/1.55 var(--em-mono); white-space:pre-wrap; overflow-wrap:anywhere; max-height:220px; overflow:auto}
+.ems-dream-doc-diff {max-height:320px; padding:8px 0}
+.ems-dream-diff-line {display:block; padding:0 10px; white-space:pre-wrap; overflow-wrap:anywhere}
+.ems-dream-diff-add {background:color-mix(in srgb,var(--em-success,#2f9e44) 16%,transparent); color:var(--em-success,#2b8a3e)}
+.ems-dream-diff-del {background:color-mix(in srgb,var(--em-danger,#e03131) 15%,transparent); color:var(--em-danger,#c92a2a)}
+.ems-dream-diff-hunk {color:var(--em-text-secondary); opacity:0.85}
 .ems-dream-edit {display:grid; gap:4px; font-weight:600; margin-top:4px}
 .ems-dream-peek {margin-top:8px}
 .ems-dream-points {margin:6px 0 10px; padding-left:18px; display:grid; gap:4px; line-height:1.55}

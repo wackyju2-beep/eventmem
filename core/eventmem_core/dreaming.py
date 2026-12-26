@@ -33,9 +33,16 @@ FILE_SECTIONS = {
     SUMMARY_FILE: ("summary",),
     CONTEXT_FILE: ("context", "facts", "decisions", "constraints", "open", "other"),
 }
+DOC_SECTION = "__doc__"
 DEFAULT_SECTION = {USER_FILE: "preferences", CONTEXT_FILE: "context", SUMMARY_FILE: "summary"}
 ACTIVE_STATUSES = ("pending", "human_confirmed", "deep_verified")
-OPS = ("ADD", "REINFORCE", "REFINE", "SUPERSEDE", "CHALLENGE", "RETIRE")
+OPS = ("ADD", "REINFORCE", "REFINE", "SUPERSEDE", "CHALLENGE", "RETIRE", "EDIT_DOC")
+COLD_DOC_CHARS = 300
+TARGET_DOC_CHARS = {
+    CONTEXT_FILE: 2400,
+    USER_FILE: 3000,
+    SUMMARY_FILE: FrontMemory.MAX_SUMMARY_CHARS,
+}
 
 _CORRECTION_CUES = (
     "纠正", "更正", "改回", "不是", "而是", "改为", "不再", "别再", "不要", "取消",
@@ -942,6 +949,8 @@ class DreamingEngine:
                     key = (str(claim["scope"]), str(claim["file"]))
                     if key not in working:
                         continue
+                    if claim.get("section") == DOC_SECTION:
+                        continue
                     if cid in delete_set:
                         try:
                             working[key] = _remove_item_line(
@@ -1126,7 +1135,20 @@ class DreamingEngine:
             raw = self._read_raw(scope, file)
             items = _parse_items(raw, file)
             claims = self.store.dream_claim_list(scope=scope, file=file)
-            unmatched = [c for c in claims if c["status"] in (*ACTIVE_STATUSES, "proposed")]
+            doc_claims = [c for c in claims if c.get("section") == DOC_SECTION]
+            for dclaim in doc_claims:
+                if dclaim.get("status") == "pending":
+                    _ch, payload = self._latest_doc_edit_change(str(dclaim["id"]))
+                    after_sha = str(payload.get("after_sha") or "")
+                    if after_sha and _sha(raw) != after_sha:
+                        self.store.dream_claim_update(
+                            str(dclaim["id"]), status="detached", detached_ts=now,
+                            updated_ts=now, last_run_id=run_id)
+                        counts["detached"] += 1
+            unmatched = [
+                c for c in claims
+                if c.get("section") != DOC_SECTION and c["status"] in (*ACTIVE_STATUSES, "proposed")
+            ]
             used: set[str] = set()
             for item in items:
                 match = None
@@ -1457,18 +1479,52 @@ class DreamingEngine:
         detail = json.dumps(payload, ensure_ascii=False, default=str) if payload else ""
         return f"- {prefix}{kind} {id_s}{detail}".rstrip()
 
+    def _latest_doc_edit_change(self, claim_id: str) -> tuple[Optional[dict[str, Any]], dict[str, Any]]:
+        changes = self.store.dream_changes_claim(claim_id)
+        for change in reversed(changes):
+            if str(change.get("operation") or "").upper() == "EDIT_DOC":
+                return change, _change_payload(change)
+        return None, {}
+
+    @classmethod
+    def _doc_budget_line(cls, file_name: str, raw: str) -> str:
+        chars = len(raw.strip())
+        target = int(TARGET_DOC_CHARS.get(file_name, 2400))
+        if chars < COLD_DOC_CHARS:
+            mode = "cold start — capture core rules, templates, and stable facts promptly"
+        elif chars < int(target * 0.75):
+            mode = "moderate — only add durable cross-task facts; prefer merging/condensing over duplicating"
+        else:
+            mode = (
+                "near/at capacity — STRICT REPLACEMENT MODE: do NOT grow the document; "
+                "new info must displace, merge, or condense existing text, or return {\"intents\": []}"
+            )
+        return f"### {file_name} ({chars} / {target} chars — {mode})"
+
     @classmethod
     def _render_incremental_user(cls, scope: str, changes: list[dict[str, Any]],
                                  claims: list[dict[str, Any]],
-                                 index_claims: Optional[list[dict[str, Any]]] = None) -> str:
+                                 index_claims: Optional[list[dict[str, Any]]] = None,
+                                 documents: Optional[Mapping[str, str]] = None) -> str:
         scope_label = "global" if scope == "*" else scope
         lines: list[str] = [
             "Process the unprocessed changes below. Return ONLY JSON intents.",
             "",
             f"## Scope: {scope_label}",
+        ]
+        if documents is not None:
+            lines.extend(["", "## Current Documents"])
+            for file_name, raw in documents.items():
+                text = str(raw or "")
+                lines.append(cls._doc_budget_line(str(file_name), text))
+                lines.append("```markdown")
+                if text:
+                    lines.append(text.rstrip("\n"))
+                lines.append("```")
+        lines.extend([
             "",
             "## Current Claims",
-        ]
+        ])
         if not claims:
             lines.append("*(none)*")
         else:
@@ -1523,6 +1579,9 @@ class DreamingEngine:
         if add_section not in FILE_SECTIONS[add_file]:
             add_section = FILE_SECTIONS[add_file][0]
         examples = [
+            {"operation": "EDIT_DOC", "file": add_file,
+             "content": "# full updated markdown document", "evidence": [1],
+             "reason": "why this update is worth front-memory space"},
             {"operation": "ADD", "file": add_file, "section": add_section,
              "text": "one-line belief", "evidence": [1], "reason": "why"},
             {"operation": "REINFORCE", "claim_id": "clm_...", "base_version": 1,
@@ -1550,16 +1609,21 @@ class DreamingEngine:
             "Front memory admission standard:\n"
             "- Managed Markdown files are concise, durable front memory injected into future "
             "sessions — NOT a log of every event. Specific task details stay in event recall.\n"
-            "- Most routine events need no change: return {\"intents\": []} unless an event "
-            "corrects/updates/retires an existing claim or establishes a reusable, cross-task "
-            "project rule, pitfall, stable fact, or explicit user preference.\n"
-            "- Do NOT ADD one-off subtask results, per-task numbers, drafts, or subtask-level "
-            "open tails. When a finding refines or extends an existing claim, prefer REFINE/SUPERSEDE "
-            "over ADD; if an existing claim is a stale one-off subtask note, propose RETIRE.\n"
-            "- When ADD is truly needed on a file that already has headings, prefer an existing "
-            "heading shown under '## Current Claims' to keep document structure unified; otherwise "
-            "use an allowed section enum.\n"
+            "- Default to {\"intents\": []}. Routine troubleshooting, source-code symbols/function "
+            "names, temporary scripts, and one-off task numbers stay in event recall.\n"
+            "- Only edit when an event corrects/updates/retires an existing belief or establishes a "
+            "reusable, cross-task project rule, template, pitfall, stable fact, or explicit user "
+            "preference.\n"
+            "- When a document truly needs an update, prefer EDIT_DOC with "
+            "{\"operation\": \"EDIT_DOC\", \"file\": ..., \"content\": \"<full updated markdown>\", "
+            "\"evidence\": [...], \"reason\": \"...\"}.\n"
+            "- Respect the document budget shown under '## Current Documents': on saturated "
+            "documents, merge/condense/remove stale details instead of expanding; if an update is "
+            "not worth displacing existing space, return {\"intents\": []}.\n"
+            "- Keep existing headings when possible; preserve unrelated durable facts verbatim.\n"
             "Mechanics:\n"
+            "- EDIT_DOC must include a valid managed 'file', full 'content' string, non-empty "
+            "in-scope 'evidence' event ids, and a concise 'reason'.\n"
             "- ADD must include a valid 'section' (an existing heading of the file or an allowed enum). "
             "Every modification of an existing "
             "claim must include its exact current 'base_version' and at least one event_id "
@@ -1567,7 +1631,7 @@ class DreamingEngine:
             "proposed deletion and will not delete immediately. Human-confirmed preferences "
             "may only be overwritten automatically when new evidence contains an explicit "
             "user correction or a first-person long-term preference; otherwise propose a "
-            "refinement.\n"
+            "refinement/candidate.\n"
             f"Intent examples: {json.dumps(examples, ensure_ascii=False)}"
         )
 
@@ -1632,6 +1696,7 @@ class DreamingEngine:
     def _validate_intents(self, intents: list[dict[str, Any]], scope: str) -> list[dict[str, Any]]:
         parsed: list[dict[str, Any]] = []
         touched_claims: set[str] = set()
+        touched_doc_files: set[str] = set()
         for intent in intents:
             op = str(intent.get("operation") or "").upper()
             if op not in OPS:
@@ -1640,7 +1705,27 @@ class DreamingEngine:
             if project not in (None, "") and str(project) != scope:
                 raise DreamValidationError("intent target project is outside the dreaming scope")
             item: dict[str, Any] = {"operation": op, "reason": str(intent.get("reason") or "")}
-            if op == "ADD":
+            if op == "EDIT_DOC":
+                file = str(intent.get("file") or intent.get("target") or "")
+                file = {"preferences": USER_FILE, "context": CONTEXT_FILE, "summary": SUMMARY_FILE}.get(file, file)
+                if file not in self._files(scope):
+                    raise DreamValidationError("EDIT_DOC file is outside the dreaming scope")
+                if file in touched_doc_files:
+                    raise DreamValidationError("EDIT_DOC cannot target the same file more than once in one batch")
+                touched_doc_files.add(file)
+                raw_content = intent.get("content")
+                if raw_content is None:
+                    raw_content = intent.get("text")
+                if not isinstance(raw_content, str):
+                    raise DreamValidationError("EDIT_DOC requires a string content")
+                content = raw_content.replace("\r\n", "\n").replace("\r", "\n")
+                if file == SUMMARY_FILE:
+                    content = _clean_line(content)
+                    if len(content) > FrontMemory.MAX_SUMMARY_CHARS:
+                        raise DreamValidationError("summary is too long")
+                evidence = self._evidence_ids(intent, scope, required=True)
+                item.update({"file": file, "content": content, "evidence": evidence})
+            elif op == "ADD":
                 file = str(intent.get("file") or intent.get("target") or "")
                 file = {"preferences": USER_FILE, "context": CONTEXT_FILE, "summary": SUMMARY_FILE}.get(file, file)
                 if file not in self._files(scope):
@@ -1764,6 +1849,88 @@ class DreamingEngine:
         candidate_index: dict[tuple[str, str, str], dict[str, Any]] = {}
         for item in parsed:
             op = item["operation"]
+            if op == "EDIT_DOC":
+                file = item["file"]
+                current_raw = raw_for(file)
+                content = str(item["content"])
+                if file == SUMMARY_FILE:
+                    trailing = "\n" if current_raw.endswith("\n") or current_raw == "" else ""
+                    new_raw = (content + trailing) if content else ""
+                else:
+                    new_raw = content if (not content or content.endswith("\n")) else (content + "\n")
+                if new_raw.strip() == current_raw.strip():
+                    continue
+                diff = self._latest_diff(current_raw, new_raw)
+                if not diff.strip():
+                    continue
+                self._validate_raw(scope, file, new_raw)
+                evidence = item["evidence"]
+                reason = str(item["reason"] or "").strip() or f"更新 {file}"
+                restricted = False
+                if file == USER_FILE:
+                    has_confirmed = any(
+                        c.get("status") == "human_confirmed"
+                        for c in self.store.dream_claim_list(scope=scope, file=file)
+                    )
+                    restricted = bool(current_raw.strip() or has_confirmed)
+                if restricted:
+                    ev_events = []
+                    for eid in evidence:
+                        ev = self.store.get_event(eid)
+                        if ev is not None:
+                            ev_events.append(dict(ev, viewpoint=self.store.dream_event_viewpoint(int(eid))))
+                    if _has_temporary_cue(ev_events) or not (
+                            _has_correction(ev_events)
+                            or _is_explicit_user_preference(ev_events)):
+                        idem = "doc_candidate:" + hashlib.sha256(json.dumps(
+                            [scope, file, _sha(current_raw), _sha(new_raw), sorted(evidence)],
+                            ensure_ascii=False
+                        ).encode("utf-8")).hexdigest()
+                        plans.append({
+                            "kind": "doc_candidate", "file": file, "cid": "clm_" + uuid.uuid4().hex[:12],
+                            "before_text": current_raw, "after_text": new_raw,
+                            "before_sha": _sha(current_raw), "after_sha": _sha(new_raw),
+                            "diff": diff, "reason": reason, "evidence": evidence, "idem": idem,
+                        })
+                        continue
+                working[file] = new_raw
+                existing_pending = next(
+                    (c for c in reversed(self.store.dream_claim_list(
+                        scope=scope, file=file, statuses=("pending",)))
+                     if c.get("section") == DOC_SECTION),
+                    None,
+                )
+                if existing_pending is not None:
+                    old_change, old_payload = self._latest_doc_edit_change(str(existing_pending["id"]))
+                    orig_before_text = str(old_payload.get("before_text", current_raw))
+                    orig_before_sha = str(old_payload.get("before_sha") or _sha(orig_before_text))
+                    combined_diff = self._latest_diff(orig_before_text, new_raw)
+                    idem = "doc_edit:" + hashlib.sha256(json.dumps(
+                        [scope, file, str(existing_pending["id"]), int(existing_pending["version"]) + 1,
+                         _sha(new_raw), sorted(evidence)],
+                        ensure_ascii=False
+                    ).encode("utf-8")).hexdigest()
+                    plans.append({
+                        "kind": "doc_edit_update", "file": file, "claim": existing_pending,
+                        "cid": str(existing_pending["id"]),
+                        "new_version": int(existing_pending["version"]) + 1,
+                        "old_change_id": int(old_change["id"]) if old_change and old_change.get("status") == "pending_confirmation" else None,
+                        "before_text": orig_before_text, "after_text": new_raw,
+                        "before_sha": orig_before_sha, "after_sha": _sha(new_raw),
+                        "diff": combined_diff, "reason": reason, "evidence": evidence, "idem": idem,
+                    })
+                else:
+                    idem = "doc_edit:" + hashlib.sha256(json.dumps(
+                        [scope, file, _sha(current_raw), _sha(new_raw), sorted(evidence)],
+                        ensure_ascii=False
+                    ).encode("utf-8")).hexdigest()
+                    plans.append({
+                        "kind": "doc_edit_add", "file": file, "cid": "clm_" + uuid.uuid4().hex[:12],
+                        "before_text": current_raw, "after_text": new_raw,
+                        "before_sha": _sha(current_raw), "after_sha": _sha(new_raw),
+                        "diff": diff, "reason": reason, "evidence": evidence, "idem": idem,
+                    })
+                continue
             if op == "ADD":
                 file = item["file"]
                 current_raw = raw_for(file)
@@ -1915,6 +2082,99 @@ class DreamingEngine:
         try:
             for plan in plans:
                 kind = plan["kind"]
+                if kind == "doc_edit_add":
+                    cid = plan["cid"]
+                    self._insert_claim(
+                        scope=scope, file=plan["file"], section=DOC_SECTION,
+                        text=plan["reason"], status="pending", now=now, run_id=run_id,
+                        source="dream_doc_edit", reason=plan["reason"], base_version=None,
+                        evidence=plan["evidence"], claim_id=cid,
+                    )
+                    change_id = self.store.dream_change_add(
+                        idempotency_key=plan["idem"], claim_id=cid, run_id=run_id,
+                        operation="EDIT_DOC", status="pending_confirmation",
+                        target_version=1, evidence_ids=plan["evidence"],
+                        reason=plan["reason"],
+                        payload={
+                            "scope": scope, "file": plan["file"],
+                            "before_text": plan["before_text"], "after_text": plan["after_text"],
+                            "before_sha": plan["before_sha"], "after_sha": plan["after_sha"],
+                            "diff": plan["diff"], "reason": plan["reason"],
+                        },
+                        created_ts=now,
+                    )
+                    results.append({"operation": "EDIT_DOC", "claim_id": cid,
+                                    "status": "pending", "change_id": change_id})
+                    applied += 1
+                    continue
+                if kind == "doc_edit_update":
+                    claim = plan["claim"]
+                    check_claim_version(claim)
+                    cid = plan["cid"]
+                    new_version = int(plan["new_version"])
+                    merged_evidence = sorted(
+                        {int(r["event_id"]) for r in self.store.dream_evidence_claim(cid)}
+                        | {int(e) for e in plan["evidence"]}
+                    )
+                    update_relations = {int(e): "support" for e in merged_evidence}
+                    self.store.dream_claim_update(
+                        cid, text=plan["reason"], text_sha=_sha(plan["reason"]),
+                        status="pending", version=new_version, updated_ts=now,
+                        last_run_id=run_id,
+                    )
+                    self.store.dream_version_add(
+                        cid, new_version, plan["reason"], "pending", created_ts=now,
+                        run_id=run_id, reason=plan["reason"],
+                        base_version=int(claim["version"]),
+                        evidence=_relations_evidence(update_relations),
+                    )
+                    self.store.dream_evidence_sync(cid, new_version, update_relations)
+                    if plan.get("old_change_id") is not None:
+                        self.store.dream_change_resolve(
+                            int(plan["old_change_id"]), "superseded", ts=now)
+                    change_id = self.store.dream_change_add(
+                        idempotency_key=plan["idem"], claim_id=cid, run_id=run_id,
+                        operation="EDIT_DOC", status="pending_confirmation",
+                        target_version=new_version, evidence_ids=merged_evidence,
+                        reason=plan["reason"],
+                        payload={
+                            "scope": scope, "file": plan["file"],
+                            "before_text": plan["before_text"], "after_text": plan["after_text"],
+                            "before_sha": plan["before_sha"], "after_sha": plan["after_sha"],
+                            "diff": plan["diff"], "reason": plan["reason"],
+                        },
+                        created_ts=now,
+                    )
+                    results.append({"operation": "EDIT_DOC", "claim_id": cid,
+                                    "status": "pending", "version": new_version,
+                                    "change_id": change_id})
+                    applied += 1
+                    continue
+                if kind == "doc_candidate":
+                    cid = plan["cid"]
+                    self._insert_claim(
+                        scope=scope, file=plan["file"], section=DOC_SECTION,
+                        text=plan["reason"], status="candidate", now=now, run_id=run_id,
+                        source="dream_doc_edit_candidate", reason=plan["reason"],
+                        base_version=None, evidence=plan["evidence"], claim_id=cid,
+                    )
+                    change_id = self.store.dream_change_add(
+                        idempotency_key=plan["idem"], claim_id=cid, run_id=run_id,
+                        operation="EDIT_DOC", status="pending_confirmation",
+                        target_version=1, evidence_ids=plan["evidence"],
+                        reason=plan["reason"],
+                        payload={
+                            "scope": scope, "file": plan["file"],
+                            "before_text": plan["before_text"], "after_text": plan["after_text"],
+                            "before_sha": plan["before_sha"], "after_sha": plan["after_sha"],
+                            "diff": plan["diff"], "reason": plan["reason"],
+                        },
+                        created_ts=now,
+                    )
+                    results.append({"operation": "EDIT_DOC", "claim_id": cid,
+                                    "status": "candidate", "change_id": change_id})
+                    applied += 1
+                    continue
                 if kind == "add":
                     self._insert_claim(
                         scope=scope, file=plan["file"], section=plan["section"],
@@ -2124,7 +2384,8 @@ class DreamingEngine:
                                                         index_claims=index_claims)},
                         {"role": "user",
                          "content": self._render_incremental_user(
-                             scope, subset, full_claims, index_claims=index_claims)},
+                             scope, subset, full_claims, index_claims=index_claims,
+                             documents={f: snapshots.get(f, "") for f in self._files(scope)})},
                     ]
                     return msgs, full_claims
 
@@ -2255,18 +2516,6 @@ class DreamingEngine:
             return None
         latest = max(float(c["ts"]) for c in changes)
         oldest = min(float(c["ts"]) for c in changes)
-        if any(
-            _has_correction([
-                {
-                    "text": payload.get("text", ""),
-                    "viewpoint": payload.get("viewpoint", ""),
-                }
-            ])
-            for c in changes
-            for payload in (_change_payload(c),)
-        ):
-            return {"trigger": "explicit_correction", "changes": len(changes),
-                    "cursor": int(progress["cursor"])}
         threshold = max(1, int(self.policy.events_threshold or 30))
         if len(changes) >= threshold:
             return {"trigger": "threshold", "changes": len(changes), "cursor": int(progress["cursor"])}
@@ -2275,7 +2524,22 @@ class DreamingEngine:
             return {"trigger": "max_wait", "changes": len(changes), "cursor": int(progress["cursor"])}
         idle = float(self.policy.idle_minutes or 60.0) * 60.0
         if now - latest >= idle:
-            return {"trigger": "idle", "changes": len(changes), "cursor": int(progress["cursor"])}
+            primary_file = USER_FILE if scope == "*" else CONTEXT_FILE
+            if not self.front.enabled:
+                is_cold = True
+            else:
+                try:
+                    is_cold = len(self._read_raw(scope, primary_file).strip()) < COLD_DOC_CHARS
+                except Exception:  # noqa: BLE001
+                    is_cold = True
+            has_high_signal = any(
+                c.get("kind") == "event_forget"
+                or (c.get("kind") == "event_add"
+                    and str(_change_payload(c).get("kind") or "").strip() in ("决定", "教训"))
+                for c in changes
+            )
+            if is_cold or has_high_signal:
+                return {"trigger": "idle", "changes": len(changes), "cursor": int(progress["cursor"])}
         return None
 
     def maybe_run(self, *, now: Optional[float] = None, force: bool = False) -> dict[str, Any]:
@@ -2321,6 +2585,13 @@ class DreamingEngine:
         out["versions"] = self.store.dream_versions(claim_id)
         out["evidence"] = self.store.dream_evidence_claim(claim_id)
         out["changes"] = self.store.dream_changes_claim(claim_id)
+        if claim.get("section") == DOC_SECTION:
+            _ch, payload = self._latest_doc_edit_change(claim_id)
+            out["doc_edit"] = True
+            out["diff"] = str(payload.get("diff") or "")
+            out["reason"] = str(payload.get("reason") or "")
+            out["before_chars"] = len(str(payload.get("before_text") or ""))
+            out["after_chars"] = len(str(payload.get("after_text") or ""))
         out["claim"] = dict(claim)
         return out
 
@@ -2385,6 +2656,68 @@ class DreamingEngine:
                                          details={"version": int(claim["version"])})
             status = claim["status"]
             scope = claim["scope"]
+            if claim.get("section") == DOC_SECTION:
+                _ch, payload = self._latest_doc_edit_change(claim_id)
+                new_version = int(claim["version"]) + 1
+                relations = self._version_evidence_relations(claim_id, int(claim["version"]))
+                if status == "pending":
+                    ops = [
+                        {"op": "claim_update", "claim_id": claim_id, "fields": {
+                            "status": "human_confirmed", "confirmed_ts": now,
+                            "updated_ts": now, "version": new_version}},
+                        {"op": "version_add", "args": {
+                            "claim_id": claim_id, "version": new_version,
+                            "text": claim["text"], "status": "human_confirmed",
+                            "created_ts": now, "reason": "doc edit confirmed via API",
+                            "base_version": int(claim["version"]),
+                            "evidence": _relations_evidence(relations)}},
+                        {"op": "evidence_sync", "claim_id": claim_id,
+                         "version": new_version, "relations": relations},
+                        {"op": "resolve_claim_changes", "claim_id": claim_id,
+                         "status": "applied", "ts": now},
+                    ]
+                    self._execute_intent(
+                        kind="confirm", scope=scope, files=[],
+                        plan={"type": "ops", "ops": ops}, now=now, claim_id=claim_id,
+                    )
+                    return self.get_claim(claim_id) or {}
+                if status == "candidate":
+                    if not payload:
+                        raise DreamValidationError("doc edit candidate has no payload")
+                    before_sha = str(payload.get("before_sha") or "")
+                    after_text = str(payload.get("after_text") or "")
+                    with self._locked_front():
+                        raw = self._read_raw(scope, claim["file"])
+                        if before_sha and _sha(raw) != before_sha:
+                            raise DreamConflictError(
+                                "document changed since doc edit proposal",
+                                latest_diff=self._latest_diff(str(payload.get("before_text") or ""), raw),
+                                details={"file": claim["file"], "reason": "doc_changed"})
+                        self._validate_raw(scope, claim["file"], after_text)
+                        ops = [
+                            {"op": "claim_update", "claim_id": claim_id, "fields": {
+                                "status": "human_confirmed", "confirmed_ts": now,
+                                "updated_ts": now, "version": new_version}},
+                            {"op": "version_add", "args": {
+                                "claim_id": claim_id, "version": new_version,
+                                "text": claim["text"], "status": "human_confirmed",
+                                "created_ts": now, "reason": "doc edit candidate promoted via API",
+                                "base_version": int(claim["version"]),
+                                "evidence": _relations_evidence(relations)}},
+                            {"op": "evidence_sync", "claim_id": claim_id,
+                             "version": new_version, "relations": relations},
+                            {"op": "resolve_claim_changes", "claim_id": claim_id,
+                             "status": "applied", "ts": now},
+                        ]
+                        files = ([{"scope": scope, "file": claim["file"],
+                                   "before": raw, "after": after_text}]
+                                 if after_text != raw else [])
+                        self._execute_intent(
+                            kind="confirm", scope=scope, files=files,
+                            plan={"type": "ops", "ops": ops}, now=now, claim_id=claim_id,
+                        )
+                    return self.get_claim(claim_id) or {}
+                raise DreamValidationError(f"claim status {status!r} cannot be confirmed")
             if status == "pending":
                 new_version = int(claim["version"]) + 1
                 relations = self._version_evidence_relations(claim_id, int(claim["version"]))
@@ -2726,6 +3059,45 @@ class DreamingEngine:
             if status not in ("pending", "candidate", "proposed"):
                 raise DreamValidationError(f"claim status {status!r} cannot be rejected")
             note = str(reason or "").strip()[:500]
+            if claim.get("section") == DOC_SECTION:
+                _ch, payload = self._latest_doc_edit_change(claim_id)
+                if status == "pending":
+                    after_sha = str(payload.get("after_sha") or "")
+                    before_text = str(payload.get("before_text") or "")
+                    with self._locked_front():
+                        raw = self._read_raw(scope, file)
+                        if after_sha and _sha(raw) != after_sha:
+                            raise DreamConflictError(
+                                "external hand edit: document changed since EDIT_DOC",
+                                latest_diff=self._latest_diff(str(payload.get("after_text") or ""), raw),
+                                details={"file": file, "reason": "doc_changed"})
+                        self._validate_raw(scope, file, before_text)
+                        files = ([{"scope": scope, "file": file, "before": raw, "after": before_text}]
+                                 if before_text != raw else [])
+                        ops = [
+                            {"op": "claim_update", "claim_id": claim_id, "fields": {
+                                "status": "rejected", "updated_ts": now}},
+                            {"op": "resolve_claim_changes", "claim_id": claim_id,
+                             "status": "rejected", "ts": now},
+                        ]
+                        self._execute_intent(
+                            kind="reject", scope=scope, files=files,
+                            plan={"type": "ops", "ops": ops, "reason": note},
+                            now=now, claim_id=claim_id,
+                        )
+                else:
+                    ops = [
+                        {"op": "claim_update", "claim_id": claim_id, "fields": {
+                            "status": "rejected", "updated_ts": now}},
+                        {"op": "resolve_claim_changes", "claim_id": claim_id,
+                         "status": "rejected", "ts": now},
+                    ]
+                    self._execute_intent(
+                        kind="reject", scope=scope, files=[],
+                        plan={"type": "ops", "ops": ops, "reason": note},
+                        now=now, claim_id=claim_id,
+                    )
+                return self.get_claim(claim_id) or {}
             ops: list[dict[str, Any]] = []
             files: list[dict[str, Any]] = []
             if status == "pending":

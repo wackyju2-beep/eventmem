@@ -2367,17 +2367,37 @@ function renderDreamClaims({ force = false } = {}) {
         const rejectOpen = dreamRejectingClaimId === claimId;
         const rowBusy = busyNow && String(dreamClaimBusyKey).startsWith(`${claimId}:`);
         const disabled = busyNow || rowBusy ? "disabled" : "";
-        return `<div class="dream-claim-item${rowBusy ? " busy" : ""}" data-claim-id="${esc(claimId)}" data-claim-version="${esc(claim.version ?? "")}">
+        const isDocEdit = Boolean(claim.doc_edit || claim.section === "__doc__");
+        const placeLabel = isDocEdit
+          ? `${scope === "*" ? t("全局", "Global") : scope} / ${claim.file || ""} · ${t("全文编辑", "Full-doc edit")}`
+          : `${scope === "*" ? t("全局", "Global") : scope} / ${claim.file || ""} / ${claim.section || "summary"}`;
+        const charDelta = isDocEdit && claim.after_chars !== undefined
+          ? ` · ${claim.before_chars ?? 0} → ${claim.after_chars} ${t("字", "chars")}`
+          : "";
+        const diffHtml = isDocEdit && claim.diff
+          ? `<pre class="ems-dream-diff ems-dream-doc-diff" data-dream-doc-diff>${String(claim.diff).split("\n").map((line) => {
+              const cls = (line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@"))
+                ? "ems-dream-diff-line ems-dream-diff-hunk"
+                : line.startsWith("+")
+                  ? "ems-dream-diff-line ems-dream-diff-add"
+                  : line.startsWith("-")
+                    ? "ems-dream-diff-line ems-dream-diff-del"
+                    : "ems-dream-diff-line";
+              return `<span class="${cls}">${esc(line)}</span>`;
+            }).join("")}</pre>`
+          : "";
+        return `<div class="dream-claim-item${rowBusy ? " busy" : ""}" data-claim-id="${esc(claimId)}" data-claim-version="${esc(claim.version ?? "")}"${isDocEdit ? ' data-doc-edit="true"' : ""}>
           <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:4px">
             ${statusPill}
-            <span class="sub">${esc(scope === "*" ? t("全局", "Global") : scope)} / ${esc(claim.file || "")} / ${esc(claim.section || "summary")}</span>
+            <span class="sub">${esc(placeLabel)}</span>
             <span class="sub">${esc(claimId)}</span>
             <span class="sub">版本 v${esc(claim.version ?? "—")}</span>
             ${claim.project ? `<span class="sub">${esc(claim.project)}</span>` : ""}
             <span class="spacer"></span>
           </div>
-          <div><span data-dream-claim-text="${esc(claimId)}">${esc(claim.text || "")}</span></div>
-          <div class="sub" style="margin-top:4px">${esc(t("证据", "Evidence"))} ${(claim.evidence || []).length} · ${esc(t("版本", "Versions"))} ${(claim.versions || []).length}</div>
+          <div><span data-dream-claim-text="${esc(claimId)}">${esc((isDocEdit ? (claim.reason || claim.text) : claim.text) || "")}</span></div>
+          ${diffHtml}
+          <div class="sub" style="margin-top:4px">${esc(t("证据", "Evidence"))} ${(claim.evidence || []).length} · ${esc(t("版本", "Versions"))} ${(claim.versions || []).length}${esc(charDelta)}</div>
           <div class="ems-edit-actions dream-claim-actions" style="margin-top:8px">
             <button type="button" class="btn" data-claim-action="confirm" data-claim-confirm ${reviewable && !disabled ? "" : "disabled"}>${esc(t("确认", "Confirm"))}</button>
             <button type="button" class="btn" data-claim-action="reject" data-claim-reject ${reviewable && !disabled && !rejectOpen ? "" : "disabled"}>${esc(t("驳回", "Reject"))}</button>
@@ -2568,15 +2588,33 @@ function openDreamClaimModal(claimId, opts = {}) {
             ${ch.reason ? `<div class="sub">${esc(ch.reason)}</div>` : ""}
             ${ch.diff ? `<pre class="dream-diff">${esc(ch.diff)}</pre>` : ""}
           </div>`).join("") || `<div class="sub">—</div>`}</div>`;
+      const isDocEdit = Boolean(c.doc_edit || c.section === "__doc__");
+      const detailPlace = isDocEdit
+        ? `${c.scope === "*" ? t("全局", "Global") : (c.scope || "*")}${c.project ? ` · ${c.project}` : ""} / ${c.file || ""} · ${t("全文编辑", "Full-doc edit")}`
+        : `${c.scope === "*" ? t("全局", "Global") : (c.scope || "*")}${c.project ? ` · ${c.project}` : ""} / ${c.file || ""} / ${c.section || "summary"}`;
+      const detailDiffHtml = isDocEdit && c.diff
+        ? `<pre class="ems-dream-diff ems-dream-doc-diff" data-dream-doc-diff>${String(c.diff).split("\n").map((line) => {
+            const cls = (line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@"))
+              ? "ems-dream-diff-line ems-dream-diff-hunk"
+              : line.startsWith("+")
+                ? "ems-dream-diff-line ems-dream-diff-add"
+                : line.startsWith("-")
+                  ? "ems-dream-diff-line ems-dream-diff-del"
+                  : "ems-dream-diff-line";
+            return `<span class="${cls}">${esc(line)}</span>`;
+          }).join("")}</pre>`
+        : "";
       body.innerHTML = `
         ${state.actionError ? `<div class="archive-error ems-error" role="alert" data-claim-error style="margin-bottom:8px">${esc(state.actionError)}</div>` : ""}
         <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">
           <span class="pill ${dreamClaimStatusTone(status)}">${esc(dreamClaimStatusLabel(status))}</span>
-          <span class="sub">${esc(c.scope === "*" ? t("全局", "Global") : (c.scope || "*"))}${c.project ? ` · ${esc(c.project)}` : ""} / ${esc(c.file || "")} / ${esc(c.section || "summary")}</span>
+          <span class="sub">${esc(detailPlace)}</span>
           <span class="sub">${esc(c.id || claimId)}</span>
           <span class="sub">${esc(t("版本", "Version"))} ${esc(c.version ?? "—")}</span>
+          ${isDocEdit && c.after_chars !== undefined ? `<span class="sub">${esc(String(c.before_chars ?? 0))} → ${esc(String(c.after_chars))} ${esc(t("字", "chars"))}</span>` : ""}
         </div>
-        <div class="archive-doc ems-dream-text" data-dream-claim-text="${esc(c.id || claimId)}">${esc(c.text || "—")}</div>
+        <div class="archive-doc ems-dream-text" data-dream-claim-text="${esc(c.id || claimId)}">${esc((isDocEdit ? (c.reason || c.text) : c.text) || "—")}</div>
+        ${detailDiffHtml}
         <div class="ems-edit-actions row" style="margin-top:8px;flex-wrap:wrap">
           ${reviewable ? `<button type="button" class="btn primary" data-claim-action="confirm" data-claim-confirm ${state.busy ? "disabled" : ""}>${esc(t("确认此版本", "Confirm this version"))}</button>` : ""}
           ${reviewable && !state.rejectOpen ? `<button type="button" class="btn" data-claim-reject ${state.busy ? "disabled" : ""}>${esc(t("驳回", "Reject"))}</button>` : ""}

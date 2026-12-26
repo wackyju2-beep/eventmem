@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
 from eventmem_core.core import EventMem
 from eventmem_core.daemon import Daemon, make_server
 from eventmem_core.dream_llm import DreamingLLMError
+from eventmem_core.dreaming import dream_engine
 from eventmem_core.settings import CoreSettings, DreamingLLM, DreamingPolicy
 from eventmem_core.schema import SCHEMA_VERSION
 
@@ -938,6 +939,165 @@ class DreamingM1Tests(unittest.TestCase):
                 [{"id": "c1", "name": "mem_recall", "arguments": "{}"}],
                 "__user__", mem.new_recall_state(), {"tools": 0},
             )
+
+    def test_edit_doc_context_confirm_reject_and_conflict(self):
+        from eventmem_core.dreaming import DOC_SECTION, DreamConflictError
+        mem, _settings = self.make_mem(front=True)
+        mem.add_project("alpha")
+        snap = mem.front.project_snapshot("alpha")
+        mem.front.replace_project("alpha", context="## facts\n- old fact\n",
+                                  expected_context=snap["context"])
+        eid = mem.add_event("决定", "改用新架构 B", project="alpha")
+        client = ScriptedClient([{"role": "assistant", "content": json.dumps({"intents": [{
+            "operation": "EDIT_DOC",
+            "file": "context.md",
+            "content": "## facts\n- new architecture B\n",
+            "evidence": [eid],
+            "reason": "更新为新架构 B",
+        }]}, ensure_ascii=False)}])
+        res = dream_engine(mem, client=client).run_scope("alpha", "manual")
+        self.assertEqual(res["status"], "ok", res)
+        self.assertEqual(mem.front.project_snapshot("alpha")["context"], "## facts\n- new architecture B\n")
+        claims = dream_engine(mem).list_claims(scope="alpha", statuses=["pending"])
+        self.assertEqual(len(claims), 1)
+        doc_claim = claims[0]
+        self.assertEqual(doc_claim["section"], DOC_SECTION)
+        self.assertTrue(doc_claim["doc_edit"])
+        self.assertIn("-- old fact", doc_claim["diff"])
+        self.assertIn("+- new architecture B", doc_claim["diff"])
+        # Confirm keeps the updated document without rewriting
+        confirmed = dream_engine(mem).confirm_claim(doc_claim["id"], version=doc_claim["version"])
+        self.assertEqual(confirmed["status"], "human_confirmed")
+        self.assertEqual(mem.front.project_snapshot("alpha")["context"], "## facts\n- new architecture B\n")
+        # Second EDIT_DOC -> reject restores exact before_text
+        eid2 = mem.add_event("决定", "改为架构 C", project="alpha")
+        client2 = ScriptedClient([{"role": "assistant", "content": json.dumps({"intents": [{
+            "operation": "EDIT_DOC",
+            "file": "context.md",
+            "content": "## facts\n- architecture C\n",
+            "evidence": [eid2],
+            "reason": "改为架构 C",
+        }]}, ensure_ascii=False)}])
+        res2 = dream_engine(mem, client=client2).run_scope("alpha", "manual")
+        self.assertEqual(res2["status"], "ok", res2)
+        c2 = dream_engine(mem).list_claims(scope="alpha", statuses=["pending"])[0]
+        rejected = dream_engine(mem).reject_claim(c2["id"], version=c2["version"], reason="不需要")
+        self.assertEqual(rejected["status"], "rejected")
+        self.assertEqual(mem.front.project_snapshot("alpha")["context"], "## facts\n- new architecture B\n")
+        # Third EDIT_DOC -> external edit causes conflict on reject
+        eid3 = mem.add_event("决定", "改为架构 D", project="alpha")
+        client3 = ScriptedClient([{"role": "assistant", "content": json.dumps({"intents": [{
+            "operation": "EDIT_DOC",
+            "file": "context.md",
+            "content": "## facts\n- architecture D\n",
+            "evidence": [eid3],
+            "reason": "改为架构 D",
+        }]}, ensure_ascii=False)}])
+        res3 = dream_engine(mem, client=client3).run_scope("alpha", "manual")
+        self.assertEqual(res3["status"], "ok", res3)
+        c3 = dream_engine(mem).list_claims(scope="alpha", statuses=["pending"])[0]
+        mem.front.replace_project("alpha", context="## facts\n- hand edited\n",
+                                 expected_context="## facts\n- architecture D\n")
+        with self.assertRaises(DreamConflictError):
+            dream_engine(mem).reject_claim(c3["id"], version=c3["version"])
+        self.assertEqual(mem.front.project_snapshot("alpha")["context"], "## facts\n- hand edited\n")
+
+    def test_edit_doc_collapse_pending_and_noop(self):
+        mem, _settings = self.make_mem(front=True)
+        mem.add_project("alpha")
+        snap = mem.front.project_snapshot("alpha")
+        mem.front.replace_project("alpha", context="## facts\n- base\n",
+                                  expected_context=snap["context"])
+        eid1 = mem.add_event("决定", "第一步", project="alpha")
+        client1 = ScriptedClient([{"role": "assistant", "content": json.dumps({"intents": [{
+            "operation": "EDIT_DOC", "file": "context.md",
+            "content": "## facts\n- step 1\n", "evidence": [eid1], "reason": "第一步",
+        }]}, ensure_ascii=False)}])
+        self.assertEqual(dream_engine(mem, client=client1).run_scope("alpha", "manual")["status"], "ok")
+        eid2 = mem.add_event("决定", "第二步", project="alpha")
+        client2 = ScriptedClient([{"role": "assistant", "content": json.dumps({"intents": [{
+            "operation": "EDIT_DOC", "file": "context.md",
+            "content": "## facts\n- step 2\n", "evidence": [eid2], "reason": "第二步",
+        }]}, ensure_ascii=False)}])
+        self.assertEqual(dream_engine(mem, client=client2).run_scope("alpha", "manual")["status"], "ok")
+        pending = dream_engine(mem).list_claims(scope="alpha", statuses=["pending"])
+        self.assertEqual(len(pending), 1)
+        self.assertIn("-- base", pending[0]["diff"])
+        self.assertIn("+- step 2", pending[0]["diff"])
+        # Reject rolls back to original base
+        dream_engine(mem).reject_claim(pending[0]["id"], version=pending[0]["version"])
+        self.assertEqual(mem.front.project_snapshot("alpha")["context"], "## facts\n- base\n")
+        # No-op EDIT_DOC produces zero claims
+        eid3 = mem.add_event("结果", "无变化", project="alpha")
+        client3 = ScriptedClient([{"role": "assistant", "content": json.dumps({"intents": [{
+            "operation": "EDIT_DOC", "file": "context.md",
+            "content": "## facts\n- base\n", "evidence": [eid3], "reason": "noop",
+        }]}, ensure_ascii=False)}])
+        res3 = dream_engine(mem, client=client3).run_scope("alpha", "manual")
+        self.assertEqual(res3["status"], "ok")
+        self.assertEqual(res3["applied"], 0)
+        self.assertEqual(dream_engine(mem).list_claims(scope="alpha", statuses=["pending"]), [])
+
+    def test_edit_doc_user_preferences_guard_and_forget(self):
+        mem, _settings = self.make_mem(front=True)
+        mem.front.replace_user("- 默认用中文\n", mem.front.user_snapshot()["text"])
+        mem.dreaming_engine().reconcile("*", 1000)
+        eid = mem.add_event("结果", "这次聊天提到了英文")
+        client = ScriptedClient([{"role": "assistant", "content": json.dumps({"intents": [{
+            "operation": "EDIT_DOC", "file": "user-preferences.md",
+            "content": "- 默认用英文\n", "evidence": [eid], "reason": "改为英文",
+        }]}, ensure_ascii=False)}])
+        res = dream_engine(mem, client=client).run_scope("*", "manual")
+        self.assertEqual(res["status"], "ok")
+        # Must stay candidate without touching disk
+        self.assertEqual(mem.front.user_snapshot()["text"], "- 默认用中文\n")
+        cands = dream_engine(mem).list_claims(scope="*", statuses=["candidate"])
+        self.assertEqual(len(cands), 1)
+        # Reject discards candidate without touching disk
+        dream_engine(mem).reject_claim(cands[0]["id"], version=cands[0]["version"])
+        self.assertEqual(mem.front.user_snapshot()["text"], "- 默认用中文\n")
+        # Promote another candidate via confirm
+        eid2 = mem.add_event("结果", "用户提到偏好日语")
+        client2 = ScriptedClient([{"role": "assistant", "content": json.dumps({"intents": [{
+            "operation": "EDIT_DOC", "file": "user-preferences.md",
+            "content": "- 默认用日语\n", "evidence": [eid2], "reason": "改为日语",
+        }]}, ensure_ascii=False)}])
+        dream_engine(mem, client=client2).run_scope("*", "manual")
+        c2 = dream_engine(mem).list_claims(scope="*", statuses=["candidate"])[0]
+        dream_engine(mem).confirm_claim(c2["id"], version=c2["version"])
+        self.assertEqual(mem.front.user_snapshot()["text"], "- 默认用日语\n")
+        # forget_event on an event cited by a DOC_SECTION claim succeeds cleanly
+        self.assertTrue(mem.forget(eid2))
+
+    def test_due_trigger_high_signal_and_prompt_budget(self):
+        mem, _settings = self.make_mem(front=True)
+        import time
+        now = time.time() + 7200.0
+        mem.add_project("cold")
+        mem.add_project("warm")
+        # Cold project (< 300 chars) triggers idle on routine 结果
+        mem.add_event("结果", "初始化记录", project="cold")
+        eng = dream_engine(mem)
+        due_cold = eng.due_trigger("cold", now=now)
+        self.assertIsNotNone(due_cold)
+        self.assertEqual(due_cold["trigger"], "idle")
+        # Saturated project (>= 300 chars) does NOT trigger idle on routine 结果 or keyword "不要"
+        big_text = "## context\n" + ("- 稳定事实内容填充段落\n" * 30)
+        mem.front.replace_project("warm", context=big_text,
+                                  expected_context=mem.front.project_snapshot("warm")["context"])
+        mem.add_event("结果", "不要把这个当成抢跑信号，也不是正式决定", project="warm")
+        self.assertIsNone(eng.due_trigger("warm", now=now))
+        # High-signal 决定 triggers idle on saturated project
+        mem.add_event("决定", "统一报告模板为十段", project="warm")
+        due_warm = eng.due_trigger("warm", now=now)
+        self.assertIsNotNone(due_warm)
+        self.assertEqual(due_warm["trigger"], "idle")
+        # Prompt renders ## Current Documents and STRICT REPLACEMENT MODE when near capacity
+        full_text = "- 规则条目\n" * 400
+        rendered = eng._render_incremental_user(
+            "warm", [], [], documents={"context.md": full_text})
+        self.assertIn("## Current Documents", rendered)
+        self.assertIn("STRICT REPLACEMENT MODE", rendered)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
