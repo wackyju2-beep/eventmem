@@ -535,7 +535,7 @@ class DreamReview(unittest.TestCase):
         if not shutil.which('node'):
             self.skipTest('R01 requires node on PATH')
         js = (root / 'core/eventmem_core/ui/app.js').read_text(encoding='utf-8')
-        start = js.index('function renderDreamClaims()')
+        start = js.index('function renderDreamClaims(')
         stop = js.index('async function refreshArchiveDataOnly()', start)
         harness = r"""
         const posts = [], notices = [];
@@ -552,7 +552,8 @@ class DreamReview(unittest.TestCase):
         const btn = {dataset:{claimAction:"confirm"}};
         const row = {dataset:{claimId:"example",claimVersion:"7",version:"7"},
                      querySelector: () => null, querySelectorAll: () => [btn]};
-        const list = {querySelectorAll: () => [row]};
+        const document = {activeElement: null};
+        const list = {dataset: {}, querySelector: () => null, querySelectorAll: () => [row]};
         const dreamClaimContainers = () => [list];
         const toast = value => notices.push(value);
         const api = async (path, body) => posts.push([path,body]);
