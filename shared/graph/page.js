@@ -28,6 +28,8 @@ const ICON_PATH = {
   host: 'M12 5a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm0 0v14',
   paper: 'M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8Zm0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19',
   obsidian: 'M20.7 14.2A8.7 8.7 0 0 1 9.8 3.3a8.7 8.7 0 1 0 10.9 10.9Z',
+  list: 'M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1',
+  chart: 'M4 16l6-10 9 6-6 7-9-3M6 16a2 2 0 1 1-4 0 2 2 0 1 1 4 0M12 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M21 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   search: 'M10.5 4.5a6 6 0 1 1 0 12 6 6 0 0 1 0-12ZM15 15l4.5 4.5',
   submit: 'M19 7v4a3 3 0 0 1-3 3H5m4-4-4 4 4 4',
   close: 'm6 6 12 12M18 6 6 18',
@@ -106,7 +108,7 @@ function createGraphPage(React) {
     },
     onPointerLeave: (e) => e.currentTarget.removeAttribute('data-rim'),
   }
-  const svg = (name, size = 16) => h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+  const svg = (name, size = 16) => h('svg', { key: name, width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
     stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: 'false' },
   h('path', { d: ICON_PATH[name] }))
   const EMPTY_OVERLAY_CSS = `
@@ -258,7 +260,9 @@ function createGraphPage(React) {
       h('strong', { className: 'em-atlas-preview-id em-atlas-mono' }, `#${display.id}`),
       h('span', { className: 'em-atlas-preview-kind' }, t(display.kind)),
       h('time', { className: 'em-atlas-preview-time em-atlas-mono' }, M.stamp(display.ts))),
-    h('p', { className: 'em-atlas-preview-body' }, display.text),
+    h('div', { className: 'em-atlas-preview-body' },
+      display.user_cue && h('strong', { className: 'em-atlas-cue' }, display.user_cue),
+      h('span', null, display.text)),
     h('div', { className: 'em-atlas-preview-foot' }, mono(related), ' ', t('条显式关联')))
   }
 
@@ -311,6 +315,7 @@ function createGraphPage(React) {
   }
 
   function GraphPage({ api, t = (x) => x, host, themeMode, onCycleTheme, intent }) {
+    t = intent?.graphTranslate || t
     const [data, setData] = useState(null)
     const [loadError, setLoadError] = useState('')
     const [loading, setLoading] = useState(true)
@@ -328,6 +333,10 @@ function createGraphPage(React) {
     const [limit, setLimit] = useState('16')
     const [search, setSearch] = useState(null)
     const [searchBusy, setSearchBusy] = useState(false)
+    const searchOrigin = useRef(null)
+    const [listView, setListView] = useState(false)
+    const listing = Boolean(listView && search && !search.error)
+    const resultsRef = useRef(null)
     const [onlyHits, setOnlyHits] = useState(false)
     const [selection, setSelection] = useState(null)
     const [newHighlight, setNewHighlight] = useState(null)
@@ -385,7 +394,9 @@ function createGraphPage(React) {
     const kinds = data?.kinds?.length ? data.kinds : M.KINDS
     const rels = data?.rels?.length ? data.rels : M.RELS
     const dateGroups = useMemo(() => M.makeGroups(graph, 'date'), [graph])
-    const projectGroups = useMemo(() => M.makeGroups(graph, 'project', projects), [graph, projects])
+    const unfiled = t(M.UNFILED)
+    const projectGroups = useMemo(() => M.makeGroups(graph, 'project', projects)
+      .map(group => group.key === M.UNFILED ? { ...group, label: unfiled } : group), [graph, projects, unfiled])
     const sourceGroups = dimension === 'date' ? dateGroups : projectGroups
     const chartGroups = useMemo(() => sourceGroups.map((g) => ({ id: g.key, label: g.label, ids: g.atoms.map((ev) => ev.id) })), [sourceGroups])
     const groups = useMemo(() => focus !== null && !chartGroups.some((g) => g.id === focus)
@@ -411,14 +422,14 @@ function createGraphPage(React) {
       return { atoms: ids.size, edges: fittedEdges.edges.filter((e) => ids.has(e.src) && ids.has(e.dst)).length }
     }, [focus, sourceGroups, visibleIds, fittedEdges])
     const showStage = focus !== null
-    const peek = hoverAnchor && visibleIds.has(hoverAnchor.id) ? graph.byId.get(hoverAnchor.id) : null
+    const peek = !listing && hoverAnchor && visibleIds.has(hoverAnchor.id) ? graph.byId.get(hoverAnchor.id) : null
     peekRef.current = peek
-    const compareHoverId = showStage && selection?.type === 'atom' && hoverAnchor && hoverAnchor.id !== selection.id && graph.byId.has(hoverAnchor.id) && visibleIds.has(hoverAnchor.id) ? hoverAnchor.id : null
+    const compareHoverId = !listing && showStage && selection?.type === 'atom' && hoverAnchor && hoverAnchor.id !== selection.id && graph.byId.has(hoverAnchor.id) && visibleIds.has(hoverAnchor.id) ? hoverAnchor.id : null
     const pinnedValid = showStage && selection?.type === 'atom' && pinnedCompareId != null && pinnedCompareId !== selection.id && graph.byId.has(pinnedCompareId) && visibleIds.has(pinnedCompareId) ? pinnedCompareId : null
-    const activeCompareId = compareHoverId ?? pinnedValid
+    const activeCompareId = listing ? null : compareHoverId ?? pinnedValid
     const scene = useMemo(() => ({ events: graph.events, layoutEdges: graph.layoutEdges, allEdges: graph.edges, groups, ...fittedEdges, positions, focusGroupId: focus,
-      visibleIds, showPairs: showPairs || filters.rels.includes('none'), showLabels,
-    }), [graph.events, graph.layoutEdges, graph.edges, groups, fittedEdges, positions, focus, visibleIds, showPairs, showLabels, filters.rels])
+      translate: t, visibleIds, showPairs: showPairs || filters.rels.includes('none'), showLabels,
+    }), [graph.events, graph.layoutEdges, graph.edges, groups, fittedEdges, positions, focus, visibleIds, showPairs, showLabels, filters.rels, t])
 
     const clearSelection = useCallback(() => {
       pendingMorphRef.current = null
@@ -438,11 +449,11 @@ function createGraphPage(React) {
       const next = resolveGraphIntent(intent, { graph, projectGroups, dimension, focus, filters, onlyHits, hits })
       if (!next) return
       ++searchRequest.current; setSearchBusy(false)
-      setFilters(next.filters); setOnlyHits(next.onlyHits)
+      searchOrigin.current = null; setListView(false); setFilters(next.filters); setOnlyHits(next.onlyHits)
       enter(next.dimension, next.key, !intent.tour)
     }, [data, loading, intent, graph, projectGroups, dimension, focus, filters, onlyHits, hits, enter])
     const back = (nextDimension = dimension) => {
-      setDimension(nextDimension); setFocus(null); clearSelection(); setCameraTarget(null)
+      searchOrigin.current = null; setListView(false); setDimension(nextDimension); setFocus(null); clearSelection(); setCameraTarget(null)
       entryFocusRef.current = true
     }
     useLayoutEffect(() => {
@@ -487,7 +498,10 @@ function createGraphPage(React) {
       if (!ev) return
       const nextFocus = M.facetValue(ev, dimension)
       if (nextFocus && nextFocus !== focus) enter(dimension, nextFocus)
-      if (inspect) applyAtomSelection(id)
+      if (inspect && listing) {
+        setEnterMode('slide'); setPinnedCompareId(null); setHoverAnchor(null)
+        setSelection({ type: 'atom', id })
+      } else if (inspect) applyAtomSelection(id)
       setCameraTarget([id])
     }
     const selectEdge = (key, fly = true) => {
@@ -580,7 +594,7 @@ function createGraphPage(React) {
       const relay = (key) => (...args) => engineCallbacks.current[key](...args)
       const hud = Object.fromEntries(['context', 'command', 'back', 'dock'].map(name =>
         [name, rootRef.current.querySelector(`:scope > .em-atlas-${name}`)]))
-      const engine = createGraphCanvas(canvasRef.current, { palette: paletteRef.current, hud, animateEntrance: true,
+      const engine = createGraphCanvas(canvasRef.current, { palette: paletteRef.current, hud, reservePreview: true, animateEntrance: true,
         onSelect: relay('onSelect'), onFocusGroup: relay('onFocusGroup'), onSelectEdge: relay('onSelectEdge'), onMove: relay('onMove'), onHoverAnchor: relay('onHoverAnchor') })
       engineRef.current = engine
       return () => { engineRef.current = null; engine.dispose() }
@@ -595,7 +609,16 @@ function createGraphPage(React) {
     }, [showStage, selection, graph.edgeByKey, activeHits, newHighlight])
     useLayoutEffect(() => { if (cameraTarget?.length) engineRef.current?.focusIds(cameraTarget) }, [showStage, cameraTarget])
 
-    const clearSearch = () => { ++searchRequest.current; setQuery(''); setSearch(null); setSearchBusy(false); setOnlyHits(false); setCameraTarget(null) }
+    const clearSearch = () => {
+      ++searchRequest.current
+      setListView(false); setQuery(''); setSearch(null); setSearchBusy(false); setOnlyHits(false); setCameraTarget(null)
+      if (searchOrigin.current) {
+        const origin = searchOrigin.current
+        searchOrigin.current = null
+        enter(origin.dimension, origin.focus, false)
+        if (origin.focus === focus) engineRef.current?.resetView()
+      }
+    }
     const runSearch = async (event) => {
       event.preventDefault()
       const q = query.trim()
@@ -609,15 +632,18 @@ function createGraphPage(React) {
           const ids = [...spec.ids].filter((id) => graph.byId.has(id))
           result = { q, hits: ids.map((id) => ({ id })), missing: spec.ids.size - ids.length, bad: spec.bad }
         } else {
-          const raw = await api.semantic({ q, top: Math.max(1, Math.min(200, parseInt(limit, 10) || 16)) })
-          result = { ...raw, q, hits: (raw.hits || []).map((hit) => ({ id: Number(hit.id), score: Number(hit.score) })).filter((hit) => Number.isSafeInteger(hit.id)) }
+          const raw = await api.semantic({ q, mode: 'recall', top: Math.max(1, Math.min(200, parseInt(limit, 10) || 16)) })
+          result = { ...raw, q, hits: (raw.hits || []).map((hit) => ({ ...hit, id: Number(hit.id) })).filter((hit) => Number.isSafeInteger(hit.id)) }
         }
         if (!mounted.current || seq !== searchRequest.current) return
-        setSearch(result)
+        searchOrigin.current ||= { dimension, focus }
+        setSearch(result); setListView(true); clearSelection()
+        setOnlyHits(false); setCameraTarget(null)
+        if (resultsRef.current) resultsRef.current.scrollTop = 0
         const scoped = result.hits.filter((hit) => filtered.matched.has(hit.id))
         if (scoped.length) {
           const group = M.facetValue(graph.byId.get(scoped[0].id), dimension)
-          if (group) enter(dimension, group)
+          if (group) enter(dimension, group, false)
           setCameraTarget(scoped.filter((hit) => M.facetValue(graph.byId.get(hit.id), dimension) === group).map((hit) => hit.id))
         }
       } catch (err) {
@@ -635,7 +661,7 @@ function createGraphPage(React) {
       const value = filters[key]
       if (value && !map.has(value)) ordered.unshift([value, { n: 0 }])
       return [{ value: '', label: t(allLabel[label]) }, ...ordered.map(([v, row]) => {
-        if (key !== 'session') return { value: v, label: `${v} · ${row.n}`, title: v }
+        if (key !== 'session') return { value: v, label: `${v === M.UNFILED ? unfiled : v} · ${row.n}`, title: v }
         const meta = (data?.sessions || []).find((s) => s.id === v)
         const first = graph.events.filter((ev) => ev.session === v).reduce((a, b) => !a || b.ts < a.ts ? b : a, null)
         const title = meta?.title || meta?.session_title || meta?.name || first?.text?.replace(/\s+/g, ' ').trim() || M.shortSession(v)
@@ -654,7 +680,7 @@ function createGraphPage(React) {
       btn(t('清空筛选'), { onClick: () => { clearAll(); close() } }))
     const scoped = Boolean(filters.project || filters.date)
     const inspectorSelection = selection?.type === 'edge' && !graph.edgeByKey.has(selection.key) ? null : selection
-    const inspectorOpen = Boolean(inspectorSelection && (showStage || inspectorSelection.type === 'create'))
+    const inspectorOpen = Boolean(inspectorSelection && (listing || showStage || inspectorSelection.type === 'create'))
     const cachedInspector = useRef(null)
     const [retainInspector, setRetainInspector] = useState(false)
     if (inspectorOpen) cachedInspector.current = inspectorSelection
@@ -665,6 +691,35 @@ function createGraphPage(React) {
     }, [inspectorOpen])
     const compareSelection = activeCompareId != null ? { type: 'atom', id: activeCompareId } : null
     const compareOpen = Boolean(showStage && selection?.type === 'atom' && compareSelection)
+    // A transient second preview must stay under the pointer until clicked.
+    // Frame both points once pinned. Measure layout widths, ignoring animated transforms.
+    useLayoutEffect(() => {
+      const engine = engineRef.current, primary = primaryWrapRef.current
+      if (!engine?.setPanelSpace) return
+      if (!showStage || !inspectorOpen || !primary || listing) {
+        engine.setPanelSpace(null)
+        return
+      }
+      const root = rootRef.current, compare = pinnedValid != null ? compareWrapRef.current : null
+      const measure = () => {
+        const narrow = primary.ownerDocument.defaultView.getComputedStyle(primary).alignSelf === 'end'
+        const ids = selection.type === 'atom' ? [selection.id] : selection.type === 'edge'
+          ? [graph.edgeByKey.get(selection.key).src, graph.edgeByKey.get(selection.key).dst] : []
+        const extra = compare?.offsetWidth || 0
+        if (extra) ids.push(pinnedValid)
+        const panel = primary.parentElement
+        const pad = root.clientWidth - panel.offsetLeft - panel.offsetWidth
+        engine.setPanelSpace({ ids, right: narrow ? 0 : pad + (extra ? panel.offsetWidth - compare.offsetLeft : primary.offsetWidth),
+          bottom: narrow ? root.clientHeight - panel.offsetTop - primary.offsetTop : 0 })
+      }
+      measure()
+      const Observer = primary.ownerDocument.defaultView.ResizeObserver
+      if (!Observer) return
+      const observer = new Observer(measure)
+      observer.observe(root); observer.observe(primary)
+      if (compare) observer.observe(compare)
+      return () => observer.disconnect()
+    }, [showStage, listing, inspectorOpen, pinnedValid, selection, graph.edgeByKey])
     const cachedCompare = useRef(null)
     const [retainCompare, setRetainCompare] = useState(false)
     if (compareOpen) cachedCompare.current = compareSelection
@@ -795,10 +850,10 @@ function createGraphPage(React) {
 
     const showTourExample = Boolean(intent?.tour) && showStage && Boolean(data) && !loading && !loadError && graph.events.length === 0
     const tourExampleEn = intent?.locale === 'en' || t('示例') === 'Example'
-    return h('div', { className: 'em-atlas', ref: rootRef, 'data-em-host': host, 'data-view': showStage ? 'chart' : 'entry', 'aria-label': t('记忆图谱'),
+    return h('div', { className: 'em-atlas', ref: rootRef, 'data-em-host': host, 'data-list': listing, 'data-inspecting': inspectorOpen, 'data-search': Boolean(hits), 'data-view': showStage ? 'chart' : 'entry', 'aria-label': t('记忆图谱'),
       onKeyDown: (event) => { if (event.key === 'Escape' && selection) { event.stopPropagation(); clearSelection() } } },
       h('style', null, contents),
-      h('div', { className: 'em-atlas-stage', 'aria-hidden': !showStage, ref: (el) => el?.toggleAttribute('inert', !showStage) },
+      h('div', { className: 'em-atlas-stage', 'aria-hidden': !showStage || listing, ref: (el) => el?.toggleAttribute('inert', !showStage || listing) },
         h('canvas', { ref: canvasRef, tabIndex: 0, 'data-tour': showStage ? 'graph-canvas' : undefined,
           'aria-label': t('星图画布：拖动平移、滚轮缩放，按住 Shift 框选') }),
         showTourExample
@@ -819,8 +874,8 @@ function createGraphPage(React) {
                 ? 'No memories yet — future conversations will appear here as a connected star chart.'
                 : '暂无记忆，后续对话将在这里连成星图。'))
           : showStage && !focusStats?.atoms && h('p', { className: 'em-atlas-status em-atlas-empty' }, t('这个星系没有符合当前筛选的原子。'))),
-      h(Entrance, { t, ready: Boolean(data), active: Boolean(data) && !showStage, dimension, setDimension, month, setMonth, dateGroups, projectGroups, facets: filtered.facets, enter }),
-      icon('back', '返回入口', () => back(), { hidden: !showStage, ref: exitRef, className: 'em-atlas-icon em-atlas-back' }),
+      h(Entrance, { t, ready: Boolean(data), active: Boolean(data) && !showStage && !listing, dimension, setDimension, month, setMonth, dateGroups, projectGroups, facets: filtered.facets, enter }),
+      icon('back', '返回入口', () => back(), { hidden: !showStage || listing, ref: exitRef, className: 'em-atlas-icon em-atlas-back' }),
       h('div', { className: 'em-atlas-context' },
         h(Pop, { label: `${t(DIM_TITLE[dimension])}${showStage ? ` · ${sourceGroups.find((g) => g.key === focus)?.label || focus}` : ''} ⌄`,
           title: t('切换日期或项目'), className: 'em-atlas-breadcrumb', active: showStage && scoped }, (close) => h(React.Fragment, null,
@@ -828,7 +883,7 @@ function createGraphPage(React) {
           menuItem(t('按项目探索'), { 'aria-pressed': dimension === 'project', onClick: () => { back('project'); close(false) } }),
           showStage && h(Pop, { label: scoped ? t('范围') + ' •' : t('范围'), title: t('项目与日期筛选'), active: scoped }, () => scope(close)),
           showStage && h(ChoiceItems, { t, label: t('切换焦点星系'), searchable: true, value: focus, close,
-            options: sourceGroups.map((g) => ({ value: g.key, label: g.label })), onChange: (key) => enter(dimension, key) }))),
+            options: sourceGroups.map((g) => ({ value: g.key, label: g.label })), onChange: (key) => { setListView(false); enter(dimension, key) } }))),
         h(Choice, { t, className: 'em-atlas-session-choice', label: t('会话'), compactLabel: showStage ? t('会话') : undefined, value: filters.session,
           options: facetOptions('session', '会话'), onChange: (session) => patch({ session }), searchable: true }),
         !showStage && h(Pop, { label: scoped ? t('范围') + ' •' : t('范围'), title: t('项目与日期筛选'), active: scoped }, scope)),
@@ -844,13 +899,38 @@ function createGraphPage(React) {
         search && h('div', { className: 'em-atlas-result', role: 'status' },
           search.error || h(Pop, { label: `${activeHits.size}${activeHits.size !== search.hits.length ? ` / ${search.hits.length}` : ''} ${t('命中')} ⌄`, title: t('查看检索结果') }, (close) => h(React.Fragment, null,
             search.scanned != null && h('span', { className: 'em-atlas-caption' }, `${t('扫描')} ${search.scanned} · ${t('跳过')} ${search.skipped || 0}`),
-            search.bad?.length > 0 && h('span', { className: 'em-atlas-caption' }, `${t('无法识别')}：${search.bad.join('、')}`),
+            search.bad?.length > 0 && h('span', { className: 'em-atlas-caption' }, `${t('无法识别')} ${search.bad.join(', ')}`),
             search.missing > 0 && h('span', { className: 'em-atlas-caption' }, `${search.missing} ${t('个编号不在库里')}`),
             menuItem(t('仅显示命中'), { 'aria-pressed': onlyHits, onClick: () => { setOnlyHits(!onlyHits); clearSelection() } }),
             search.hits.map((hit) => menuItem(`#${hit.id}${Number.isFinite(hit.score) ? ' · ' + hit.score.toFixed(3) : ''}`, {
               key: hit.id, disabled: !activeHits.has(hit.id), onClick: () => { selectAtom(hit.id); close() },
             })))), clear)),
         btn(t('+ 新建'), { className: 'em-atlas-create', disabled: !data, onClick: () => { setHoverAnchor(null); setSelection({ type: 'create', project: (showStage && dimension === 'project' ? focus : filters.project) || M.UNFILED, date: (showStage && dimension === 'date' ? focus : filters.date) || '' }) } })),
+      hits && h('div', { className: 'em-atlas-switch', role: 'group', 'aria-label': t('结果视图') },
+        [true, false].map(list => btn([svg(list ? 'list' : 'chart'), t(list ? '列表' : '星图')], {
+          key: String(list), 'aria-pressed': listing === list,
+          onClick: () => { setListView(list); setHoverAnchor(null) },
+        }))),
+      h('section', { className: 'em-atlas-results', 'aria-label': t('搜索结果'), 'aria-hidden': !listing,
+        ref: el => el?.toggleAttribute('inert', !listing) },
+        h('div', { className: 'em-atlas-rows', ref: resultsRef },
+          hits && !activeHits.size && h('p', { className: 'em-atlas-nohits' }, t(hits.size ? '当前筛选下没有结果' : '没有找到匹配的记忆')),
+          hits && search.hits.map(hit => {
+            if (!activeHits.has(hit.id)) return null
+            const atom = graph.byId.get(hit.id)
+            return h('button', { key: hit.id, type: 'button', className: 'em-atlas-row',
+              'data-kind': KIND_SLUG[M.KINDS.indexOf(atom.kind)], 'aria-pressed': selection?.id === hit.id,
+              onClick: () => selectAtom(hit.id) },
+              h('span', { className: 'em-atlas-index' }, mono('#' + hit.id),
+                h('span', { className: 'em-atlas-preview-kind' }, t(atom.kind))),
+              h('span', { className: 'em-atlas-excerpt' },
+                atom.user_cue && h('strong', null, atom.user_cue),
+                h('span', null, atom.text),
+                h('small', null, atom.project || unfiled, '  ·  ', M.stamp(atom.ts),
+                  hit.stale && '  ·  ' + t('已失效'))),
+              h('span', { className: 'em-atlas-score em-atlas-mono', title: Number.isFinite(hit.score) ? t('向量相似度') : undefined },
+                Number.isFinite(hit.score) ? hit.score.toFixed(3) : hit.related ? t('关联') : ''))
+          }))),
       h('div', { className: 'em-atlas-dock', role: 'group', 'aria-label': t('图例与图谱工具') },
         h('div', { className: 'em-atlas-kinds' }, kinds.map((kind) => btn([
           h('span', { key: 'dot', className: 'em-atlas-dot', 'data-kind': KIND_SLUG[M.KINDS.indexOf(kind)], 'aria-hidden': true }), t(kind),
@@ -881,6 +961,7 @@ function createGraphPage(React) {
         showStage && (compareOpen || retainCompare) && cachedCompare.current && h('div', {
           className: 'em-atlas-compare',
           'data-open': compareOpen,
+          'data-transient': pinnedValid == null,
           'data-enter': compareOpen ? compareEnterMode : undefined,
           'aria-hidden': !compareOpen,
           ref: (el) => { compareWrapRef.current = el; el?.toggleAttribute('inert', !compareOpen) },
@@ -911,7 +992,7 @@ function createGraphPage(React) {
                   }))
                   setOnlyHits(false)
                   const target = dimension === 'project' ? fields.project : fields.date
-                  setFocus(target); setNewHighlight(id); setCameraTarget([id])
+                  setListView(false); setFocus(target); setNewHighlight(id); setCameraTarget([id])
                 } catch (err) {
                   setActionError(t('记忆已创建，但刷新失败：') + String(err?.message || err))
                 }

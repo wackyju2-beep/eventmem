@@ -2556,6 +2556,10 @@ class Daemon:
         else:
             min_score = None
         mem = self.mem()
+        if payload.get("mode") == "recall":
+            from .recall import graph_hits
+            hits = graph_hits(mem.store, mem.encoder(), query, policy=self.settings.recall, top=top)
+            return 200, {"ok": True, "query": query, "top": top, "hits": hits}
         qvec = mem.query_vector(query)
         if qvec is None:
             return 503, {"error": "Embedding 编码器不可用（模型文件或运行时缺失）"}

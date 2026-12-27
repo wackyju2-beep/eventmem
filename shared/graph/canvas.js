@@ -830,7 +830,7 @@ function drawGraph(ctx, layout, state) {
     }
     if (!link.pair && (incident || layout.showLabels && zoom >= .52) && link.edge.rel && relationLabels.length < LIMITS.relationLabels * 3) {
       const p = cubicAt(sc, .5)
-      if (p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height) relationLabels.push({ ...p, label: shortText(link.edge.rel, 18), incident })
+      if (p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height) relationLabels.push({ ...p, label: shortText(state.translate?.(link.edge.rel) || link.edge.rel, 18), incident })
     }
   }
   const seenEdges = new Set()
@@ -1321,6 +1321,9 @@ function createGraphCanvas(canvas, options) {
   const invalidate = () => {
     if (!disposed && !suspended && request === null) request = win.requestAnimationFrame(tick)
   }
+  // The first preview floats over the right side. Bias the home pose before hover,
+  // but leave enough room for the focal galaxy to the left of the dial.
+  const previewBias = w => options.reservePreview && w > 716 ? Math.min(120, w * .075) : 0
   const fit = group => {
     if (!group) return { x: 0, y: 0, zoom: 1 }
     const w = width || 800, h = height || 580
@@ -1328,7 +1331,8 @@ function createGraphCanvas(canvas, options) {
     const room = Math.max(24, safe.x1 - safe.x0)
     const zoom = clamp(Math.min((h * FOCUS_DIAMETER - 8) / geometry.diameter,
       (room - 12) / Math.max(20, geometry.spanX)), MIN_ZOOM, MAX_ZOOM)
-    const x = group.x + geometry.x, y = group.y + geometry.y
+    const bias = Math.min(previewBias(w), Math.max(0, (w - geometry.spanX * zoom) / 2 - 24))
+    const x = group.x + geometry.x + bias / zoom, y = group.y + geometry.y
     // Prefer one real neighbor when it can fit by moving the camera slightly,
     // never by shrinking the focal galaxy or relocating the neighbor's screen point.
     let best = null
@@ -1346,6 +1350,7 @@ function createGraphCanvas(canvas, options) {
       if (Math.abs(dx) > shiftX || Math.abs(dy) > shiftY || !containsBounds(safe, {
         x0: bounds.x0 - dx, y0: bounds.y0 - dy, x1: bounds.x1 - dx, y1: bounds.y1 - dy,
       })) continue
+      if (bias && Math.abs(dx) > bias * .22) continue
       const cost = Math.hypot(dx, dy)
       if (!best || cost < best.cost) best = { dx, dy, cost }
       if (!cost) break
@@ -1366,11 +1371,37 @@ function createGraphCanvas(canvas, options) {
     }
     invalidate()
   }
+  // Keep the unoccluded pose separate. Panel changes always reframe from it,
+  // so swaps, interrupted closes and repeated hovers cannot accumulate drift.
+  let panel = null, basePose = null
+  function avoidPanels() {
+    if (!basePose || !panel || !width || !height || drag) return
+    const { right, bottom, ids } = panel
+    const group = layout.byGroup.get(focusId)
+    const stars = ids.map(id => layout.byId.get(id)).filter(s => s?.visible)
+    const xs = stars.map(s => projectX(s, group)), ys = stars.map(s => projectY(s, group))
+    const x0 = Math.min(90, width * .1), x1 = Math.max(x0 + 40, width - right - 20)
+    const y0 = hudInsets.top + 10, y1 = Math.max(y0 + 40, height - Math.max(hudInsets.bottom, bottom) - 12)
+    const extent = values => values.length ? Math.max(...values) - Math.min(...values) : 0
+    const zoom = Math.max(MIN_ZOOM, Math.min(basePose.zoom,
+      (x1 - x0) / Math.max(1, extent(xs)), (y1 - y0) / Math.max(1, extent(ys))))
+    const axis = (values, center, preferred, low, high, size) => {
+      const position = center + (size / 2 - preferred) / zoom
+      return values.length ? clamp(position, Math.max(...values) - (high - size / 2) / zoom,
+        Math.min(...values) + (size / 2 - low) / zoom) : position
+    }
+    const shift = right ? Math.max(0, right / 2 - previewBias(width)) : 0
+    const x = axis(xs, basePose.x, width / 2 - shift, x0, x1, width)
+    const y = axis(ys, basePose.y, bottom ? (y0 + y1) / 2 : height / 2, y0, y1, height)
+    if (x === targetCamera.x && y === targetCamera.y && zoom === targetCamera.zoom) return
+    resolveHover = false
+    aimCamera({ zoom, x, y })
+  }
   const fly = to => {
     wheelTarget = false
     updateHover(null); updateGroupHover(null)
     resolveHover = false
-    aimCamera(to)
+    if (panel) { basePose = to; avoidPanels() } else aimCamera(to)
   }
   function applyFocusIds(ids) {
     if (disposed) return
@@ -1396,7 +1427,7 @@ function createGraphCanvas(canvas, options) {
     const halfW = Math.max(20, x1 - x0) * .5 * zoom, halfH = Math.max(20, y1 - y0) * .5 * zoom
     const axis = (lo, hi, half, size) => half * 2 >= hi - lo ? (lo + hi) * .5
       : clamp(size * .5, lo + half, hi - half)
-    const shiftX = axis(safeArea.x0, safeArea.x1, halfW, width) - width * .5
+    const shiftX = axis(safeArea.x0, safeArea.x1, halfW, width - 2 * previewBias(width)) - width * .5
     const shiftY = axis(safeArea.y0, safeArea.y1, halfH, height) - height * .5
     // Screen = (world - camera) * zoom + size / 2, so moving the marks by `shift`
     // means moving the camera the other way.
@@ -1727,7 +1758,7 @@ function createGraphCanvas(canvas, options) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     const effects = { unfold, closing: !depthOpen, dial, pulse, breathe,
       flow: !reducedMotion && hoverId != null && age >= 0 && age < POINTER_MS ? age / POINTER_MS : null }
-    frame = drawGraph(ctx, layout, { width, height, camera, focusGroupId: focusId, hoverId, hoverWeights, hoverGroupId, selection, palette, dim, hudInsets, effects,
+    frame = drawGraph(ctx, layout, { translate: scene.translate, width, height, camera, focusGroupId: focusId, hoverId, hoverWeights, hoverGroupId, selection, palette, dim, hudInsets, effects,
       spot, spotPos, reticle, fadeStars, fadeEdges, box, movingStar: drag?.moved && drag.mode === 'star' ? drag.star : null })
     if (depthOpen && gridOrigin) gridOffset((gridOrigin.x - camera.x * camera.zoom) * .25, (gridOrigin.y - camera.y * camera.zoom) * .25)
     if (!moving() && resolveHover) { resolveHover = false; if (depthOpen) refreshHover() }
@@ -1828,6 +1859,7 @@ function createGraphCanvas(canvas, options) {
     if (!drag.moved) {
       if (Math.hypot(dx, dy) <= 4) return
       drag.moved = true
+      basePose = null
       if (drag.mode === 'star') {
         // Complete the projection animations only after a real drag starts.
         // Rebase from the center that was actually grabbed, using the current
@@ -1915,6 +1947,7 @@ function createGraphCanvas(canvas, options) {
     const base = wheelTarget ? targetCamera : camera
     const zoom = clamp(base.zoom * Math.exp(-delta * .0016), MIN_ZOOM, MAX_ZOOM)
     if (zoom === base.zoom && (wheelTarget || !moving())) return
+    basePose = null
     updateHover(null); updateGroupHover(null)
     // Accumulate scroll input against the destination zoom, but pin the live
     // world point at the most recent cursor position (even if the mouse moved).
@@ -1985,6 +2018,17 @@ function createGraphCanvas(canvas, options) {
       if (reducedMotion) { unfold = open ? 1 : 0; depthAnimation = null }
       else depthAnimation = { from: unfold, to: open ? 1 : 0, start: win.performance?.now() ?? 0, duration: open ? ENTRANCE_MS : EXIT_MS }
       invalidate()
+    },
+    setPanelSpace(next) {
+      if (disposed) return
+      panel = next
+      if (next) {
+        basePose ||= targetCamera
+        avoidPanels()
+      } else if (basePose) {
+        if (!drag) aimCamera(basePose)
+        basePose = null
+      }
     },
     setSelection(next = EMPTY) {
       if (disposed) return

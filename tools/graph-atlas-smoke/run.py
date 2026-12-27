@@ -159,7 +159,8 @@ def verify(page, host, screenshot_dir):
     assert not page.evaluate('window.smoke.bootError'), page.evaluate('window.smoke.bootError')
     if host == 'dsh':
         # The console opens on 档案; its three-space Segments group navigates to 星图.
-        nav('button', name='星图', exact=True).click()
+        page.locator('.ems-identity').hover()
+        page.locator('[data-segment=graph]').click()
     expect(atlas).to_have_attribute('data-view', 'entry')
     expect(atlas).to_have_attribute('data-em-host', host)
     expect(atlas.locator('.em-atlas-card')).to_have_count(2)
@@ -348,6 +349,10 @@ def verify(page, host, screenshot_dir):
     nav('spinbutton', name='语义命中条数').fill('7')
     search.press('Enter')
     expect(hits).to_contain_text('2 命中')
+    expect(atlas.locator('.em-atlas-row')).to_have_count(2)
+    expect(atlas.locator('.em-atlas-row').first).to_contain_text('Which pear?')
+    atlas.locator('.em-atlas-switch button').last.click()
+    expect(atlas).to_have_attribute('data-list', 'false')
     move_off_canvas()
     page.wait_for_function('''color => {
       const frame = window.smoke.paint.last;
@@ -531,7 +536,7 @@ def verify(page, host, screenshot_dir):
     inspector.get_by_role('button', name='应用', exact=True).click()
     expect(inspector).to_contain_text('已改 2 条')
     expected_writes = [
-        {'method': 'POST', 'route': 'mem/graph/semantic' if host == 'dsh' else '/semantic', 'body': {'q': 'fixture pears', 'top': 7}},
+        {'method': 'POST', 'route': 'mem/graph/semantic' if host == 'dsh' else '/semantic', 'body': {'q': 'fixture pears', 'top': 7, 'mode': 'recall'}},
         {'method': 'POST', 'route': 'mem/graph/events' if host == 'dsh' else '/events/batch', 'body': {'ids': [101, 102], 'kind': '教训'}},
     ]
     assert [r for r in calls() if r['method'] != 'GET'] == expected_writes, calls()
@@ -861,6 +866,64 @@ def verify_console_edit(page, host, screenshot_dir):
     print(f'  {host}: archive add/delete rows keep raw CRLF snapshots; budget card saves one recall field', flush=True)
 
 
+def verify_search(page, host):
+    """Follow the user-facing search, inspect, compare and return path."""
+    page.goto(f'{ORIGIN}/?host={host}&console=1')
+    page.wait_for_function('window.smoke?.ready || window.smoke?.bootError')
+    page.locator('.ems-identity').hover()
+    page.locator('[data-segment=graph]').click()
+    atlas = page.locator('.em-atlas')
+    query = atlas.locator('.em-atlas-query')
+    query.fill('fixture pears')
+    atlas.locator('.em-atlas-limit input').fill('7')
+    query.press('Enter')
+    rows = atlas.locator('.em-atlas-row')
+    expect(rows).to_have_count(2)
+    expect(rows.first).to_contain_text('Which pear?')
+    expect(rows.last).to_contain_text('Fixture pear outcome')
+    rows.first.click()
+    expect(atlas.locator('.em-ins-prose strong')).to_have_text('Which pear?')
+    atlas.get_by_role('button', name='编辑记忆').click()
+    expect(atlas.get_by_label('用户诉求')).to_have_value('Which pear?')
+    atlas.get_by_role('button', name='收起编辑').click()
+    atlas.locator('.em-atlas-switch button').last.click()
+    expect(atlas).to_have_attribute('data-list', 'false')
+    expect(atlas.locator('.em-atlas-inspector')).to_be_visible()
+    canvas = atlas.locator('canvas')
+    bounds = canvas.bounding_box()
+    page.wait_for_timeout(850)
+    dots = core_dots(paint(page)['last'])
+    right = atlas.locator('.em-atlas-inspector').bounding_box()['x']
+    for dot in dots:
+        x, y = bounds['x'] + dot['x'], bounds['y'] + dot['y']
+        if x >= right or x < 100 or y < 210 or y > bounds['height'] - 20:
+            continue
+        page.mouse.move(x, y)
+        page.wait_for_timeout(90)
+        if atlas.locator('.em-atlas-compare[data-open=true]').count():
+            page.mouse.click(x, y)
+            break
+    page.mouse.move(10, 10)
+    compare = atlas.locator('.em-atlas-compare[data-transient=false]')
+    expect(compare).to_be_visible()
+    page.wait_for_timeout(700)
+    left = compare.bounding_box()['x']
+    # This fixture's four stars keep their draw order. The previous primary
+    # and the newly pinned point must both be clear of the comparison panel.
+    final = core_dots(paint(page)['last'])
+    assert final and len(final) == len(dots)
+    for i, point in enumerate(dots):
+        if point == dot or point['x'] == min(dots, key=lambda d: abs(d['x'] - (right - bounds['x']) / 2))['x']:
+            assert 0 < final[i]['x'] + bounds['x'] < left - 8
+    atlas.locator('.em-atlas-switch button').first.click()
+    expect(rows.first).to_be_visible()
+    atlas.get_by_title('清除检索').click()
+    expect(atlas).to_have_attribute('data-view', 'entry')
+    writes = [r for r in page.evaluate('window.smoke.calls') if r['method'] != 'GET']
+    assert len(writes) == 1 and writes[0]['body'] == {'q': 'fixture pears', 'mode': 'recall', 'top': 7}, writes
+    print(f'  {host}: recall list, cue editing, chart comparison and restore passed', flush=True)
+
+
 def run(args):
     # Fully virtual origin: only these response bodies exist, any other URL is
     # canceled and fails the test. No fixture server, daemon, external CDN or IPC.
@@ -918,11 +981,14 @@ def run(args):
                     return route.abort()
 
                 context.route('**/*', fake_route)
+                context.add_init_script("localStorage.setItem('eventmem.onboarding.v1','done')")
                 page = context.new_page()
                 page.on('pageerror', lambda e: errors.append(str(e)))
                 page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
                 try:
-                    if args.bench:
+                    if args.search:
+                        verify_search(page, host)
+                    elif args.bench:
                         benchmark(page, host)
                     elif args.feature:
                         verify_console_edit(page, host, screenshot_dir)
@@ -957,5 +1023,6 @@ if __name__ == '__main__':
     cli.add_argument('--height', type=int, default=900)
     cli.add_argument('--screenshots', action='store_true', help='save only selected states (and failures) in a new system temp directory')
     cli.add_argument('--bench', action='store_true', help='run a large fixture wheel probe instead of the functional assertions')
+    cli.add_argument('--search', action='store_true', help='only exercise ranked results, cue editing and comparison')
     cli.add_argument('--feature', action='store_true', help='only run the archive add/delete and budget console checks')
     sys.exit(run(cli.parse_args()))

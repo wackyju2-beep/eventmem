@@ -33,6 +33,7 @@ test('archive edits guard drafts, keep conflicts, and submit raw snapshots', asy
   const api = async (route, body) => {
     if (route === 'mem/archive') { archiveLoads++; return { preferences:{ configured:true, text:raw }, projects:[project], sessions:[] } }
     if (route === 'stats') return { kinds:{} }
+    if (route === 'config' && body === undefined) return { effective:{ ui_language:'zh' } }
     calls.push({ route, body })
     if (route === 'mem/front/preferences') return new Promise(resolve => { pending = true; resolveSave = resolve })
     if (route === 'mem/front/project') { if (projectResult) return projectResult; const error = new Error('conflict'); error.status = 409; throw error }

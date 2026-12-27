@@ -157,6 +157,7 @@
         <button type="button" class="btn ghost" id="graph-search-clear" style="display:none" data-i18n="清除">清除</button>
       </form>
       <div class="row" style="align-self:flex-end">
+        <button type="button" class="btn ghost" id="graph-view-toggle" hidden></button>
         <span class="pill" id="graph-stats">0 / 0</span>
         <button type="button" class="btn" id="graph-reset-view" data-i18n="重置视角">重置视角</button>
         <button type="button" class="btn ghost" id="graph-refresh" data-i18n="刷新">刷新</button>
@@ -167,6 +168,7 @@
 
   <div class="graph-workspace">
     <div class="card graph-stage" id="graph-canvas-wrap" data-tour="graph-canvas">
+      <div id="graph-results" inert></div>
       <canvas id="graph-canvas" width="840" height="520" tabindex="0" aria-label="星图画布"></canvas>
       <div class="pill graph-status" id="graph-status" role="status" style="display:none"></div>
       <div class="sub graph-hint" id="graph-hint">空白处拖动平移 · 滚轮缩放 · 点击节点或连边查看详情</div>

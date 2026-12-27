@@ -321,47 +321,40 @@ def _rank_near(hits: "list[tuple[int, float]]", events: dict[int, dict],
 # --------------------------------------------------------------------------- 召回主入口
 
 
-def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
-           budget_tokens: "int | None" = None,
-           skeleton_budget: "int | None" = None, top_k: "int | None" = None,
-           qvec: "list[float] | None" = None,
-           now: float | None = None,
-           min_score: "float | None" = None, max_items: "int | None" = None,
-           top1_margin: "float | None" = None,
-           stale_rank_penalty: "int | None" = None,
-           after: "str | float | None" = None,
-           before: "str | float | None" = None,
-           around: "str | float | None" = None,
-           window_days: float = 7.0,
-           include_stale: bool = False,
-           state: "RecallState | None" = None) -> str:
-    """检索并渲染记忆块。
+@dataclass
+class _Candidates:
+    body: list[dict]
+    hits: list[tuple[int, float]]
+    marks: dict[int, str]
+    shown: set[int]
+    status: dict
+    around_ts: float | None
+    vec_scores: dict[int, float]
 
-    输出单段命中结果（项目概览由前置记忆 ``summary.md`` + ``context.md`` 承担）：
-    RRF 命中 + 一跳 改变/否定 邻居 + 同会话邻居，预算 ``budget_tokens``（默认 700）。
-    ``skeleton_budget`` 参数已废弃，仅为兼容旧调用方保留并被忽略。
 
-    ``state`` 是跨轮状态（每会话一份）：本会话已经给过正文的 id
-    再命中时只输出一行 ``#id … 同上文`` 指针——除非该事件的有效性状态变了（后台新判了
-    ``否定``/``改变`` 边），这时重新完整渲染纠正后的内容。
+def graph_hits(store, encoder, query: str, *, policy: RecallPolicy, top: int) -> list[dict]:
+    """Use chat priorities before token packing, without touching a conversation."""
+    ranked = _rank_candidates(store, encoder, query, pol=policy, top_k=max(top, policy.top_k))
+    if not ranked:
+        return []
+    direct = dict(ranked.hits)
+    result = []
+    for event in ranked.body[:top]:
+        eid = int(event["id"])
+        hit = {"id": eid, "related": eid not in direct, "stale": bool(ranked.marks.get(eid))}
+        # Only a direct vector match has a meaningful cosine similarity.
+        if eid in direct and eid in ranked.vec_scores:
+            hit["score"] = ranked.vec_scores[eid]
+        result.append(hit)
+    return result
 
-    时间查询（v0.6.5，默认全 ``None`` = 老行为，自动预注入不变）：
 
-    - ``after`` / ``before``：闭区间时间过滤，接受 ``YYYY-MM-DD`` 或 Unix 时间戳。日期按
-      本地时区解释，``before`` 含当天 23:59:59。非法值抛 ``ValueError``。
-    - ``around``：目标日期/时间戳（日期取当天 12:00）；先在扩大后的候选池里按向量+FTS
-      相关性捞出候选，再按 ``1/(1+(Δt/τ)^2)`` 的时间近邻分与相关性融合排序。
-    - ``window_days``：``around`` 的衰减尺度 τ（天），必须 > 0。
-    - ``include_stale``：为 ``True`` 时跳过 :data:`STALE_RANK_PENALTY` 降权、也不做
-      ``[当前]`` 替换，让旧决定/历史原因按原始相关度参与排序；失效标记仍如实标注。
-    """
-    del now  # 显式说明：渲染只依赖事件 ts，不依赖调用时刻
-    del skeleton_budget  # deprecated, kept for signature compatibility
-    pol = policy or _POLICY
-    budget_tokens = pol.budget_tokens if budget_tokens is None else int(budget_tokens)
+def _rank_candidates(store, encoder, query, *, pol, top_k=None, qvec=None,
+                     min_score=None, top1_margin=None, stale_rank_penalty=None,
+                     state=None, after=None, before=None, around=None,
+                     window_days=7.0, include_stale=False) -> _Candidates | None:
     top_k = pol.top_k if top_k is None else int(top_k)
     min_score = pol.min_score if min_score is None else float(min_score)
-    max_items = pol.max_items if max_items is None else int(max_items)
     stale_penalty = STALE_RANK_PENALTY if stale_rank_penalty is None else int(stale_rank_penalty)
     after_ts, before_ts, around_ts, window_days = resolve_time_window(
         after, before, around, window_days)
@@ -370,7 +363,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
     time_query = after_ts is not None or before_ts is not None or around_ts is not None
     q = query.strip() if isinstance(query, str) else ""
     if not q or store is None or int(top_k) <= 0:
-        return ""
+        return None
 
     # 时间查询先捞一个更宽的候选池：过滤/近邻排序都要有东西可挑；普通召回仍只取 top_k。
     # after/before 下发到两路检索的 SQL：否则近期事件一多，历史时间窗会被全局 top-N 挤空。
@@ -385,7 +378,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
                  after_ts=after_ts, before_ts=before_ts,
                  vec_scores=vec_scores, top1_margin=eff_top1_margin)
     if not hits:
-        return ""
+        return None
 
     hit_ids = [eid for eid, _score in hits]
     events: dict[int, dict] = {}
@@ -428,7 +421,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
 
     order = [eid for eid in (eid for eid, _s in hits) if eid in events]
     if not order:
-        return ""
+        return None
 
     # 本会话之前已经给过正文、且有效性状态没变的 id（跨轮）；basket 内去重是另一码事。
     # 状态在这一轮结束时才写回，避免「本轮算完但被预算裁掉」的条目被误记为已看。
@@ -638,7 +631,58 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
     # 批量校验可能改了状态：重算「同上文」视图，让刚变成失效的条目重新展开正文。
     shown = seen_shown()
     if not body:
+        return None
+    return _Candidates(body, hits, marks, shown, status, around_ts, vec_scores)
+
+
+def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
+           budget_tokens: "int | None" = None,
+           skeleton_budget: "int | None" = None, top_k: "int | None" = None,
+           qvec: "list[float] | None" = None,
+           now: float | None = None,
+           min_score: "float | None" = None, max_items: "int | None" = None,
+           top1_margin: "float | None" = None,
+           stale_rank_penalty: "int | None" = None,
+           after: "str | float | None" = None,
+           before: "str | float | None" = None,
+           around: "str | float | None" = None,
+           window_days: float = 7.0,
+           include_stale: bool = False,
+           state: "RecallState | None" = None) -> str:
+    """检索并渲染记忆块。
+
+    输出单段命中结果（项目概览由前置记忆 ``summary.md`` + ``context.md`` 承担）：
+    RRF 命中 + 一跳 改变/否定 邻居 + 同会话邻居，预算 ``budget_tokens``（默认 700）。
+    ``skeleton_budget`` 参数已废弃，仅为兼容旧调用方保留并被忽略。
+
+    ``state`` 是跨轮状态（每会话一份）：本会话已经给过正文的 id
+    再命中时只输出一行 ``#id … 同上文`` 指针——除非该事件的有效性状态变了（后台新判了
+    ``否定``/``改变`` 边），这时重新完整渲染纠正后的内容。
+
+    时间查询（v0.6.5，默认全 ``None`` = 老行为，自动预注入不变）：
+
+    - ``after`` / ``before``：闭区间时间过滤，接受 ``YYYY-MM-DD`` 或 Unix 时间戳。日期按
+      本地时区解释，``before`` 含当天 23:59:59。非法值抛 ``ValueError``。
+    - ``around``：目标日期/时间戳（日期取当天 12:00）；先在扩大后的候选池里按向量+FTS
+      相关性捞出候选，再按 ``1/(1+(Δt/τ)^2)`` 的时间近邻分与相关性融合排序。
+    - ``window_days``：``around`` 的衰减尺度 τ（天），必须 > 0。
+    - ``include_stale``：为 ``True`` 时跳过 :data:`STALE_RANK_PENALTY` 降权、也不做
+      ``[当前]`` 替换，让旧决定/历史原因按原始相关度参与排序；失效标记仍如实标注。
+    """
+    del now  # 显式说明：渲染只依赖事件 ts，不依赖调用时刻
+    del skeleton_budget  # deprecated, kept for signature compatibility
+    pol = policy or _POLICY
+    budget_tokens = pol.budget_tokens if budget_tokens is None else int(budget_tokens)
+    max_items = pol.max_items if max_items is None else int(max_items)
+    ranked = _rank_candidates(
+        store, encoder, query, pol=pol, top_k=top_k, qvec=qvec, min_score=min_score,
+        top1_margin=top1_margin, stale_rank_penalty=stale_rank_penalty, state=state,
+        after=after, before=before, around=around, window_days=window_days,
+        include_stale=include_stale)
+    if not ranked:
         return ""
+    body, hits, marks, shown = ranked.body, ranked.hits, ranked.marks, ranked.shown
+    around_ts = ranked.around_ts
     # 先按「多项目」成本装填（行首带 [项目] 是上界），渲染后再按真正留下的项目决定表头。
     # around 模式的排序就是融合名次：不能被渲染阶段「组内 ts 倒序」重排掉，
     # 否则「当天无关杂项」会盖过高相关的近邻事件。融合分当组序，行内保留 basket 顺序。
@@ -678,7 +722,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
                 key = int(eid)
             except (TypeError, ValueError):
                 continue
-            state.seen_state[key] = status_of(key)
+            state.seen_state[key] = ranked.status.get(key, ACTIVE_STATUS)
     return text
 
 

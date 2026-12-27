@@ -105,7 +105,7 @@ const stamp = (value) => Date.parse(value) / 1000
 const at = (day) => stamp(`2025-08-${day}T12:00:00Z`)
 const alpha = 'Atlas Orchard', beta = 'Atlas Harbor'
 const events = [
-  { id: 101, ts: at(22), kind: '决定', project: alpha, session: 'orchard-alpha', text: 'Fixture pear decision' },
+  { id: 101, ts: at(22), kind: '决定', project: alpha, session: 'orchard-alpha', user_cue: 'Which pear?', text: 'Fixture pear decision' },
   { id: 102, ts: at(22), kind: '结果', project: alpha, session: 'orchard-alpha', text: 'Fixture pear outcome' },
   { id: 103, ts: at(22), kind: '尝试', project: alpha, session: 'orchard-beta', text: 'Fixture seed trial' },
   { id: 104, ts: at(21), kind: '教训', project: alpha, session: 'orchard-beta', text: 'Fixture orchard lesson' },

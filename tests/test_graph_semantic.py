@@ -73,6 +73,21 @@ class GraphSemanticTests(unittest.TestCase):
         self.store.close()
         self.tmp.cleanup()
 
+    def test_cue_round_trip_and_recall(self):
+        import asyncio
+        eid = self.ids['disk']
+        asyncio.run(graph.patch_event(eid, {'user_cue': '换盘方案'}))
+        event = next(e for e in graph._read_graph()['events'] if e['id'] == eid)
+        self.assertEqual(event['user_cue'], '换盘方案')
+        vector = self.store._db.execute('SELECT vec FROM events WHERE id=?', (eid,)).fetchone()[0]
+        self.assertEqual(vector, vec_for(self.encoder, '[eventmem] 决定 问：换盘方案｜' + event['text']))
+        graph._encoder = lambda: None
+        result = graph.semantic({'q': '换盘方案', 'mode': 'recall', 'top': 1})
+        self.assertEqual(result['hits'][0]['id'], eid)
+        graph._encoder = lambda: self.encoder
+        asyncio.run(graph.patch_event(eid, {'user_cue': None}))
+        self.assertIsNone(self.store.get_event(eid)['user_cue'])
+
     def test_ranks_the_matching_event_first(self):
         res = graph.semantic({'q': '系统盘 克隆 启动', 'top': 3})
         self.assertTrue(res['ok'])

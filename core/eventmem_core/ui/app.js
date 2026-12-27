@@ -4962,6 +4962,8 @@ const graphState = {
   pairByKey: new Map(),
   filters: { project: "", rel: "", kinds: null, query: "" },
   semanticHits: null,
+  list: false,
+  searchSeq: 0,
   cam: { x: 0, y: 0, zoom: 1 },
   selectedNodeId: null,
   selectedEdgeKey: null,
@@ -5085,7 +5087,34 @@ function worldToScreen(wx, wy, width, height) {
   return { sx: width / 2 + (wx - x) * zoom, sy: height / 2 + (wy - y) * zoom };
 }
 
+function updateGraphResults() {
+  const list = $("graph-results"), toggle = $("graph-view-toggle");
+  if (!list || !toggle) return;
+  const hits = graphState.semanticHits;
+  const open = Boolean(hits && graphState.list);
+  toggle.hidden = !hits;
+  toggle.textContent = open ? t("星图", "Star chart") : t("列表", "List");
+  $("graph-canvas-wrap").classList.toggle("show-list", open);
+  $("graph-canvas").inert = open;
+  list.inert = !open;
+  if (!open) return;
+  const visible = new Set(visibleGraphSubset().visNodes.map(n => n.id));
+  const rows = [];
+  for (const [id, hit] of hits) {
+    if (!visible.has(id)) continue;
+    const n = graphState.byId.get(id);
+    const score = Number.isFinite(hit.score) ? hit.score.toFixed(3) : hit.related ? t("关联", "Related") : "";
+    rows.push(`<button type="button" class="graph-result" data-atom="${id}" aria-pressed="${id === graphState.selectedNodeId}">
+      <span>#${id}<small>${esc(kindLabel(n.kind))}</small></span>
+      <span>${n.user_cue ? `<strong>${esc(n.user_cue)}</strong>` : ""}<span>${esc(n.text)}</span>
+      <small>${esc(n.project || t("未归类", "Unfiled"))} · ${esc(when(n.ts))}${hit.stale ? esc(t(" · 已失效", " · Superseded")) : ""}</small></span>
+      <small>${esc(score)}</small></button>`);
+  }
+  list.innerHTML = rows.join("") || `<p class="sub">${esc(t("没有找到匹配的记忆", "No matching memories"))}</p>`;
+}
+
 function resetGraphView() {
+  updateGraphResults();
   const { visNodes } = visibleGraphSubset();
   if (!visNodes.length) {
     graphState.cam = { x: 0, y: 0, zoom: 1 };
@@ -5145,6 +5174,7 @@ function renderGraphControls() {
         const next = curr.includes(k) ? curr.filter((x) => x !== k) : [...curr, k];
         graphState.filters.kinds = next.length === kinds.length ? null : next;
         renderGraphControls();
+        updateGraphResults();
         drawGraph();
       };
     });
@@ -5367,6 +5397,7 @@ function closeGraphInspector() {
   const ins = $("graph-inspector");
   if (ws) ws.classList.remove("has-inspector");
   if (ins) ins.hidden = true;
+  updateGraphResults();
   drawGraph();
 }
 
@@ -5374,6 +5405,9 @@ async function selectGraphNode(id) {
   const node = graphState.byId.get(id);
   if (!node) return;
   graphState.selectedNodeId = id;
+  for (const row of document.querySelectorAll(".graph-result")) {
+    row.setAttribute("aria-pressed", String(Number(row.dataset.atom) === id));
+  }
   graphState.selectedEdgeKey = null;
   const ws = document.querySelector(".graph-workspace");
   const ins = $("graph-inspector");
@@ -5406,7 +5440,15 @@ async function selectGraphNode(id) {
         <span class="pill">${esc(node.project || t("未归类", "Uncategorized"))}</span>
       </div>
       <div class="sub">${esc(when(node.ts))}${node.session ? " · " + esc(node.session) : ""}</div>
+      ${node.user_cue ? `<strong class="graph-cue">${esc(node.user_cue)}</strong>` : ""}
       <div class="archive-doc">${esc(node.text)}</div>
+      <button class="btn" type="button" id="graph-edit">${esc(t("编辑记忆", "Edit memory"))}</button>
+      <form id="graph-edit-form" hidden>
+        <label class="ems-label">${esc(t("用户诉求", "User request"))}<textarea class="ems-input" name="user_cue" maxlength="500" rows="2">${esc(node.user_cue || "")}</textarea></label>
+        <label class="ems-label">${esc(t("正文", "Memory"))}<textarea class="ems-input" name="text" maxlength="500" required rows="4">${esc(node.text)}</textarea></label>
+        <button class="btn" type="submit">${esc(t("保存", "Save"))}</button>
+        <button class="btn ghost" type="reset">${esc(t("取消", "Cancel"))}</button>
+      </form>
       ${artBlock}
       <div>
         <label class="ems-label" style="margin-top:4px">${esc(t("关联关系边", "Connected edges"))} (${connected.length})</label>
@@ -5423,6 +5465,29 @@ async function selectGraphNode(id) {
         </div>
         <div class="sub" id="graph-node-forget-msg" data-forget-error role="alert" hidden style="margin-top:6px"></div>
       </div>`;
+    const form = $("graph-edit-form");
+    const edit = $("graph-edit");
+    edit.onclick = () => { edit.hidden = true; form.hidden = false; form.elements.user_cue.focus(); };
+    form.onreset = () => { edit.hidden = false; form.hidden = true; };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const cue = form.elements.user_cue.value.trim() || null;
+      const text = form.elements.text.value.trim();
+      if (!text) return;
+      const changes = { id };
+      if (text !== node.text) changes.text = text;
+      if (cue !== (node.user_cue || null)) changes.user_cue = cue;
+      if (Object.keys(changes).length === 1) { form.reset(); return; }
+      const submit = form.querySelector('[type=submit]');
+      submit.disabled = true;
+      try {
+        await api("/api/mem/graph/event", changes);
+        Object.assign(node, changes);
+        updateGraphResults();
+        if (graphState.selectedNodeId === id) renderNodeBody(detail);
+      } catch (error) { toast(error.message, "err"); }
+      finally { submit.disabled = false; }
+    };
     const forgetBtn = body.querySelector("#graph-node-forget-btn");
     const forgetConfirm = body.querySelector("#graph-node-forget-confirm");
     const forgetMsg = body.querySelector("#graph-node-forget-msg");
@@ -5479,7 +5544,7 @@ async function selectGraphNode(id) {
 
   try {
     const detail = await api(`/api/mem/events/${encodeURIComponent(id)}`);
-    if (graphState.selectedNodeId === id && detail) renderNodeBody(detail);
+    if (graphState.selectedNodeId === id && detail && $("graph-edit-form")?.hidden) renderNodeBody(detail);
   } catch { /* fallback to graph node payload */ }
 }
 
@@ -5578,44 +5643,52 @@ if ($("graph-filter-rel")) {
 if ($("graph-reset-view")) $("graph-reset-view").onclick = resetGraphView;
 if ($("graph-refresh")) $("graph-refresh").onclick = () => refreshGraph().catch((e) => toast(e.message, "err"));
 
-if ($("graph-search-clear")) {
-  $("graph-search-clear").onclick = () => {
-    $("graph-search-input").value = "";
-    $("graph-search-clear").style.display = "none";
-    graphState.semanticHits = null;
-    resetGraphView();
-  };
-}
+if ($("graph-view-toggle")) $("graph-view-toggle").onclick = () => {
+  graphState.list = !graphState.list;
+  updateGraphResults();
+  drawGraph();
+};
+if ($("graph-results")) $("graph-results").onclick = event => {
+  const row = event.target.closest(".graph-result");
+  if (row) selectGraphNode(Number(row.dataset.atom));
+};
 
+function clearGraphSearch() {
+  ++graphState.searchSeq;
+  $("graph-search-input").value = "";
+  $("graph-search-clear").style.display = "none";
+  graphState.semanticHits = null;
+  graphState.list = false;
+  closeGraphInspector();
+  resetGraphView();
+}
+if ($("graph-search-clear")) $("graph-search-clear").onclick = clearGraphSearch;
 if ($("graph-search-form")) {
   $("graph-search-form").onsubmit = async (e) => {
     e.preventDefault();
-    const q = ($("graph-search-input")?.value || "").trim();
-    if (!q) {
-      graphState.semanticHits = null;
-      if ($("graph-search-clear")) $("graph-search-clear").style.display = "none";
-      resetGraphView();
-      return;
-    }
-    if ($("graph-search-clear")) $("graph-search-clear").style.display = "";
-    const idMatch = q.match(/^#?(\d+)$/);
-    if (idMatch) {
-      const id = Number(idMatch[1]);
-      graphState.semanticHits = graphState.byId.has(id) ? new Set([id]) : new Set();
-      resetGraphView();
-      if (graphState.byId.has(id)) selectGraphNode(id);
-      return;
-    }
+    const q = $("graph-search-input").value.trim();
+    if (!q) return clearGraphSearch();
+    const seq = ++graphState.searchSeq;
+    const range = q.match(/^#?(\d+)(?:\s*[-~–—]\s*#?(\d+))?$/);
     try {
-      const res = await api("/api/mem/graph/semantic", { q, top: 20 });
-      graphState.semanticHits = new Set((res.hits || []).map((h) => Number(h.id)));
+      let hits;
+      if (range) {
+        const a = Number(range[1]), b = Number(range[2] || range[1]);
+        hits = graphState.nodes.filter(n => n.id >= Math.min(a, b) && n.id <= Math.max(a, b)).sort((a, b) => a.id - b.id);
+      } else {
+        const res = await api("/api/mem/graph/semantic", { q, top: 20, mode: "recall" });
+        hits = res.hits;
+      }
+      if (seq !== graphState.searchSeq) return;
+      graphState.semanticHits = new Map(hits.map(h => [Number(h.id), h]));
+      graphState.list = true;
+      $("graph-search-clear").style.display = "";
+      $("graph-results").scrollTop = 0;
+      closeGraphInspector();
       resetGraphView();
-    } catch {
-      const needle = q.toLowerCase();
-      graphState.semanticHits = new Set(
-        graphState.nodes.filter((n) => String(n.text || "").toLowerCase().includes(needle)).map((n) => n.id)
-      );
-      resetGraphView();
+      if (range && !range[2] && hits.length === 1) selectGraphNode(hits[0].id);
+    } catch (error) {
+      if (seq === graphState.searchSeq) toast(error.message, "err");
     }
   };
 }
@@ -7095,6 +7168,7 @@ function applyLanguage(nextLang) {
   }
   if ($("engine-dreaming-badge")) renderDreamingConfig(lastConfigData);
   renderGraphControls();
+  updateGraphResults();
   syncLanguageControls(lastConfigData);
   positionNavPill(false);
   if (activeTab === "graph") drawGraph();

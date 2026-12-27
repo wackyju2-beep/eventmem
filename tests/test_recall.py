@@ -2067,6 +2067,21 @@ def test_around_mode_preserves_fused_rank_order():
     assert row_ids[0] == 20 or row_ids.index(20) < row_ids.index(30), "around 模式不应按旧→新重排：\n" + out
 
 
+@test
+def test_chart_uses_unpacked_priorities_and_is_stateless():
+    store = FakeStore(fts_override={"ask": [(1, 10.0), (2, 9.0)]})
+    store.add(1, 1, "决定", "old " * 500)
+    store.add(2, 2, "决定", "still relevant")
+    store.add(3, 3, "变更", "replacement")
+    store.add_edge(3, 1, "改变")
+    policy = RecallPolicy(budget_tokens=100, max_items=1)
+    rows = recall_mod.graph_hits(store, None, "ask", policy=policy, top=3)
+    assert len(rows) == 3 and rows[-1] == {"id": 1, "related": False, "stale": True}, rows
+    assert next(row for row in rows if row["id"] == 3)["related"]
+    assert recall_mod.graph_hits(store, None, "ask", policy=policy, top=1) == rows[:1]
+    assert recall_mod.graph_hits(store, None, "ask", policy=policy, top=3) == rows
+
+
 def main() -> int:
     passed = 0
     failed = 0

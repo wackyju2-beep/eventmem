@@ -109,7 +109,7 @@ function createInspector(React, Choice) {
       type: 'button', className: 'em-ins-endpoint', onClick: () => onSelectAtom(atom.id),
     }, h('span', { className: 'em-ins-endpoint-head' },
       mono(`#${atom.id}`), kindTag(atom.kind, t), h('span', { className: 'em-ins-endpoint-role' }, role)),
-    h('span', { className: 'em-ins-endpoint-text' }, atom.text)) : null
+    h('span', { className: 'em-ins-endpoint-text' }, atom.user_cue && h('strong', { className: 'em-atlas-cue' }, atom.user_cue), atom.text)) : null
   }
 
   function Connected({ graph, atom, t, onSelectAtom, onSelectEdge }) {
@@ -128,7 +128,7 @@ function createInspector(React, Choice) {
       const rel = edge.kind === 'none' ? t('无') : t(edge.rel)
       return h('div', { key: edge.key, className: 'em-ins-link', style: { '--em-ins-mark': relStyle(edge.rel) } },
         h('button', { type: 'button', className: 'em-ins-jump', onClick: () => onSelectAtom(other), disabled: !neighbor },
-          mono(`#${other}`), h('span', { className: 'em-ins-preview', title: neighbor?.text }, neighbor?.text)),
+          mono(`#${other}`), h('span', { className: 'em-ins-preview', title: neighbor?.text }, neighbor?.user_cue || neighbor?.text)),
         h('button', { type: 'button', className: 'em-ins-path-rel', onClick: () => onSelectEdge(edge.key),
           title: `${rel} · #${edge.src} → #${edge.dst}` }, rel, edge.edited_ts ? ' ✎' : null))
     }))
@@ -185,6 +185,7 @@ function createInspector(React, Choice) {
 
   function AtomInspector({ atom, t, api, graph, kinds, projects, onClose, onSaved, onSelectAtom, onSelectEdge }) {
     const initialProject = atom.project || UNFILED
+    const [cue, setCue] = useState(atom.user_cue || '')
     const [text, setText] = useState(atom.text)
     const [kind, setKind] = useState(atom.kind)
     const [project, setProject] = useState(initialProject)
@@ -200,13 +201,15 @@ function createInspector(React, Choice) {
     const feedback = useWrite(t, onSaved)
     const { busy, run } = feedback
     useEffect(() => {
+      setCue(atom.user_cue || '')
       setText(atom.text)
       setKind(atom.kind)
       setProject(initialProject)
-    }, [atom.text, atom.kind, initialProject])
+    }, [atom.text, atom.user_cue, atom.kind, initialProject])
 
     // Only send actually modified fields; merely including kind/project can reseat candidates.
     const changes = {}
+    if (cue.trim() !== (atom.user_cue || '')) changes.user_cue = cue.trim() || null
     if (text.trim() !== atom.text.trim()) changes.text = text
     if (kind !== atom.kind) changes.kind = kind
     if (project !== initialProject) changes.project = project === UNFILED ? null : project
@@ -225,7 +228,9 @@ function createInspector(React, Choice) {
         mono(stamp(atom.ts)),
         h('span', { title: atom.session || undefined }, t('会话：') + (atom.session ? shortSession(atom.session) : t('无会话'))),
         atom.edited_ts ? h('span', null, t('✎ 人工修改于 ') + stamp(atom.edited_ts)) : null),
-      !editing && h('p', { className: 'em-ins-prose' }, atom.text),
+      !editing && h('div', { className: 'em-ins-prose' },
+        atom.user_cue && h('strong', { className: 'em-atlas-cue' }, atom.user_cue),
+        h('span', null, atom.text)),
       !editing && h('div', { className: 'em-ins-actions' },
         action(t('编辑记忆'), () => setEditing(true)),
         h('div', { ref: deleteRef, className: 'em-ins-delete', onBlur: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setConfirmDelete(false) } },
@@ -240,12 +245,15 @@ function createInspector(React, Choice) {
         h(Choice, { t, fit: true, label: t('所属项目'), value: project,
           options: [{ value: UNFILED, label: t(UNFILED) }, ...projectChoices(projects, initialProject)],
           onChange: setProject, disabled: busy })),
+      h('label', { className: 'em-ins-field' }, t('用户诉求'), h('textarea', {
+        className: 'em-ins-text', value: cue, rows: 2, maxLength: 500, onChange: (e) => setCue(e.target.value), disabled: busy,
+      })),
       h('label', { className: 'em-ins-field' }, t('正文'), h('textarea', {
         className: 'em-ins-text', value: text, rows: 5, onChange: (e) => setText(e.target.value), disabled: busy,
       })),
       h('div', { className: 'em-ins-actions' },
         action(busy ? t('保存中…') : t('保存并更新向量'), save, busy || !dirty || !text.trim(), 'primary'),
-        action(t('收起编辑'), () => { setEditing(false); setText(atom.text); setKind(atom.kind); setProject(initialProject) }, busy))),
+        action(t('收起编辑'), () => { setEditing(false); setCue(atom.user_cue || ''); setText(atom.text); setKind(atom.kind); setProject(initialProject) }, busy))),
       h(Feedback, feedback),
       h(Connected, { graph, atom, t, onSelectAtom, onSelectEdge }))
   }

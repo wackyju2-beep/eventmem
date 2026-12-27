@@ -29,7 +29,7 @@ When recall finds the older decision and that link exists, it resolves the `[cur
 
 ## Console: four workspaces
 
-Open **Memory console** (`记忆后台`) from the DSH sidebar or the Hermes desktop status bar; Antigravity ships an embedded MCP App console with the same workspace model. The console includes an **8-step illustrated onboarding guide modal** (`Memory Console Guide`, reopenable anytime from **Settings → Guide**) and a clickable top-bar run readout. The host console supports English and Simplified Chinese (Hermes Star chart controls are still Chinese). Appearance can follow the host theme or lock to **Light** (Paper) or **Dark** (Obsidian), without inheriting host accent colors.
+Open **Memory console** (`记忆后台`) from the DSH sidebar or the Hermes desktop status bar; Antigravity ships an embedded MCP App console with the same workspace model. The console includes an **8-step illustrated onboarding guide modal** (`Memory Console Guide`, reopenable anytime from **Settings → Guide**) and a clickable top-bar run readout. The host console supports English and Simplified Chinese. Appearance can follow the host theme or lock to **Light** (Paper) or **Dark** (Obsidian), without inheriting host accent colors.
 
 ### Archive
 
@@ -39,7 +39,9 @@ Browse and edit standing preferences in place (grouped by Markdown heading), ope
 
 ### Star chart
 
-Enter through the **Calendar** and **Projects** card stack (see the hero screenshot above). Pick a day on the activity heatmap or a project to fly into its radial/spiral galaxy. Interactions include smooth FLIP preview morph/swap transitions, a hover crosshair reticle, and a **right-docked side-by-side compare panel** when hovering or pinning a second atom while inspecting an atom. Pan and zoom, filter by kind or relation in the bottom dock, or narrow by date, project, and session. Search supports semantic queries when an encoder is configured, and exact IDs or ranges (`#56`, `30-42`) even without one.
+Enter through the **Calendar** and **Projects** card stack (see the hero screenshot above). Pick a day on the activity heatmap or a project to fly into its radial/spiral galaxy. Interactions include smooth FLIP preview morph/swap transitions, a hover crosshair reticle, and a **right-docked side-by-side compare panel** when hovering or pinning a second atom while inspecting an atom. Pan and zoom, filter by kind or relation in the bottom dock, or narrow by date, project, and session. Pin a second atom to shift the chart into the space beside both cards. A hover alone keeps the star under the pointer.
+
+Search opens a ranked **List**. Choose **Star chart** to explore the same matches and switch back without losing your place. An optional user request summary (`user_cue`) appears above the memory and can be edited separately. Text queries use chat recall priorities, including related events and supersession, with a result count instead of a token budget and no conversation history. Scores show cosine similarity for direct vector matches. Without an encoder, search uses full text. Exact IDs and ranges (`#56`, `30-42`) work offline.
 
 Select an atom (event) or edge to inspect and edit it; **New** pre-fills the focused date and project. Multi-select atoms to update kind or project in bulk. Forgetting/deleting an atom requires inline confirmation and runs in a transaction—removing connected edges and cascading into Dreaming's derived Markdown, evidence, versions, and proposals.
 

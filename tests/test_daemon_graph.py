@@ -182,6 +182,26 @@ def test_graph_read_has_the_shape_the_view_needs():
 # --------------------------------------------------------------------------- edits
 
 @case
+def test_graph_recall_cue_only_with_no_encoder():
+    db = fresh_db()
+    daemon = daemon_mod.Daemon(settings_for(db))
+    try:
+        daemon.mem().encoder = lambda: None
+        eid = seed(daemon, "结果", "已完成")
+        status, _ = daemon.mem_graph_event({"id": eid, "user_cue": "搜索动画"})
+        check_eq(status, 200, "cue-only update")
+        query = {"q": "搜索动画", "mode": "recall", "top": 1}
+        for _ in range(2):
+            code, res = daemon.mem_graph_semantic(query)
+            check_eq(code, 200, "stateless graph recall")
+            check_eq([r["id"] for r in res["hits"]], [eid], "FTS includes cue")
+        daemon.mem_graph_event({"id": eid, "user_cue": None})
+        check_eq(daemon.mem_graph_semantic(query)[1]["hits"], [], "cleared cue leaves index")
+    finally:
+        finish(daemon, db)
+
+
+@case
 def test_edit_stamps_edited_ts_and_reports_the_vector():
     db = fresh_db()
     try:

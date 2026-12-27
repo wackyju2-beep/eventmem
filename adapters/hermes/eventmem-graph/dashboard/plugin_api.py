@@ -52,11 +52,7 @@ def _encoder() -> Any:
                 policy = None
                 try:
                     from eventmem_core.service_settings import SettingsFile
-                    from eventmem_core.settings import CoreSettings
-
-                    settings_path = _db_path().parent / "settings.yaml"
-                    if settings_path.exists():
-                        policy = SettingsFile(settings_path, CoreSettings()).load().embedding
+                    policy = SettingsFile(_db_path().parent).load().embedding
                 except Exception:  # noqa: BLE001 - fall back to default embedding policy
                     policy = None
                 _ENCODER = Encoder(policy) if policy is not None else Encoder()
@@ -122,6 +118,8 @@ def _ensure(conn: sqlite3.Connection) -> None:
         event_cols = {row[1] for row in conn.execute("PRAGMA table_info(events)")}
         if "edited_ts" not in event_cols:
             conn.execute("ALTER TABLE events ADD COLUMN edited_ts REAL")
+        if "user_cue" not in event_cols:
+            conn.execute("ALTER TABLE events ADD COLUMN user_cue TEXT")
         edge_cols = {row[1] for row in conn.execute("PRAGMA table_info(edges)")}
         if "edited_ts" not in edge_cols:
             conn.execute("ALTER TABLE edges ADD COLUMN edited_ts REAL")
@@ -154,13 +152,14 @@ def _read_graph() -> dict[str, Any]:
                 "ts": float(r["ts"]),
                 "kind": r["kind"],
                 "text": r["text"],
+                "user_cue": r["user_cue"],
                 "project": r["project"],
                 "project_id": r["project_id"],
                 "session": r["session"],
                 "edited_ts": r["edited_ts"],
             }
             for r in conn.execute(
-                "SELECT e.id, e.ts, e.kind, e.text, e.project_id, e.session, e.edited_ts, "
+                "SELECT e.id, e.ts, e.kind, e.text, e.user_cue, e.project_id, e.session, e.edited_ts, "
                 "       p.name AS project "
                 "FROM events e LEFT JOIN projects p ON p.id = e.project_id "
                 "ORDER BY e.id ASC"
@@ -324,6 +323,17 @@ def semantic(body: dict[str, Any]) -> dict[str, Any]:
         encoder = _encoder()
     except Exception as exc:  # noqa: BLE001 - missing core / broken install must answer
         raise HTTPException(status_code=503, detail=f"Embedding 编码器不可用：{exc}") from exc
+    if body.get("mode") == "recall":
+        from contextlib import closing
+        from eventmem_core.recall import graph_hits
+        from eventmem_core.service_settings import SettingsFile
+        from eventmem_core.store import Store
+
+        path = _db_path()
+        policy = SettingsFile(path.parent).load().recall
+        with closing(Store(path)) as store:
+            hits = graph_hits(store, encoder, query, policy=policy, top=top)
+        return {"ok": True, "query": query, "top": top, "hits": hits}
     check = getattr(encoder, "available", None)
     if callable(check) and not check():
         reason = getattr(encoder, "reason", None)
@@ -435,11 +445,8 @@ def _reembed(conn: sqlite3.Connection, eid: int) -> tuple[str, int, str]:
         reason = getattr(encoder, "reason", None)
         detail = reason() if callable(reason) else "encoder unavailable"
         return "skipped", 0, f"Embedding 编码器不可用：{detail}"
-    cue = str(row["user_cue"] or "").strip()
-    if cue:
-        payload = "[%s] %s %s %s" % (row["project"] or "未归类", row["kind"], cue, row["text"])
-    else:
-        payload = "[%s] %s %s" % (row["project"] or "未归类", row["kind"], row["text"])
+    from eventmem_core.core import EventMem
+    payload = EventMem._event_embed_text(row["kind"], row["text"], row["project"], user_cue=row["user_cue"])
     vec = encoder.encode(payload)
     blob = _vec_blob(vec)
     if not blob:
@@ -494,7 +501,10 @@ async def patch_event(eid: int, body: dict[str, Any]) -> dict[str, Any]:
     text = body.get("text")
     kind = body.get("kind")
     has_project = "project" in body
-    if text is None and kind is None and not has_project:
+    cue = body.get("user_cue")
+    if cue is not None and (not isinstance(cue, str) or len(cue) > MAX_TEXT):
+        raise HTTPException(400, "Invalid user_cue")
+    if text is None and kind is None and not has_project and "user_cue" not in body:
         raise HTTPException(status_code=400, detail="text、kind、project 至少要改一个")
     if text is not None:
         if not isinstance(text, str) or not text.strip():
@@ -509,6 +519,9 @@ async def patch_event(eid: int, body: dict[str, Any]) -> dict[str, Any]:
         _ensure(conn)
         pid = _project_id(conn, body.get("project")) if has_project else None
         sets, params = [], []
+        if "user_cue" in body:
+            sets.append("user_cue = ?")
+            params.append(" ".join((cue or "").split()) or None)
         if text is not None:
             sets.append("text = ?")
             params.append(text.strip())

@@ -3,6 +3,129 @@
 const { KINDS } = require('./tokens')
 
 const EN = {
+  // The graph is also rendered by Hermes, where host translation keys differ.
+  未归类:'Unfiled', 未接受关系:'No relation accepted', 都不是:'Neither',
+  用户诉求:'User request', 列表:'List', 结果视图:'Results view', 搜索结果:'Search results',
+  当前筛选下没有结果:'No results for these filters', 没有找到匹配的记忆:'No matching memories',
+  向量相似度:'Cosine similarity', 关联:'Related', 已失效:'Superseded',
+  " 个原子": " atoms",
+  "+ 新建": "+ New",
+  "{n} 条不存在，已跳过": "{n} missing, skipped",
+  "— 不改类型 —": "— keep kind —",
+  "— 不改项目 —": "— keep project —",
+  "— 选一个关系 —": "— pick a relation —",
+  "✎ 人工修改于 ": "✎ edited ",
+  "。项目/类型变了：下一轮连边会从这条之前重选候选，判过的对不再问，已有的边一条不删": ". Project/kind changed: the next link pass re-selects candidates from before this event, already-judged pairs are not asked again, and no edge is deleted.",
+  "上游关联": "Upstream",
+  "下游关联": "Downstream",
+  "个编号不在库里": "IDs not in the database",
+  "人工": "human",
+  "人工连一条边": "Draw a relation by hand",
+  "仅显示命中": "Show matches only",
+  "从一个项目出发，探索它的记忆星系。": "Start with a project and explore its memories.",
+  "从一天出发，沿记忆的关系漫游。": "Start with a day and follow its connections.",
+  "会话": "Session",
+  "会话：": "Session: ",
+  "保存中…": "Saving…",
+  "保存关系": "Save relation",
+  "保存并更新向量": "Save and re-embed",
+  "候选边不用重算：游标已经在这批事件之前": "No reseat needed: the cursor is already before these events",
+  "全部会话": "All sessions",
+  "全部日期": "All dates",
+  "关系": "Relation",
+  "关系名": "Relation labels",
+  "写入成功，刷新失败：": "Saved, but refresh failed: ",
+  "切换日期或项目": "Switch date or project",
+  "切换焦点星系": "Switch galaxy",
+  "创建中…": "Creating…",
+  "创建记忆": "Create memory",
+  "判定：无关系": "Judged: no relation",
+  "刷新数据": "Refresh data",
+  "前": "earlier",
+  "包含一跳邻居": "Include one-hop neighbors",
+  "原子": "atoms",
+  "取消选择": "Clear selection",
+  "后": "later",
+  "向量 {a} 条重算 / {b} 条跳过（": "Re-embedded {a} / skipped {b} (",
+  "向量 {n} 条已重算": "Re-embedded {n}",
+  "否定": "Negate",
+  "命中": "matched",
+  "因为": "Because",
+  "图例与图谱工具": "Legend and graph tools",
+  "复原布局": "Reset layout",
+  "已保存，Embedding 向量已重算（{n} 维）": "Saved; embedding re-embedded ({n} dims)",
+  "已保存；向量没有更新：": "Saved; the vector was not updated: ",
+  "已改 {n} 条": "Updated {n}",
+  "已标记重算候选边：下一轮连边会从最早的这条之前开始，判过的对不再问": "Candidate reseat marked: the next link pass starts before the oldest of these; already-judged pairs are not asked again",
+  "应用": "Apply",
+  "应用中…": "Applying…",
+  "所属项目": "Project",
+  "扫描": "Scanned",
+  "批量编辑": "Batch edit",
+  "按日期探索": "Explore by date",
+  "按项目探索": "Explore by project",
+  "搜索记忆或输入 #编号 / 30-42": "Search memories or enter #ID / 30-42",
+  "收起编辑": "Close editor",
+  "改变": "Change",
+  "改这条边的关系": "Edit this relation",
+  "改项目会重算向量与跨项目标记；已有的边一条不删": "Changing a project re-embeds and re-marks cross-project edges; no edge is deleted",
+  "断开": "Disconnect",
+  "新建记忆": "New memory",
+  "无": "none",
+  "无会话": "No session",
+  "无法识别": "Unrecognized",
+  "日期": "Date",
+  "日期时间": "Date and time",
+  "星图画布：拖动平移、滚轮缩放，按住 Shift 框选": "Star chart: drag to pan, scroll to zoom, or Shift-drag to select",
+  "显式边": "explicit edges",
+  "显示关系名": "Show relation names",
+  "显示灰边": "Show gray edges",
+  "未归类（清空项目）": "Unfiled (clear project)",
+  "未知原因": "unknown reason",
+  "条": "items",
+  "条显式关联": "explicit relations",
+  "查找…": "Find…",
+  "查看检索结果": "View search results",
+  "检索": "Search",
+  "模型判定": "model",
+  "模型原判：": "Original model choice: ",
+  "正文": "Text",
+  "没有符合条件的选项": "No matching options",
+  "没有边": "No edges",
+  "清空关系筛选": "Clear relation filters",
+  "清空筛选": "Clear filters",
+  "清除检索": "Clear search",
+  "灰边": "grey edges",
+  "相关关系链": "Related chains",
+  "确认遗忘": "Forget",
+  "类型": "Kind",
+  "细化": "Refine",
+  "编号：": "IDs: ",
+  "编辑记忆": "Edit memory",
+  "置信 ": "Confidence ",
+  "记忆图谱": "Memory graph",
+  "记忆已创建，但刷新失败：": "Memory created, but refresh failed: ",
+  "语义命中条数": "Semantic search limit",
+  "语义检索或序号直达": "Search memories or go to an ID",
+  "请选择有效时间": "Choose a valid date and time",
+  "跨星系筛选；不改变当前探索维度": "Filter across galaxies without changing how they are grouped",
+  "跨项目": "Cross-project",
+  "跨项目标记 {n} 条已修正": "Fixed {n} cross-project mark(s)",
+  "跳过": "skipped",
+  "载入记忆图谱…": "Loading the graph…",
+  "返回入口": "Back to explorer",
+  "这一对问过模型，但没有过 margin —— 没有连边": "The model judged this pair but it did not clear the margin — no edge",
+  "这个星系没有符合当前筛选的原子。": "No atoms in this galaxy match the current filters.",
+  "连上": "Connect",
+  "选择探索维度": "Choose how to explore",
+  "选项目或类型后应用": "Pick a project or kind, then apply",
+  "重复": "Repeat",
+  "重置视角": "Reset view",
+  "问题一 · 后一条相对前一条": "Question 1 · later vs earlier",
+  "问题二 · 补充关系": "Question 2 · detail relation",
+  "项目与日期筛选": "Filter by project or date",
+  "（这一问没有留档）": "(nothing recorded for this question)",
+
   档案:'Archive', 星图:'Star chart', 梦境:'Dreaming', 设置:'Settings', 关闭:'Close', 返回:'Back', 常驻用户偏好与画像:'Standing preferences & profile', 全部:'All',
   常驻偏好:'Preferences', 项目档案:'Project archive', 记忆脉搏:'Memory pulse', 原子总数:'Atoms', 有效边数:'Edges', 已判对数:'Judged pairs',
   会话活动:'Session activity', 会话记录:'Sessions', '按事件聚合的会话时间范围，并非会话摘要。':'Session ranges derived from events, not summaries.',
@@ -3495,12 +3618,12 @@ function createSpaces(React) {
     const promptLang = normLang(cfg.data?.effective?.language) || 'zh'
     const changeUiLang = async next => {
       if (busy || cfg.data?.writable === false) return
-      if (onUiLanguageChange) onUiLanguageChange(next)
       setBusy(true); setActionError('')
       try {
         await api('config', { ui_language: next })
+        if (onUiLanguageChange) onUiLanguageChange(next)
         cfg.reload()
-        notify(t('面板语言已更新'))
+        notify(next === 'en' ? EN['面板语言已更新'] : '面板语言已更新')
       } catch (error) {
         setActionError(String(error.message || error))
         notify(String(error.message || error), 'err')
@@ -3934,9 +4057,11 @@ function createSpaces(React) {
   }
   function ConsoleSpaces({ api, t:translate, language, host, mode, setTheme, cycleTheme, health, offline, status, restart, restartPending, restartState, shutdown, shutdownPending, shutdownState, shutdownRequested = false, notify, renderControl, renderGraph, setupNeeded, configVersion, onboardingReady = false }) {
     const [uiLangOverride, setUiLangOverride] = useState('')
-    const effectiveLanguage = uiLangOverride || language
+    const uiConfig = useResource(api, 'config', configVersion)
+    const effectiveLanguage = uiLangOverride || uiConfig.data?.effective?.ui_language || language
     const locale = (effectiveLanguage ? /^en/i.test(effectiveLanguage) : translate('档案') === EN.档案) ? 'en' : 'zh-CN'
-    const t = key => locale === 'en' ? EN[key] || translate(key) : translate(key)
+    const t = key => locale === 'en' ? EN[key] || translate(key) : effectiveLanguage ? key : translate(key)
+    const graphTranslate = useMemo(() => locale === 'en' ? key => key === '变更' ? 'Change' : EN[key] || translate(key) : key => key, [locale, translate])
     const [space, setSpace] = useState('archive')
     const [graphSeen, setGraphSeen] = useState(false)
     const [transition, setTransition] = useState(null)
@@ -4190,7 +4315,7 @@ function createSpaces(React) {
       h('main', { className:'ems-stage' },
         space === 'archive' || transition?.from === 'archive' ? h('div', { ...pageProps('archive'), className:'ems-space-page' },
           h(Archive, { api, t, locale, version:health?.instance_id, jump, notify })) : null,
-        graphSeen ? h('div', { ...pageProps('graph'), className:'ems-space-page ems-atlas' }, renderGraph(intent?.tour ? { ...intent, locale } : intent)) : null,
+        graphSeen ? h('div', { ...pageProps('graph'), className:'ems-space-page ems-atlas' }, renderGraph({ ...intent, locale, graphTranslate })) : null,
         space === 'dreaming' || transition?.from === 'dreaming' ? h('div', { ...pageProps('dreaming'), className:'ems-space-page' },
           h(DreamingPage, { api, t, locale, version:`${health?.instance_id}:${configVersion}`, notify, openSettings:openDreamSettings, onRunning:setDreamRun })) : null,
         space === 'settings' || transition?.from === 'settings' ? h('div', { ...pageProps('settings'), className:'ems-space-page' },
