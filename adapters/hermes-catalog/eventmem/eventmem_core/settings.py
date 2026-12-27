@@ -29,6 +29,8 @@ __all__ = [
     "EdgePolicy",
     "DecisionPolicy",
     "RecallPolicy",
+    "RECALL_PRESETS",
+    "recall_preset_name",
     "EmbeddingPolicy",
     "DREAM_PROTOCOLS",
     "DREAM_EFFORTS",
@@ -180,6 +182,35 @@ class RecallPolicy:
     head_resolve: bool = True
     head_max_hops: int = 3
     head_min_cos: float = 0.72
+
+
+#: Named recall presets shared by core helpers and settings UIs.
+RECALL_PRESETS: dict[str, dict[str, Any]] = {
+    "eco": {"budget_tokens": 600, "min_score": 0.62, "top1_margin": 0.05, "top_k": 20, "max_items": 12},
+    "normal": {"budget_tokens": 1200, "min_score": 0.45, "top1_margin": 0.08, "top_k": 40, "max_items": 24},
+    "effort": {"budget_tokens": 2000, "min_score": 0.0, "top1_margin": 0.0, "top_k": 200, "max_items": 200},
+}
+
+
+def recall_preset_name(policy: RecallPolicy) -> str:
+    """Return ``eco`` / ``normal`` / ``effort`` when ``policy`` matches a preset, else ``custom``."""
+    cur = (
+        int(policy.budget_tokens),
+        round(float(policy.min_score), 4),
+        round(float(policy.top1_margin), 4),
+        int(policy.top_k),
+        int(policy.max_items),
+    )
+    for name, cfg in RECALL_PRESETS.items():
+        if cur == (
+            int(cfg["budget_tokens"]),
+            round(float(cfg["min_score"]), 4),
+            round(float(cfg["top1_margin"]), 4),
+            int(cfg["top_k"]),
+            int(cfg["max_items"]),
+        ):
+            return name
+    return "custom"
 
 
 @dataclass(frozen=True)

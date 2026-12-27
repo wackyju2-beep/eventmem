@@ -824,5 +824,33 @@ class DreamingM2Tests(unittest.TestCase):
         self.assertNotIn("无关外部事件", msgs[1]["content"])
 
 
+    def test_summary_heading_stripped_and_validation_retries_once(self):
+        from eventmem_core.dreaming import _clean_summary
+        from eventmem_core.front_memory import FrontMemory
+
+        # Leading markdown heading should be stripped before length check.
+        body_text = "x" * (FrontMemory.MAX_SUMMARY_CHARS - 10)
+        cleaned = _clean_summary(f"# Project Summary\n\n{body_text}")
+        self.assertEqual(cleaned, body_text)
+        self.assertLessEqual(len(cleaned), FrontMemory.MAX_SUMMARY_CHARS)
+
+        mem, _ = self.make_mem()
+        mem.add_project("summ")
+        eid = mem.add_event("决定", "明确项目目标与交付标准", ts=2000.0, project="summ")
+        too_long = "# Summary\n\n" + ("a" * (FrontMemory.MAX_SUMMARY_CHARS + 30))
+        concise = "简洁单行项目简介"
+        client = ScriptedClient([
+            [{"operation": "EDIT_DOC", "file": "summary.md", "content": too_long,
+              "evidence": [eid], "reason": "initial"}],
+            [{"operation": "EDIT_DOC", "file": "summary.md", "content": concise,
+              "evidence": [eid], "reason": "shortened"}],
+        ])
+        result = mem.dreaming_engine(client=client).run_scope("summ", "manual", now=2001.0)
+        self.assertEqual(result["status"], "ok", result)
+        self.assertEqual(result["model_calls"], 2)
+        summary_path = self.front / "projects" / "summ" / "summary.md"
+        self.assertEqual(summary_path.read_text(encoding="utf-8").strip(), concise)
+
+
 if __name__ == "__main__":
     unittest.main()

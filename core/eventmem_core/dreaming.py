@@ -272,6 +272,14 @@ def _clean_line(text: Any) -> str:
     return " ".join(str(text or "").replace("\r\n", "\n").replace("\r", "\n").split())
 
 
+def _clean_summary(text: Any) -> str:
+    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    while len(lines) > 1 and lines[0].startswith("#"):
+        lines.pop(0)
+    return _clean_line(" ".join(lines))
+
+
 def _has_correction(events: Iterable[Mapping[str, Any]]) -> bool:
     for ev in events:
         viewpoint = str(ev.get("viewpoint") or "").strip().lower()
@@ -1626,6 +1634,7 @@ class DreamingEngine:
             "documents, merge/condense/remove stale details instead of expanding; if an update is "
             "not worth displacing existing space, return {\"intents\": []}.\n"
             "- Keep existing headings when possible; preserve unrelated durable facts verbatim.\n"
+            f"- summary.md must be a single plain-text line (no markdown heading) of at most {FrontMemory.MAX_SUMMARY_CHARS} characters; keep it to one concise sentence.\n"
             "Mechanics:\n"
             "- EDIT_DOC must include a valid managed 'file', full 'content' string, non-empty "
             "in-scope 'evidence' event ids, and a concise 'reason'.\n"
@@ -1725,7 +1734,7 @@ class DreamingEngine:
                     raise DreamValidationError("EDIT_DOC requires a string content")
                 content = raw_content.replace("\r\n", "\n").replace("\r", "\n")
                 if file == SUMMARY_FILE:
-                    content = _clean_line(content)
+                    content = _clean_summary(content)
                     if len(content) > FrontMemory.MAX_SUMMARY_CHARS:
                         raise DreamValidationError("summary is too long")
                 evidence = self._evidence_ids(intent, scope, required=True)
@@ -1748,7 +1757,7 @@ class DreamingEngine:
                     }
                     if section not in FILE_SECTIONS[file] and section not in existing_headings:
                         raise DreamValidationError("ADD requires a valid section enum")
-                text = _clean_line(intent.get("text"))
+                text = _clean_summary(intent.get("text")) if file == SUMMARY_FILE else _clean_line(intent.get("text"))
                 if not text:
                     raise DreamValidationError("ADD requires non-empty text")
                 if file != SUMMARY_FILE and "\n" in str(intent.get("text") or ""):
@@ -1781,7 +1790,7 @@ class DreamingEngine:
                 item.update({"claim_id": claim["id"], "claim": claim, "base_version": base_version,
                              "evidence": evidence, "section": claim["section"], "file": claim["file"]})
                 if op in ("REFINE", "SUPERSEDE", "CHALLENGE"):
-                    text = _clean_line(intent.get("text"))
+                    text = _clean_summary(intent.get("text")) if claim["file"] == SUMMARY_FILE else _clean_line(intent.get("text"))
                     if op in ("REFINE", "SUPERSEDE") and not text:
                         raise DreamValidationError(f"{op} requires non-empty text")
                     if text and claim["file"] != SUMMARY_FILE and "\n" in str(intent.get("text") or ""):
@@ -2418,6 +2427,7 @@ class DreamingEngine:
                     self._capture_event_state(event_snapshot, claim.get("evidence") or [])
                 max_seq = max(int(c["seq"]) for c in changes)
                 shrink_attempts = 0
+                validation_retries = 0
                 while True:
                     request_tokens = (_est_tokens(messages) + _est_tokens(_READ_TOOLS)
                                       + max_output)
@@ -2463,8 +2473,31 @@ class DreamingEngine:
                         continue
                     final_message = dict(message)
                     conversation.append(_conversation_entry(final_message))
+                    try:
+                        intents = self._parse_intents(final_message.get("content"))
+                        self._validate_intents(intents, scope)
+                    except DreamValidationError as exc:
+                        if validation_retries < 1 and counter["models"] < max_models:
+                            validation_retries += 1
+                            assistant_msg = {
+                                "role": "assistant",
+                                "content": message.get("content"),
+                            }
+                            messages.append(assistant_msg)
+                            nudge = {
+                                "role": "user",
+                                "content": (
+                                    f"Your previous intents failed validation: {exc}. "
+                                    f"Fix the issue (note: summary.md must be a single plain-text line "
+                                    f"of at most {FrontMemory.MAX_SUMMARY_CHARS} characters with no markdown heading) "
+                                    'and return ONLY a valid JSON object {"intents": [...]}.'
+                                ),
+                            }
+                            messages.append(nudge)
+                            conversation.append(_conversation_entry(nudge))
+                            continue
+                        raise
                     break
-                intents = self._parse_intents(final_message.get("content") if final_message else None)
                 cursor_after = max_seq
                 with self._locked_front():
                     applied = self._apply_intents(

@@ -371,6 +371,18 @@ def test_core_never_imports_a_host() -> None:
     check_eq(offenders, [], "core/eventmem_core must stay host-agnostic")
 
 
+@case
+def test_recall_presets_round_trip() -> None:
+    from eventmem_core.settings import RECALL_PRESETS, recall_preset_name
+
+    check_eq(set(RECALL_PRESETS.keys()), {"eco", "normal", "effort"}, "preset names")
+    for name, cfg in RECALL_PRESETS.items():
+        s = apply(CoreSettings(), {"recall": cfg}, strict=True)
+        check_eq(recall_preset_name(s.recall), name, f"preset {name}")
+    custom = apply(CoreSettings(), {"recall": {"budget_tokens": 900}}, strict=True)
+    check_eq(recall_preset_name(custom.recall), "custom", "custom preset")
+
+
 def main() -> int:
     passed = failed = 0
     for fn in CASES:

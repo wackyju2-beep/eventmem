@@ -1270,6 +1270,23 @@ const eventmemTheme = (() => {
       '控制记忆召回注入、关系判边与工具描述的提示词语言（新会话或刷新 MCP 后生效于工具定义）。':'Controls the language of recall injection, relation judging, and tool prompts (tool definitions update on a new session or MCP refresh).',
       '面板语言已更新':'Panel language updated',
       '提示词语言已更新':'Prompt language updated',
+      '召回策略':'Recall strategy',
+      '省流':'Eco',
+      '标准':'Standard',
+      '全力':'Effort',
+      '自定义':'Custom',
+      '最低相似度':'Min score',
+      'Top-1 容差':'Top-1 margin',
+      '候选上限':'Candidate top-k',
+      '最大条数':'Max items',
+      '保存召回策略':'Save recall strategy',
+      '召回策略已更新':'Recall strategy updated',
+      '按需切换省流/标准/全力召回档位，或直接修改参数进入自定义模式。':'Switch between Eco / Normal / Effort recall presets, or edit any parameter for custom mode.',
+      '判边调度与候选策略':'Edge scheduling & candidate policy',
+      '最低相似度与 Top-1 容差必须在 0 到 1 之间。':'Min score and Top-1 margin must be between 0 and 1.',
+      '候选上限与最大条数必须是 ≥1 的整数。':'Candidate top-k and max items must be integers ≥1.',
+      '有未保存的策略改动':'Unsaved strategy changes',
+      '当前档位':'Active preset',
 
     }
     const KIND_NAMES = { decision:'决定', attempt:'尝试', result:'结果', change:'变更', lesson:'教训' }
@@ -3722,6 +3739,121 @@ const eventmemTheme = (() => {
             h('time', null, guardDate(row.ts, locale)), h('b', null, row.level), h('span', null, `${row.name || ''}  ${row.message || ''}`)))
             : dim(t(!view.data && !view.error ? '载入中' : logs.length ? '没有匹配的日志' : '暂无日志'))))
       }
+      const RECALL_PRESETS_UI = {
+        eco: { budget_tokens:600, min_score:0.62, top1_margin:0.05, top_k:20, max_items:12 },
+        normal: { budget_tokens:1200, min_score:0.45, top1_margin:0.08, top_k:40, max_items:24 },
+        effort: { budget_tokens:2000, min_score:0.0, top1_margin:0.0, top_k:200, max_items:200 },
+      }
+      const RECALL_FIELDS = [
+        ['budget_tokens', '召回预算', '估算 token', 100, 1, 'int', 600],
+        ['min_score', '最低相似度', '0–1', 0, 0.01, 'float', 0.62],
+        ['top1_margin', 'Top-1 容差', '0–1', 0, 0.01, 'float', 0.05],
+        ['top_k', '候选上限', '条', 1, 1, 'int', 20],
+        ['max_items', '最大条数', '条', 1, 1, 'int', 12],
+      ]
+      const detectRecallPreset = vals => {
+        for (const [name, p] of Object.entries(RECALL_PRESETS_UI)) {
+          if (Number(vals.budget_tokens) === p.budget_tokens
+              && Math.abs(Number(vals.min_score) - p.min_score) < 1e-6
+              && Math.abs(Number(vals.top1_margin) - p.top1_margin) < 1e-6
+              && Number(vals.top_k) === p.top_k
+              && Number(vals.max_items) === p.max_items) return name
+        }
+        return 'custom'
+      }
+      function RecallStrategyCard({ api, t, version, notify, onSaved }) {
+        const config = useResource(api, 'config', version)
+        const recall = config.data?.effective?.recall || {}
+        const [edits, setEdits] = useState({})
+        const [customOpen, setCustomOpen] = useState(false)
+        const [error, setError] = useState('')
+        const [busy, setBusy] = useState(false)
+        const value = (key, fallback) => key in edits ? edits[key] : (recall[key] ?? fallback)
+        const currentVals = {}
+        for (const [key, , , , , , fallback] of RECALL_FIELDS) currentVals[key] = value(key, fallback)
+        const detected = detectRecallPreset(currentVals)
+        const activePreset = customOpen ? 'custom' : detected
+        const dirty = Object.keys(edits).length > 0
+        const writable = config.data && config.data.writable !== false
+        const applyPreset = async mode => {
+          if (mode === 'custom') { setCustomOpen(true); return }
+          if (busy || !writable || !RECALL_PRESETS_UI[mode]) return
+          setCustomOpen(false)
+          setError('')
+          setBusy(true)
+          try {
+            await api('config', { recall: { ...RECALL_PRESETS_UI[mode] } })
+            setEdits({})
+            config.reload()
+            if (onSaved) onSaved()
+            notify(t('召回策略已更新'))
+          } catch (err) {
+            setError(`${t('保存失败')}：${String(err.message || err)}`)
+            notify(String(err.message || err), 'err')
+          } finally { setBusy(false) }
+        }
+        const save = async event => {
+          const node = event?.currentTarget
+          setError('')
+          const patch = {}
+          for (const [key, , , min, , kind, fallback] of RECALL_FIELDS) {
+            const raw = String(value(key, fallback)).trim()
+            const num = Number(raw)
+            if (kind === 'int') {
+              if (!raw || !Number.isInteger(num) || num < min) {
+                setError(t(key === 'budget_tokens' ? '预算必须是 ≥100 的整数。' : '候选上限与最大条数必须是 ≥1 的整数。'))
+                return
+              }
+            } else if (!raw || !Number.isFinite(num) || num < 0 || num > 1) {
+              setError(t('最低相似度与 Top-1 容差必须在 0 到 1 之间。'))
+              return
+            }
+            const prev = Number(recall[key] ?? fallback)
+            if (Math.abs(num - prev) > 1e-9) patch[key] = num
+          }
+          if (!Object.keys(patch).length) { setEdits({}); return }
+          actionState(node, 'busy')
+          let ok = false
+          setBusy(true)
+          try {
+            await api('config', { recall: patch })
+            setEdits({})
+            setCustomOpen(false)
+            config.reload()
+            if (onSaved) onSaved()
+            notify(t('已保存'))
+            ok = true
+          } catch (err) {
+            setError(`${t('保存失败')}：${String(err.message || err)}`)
+          } finally { setBusy(false); settleAction(node, ok, t('已保存')) }
+        }
+        return h(Card, { title:t('召回策略'), nth:1, className:'ems-recall-strategy ems-full',
+          action:h('div', { className:'ems-chips' }, dim(dirty ? t('有未保存的策略改动') : `${t('当前档位')}: ${activePreset === 'custom' ? t('自定义') : activePreset}`)) },
+          h(ErrorLine, { view:config, t }),
+          dim(t('按需切换省流/标准/全力召回档位，或直接修改参数进入自定义模式。')),
+          h('div', { style:{ margin:'10px 0 12px' } },
+            h(Segments, {
+              entries:[['eco', `Eco · ${t('省流')}`], ['normal', `Normal · ${t('标准')}`], ['effort', `Effort · ${t('全力')}`], ['custom', t('自定义')]],
+              value:activePreset,
+              change:applyPreset,
+              label:t('召回策略'),
+            })),
+          h('div', { className:'ems-budget-grid' }, RECALL_FIELDS.map(([key, label, unit, min, step, kind, fallback]) => h('label', { key, className:'ems-field ems-budget-field' },
+            h('span', null, t(label)),
+            h('input', {
+              className:'ems-input', type:'number', min, max:kind === 'float' ? 1 : undefined, step,
+              inputMode:kind === 'int' ? 'numeric' : 'decimal',
+              'data-recall-field':key,
+              value:value(key, fallback),
+              disabled:busy,
+              onChange:e => { setCustomOpen(false); setEdits(prev => ({ ...prev, [key]:e.target.value })) },
+              onInput:e => { setCustomOpen(false); setEdits(prev => ({ ...prev, [key]:e.target.value })) },
+            }),
+            dim(`${t(unit)}${recall[key] === undefined ? ` · ${t('默认值')}` : ''}`)))),
+          error ? h('div', { className:'ems-error', role:'alert' }, error) : null,
+          h('div', { className:'ems-edit-actions' },
+            button(t('保存召回策略'), { className:'ems-button strong', disabled:busy || !dirty || !writable, onClick:save })))
+      }
       const BUDGETS = [
         ['user_preferences_chars', '常驻偏好字符上限', '字符', 1, 3000],
         ['budget_tokens', '召回预算', '估算 token', 100, 600],
@@ -3815,6 +3947,7 @@ const eventmemTheme = (() => {
         const [providerDialog, setProviderDialog] = useState(null)
         const [clearConfirm, setClearConfirm] = useState(false)
         const [reembedConfirm, setReembedConfirm] = useState(false)
+        const [cfgTick, setCfgTick] = useState(0)
         const [chainLocal, setChainLocal] = useState(null)
         const [dragName, setDragName] = useState(null)
         const [dragOver, setDragOver] = useState(null)
@@ -4295,7 +4428,8 @@ const eventmemTheme = (() => {
                 statusDot(!run.skipped), h('time', null, guardDate(run.ts, locale)), dim(run.skipped || t('完成')),
                 h('span', { className:'ems-pass-pairs' }, `${number(run.pairs, locale)} ${t('对')}`), h('span', { 'aria-hidden':true }, '→'),
                 h('span', { className:'ems-pass-edges' }, `${number(run.edges, locale)} ${t('边')}`), h('code', null, run.backend || '—'))))) : dim(t('暂无运行记录'))),
-          h(BudgetCard, { key:'budget', api, t, locale, version, notify }),
+          h(RecallStrategyCard, { key:'recall-strategy', api, t, version:version + cfgTick, notify, onSaved:() => setCfgTick(n => n + 1) }),
+          h(BudgetCard, { key:'budget', api, t, locale, version:version + cfgTick, notify }),
         ]
         const maintenanceCards = [
           h(Card, { key:'maintenance', title:t('维护与重建'), nth:0, className:'ems-full' },
@@ -4312,9 +4446,8 @@ const eventmemTheme = (() => {
               t('确认清空全部边和判过的对并立即重判？删除后不可恢复。'),
               button(t('返回'), { onClick:() => setClearConfirm(false) }),
               button(t('清空连边并立即重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '已清空连边并立即触发重判', { rerun:true }); setClearConfirm(false) } })) : null,
-            h(Collapsible, { style:{ marginTop:'12px' }, title:t('高级调优') },
-              h('div', { className:'ems-inline-actions', style:{ marginTop:'4px' } },
-                button(t('配置与历史重算'), { onClick:() => setDrawer({ id:'schedule', title:t('配置与历史重算') }) })))),
+          ),
+          typeof renderControl === 'function' ? h(Card, { key:'schedule-inline', title:t('判边调度与候选策略'), nth:1, className:'ems-full' }, renderControl({ id:'schedule' })) : null,
           failures?.count ? h(Card, { key:'failures', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:1, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
             dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null,
         ]
