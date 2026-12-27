@@ -1013,7 +1013,7 @@ class DeepDreamingEngine:
                 if not global_readable:
                     raise DreamingError("global preferences are outside the dreaming scope")
                 if file not in (USER_FILE, "user-preferences"):
-                    raise DreamingError("invalid global file")
+                    raise _ToolInputError(f"invalid global file {file!r}; use {USER_FILE!r}")
                 return {"project": "*", "file": USER_FILE, "text": self.base._read_raw("*", USER_FILE)}
             if file in ("context", CONTEXT_FILE):
                 return {"project": wanted, "file": CONTEXT_FILE,
@@ -1021,7 +1021,7 @@ class DeepDreamingEngine:
             if file in ("summary", SUMMARY_FILE):
                 return {"project": wanted, "file": SUMMARY_FILE,
                         "text": self.base._read_raw(wanted, SUMMARY_FILE)}
-            raise DreamingError("invalid project file")
+            raise _ToolInputError(f"invalid project file {file!r}; use {CONTEXT_FILE!r} or {SUMMARY_FILE!r}")
         if name == "list_claims":
             claim_scopes = set(self._claim_scopes(scope))
             offset = max(0, int(args.get("offset") or 0))
@@ -1139,6 +1139,7 @@ class DeepDreamingEngine:
         limit = int(scope["max_model_calls"])
         if transcript is not None:
             transcript.extend(_conversation_entry(m) for m in messages)
+        json_retried = False
         while True:
             self._check_cancel(run_id)
             if runtime["models"] >= limit:
@@ -1177,7 +1178,15 @@ class DeepDreamingEngine:
                 continue
             if transcript is not None:
                 transcript.append(_conversation_entry(message))
-            return _parse_json_object(message.get("content"))
+            try:
+                return _parse_json_object(message.get("content"))
+            except DreamValidationError:
+                if json_retried or runtime["models"] >= int(scope["max_model_calls"]):
+                    raise
+                json_retried = True
+                messages.append({"role": "assistant", "content": str(message.get("content") or "")})
+                messages.append({"role": "user", "content": "Your previous response was not a valid JSON object. Return ONLY a valid JSON object."})
+                continue
 
     # ------------------------------------------------------ stage A parsing
 

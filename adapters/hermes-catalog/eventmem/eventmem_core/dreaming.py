@@ -434,7 +434,7 @@ def _replace_item_line(raw: str, file: str, section: str, old_text: str, new_tex
         if heading is not None:
             current = heading
             continue
-        if current != section:
+        if section != "__doc__" and current != section:
             continue
         stripped = content.strip()
         if stripped == f"- {old_text}" or stripped[2:].strip() == old_text and stripped.startswith("- "):
