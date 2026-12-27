@@ -639,8 +639,8 @@ def test_repeat_pointer_does_not_consume_item_slots():
 
 
 @test
-def test_default_budget_is_600():
-    assert recall_mod.DEFAULT_BUDGET == 600
+def test_default_budget_is_700():
+    assert recall_mod.DEFAULT_BUDGET == 700
 
 
 @test
@@ -1932,12 +1932,12 @@ def test_user_cue_render_and_embed_text() -> None:
 
 @test
 def test_min_score_and_top1_margin_cutoff() -> None:
-    """Default min_score=0.62 and top1_margin=0.05 enforce absolute + relative cutoff (disabled on time queries)."""
+    """Default min_score=0.60 and top1_margin=0.05 enforce absolute + relative cutoff (disabled on time queries)."""
     import math
     from eventmem_core.settings import RecallPolicy
 
     pol = RecallPolicy()
-    assert pol.min_score == 0.62, pol.min_score
+    assert pol.min_score == 0.60, pol.min_score
     assert pol.top1_margin == 0.05, pol.top1_margin
 
     def make_vec(cos_val: float) -> list[float]:
@@ -1965,7 +1965,7 @@ def test_min_score_and_top1_margin_cutoff() -> None:
     assert "#4" in out_time and "#5" in out_time, out_time
 
     store_low = FakeStore()
-    store_low.add(9, 1700000100.0, "结果", "c60", project="p", vec=make_vec(0.60))
+    store_low.add(9, 1700000100.0, "结果", "c58", project="p", vec=make_vec(0.58))
     assert recall(store_low, FixedQ(), "q", budget_tokens=500, policy=pol) == ""
 
 

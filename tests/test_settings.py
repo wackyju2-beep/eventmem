@@ -56,8 +56,8 @@ def test_defaults_are_the_pre_split_values() -> None:
     check_eq((e.session_recent, e.unclosed_lessons, e.decision_skeleton), (3, 2, 5), "edges q2")
     check_eq((e.max_fail_streak, e.poll_seconds, e.first_run_hours), (3, 60.0, 24.0), "worker")
     check_eq(e.cross_kinds, ("变更", "决定"), "cross kinds")
-    check_eq((r.budget_tokens, r.skeleton_budget, r.skeleton_max), (600, 850, 5), "recall budgets")
-    check_eq((r.top_k, r.max_items, r.min_score, r.top1_margin), (20, 12, 0.62, 0.05), "recall fusion")
+    check_eq((r.budget_tokens, r.skeleton_budget, r.skeleton_max), (700, 850, 5), "recall budgets")
+    check_eq((r.top_k, r.max_items, r.min_score, r.top1_margin), (20, 12, 0.60, 0.05), "recall fusion")
     check_eq((r.rrf_k, r.chain_max_depth, r.repeat_max), (60, 1, 8), "recall knobs")
     check_eq((r.rrf_vec_weight, r.rrf_fts_weight), (1.0, 0.0), "weighted rrf")
     check_eq((r.recency_rank_half_life, r.recency_rank_floor), (80.0, 0.70), "recency rank decay")
@@ -265,7 +265,7 @@ def test_describe_is_plain_data() -> None:
     data = describe(CoreSettings(db_path="/tmp/e.db"))
     check_eq(data["db_path"], "/tmp/e.db", "db_path")
     check_eq(data["edges"]["margin"], 0.15, "nested policy flattened to dict")
-    check_eq(data["recall"]["budget_tokens"], 600, "nested recall")
+    check_eq(data["recall"]["budget_tokens"], 700, "nested recall")
 
 
 # --------------------------------------------------------------------------- wiring

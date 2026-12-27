@@ -3740,13 +3740,13 @@ const eventmemTheme = (() => {
             : dim(t(!view.data && !view.error ? '载入中' : logs.length ? '没有匹配的日志' : '暂无日志'))))
       }
       const RECALL_PRESETS_UI = {
-        eco: { budget_tokens:600, min_score:0.62, top1_margin:0.05, top_k:20, max_items:12 },
+        eco: { budget_tokens:700, min_score:0.60, top1_margin:0.05, top_k:20, max_items:12 },
         normal: { budget_tokens:1200, min_score:0.45, top1_margin:0.08, top_k:40, max_items:24 },
         effort: { budget_tokens:2000, min_score:0.0, top1_margin:0.0, top_k:200, max_items:200 },
       }
       const RECALL_FIELDS = [
-        ['budget_tokens', '召回预算', '估算 token', 100, 1, 'int', 600],
-        ['min_score', '最低相似度', '0–1', 0, 0.01, 'float', 0.62],
+        ['budget_tokens', '召回预算', '估算 token', 100, 1, 'int', 700],
+        ['min_score', '最低相似度', '0–1', 0, 0.01, 'float', 0.60],
         ['top1_margin', 'Top-1 容差', '0–1', 0, 0.01, 'float', 0.05],
         ['top_k', '候选上限', '条', 1, 1, 'int', 20],
         ['max_items', '最大条数', '条', 1, 1, 'int', 12],
@@ -3856,7 +3856,7 @@ const eventmemTheme = (() => {
       }
       const BUDGETS = [
         ['user_preferences_chars', '常驻偏好字符上限', '字符', 1, 3000],
-        ['budget_tokens', '召回预算', '估算 token', 100, 600],
+        ['budget_tokens', '召回预算', '估算 token', 100, 700],
         ['skeleton_budget', '骨架预算', '估算 token', 100, 850],
         ['project_context_chars', '项目基本信息字符上限', '字符', 1, 4000],
       ]
@@ -5259,7 +5259,7 @@ const eventmemTheme = (() => {
             h('div', { className:'ems-collapsible-inner' },
               h('div', { className:'ems-collapsible-content' }, children))))
       }
-      return { ConsoleSpaces, Dialog, Select }
+      return { ConsoleSpaces, Dialog, Select, Segments }
     }
 
     module.exports = { createSpaces, preferenceNotes, replacePreference, insertPreference, removePreference, kindShares, formatLifecycle, translations: EN }
@@ -5270,7 +5270,7 @@ const eventmemTheme = (() => {
 const { CONSOLE_THEME_CSS, useConsoleTheme } = eventmemTheme['./console']
 /* END GENERATED CONSOLE THEME */
 
-const { ConsoleSpaces, Select } = eventmemTheme['./spaces'].createSpaces(React)
+const { ConsoleSpaces, Select, Segments } = eventmemTheme['./spaces'].createSpaces(React)
 const { useCallback, useEffect, useRef, useState } = React
 const ID = 'eventmem-gui'
 const PAGE = '/eventmem-gui'
@@ -6805,6 +6805,14 @@ const PRESETS = {
   normal: { heads_vec_top_k: 10, session_heads_top_k: 10, unclosed_lessons: 2, decision_skeleton: 5, cross_top_k: 3 },
   deep: { heads_vec_top_k: 20, session_heads_top_k: 15, unclosed_lessons: 3, decision_skeleton: 8, cross_top_k: 5 }
 }
+const detectEdgePreset = (form) => {
+  if (!form) return 'custom'
+  const matches = (p) => Object.entries(p).every(([k, v]) => Number(form[k]) === v)
+  if (matches(PRESETS.light)) return 'eco'
+  if (matches(PRESETS.normal)) return 'normal'
+  if (matches(PRESETS.deep)) return 'effort'
+  return 'custom'
+}
 
 const FIELDS = [
   ['heads_vec_top_k', t('Tier1 · 向量近邻 top-k'), 1],
@@ -6922,8 +6930,9 @@ function Schedule({ ctx, notify }) {
     seeded.current = true
   }, [config.data])
 
-  const preset = (values) => { setForm((old) => ({ ...old, ...values })); setPreviews({}) }
-  const edit = (key, value) => { setForm((old) => ({ ...old, [key]: value })); setPreviews({}) }
+  const [customPreset, setCustomPreset] = useState(false)
+  const preset = (values) => { setCustomPreset(false); setForm((old) => ({ ...old, ...values })); setPreviews({}) }
+  const edit = (key, value) => { setCustomPreset(false); setForm((old) => ({ ...old, [key]: value })); setPreviews({}) }
   const togglePause = async () => {
     setPauseBusy(true)
     try {
@@ -7104,19 +7113,32 @@ function Schedule({ ctx, notify }) {
         })
       }),
 
-      jsx(Card, {
-        title: t('预设（每轮问多少对）'),
-        children: jsxs('div', {
-          className: 'emg-row wrap',
-          children: [
-            jsx(Btn, { onClick: () => preset(PRESETS.light), children: t('轻') }, 'light'),
-            jsx(Btn, { onClick: () => preset(PRESETS.normal), children: t('标准（默认）') }, 'normal'),
-            jsx(Btn, { onClick: () => preset(PRESETS.deep), children: t('深') }, 'deep'),
-            jsx('span', { className: 'emg-grow' }),
-            jsx('span', { className: 'emg-sub', children: t('候选来源会去重，实际数量未知；每对 8 秒仅供参考，当前模型速度未知。') })
-          ]
+      (() => {
+        const activeEdgePreset = customPreset ? 'custom' : detectEdgePreset(form)
+        return jsx(Card, {
+          title: t('预设（每轮问多少对）'),
+          right: jsx('span', { className: 'emg-sub', children: `${t('当前档位')}: ${activeEdgePreset === 'custom' ? t('自定义') : activeEdgePreset}` }),
+          children: jsxs('div', {
+            children: [
+              jsx(Segments, {
+                entries: [
+                  ['eco', `Eco · ${t('省流')}`],
+                  ['normal', `Normal · ${t('标准')}`],
+                  ['effort', `Effort · ${t('全力')}`],
+                  ['custom', t('自定义')]
+                ],
+                value: activeEdgePreset,
+                change: (mode) => {
+                  if (mode === 'custom') { setCustomPreset(true); return }
+                  preset(mode === 'eco' ? PRESETS.light : mode === 'normal' ? PRESETS.normal : PRESETS.deep)
+                },
+                label: t('预设（每轮问多少对）')
+              }),
+              jsx('div', { className: 'emg-sub', style: { marginTop: 8 }, children: t('候选来源会去重，实际数量未知；每对 8 秒仅供参考，当前模型速度未知。') })
+            ]
+          })
         })
-      }),
+      })(),
 
       jsx(Card, {
         title: t('候选选择与成本'),

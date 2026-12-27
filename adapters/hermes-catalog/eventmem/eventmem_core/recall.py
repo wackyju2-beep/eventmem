@@ -338,7 +338,7 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
     """检索并渲染记忆块。
 
     输出单段命中结果（项目概览由前置记忆 ``summary.md`` + ``context.md`` 承担）：
-    RRF 命中 + 一跳 改变/否定 邻居 + 同会话邻居，预算 ``budget_tokens``（默认 600）。
+    RRF 命中 + 一跳 改变/否定 邻居 + 同会话邻居，预算 ``budget_tokens``（默认 700）。
     ``skeleton_budget`` 参数已废弃，仅为兼容旧调用方保留并被忽略。
 
     ``state`` 是跨轮状态（每会话一份）：本会话已经给过正文的 id

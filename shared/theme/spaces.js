@@ -2774,13 +2774,13 @@ function createSpaces(React) {
         : dim(t(!view.data && !view.error ? '载入中' : logs.length ? '没有匹配的日志' : '暂无日志'))))
   }
   const RECALL_PRESETS_UI = {
-    eco: { budget_tokens:600, min_score:0.62, top1_margin:0.05, top_k:20, max_items:12 },
+    eco: { budget_tokens:700, min_score:0.60, top1_margin:0.05, top_k:20, max_items:12 },
     normal: { budget_tokens:1200, min_score:0.45, top1_margin:0.08, top_k:40, max_items:24 },
     effort: { budget_tokens:2000, min_score:0.0, top1_margin:0.0, top_k:200, max_items:200 },
   }
   const RECALL_FIELDS = [
-    ['budget_tokens', '召回预算', '估算 token', 100, 1, 'int', 600],
-    ['min_score', '最低相似度', '0–1', 0, 0.01, 'float', 0.62],
+    ['budget_tokens', '召回预算', '估算 token', 100, 1, 'int', 700],
+    ['min_score', '最低相似度', '0–1', 0, 0.01, 'float', 0.60],
     ['top1_margin', 'Top-1 容差', '0–1', 0, 0.01, 'float', 0.05],
     ['top_k', '候选上限', '条', 1, 1, 'int', 20],
     ['max_items', '最大条数', '条', 1, 1, 'int', 12],
@@ -2890,7 +2890,7 @@ function createSpaces(React) {
   }
   const BUDGETS = [
     ['user_preferences_chars', '常驻偏好字符上限', '字符', 1, 3000],
-    ['budget_tokens', '召回预算', '估算 token', 100, 600],
+    ['budget_tokens', '召回预算', '估算 token', 100, 700],
     ['skeleton_budget', '骨架预算', '估算 token', 100, 850],
     ['project_context_chars', '项目基本信息字符上限', '字符', 1, 4000],
   ]
@@ -4293,7 +4293,7 @@ function createSpaces(React) {
         h('div', { className:'ems-collapsible-inner' },
           h('div', { className:'ems-collapsible-content' }, children))))
   }
-  return { ConsoleSpaces, Dialog, Select }
+  return { ConsoleSpaces, Dialog, Select, Segments }
 }
 
 module.exports = { createSpaces, preferenceNotes, replacePreference, insertPreference, removePreference, kindShares, formatLifecycle, translations: EN }

@@ -64,7 +64,7 @@ def test_no_config_means_the_core_defaults() -> None:
     try:
         got = S.build(home)
         check_eq(got.edges.margin, 0.15, "margin default")
-        check_eq(got.recall.budget_tokens, 600, "recall default")
+        check_eq(got.recall.budget_tokens, 700, "recall default")
         check_eq(got.max_events_per_call, 3, "batch default")
         check_eq(Path(got.db_path), Path(home) / "eventmem" / "events.db", "db lives under the home")
         # 模型归 eventmem 自己（不再借 localmem 的目录）；两个目录都不存在时也指向这里，

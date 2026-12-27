@@ -3734,13 +3734,13 @@ const eventmemTheme = (() => {
             : dim(t(!view.data && !view.error ? '载入中' : logs.length ? '没有匹配的日志' : '暂无日志'))))
       }
       const RECALL_PRESETS_UI = {
-        eco: { budget_tokens:600, min_score:0.62, top1_margin:0.05, top_k:20, max_items:12 },
+        eco: { budget_tokens:700, min_score:0.60, top1_margin:0.05, top_k:20, max_items:12 },
         normal: { budget_tokens:1200, min_score:0.45, top1_margin:0.08, top_k:40, max_items:24 },
         effort: { budget_tokens:2000, min_score:0.0, top1_margin:0.0, top_k:200, max_items:200 },
       }
       const RECALL_FIELDS = [
-        ['budget_tokens', '召回预算', '估算 token', 100, 1, 'int', 600],
-        ['min_score', '最低相似度', '0–1', 0, 0.01, 'float', 0.62],
+        ['budget_tokens', '召回预算', '估算 token', 100, 1, 'int', 700],
+        ['min_score', '最低相似度', '0–1', 0, 0.01, 'float', 0.60],
         ['top1_margin', 'Top-1 容差', '0–1', 0, 0.01, 'float', 0.05],
         ['top_k', '候选上限', '条', 1, 1, 'int', 20],
         ['max_items', '最大条数', '条', 1, 1, 'int', 12],
@@ -3850,7 +3850,7 @@ const eventmemTheme = (() => {
       }
       const BUDGETS = [
         ['user_preferences_chars', '常驻偏好字符上限', '字符', 1, 3000],
-        ['budget_tokens', '召回预算', '估算 token', 100, 600],
+        ['budget_tokens', '召回预算', '估算 token', 100, 700],
         ['skeleton_budget', '骨架预算', '估算 token', 100, 850],
         ['project_context_chars', '项目基本信息字符上限', '字符', 1, 4000],
       ]
@@ -5253,7 +5253,7 @@ const eventmemTheme = (() => {
             h('div', { className:'ems-collapsible-inner' },
               h('div', { className:'ems-collapsible-content' }, children))))
       }
-      return { ConsoleSpaces, Dialog, Select }
+      return { ConsoleSpaces, Dialog, Select, Segments }
     }
 
     module.exports = { createSpaces, preferenceNotes, replacePreference, insertPreference, removePreference, kindShares, formatLifecycle, translations: EN }
@@ -9910,7 +9910,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-eventmem',
   factory(require) {
     const React = require('react')
-    const { ConsoleSpaces, Dialog, Select } = eventmemTheme['./spaces'].createSpaces(React)
+    const { ConsoleSpaces, Dialog, Select, Segments } = eventmemTheme['./spaces'].createSpaces(React)
     const h = React.createElement
     const { useCallback, useEffect, useMemo, useRef, useState } = React
 
@@ -10392,6 +10392,11 @@ window.__ModuleLoader__.load({
       '暂停后任何模式都不再开新的一轮：正在跑的那一轮会在当前这一对结束后停下，暂停状态存在数据库里，重启 daemon 也不会自己恢复，直到点「继续判断」。': 'Pausing vetoes every mode: the running round stops after the pair in flight, and the flag is stored in the database — restarting the daemon will not resume it until you press Continue.',
       '预设（每轮问多少对）': 'Presets (pairs asked per event)',
       '标准（默认）': 'Standard (default)',
+      '省流': 'Eco',
+      '标准': 'Standard',
+      '全力': 'Effort',
+      '自定义': 'Custom',
+      '当前档位': 'Active preset',
       '候选来源会去重，实际数量未知；每对 8 秒仅供参考，当前模型速度未知。': 'Candidate sources overlap; actual volume is unknown. Eight seconds per pair is only an illustration; the current model speed is unknown.',
       '候选选择与成本': 'Candidate selection and cost',
       '保存未来设置会同时保存候选数量和关系规则；历史操作不会保存未来设置。': 'Saving future settings saves both candidate selection and relationship rules; historical actions do not save future settings.',
@@ -12010,6 +12015,14 @@ window.__ModuleLoader__.load({
       normal: { heads_vec_top_k: 10, session_heads_top_k: 10, unclosed_lessons: 2, decision_skeleton: 5, cross_top_k: 3 },
       deep: { heads_vec_top_k: 20, session_heads_top_k: 15, unclosed_lessons: 3, decision_skeleton: 8, cross_top_k: 5 },
     }
+    const detectEdgePreset = (form) => {
+      if (!form) return 'custom'
+      const matches = (p) => Object.entries(p).every(([k, v]) => Number(form[k]) === v)
+      if (matches(PRESETS.light)) return 'eco'
+      if (matches(PRESETS.normal)) return 'normal'
+      if (matches(PRESETS.deep)) return 'effort'
+      return 'custom'
+    }
 
     /** Every numeric field is held as a string so an empty box stays empty while typing. */
     function scheduleForm(edges) {
@@ -12091,12 +12104,15 @@ window.__ModuleLoader__.load({
       const paused = Boolean(status && status.paused)
       const backfill = (status && status.backfill) || null
 
+      const [customPreset, setCustomPreset] = useState(false)
       const edit = (key, value) => {
+        setCustomPreset(false)
         setForm((current) => ({ ...current, [key]: value }))
         setPreviews({})
       }
       const setField = (key) => (event) => edit(key, event.target.value)
       const preset = (values) => {
+        setCustomPreset(false)
         setForm((current) => ({ ...current, ...Object.fromEntries(Object.entries(values).map(([k, v]) => [k, String(v)])) }))
         setPreviews({})
       }
@@ -12315,14 +12331,30 @@ window.__ModuleLoader__.load({
           h(Btn, { kind: paused ? 'primary' : 'danger', disabled: busy || !status, onClick: togglePause },
             paused ? t('继续判断') : t('暂停全部判断')))),
 
-        h(Card, { title: t('预设（每轮问多少对）') },
-          h('div', { className: 'emc-row' },
-            h(Btn, { onClick: () => preset(PRESETS.light) }, t('轻')),
-            h(Btn, { onClick: () => preset(PRESETS.normal) }, t('标准（默认）')),
-            h(Btn, { onClick: () => preset(PRESETS.deep) }, t('深')),
-            h('span', { style: { flex: 1 } }),
-            h('span', { className: 'emc-hint', style: { margin: 0 } },
-              t('候选来源会去重，实际数量未知；每对 8 秒仅供参考，当前模型速度未知。')))),
+        (() => {
+          const activeEdgePreset = customPreset ? 'custom' : detectEdgePreset(form)
+          return h(Card, {
+            title: t('预设（每轮问多少对）'),
+            actions: h('span', { className: 'emc-hint', style: { margin: 0 } },
+              `${t('当前档位')}: ${activeEdgePreset === 'custom' ? t('自定义') : activeEdgePreset}`),
+          },
+          h(Segments, {
+            entries: [
+              ['eco', `Eco · ${t('省流')}`],
+              ['normal', `Normal · ${t('标准')}`],
+              ['effort', `Effort · ${t('全力')}`],
+              ['custom', t('自定义')],
+            ],
+            value: activeEdgePreset,
+            change: (mode) => {
+              if (mode === 'custom') { setCustomPreset(true); return }
+              preset(mode === 'eco' ? PRESETS.light : mode === 'normal' ? PRESETS.normal : PRESETS.deep)
+            },
+            label: t('预设（每轮问多少对）'),
+          }),
+          h('p', { className: 'emc-hint', style: { marginTop: 8, marginBottom: 0 } },
+            t('候选来源会去重，实际数量未知；每对 8 秒仅供参考，当前模型速度未知。')))
+        })(),
 
         h(Card, { title: t('候选选择与成本') },
           h('div', { className: 'emc-grid c3' },

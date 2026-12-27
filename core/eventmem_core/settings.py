@@ -141,7 +141,7 @@ class DecisionPolicy:
 class RecallPolicy:
     """How much context a recall injects and how it is fused/expanded."""
 
-    budget_tokens: int = 600
+    budget_tokens: int = 700
     # Deprecated no-ops: project skeleton was removed in favor of summary.md + context.md;
     # kept so existing settings.yaml files and settings UIs stay compatible.
     skeleton_budget: int = 850
@@ -150,7 +150,7 @@ class RecallPolicy:
     skeleton_max: int = 5
     top_k: int = 20
     max_items: int = 12
-    min_score: float = 0.62
+    min_score: float = 0.60
     #: 相对 Top-1 截断窗口（sim >= max(min_score, top1 - top1_margin)）；0 关闭；时间查询自动关闭。
     top1_margin: float = 0.05
     rrf_k: int = 60
@@ -184,7 +184,7 @@ class RecallPolicy:
 
 #: Named recall presets shared by core helpers and settings UIs.
 RECALL_PRESETS: dict[str, dict[str, Any]] = {
-    "eco": {"budget_tokens": 600, "min_score": 0.62, "top1_margin": 0.05, "top_k": 20, "max_items": 12},
+    "eco": {"budget_tokens": 700, "min_score": 0.60, "top1_margin": 0.05, "top_k": 20, "max_items": 12},
     "normal": {"budget_tokens": 1200, "min_score": 0.45, "top1_margin": 0.08, "top_k": 40, "max_items": 24},
     "effort": {"budget_tokens": 2000, "min_score": 0.0, "top1_margin": 0.0, "top_k": 200, "max_items": 200},
 }
