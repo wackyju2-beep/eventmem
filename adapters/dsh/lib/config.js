@@ -29,7 +29,7 @@ export const DEFAULTS = {
   agent: 'dsh',
   lang: 'zh',
   timeoutMs: 8000,
-  recallTimeoutMs: 10000,
+  recallTimeoutMs: 30000,
   auxTimeoutMs: 60000,
   auxMaxTokens: 800,
   // Unset by default: the daemon's own recall budget governs every automatic prefetch.

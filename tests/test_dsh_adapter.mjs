@@ -58,6 +58,10 @@ await test('defaults are local: no SSH host from anyone machine', () => {
   assert.equal(DEFAULTS.tunnelHost, '')
 })
 
+await test('recall timeout tolerates a cold local daemon', () => {
+  assert.equal(DEFAULTS.recallTimeoutMs, 30000)
+})
+
 await test('old tunnel:true rows still mean remote', () => {
   const cfg = resolveConfig({ tunnel: true, tunnelHost: 'box' })
   assert.equal(cfg.tunnel, true)
@@ -89,6 +93,7 @@ await test('npm metadata is publishable and pins a DSH range', () => {
   assert.equal(PKG.version, ADAPTER_VERSION)
   assert.match(PKG.engines.dsh, />=0\.2\.2-rc\.3/)
   assert.match(PKG.engines.dsh, /<0\.3\.0/)
+  assert.match(PKG.engines.dsh, /\^0\.4\.0-rc\.1/)
   assert.equal(PKG.publishConfig.access, 'public')
   assert.match(PKG.repository.url, /eventmem/)
   assert.ok(PKG.files.includes('lib'))
