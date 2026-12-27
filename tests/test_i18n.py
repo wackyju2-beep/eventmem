@@ -238,17 +238,27 @@ def test_recall_rendering_follows_the_language():
         check_eq(recall.repeat_note(), "同上文", "zh repeat note")
         check_eq(recall.invalid_mark("11-06", "改变"), "已失效·被11-06取代", "zh superseded")
         check_eq(recall.invalid_mark("11-06", "否定"), "已失效·被11-06否定", "zh negated")
+        check_eq(recall.invalid_mark("11-06", "改变", 20), "已失效·被#20(11-06)取代", "zh superseded with id")
+        check_eq(recall.invalid_mark("11-06", "否定", 20), "已失效·被#20(11-06)否定", "zh negated with id")
         body = recall._render_body({"id": 7, "kind": "变更", "text": "换 2T 盘"},
-                                   recall.invalid_mark("11-06", "改变"))
-        check(body.startswith("#7 [已失效·被11-06取代] 变更 换 2T 盘"), f"zh body: {body!r}")
+                                   recall.invalid_mark("11-06", "改变", 20))
+        check(body.startswith("#7 [已失效·被#20(11-06)取代] 变更 换 2T 盘"), f"zh body: {body!r}")
+        cue_body = recall._render_body({"id": 8, "kind": "结果", "user_cue": "为何失败", "text": "已修复"})
+        check_eq(cue_body, "#8 结果 问：为何失败｜已修复", "zh user_cue body")
     with lang_of("en"):
         check_eq(recall.unfiled(), "unfiled", "en unfiled")
         check_eq(recall.repeat_note(), "see above", "en repeat note")
         check_eq(recall.invalid_mark("11-06", "改变"), "superseded by 11-06", "en superseded")
         check_eq(recall.invalid_mark("11-06", "否定"), "negated by 11-06", "en negated")
+        check_eq(recall.invalid_mark("11-06", "改变", 20), "superseded by #20(11-06)", "en superseded with id")
+        check_eq(recall.invalid_mark("11-06", "否定", 20), "negated by #20(11-06)", "en negated with id")
         body = recall._render_body({"id": 7, "kind": "变更", "text": "switched to a 2T disk"},
-                                   recall.invalid_mark("11-06", "改变"))
-        check(body == "#7 [superseded by 11-06] change switched to a 2T disk", f"en body: {body!r}")
+                                   recall.invalid_mark("11-06", "改变", 20))
+        check(body == "#7 [superseded by #20(11-06)] change switched to a 2T disk", f"en body: {body!r}")
+        cue_body = recall._render_body({"id": 8, "kind": "结果", "user_cue": "why failed", "text": "fixed"})
+        check_eq(cue_body, "#8 result Q: why failed | fixed", "en user_cue body")
+        cue_only = recall._render_body({"id": 9, "kind": "结果", "user_cue": "why failed"})
+        check_eq(cue_only, "#9 result Q: why failed", "en user_cue only")
 
 
 # --------------------------------------------------------------------------- decision prompts

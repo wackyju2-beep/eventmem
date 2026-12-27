@@ -282,8 +282,8 @@ def test_cross_project_render_has_project_names():
     assert "[小主机]" in out, out
     assert "[未归类]" in out, out
     assert "[2026-10-02]" in out, out
-    # 组内 ts 倒序
-    assert out.index("#102") < out.index("#101"), out
+    # 全局 (ts, id) 正序（旧→新）
+    assert out.index("#101") < out.index("#102") < out.index("#201") < out.index("#202"), out
     # 每行都能定位到 #id（新格式把 id 放在行首）
     for line in body_lines(out):
         assert re.search(r"(^|\s)#\d+\b", line), line
@@ -325,7 +325,7 @@ def test_chain_old_event_marked_superseded():
     out_old = recall(store, None, "预算", budget_tokens=400)
     assert "#10" in out_old and "#20" in out_old, "命中旧事件时链没有带出新值:\n" + out_old
     line10 = next(line for line in out_old.split("\n") if "#10" in line)
-    assert "已失效·被11-06取代" in line10, line10
+    assert "已失效·被#20(11-06)取代" in line10, line10
     # 命中新端：链必须把旧值带出来，"以前是 256G"才拼得出来
     out_new = recall(store, None, "NVMe", budget_tokens=400)
     assert "#10" in out_new and "#20" in out_new, "命中新事件时链没有带出旧值:\n" + out_new
@@ -343,7 +343,9 @@ def test_current_state_resolution_skips_the_middle_hop():
     store.fts_override["zzzqqq"] = [(10, 5.0)]
     out = recall(store, None, "zzzqqq", budget_tokens=600)
     assert "#10" in out and "#30" in out, "旧值或当前值没进块：\n" + out
-    assert "#20" not in out, "中间那一跳不该出现：\n" + out
+    assert not any(re.search(r"(?:^|\s)#20(?:\s|$)", line) for line in body_lines(out)), (
+        "中间那一跳不该作为独立行出现：\n" + out
+    )
     line30 = next(line for line in out.split("\n") if "#30" in line)
     assert "当前" in line30, line30
     line10 = next(line for line in out.split("\n") if "#10" in line)
@@ -386,9 +388,9 @@ def test_high_relevance_stale_hit_survives_tight_budget():
     ids = [int(m) for line in lines for m in re.findall(r"#(\d+)", line)]
     assert 20 in ids and 10 in ids, "高相关失效命中应留下，当前值也应在：\n" + out
     assert 90 not in ids and 80 not in ids, "更弱的活跃命中不该占掉高相关旧值的槽位：\n" + out
-    line20 = next(line for line in lines if "#20" in line)
-    line10 = next(line for line in lines if "#10" in line)
-    assert lines.index(line20) < lines.index(line10), "当前值应排在旧值前：\n" + out
+    line20 = next(line for line in lines if re.search(r"(?:^|\s)#20\s", line) and "当前" in line)
+    line10 = next(line for line in lines if re.search(r"(?:^|\s)#10\s", line))
+    assert lines.index(line10) < lines.index(line20), "渲染按时间正序，旧值应排在当前值前：\n" + out
 
 
 @test
@@ -425,7 +427,7 @@ def test_chain_negative_relation_marks_old_end():
     out = recall(store, None, "IO 抖动", budget_tokens=400)
     assert "#30" in out and "#40" in out, "否定链没有整条带出:\n" + out
     line30 = next(line for line in out.split("\n") if "#30" in line)
-    assert "已失效·被11-02否定" in line30, line30
+    assert "已失效·被#40(11-02)否定" in line30, line30
 
 
 @test
@@ -450,7 +452,7 @@ def test_superseded_by_embedded_in_chain_is_used():
     store.edges_into = boom
     out = recall(store, None, "256G", budget_tokens=400)
     line50 = next(line for line in out.split("\n") if "#50" in line)
-    assert "已失效·被11-06取代" in line50, line50
+    assert "已失效·被#60(11-06)取代" in line50, line50
 
 
 @test
@@ -2030,6 +2032,39 @@ def test_p2_neighbours_reverse_bfs_marks_visited():
     cs = CountingStore()
     recall_mod.neighbours(cs, 1, depth=3, rels=["因为"])
     assert len(cs.into_calls) == len(set(cs.into_calls)), f"duplicate BFS visits: {cs.into_calls}"
+
+
+@test
+def test_chronological_interleaved_projects_and_neighbours_mark():
+    """多项目渲染按全局 (ts, id) 正序交错；neighbours 的失效标记同样带 #id。"""
+    store = FakeStore(fts_override={"q": [(30, 10.0), (10, 9.0), (20, 8.0), (40, 7.0)]})
+    store.add(10, ts(2026, 10, 1), "决定", "项目 A 初始方案", project="ProjA")
+    store.add(20, ts(2026, 10, 2), "变更", "项目 B 跟进调整", project="ProjB")
+    store.add(30, ts(2026, 10, 3), "结果", "项目 A 更新方案", project="ProjA")
+    store.add(40, ts(2026, 10, 4), "变更", "项目 B 再次调整", project="ProjB")
+    store.add_edge(30, 10, "改变")
+    out = recall(store, None, "q", budget_tokens=500)
+    lines = body_lines(out)
+    row_ids = [int(re.search(r"#(\d+)", line).group(1)) for line in lines]
+    assert row_ids == [10, 20, 30, 40], "应按全局时间正序交错：\n" + out
+    assert "[ProjA]" in lines[0] and "[ProjB]" in lines[1] and "[ProjA]" in lines[2] and "[ProjB]" in lines[3], out
+    assert "已失效·被#30(10-03)取代" in lines[0], lines[0]
+
+    nb = recall_mod.neighbours(store, 10, depth=1, rels=["改变"])
+    assert "已失效·被#30(10-03)取代" in nb, nb
+
+
+@test
+def test_around_mode_preserves_fused_rank_order():
+    """around 模式（sort_rows=False）保留融合顺位，不被全局正序重排。"""
+    store = FakeStore(fts_override={"q": [(10, 10.0), (20, 9.0), (30, 8.0)]})
+    store.add(10, ts(2026, 10, 1), "结果", "十月一日事件", project="ProjA")
+    store.add(20, ts(2026, 10, 20), "结果", "十月二十日事件", project="ProjB")
+    store.add(30, ts(2026, 10, 10), "结果", "十月十日事件", project="ProjA")
+    out = recall(store, None, "q", budget_tokens=500, around="2026-10-20", window_days=3.0)
+    lines = body_lines(out)
+    row_ids = [int(re.search(r"#(\d+)", line).group(1)) for line in lines]
+    assert row_ids[0] == 20 or row_ids.index(20) < row_ids.index(30), "around 模式不应按旧→新重排：\n" + out
 
 
 def main() -> int:

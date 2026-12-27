@@ -3,7 +3,7 @@
 设计：``notes/memory-arch-v2.1.md`` §6。三条铁律：
 
 1. **装填顺序 ≠ 渲染顺序。** 先按优先级（①RRF 命中+一跳邻居 ②同会话邻居）
-   在 token 预算内装填并整条裁剪，最后才按 ``[项目]`` 分组、组内 ts 倒序渲染。
+   在 token 预算内装填并整条裁剪，最后才按 ``(ts, id)`` 全局正序（旧→新）渲染。
    项目背景与现状由前置记忆（``summary.md`` + ``context.md``）承担，不再在召回里塞固定骨架。
 2. **链要双向取全。** 命中「改变/否定」链上任意一条，就带出整条连通分量。只向前追
    前驱会漏掉新值（命中旧事件时把三个月的 256G 当今天的事实），只向后追新会丢掉
@@ -83,11 +83,12 @@ def repeat_note() -> str:
     return tr(REPEAT_NOTE, "see above")
 
 
-def invalid_mark(stamp: str, rel: str) -> str:
-    """``已失效·被11-06取代`` — the mark put on an event that a newer one replaced."""
+def invalid_mark(stamp: str, rel: str, src_id: "int | None" = None) -> str:
+    """``已失效·被#20(11-06)取代`` — the mark put on an event that a newer one replaced."""
+    ref = ("#%d(%s)" % (int(src_id), stamp)) if src_id is not None else stamp
     if rel == "改变":  # noqa: SIM108 - one comparison, two languages
-        return tr("已失效·被%s取代" % stamp, "superseded by %s" % stamp)
-    return tr("已失效·被%s否定" % stamp, "negated by %s" % stamp)
+        return tr("已失效·被%s取代" % ref, "superseded by %s" % ref)
+    return tr("已失效·被%s否定" % ref, "negated by %s" % ref)
 
 
 def current_mark() -> str:
@@ -1319,7 +1320,7 @@ def _mark_superseded(store, chain: list[dict], marks: dict[int, str],
             continue
         _rank, rel, src_ts, src_id = best
         stamp = time.strftime("%m-%d", time.localtime(src_ts))
-        marks[eid] = invalid_mark(stamp, rel)
+        marks[eid] = invalid_mark(stamp, rel, src_id)
         st[eid] = (rel, src_id)
 
 
@@ -1337,9 +1338,9 @@ def _render_body(ev: dict, mark: str | None = None) -> str:
     if kind:
         parts.append(kind_label(kind))
     if cue and text:
-        parts.append("问：%s｜%s" % (cue, text))
+        parts.append(tr("问：%s｜%s" % (cue, text), "Q: %s | %s" % (cue, text)))
     elif cue:
-        parts.append("问：%s" % cue)
+        parts.append(tr("问：%s" % cue, "Q: %s" % cue))
     elif text:
         parts.append(text)
     line = " ".join(parts)
@@ -1361,12 +1362,13 @@ def _render(basket: list[dict], marks: dict[int, str] | None = None,
             shown: set[int] | None = None, sort_rows: bool = True,
             single: bool | None = None, header: bool = True,
             repeat_max: int = REPEAT_MAX) -> RenderResult:
-    """按项目分组渲染；项目名只出现一次，日期只在变化时打印。
+    """按全局时间线正序渲染；项目名与日期只在变化时打印。
 
     单项目时项目名进表头：``[eventmem] 需要原文用 expand(#id)``，每行
-    ``[2026-11-08] #58 结果 …``，同一天的后续行省略日期（``#53 …``）。
+    ``[2026-11-08] #53 结果 …``，同一天的后续行省略日期（``#58 …``）。
     多项目时表头不带项目名，行首在项目切换处补 ``[项目]``。
-    组序 = 该组最强命中的 RRF 分，组内 ts 倒序；整条装、放不下整条丢，绝不截断正文。
+    装填阶段仍按 RRF/优先级取舍；渲染阶段按 ``(ts, id)`` 从旧到新正序输出，
+    ``around`` 模式（``sort_rows=False``）保留 basket 融合顺序。整条装、放不下整条丢，绝不截断正文。
 
     ``shown`` 是本会话之前已经给过正文的 id：这些条目不再占条目配额与正文预算，
     只在块尾合成一行 ``#id … 同上文`` 指针（统一计一次 token）。
@@ -1447,25 +1449,29 @@ def _render(basket: list[dict], marks: dict[int, str] | None = None,
         return RenderResult()
     keep = {int(ev["id"]) for ev in chosen}
 
-    # ② 渲染：组序 = 组内最强 RRF，组内 ts 倒序；项目名进表头、日期只在变化时打印。
+    # ② 渲染：全局 (ts, id) 从旧到新正序；项目名/日期只在变化时打印。
+    #    [项目] 仍放在 [日期] 之前，保持 recall() 单项目剥离前缀逻辑一致。
     out = [_header] if _header else []
     prev_date: str | None = None
     prev_proj: str | None = None
-    for name, _score, rows in groups:
-        if sort_rows:
-            rows.sort(key=lambda ev: (-float(ev.get("ts") or 0.0), -int(ev.get("id") or 0)))
-        for ev in rows:
-            eid = int(ev.get("id"))
-            if eid not in keep:
-                continue
-            date = time.strftime("%Y-%m-%d", time.localtime(float(ev.get("ts") or 0.0)))
-            prefix: list[str] = []
-            if not single and name != prev_proj:
-                prefix.append("[%s]" % name)
-            if date != prev_date:
-                prefix.append("[%s]" % date)
-            out.append(" ".join(prefix + [_render_body(ev, marks.get(eid))]))
-            prev_date, prev_proj = date, name
+    if sort_rows:
+        chosen_out = sorted(
+            chosen,
+            key=lambda ev: (float(ev.get("ts") or 0.0), int(ev.get("id") or 0)),
+        )
+    else:
+        chosen_out = list(chosen)
+    for ev in chosen_out:
+        eid = int(ev["id"])
+        name = ev.get("project") or unfiled()
+        date = time.strftime("%Y-%m-%d", time.localtime(float(ev.get("ts") or 0.0)))
+        prefix: list[str] = []
+        if not single and name != prev_proj:
+            prefix.append("[%s]" % name)
+        if date != prev_date:
+            prefix.append("[%s]" % date)
+        out.append(" ".join(prefix + [_render_body(ev, marks.get(eid))]))
+        prev_date, prev_proj = date, name
     if pointer:
         out.append(pointer)
     return RenderResult("\n".join(out), {int(ev["id"]) for ev in chosen},
@@ -1600,15 +1606,15 @@ def neighbours(store, eid: Any, *, rels: "Iterable[str] | None" = None, depth: i
     # 锚点是否已经失效：取最新一条「改变/否定」入边的日期做标记（与召回块同一套文案）。
     mark = None
     best = None
-    for _ts, _oid, rel, _conf, ev in late:
+    for _ts, oid, rel, _conf, ev in late:
         if rel not in CHAIN_RELS:
             continue
         key = (float(ev.get("ts") or 0.0), 0 if rel == "改变" else 1)
         if best is None or key > best[0]:
-            best = (key, rel, float(ev.get("ts") or 0.0))
+            best = (key, rel, float(ev.get("ts") or 0.0), _as_id(oid))
     if best is not None:
-        _key, rel, src_ts = best
-        mark = invalid_mark(time.strftime("%m-%d", time.localtime(src_ts)), rel)
+        _key, rel, src_ts, src_id = best
+        mark = invalid_mark(time.strftime("%m-%d", time.localtime(src_ts)), rel, src_id)
 
     out: list[str] = [
         tr("[eventmem] #%d 的邻居｜%s｜%d 跳", "[eventmem] neighbours of #%d | %s | %d hop(s)")
