@@ -1311,6 +1311,11 @@ class DreamingEngine:
             extra = {} if in_scope else {"outside_scope": True, "reference_only": True}
             return {"claim_id": str(cid), "scope": claim["scope"], "in_scope": in_scope,
                     **extra, "evidence": evidence}
+        if name.upper() in OPS:
+            raise _ToolInputError(
+                f"{name} is a JSON intent operation, not a tool; "
+                "return it inside the final JSON intents array"
+            )
         raise DreamingError(f"unknown dreaming tool: {name}")
 
     def _annotate_recall_text(self, text: str, scope: str) -> str:

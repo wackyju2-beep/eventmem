@@ -94,7 +94,7 @@ class FrontMemory:
     USER_FILENAME = "user-preferences.md"
     SUMMARY_FILENAME = "summary.md"
     CONTEXT_FILENAME = "context.md"
-    MAX_SUMMARY_CHARS = 240
+    MAX_SUMMARY_CHARS = 380
     #: Hard safety caps for the files themselves (the prompt layers clip much earlier).
     MAX_USER_FILE_CHARS = 200_000
     MAX_CONTEXT_FILE_CHARS = 400_000

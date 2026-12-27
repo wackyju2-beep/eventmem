@@ -38,6 +38,7 @@ from .dreaming import (
     _replace_item_line,
     _relations_evidence,
     _sha,
+    _ToolInputError,
     _summary_text,
 )
 from .front_memory import FrontConflict as _FrontConflict  # noqa: F401
@@ -979,8 +980,13 @@ class DeepDreamingEngine:
             if wanted in (None, ""):
                 wanted = project
             wanted = str(wanted)
+            if wanted == "global" and global_readable:
+                wanted = "*"
             if wanted not in allowed_projects:
-                raise DreamingError("project is outside the dreaming scope")
+                raise _ToolInputError(
+                    f"project is outside the dreaming scope: {wanted!r} "
+                    f"(allowed: {sorted(allowed_projects)})"
+                )
             after = _timeline(args.get("after_ts", args.get("after")))
             before = _timeline(args.get("before_ts", args.get("before")))
             if scope.get("after_ts") is not None:
@@ -995,8 +1001,13 @@ class DeepDreamingEngine:
         if name == "read_project":
             raw_project = args.get("project")
             wanted = project if raw_project in (None, "") else str(raw_project)
+            if wanted == "global" and global_readable:
+                wanted = "*"
             if wanted not in allowed_projects:
-                raise DreamingError("project is outside the dreaming scope")
+                raise _ToolInputError(
+                    f"project is outside the dreaming scope: {wanted!r} "
+                    f"(allowed: {sorted(allowed_projects)})"
+                )
             file = str(args.get("file") or (USER_FILE if wanted == "*" else CONTEXT_FILE))
             if wanted == "*":
                 if not global_readable:
@@ -1091,6 +1102,14 @@ class DeepDreamingEngine:
                 raise DreamingError("tool arguments must be an object")
             try:
                 result = self._tool_dispatch(name, args, scope, state, allowed_ids)
+            except _ToolInputError as exc:
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": str(call.get("id") or ""),
+                    "name": name,
+                    "content": _bounded_tool_content({"error": str(exc)}),
+                })
+                continue
             except DreamingError:
                 raise
             except Exception as exc:  # noqa: BLE001 - tool failure aborts safely
