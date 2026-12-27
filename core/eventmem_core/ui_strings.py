@@ -327,6 +327,19 @@ EN: dict[str, str] = {
         "“Start deep organize” for a full pass on one project, or “Organize settings” to configure the model.",
     "档案已被手动修改，已跳过自动改写并脱离托管。":
         "The archive was manually edited, so automatic rewriting was skipped and this entry was detached.",
+    # ---- v0.7.2 general & language settings -----------------------------
+    "通用与外观": "General & Appearance",
+    "语言": "Language",
+    "面板语言": "Panel language",
+    "提示词语言": "Prompt language",
+    "控制控制台界面与星图面板的显示语言。":
+        "Controls the display language of the console and star chart UI.",
+    "控制记忆召回注入、关系判边与工具描述的提示词语言（新会话或刷新 MCP 后生效于工具定义）。":
+        "Controls the language of recall injection, relation judging, and tool prompts (tool definitions update on a new session or MCP refresh).",
+    "面板语言已更新": "Panel language updated",
+    "提示词语言已更新": "Prompt language updated",
+    "中文": "中文",
+    "English": "English",
 }
 
 

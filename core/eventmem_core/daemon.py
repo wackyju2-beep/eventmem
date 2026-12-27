@@ -95,6 +95,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from . import i18n
 from . import install as install_mod
 from . import candidate_backfill
 from . import packs as packs_mod
@@ -418,6 +419,8 @@ class Daemon:
         #: pretend it saved something.
         self.settings_store = settings_store
         self.settings = settings
+        self._lang_provider = lambda: self.settings.language
+        i18n.set_language_provider(self._lang_provider)
         #: When non-empty every API route except the (minimal) health probe requires
         #: ``Authorization: Bearer <token>``. Empty means loopback trust only.
         self.api_token = str(api_token or "").strip()
@@ -515,6 +518,8 @@ class Daemon:
             self._active_requests -= 1
 
     def _signal_exit(self) -> None:
+        if getattr(i18n, "_PROVIDER", None) is self._lang_provider:
+            i18n.set_language_provider(None)
         self._stop.set()
         self._wake.set()
 
@@ -1557,9 +1562,9 @@ class Daemon:
         if not isinstance(body, dict) or not isinstance(body.get('edges'), dict):
             raise ValueError('expected {edges: {...}}')
         values = body['edges']
-        counts = {'heads_vec_top_k', 'session_heads_top_k', 'cross_top_k',
+        counts = {'heads_vec_top_k', 'superseded_top_k', 'session_heads_top_k', 'cross_top_k',
                   'session_recent', 'unclosed_lessons', 'decision_skeleton'}
-        cosines = {'heads_cos_min', 'cross_cos_min'}
+        cosines = {'heads_cos_min', 'superseded_same_cos_min', 'superseded_cos_min', 'cross_cos_min'}
         ignored = {'margin', 'min_conf_change', 'min_conf_negate', 'min_conf_repeat',
                    'min_conf_because', 'min_conf_refine', 'poll_seconds',
                    'schedule', 'schedule_at', 'schedule_weekday'}
@@ -2823,10 +2828,20 @@ class Daemon:
         if method == "GET" and tail == ["i18n"]:
             # One dictionary for both UIs (the desktop plugin and the page served here), keyed
             # by the Chinese source string, so neither has to carry a translation table.
-            lang = str(getattr(self.settings, "language", "") or "zh")
-            if lang == "auto":
-                lang = "zh"
-            return 200, {"lang": lang, "map": ui_strings.strings_for(lang)}
+            ui_lang = str(getattr(self.settings, "ui_language", "") or "").strip()
+            prompt_lang = str(getattr(self.settings, "language", "") or "").strip()
+            if ui_lang.lower() == "auto":
+                ui_lang = ""
+            if prompt_lang.lower() == "auto":
+                prompt_lang = ""
+            effective_ui = ui_lang or prompt_lang or "zh"
+            effective_prompt = prompt_lang or i18n.language()
+            return 200, {
+                "lang": effective_ui,
+                "ui_language": effective_ui,
+                "prompt_language": effective_prompt,
+                "map": ui_strings.strings_for(effective_ui),
+            }
         if method == "POST" and tail == ["config"]:
             return self.save_config(body)
         if method == 'POST' and tail == ['recalibrate', 'preview']:

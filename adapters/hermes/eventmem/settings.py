@@ -171,12 +171,19 @@ def language(home: Optional[str | Path] = None) -> str:
     value of ``auto``/``""`` is not a language — then (and only then) ask the host to
     resolve it, because only the host knows what ``auto`` meant.
     """
+    base = hermes_home(home)
+    try:
+        override = str((read_overrides(base) or {}).get("language") or "").strip()
+    except Exception:  # noqa: BLE001 - unreadable overrides fall through to host/config
+        override = ""
+    if override and override.lower() not in ("auto", "detect"):
+        return override
     raw = ""
     if home is None:
         raw = _host_language()
         if raw:
             return raw
-    data = _load_config(hermes_home(home))
+    data = _load_config(base)
     raw = str((data.get("display") or {}).get("language") or "").strip()
     if raw and raw.lower() not in ("auto", "detect"):
         return raw

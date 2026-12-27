@@ -258,7 +258,7 @@
       <button type="button" id="settings-tab-models" class="on" data-settings-tab="models" role="tab" aria-selected="true" data-i18n="模型与后端">模型与后端</button>
       <button type="button" id="settings-tab-schedule" data-settings-tab="schedule" role="tab" aria-selected="false" data-i18n="调度与策略">调度与策略</button>
       <button type="button" id="settings-tab-maintenance" data-settings-tab="maintenance" role="tab" aria-selected="false" data-i18n="维护与重建">维护与重建</button>
-      <button type="button" id="settings-tab-appearance" data-settings-tab="appearance" role="tab" aria-selected="false" data-i18n="外观">外观</button>
+      <button type="button" id="settings-tab-appearance" data-settings-tab="appearance" role="tab" aria-selected="false" data-i18n="通用与外观">通用与外观</button>
       <button type="button" id="settings-tab-logs" data-settings-tab="logs" role="tab" aria-selected="false" data-i18n="实时日志">实时日志</button>
     </div>
     <div class="spacer"></div>
@@ -825,8 +825,31 @@
     </details>
   </div>
 
-  <!-- 4. 外观 -->
+  <!-- 4. 通用与外观 -->
   <div id="settings-appearance-pane" hidden>
+    <div class="card" id="settings-language-card" style="margin-bottom:12px">
+      <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
+        <div>
+          <h2 style="margin:2px 0 0" data-i18n="语言">语言</h2>
+        </div>
+      </div>
+      <div class="ems-field" style="margin-bottom:14px">
+        <label class="ems-label" data-i18n="面板语言">面板语言</label>
+        <div class="seg-switch" role="group" aria-label="面板语言" style="width:fit-content">
+          <button type="button" data-ui-lang="zh" class="on">中文</button>
+          <button type="button" data-ui-lang="en">English</button>
+        </div>
+        <div class="hint" style="margin-top:8px" data-i18n="控制控制台界面与星图面板的显示语言。">控制控制台界面与星图面板的显示语言。</div>
+      </div>
+      <div class="ems-field">
+        <label class="ems-label" data-i18n="提示词语言">提示词语言</label>
+        <div class="seg-switch" role="group" aria-label="提示词语言" style="width:fit-content">
+          <button type="button" data-prompt-lang="zh" class="on">中文</button>
+          <button type="button" data-prompt-lang="en">English</button>
+        </div>
+        <div class="hint" style="margin-top:8px" data-i18n="控制记忆召回注入、关系判边与工具描述的提示词语言（新会话或刷新 MCP 后生效于工具定义）。">控制记忆召回注入、关系判边与工具描述的提示词语言（新会话或刷新 MCP 后生效于工具定义）。</div>
+      </div>
+    </div>
     <div class="card" id="settings-appearance-card">
       <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
         <div>

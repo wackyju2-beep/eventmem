@@ -296,6 +296,14 @@ const EN = {
   '已确认 {ok}/{total} 条，{fail} 条失败：{err}':'Confirmed {ok}/{total}; {fail} failed: {err}',
   '已驳回 {ok}/{total} 条，{fail} 条失败：{err}':'Rejected {ok}/{total}; {fail} failed: {err}',
   '操作失败':'Action failed',
+  '通用与外观':'General & Appearance',
+  '语言':'Language',
+  '面板语言':'Panel language',
+  '提示词语言':'Prompt language',
+  '控制控制台界面与星图面板的显示语言。':'Controls the display language of the console and star chart UI.',
+  '控制记忆召回注入、关系判边与工具描述的提示词语言（新会话或刷新 MCP 后生效于工具定义）。':'Controls the language of recall injection, relation judging, and tool prompts (tool definitions update on a new session or MCP refresh).',
+  '面板语言已更新':'Panel language updated',
+  '提示词语言已更新':'Prompt language updated',
 
 }
 const KIND_NAMES = { decision:'决定', attempt:'尝试', result:'结果', change:'变更', lesson:'教训' }
@@ -2808,7 +2816,7 @@ function createSpaces(React) {
       h('div', { className:'ems-edit-actions' },
         button(t('保存预算'), { className:'ems-button strong', disabled:busy || !dirty || !config.data || config.data.writable === false, onClick:save })))
   }
-  function SettingsSpace({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, openFirst, requestView, focusDreaming, focusSchedule, mode, setTheme, openGuide }) {
+  function SettingsSpace({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, openFirst, requestView, focusDreaming, focusSchedule, mode, setTheme, openGuide, onUiLanguageChange }) {
     const [sub, setSub] = useState(focusSchedule ? 'schedule' : 'models')
     const [modelTab, setModelTab] = useState('embed')
     const [drawer, setDrawer] = useState(openFirst || null)
@@ -2826,12 +2834,12 @@ function createSpaces(React) {
         h('div', { className:'ems-settings-tools' },
           button(t('指南'), { className:'ems-button ems-guide-button', 'data-ems-onboarding-open':true, onClick:openGuide })),
         h('div', { className:'ems-engine-switch' }, h(Segments, {
-          entries:[['models',t('模型与后端')],['schedule',t('调度与策略')],['maintenance',t('维护与重建')],['appearance',t('外观')],['logs',t('实时日志')]],
+          entries:[['models',t('模型与后端')],['schedule',t('调度与策略')],['maintenance',t('维护与重建')],['appearance',t('通用与外观')],['logs',t('实时日志')]],
           value:sub, change:setSub, label:t('设置') }))),
       sub === 'logs' ? h(Logs, { api, locale, t })
-        : h(SettingsControls, { api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer, focusDreaming, sub, modelTab, setModelTab, mode, setTheme }))
+        : h(SettingsControls, { api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer, focusDreaming, sub, modelTab, setModelTab, mode, setTheme, onUiLanguageChange }))
   }
-  function SettingsControls({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer, focusDreaming, sub, modelTab, setModelTab, mode, setTheme }) {
+  function SettingsControls({ api, status, health, t, locale, notify, version, renderControl, queue, queuePending, queued, drawer, setDrawer, focusDreaming, sub, modelTab, setModelTab, mode, setTheme, onUiLanguageChange }) {
     const stats = useResource(api, 'stats', version, 5000)
     const hardware = useResource(api, 'models', version)
     const cfg = useResource(api, 'config', version)
@@ -3344,16 +3352,61 @@ function createSpaces(React) {
       failures?.count ? h(Card, { key:'failures', title:`${t('回合记忆抽取失败')} · ${failures.count}`, nth:1, className:'ems-full', action:button(t('清除'), { disabled:busy, onClick:() => act('notices/clear', '清除') }) },
         dim(t('这些回合未写入记忆。修好抽取模型后可以清除记录。')), h('ol', { className:'ems-issues' }, (failures.last || []).map((row, i) => h('li', { key:i }, h('time', null, guardDate(row.ts, locale)), ' · ', t(row.reason === 'unparsable' ? '输出无法解析' : '调用失败'), ' · ', row.detail, ' · ', row.session)))) : null,
     ]
-    const appearanceCard = h(Card, { title:t('外观'), nth:0, className:'ems-full' },
-      h('div', { className:'ems-field' },
-        h('span', { className:'ems-field-label' }, t('主题配色')),
-        h(Segments, { entries:[['host',t('跟随宿主')],['paper',t('浅色')],['obsidian',t('暗黑')]], value:mode, change:setTheme, label:t('主题') }),
-        dim(t('更多自定义主题色配置将在后续版本开放。'))))
+    const normLang = value => {
+      const raw = String(value || '').trim().toLowerCase()
+      if (raw.startsWith('en')) return 'en'
+      if (raw.startsWith('zh')) return 'zh'
+      return ''
+    }
+    const uiLang = normLang(cfg.data?.effective?.ui_language) || (locale === 'en' ? 'en' : 'zh')
+    const promptLang = normLang(cfg.data?.effective?.language) || 'zh'
+    const changeUiLang = async next => {
+      if (busy || cfg.data?.writable === false) return
+      if (onUiLanguageChange) onUiLanguageChange(next)
+      setBusy(true); setActionError('')
+      try {
+        await api('config', { ui_language: next })
+        cfg.reload()
+        notify(t('面板语言已更新'))
+      } catch (error) {
+        setActionError(String(error.message || error))
+        notify(String(error.message || error), 'err')
+      } finally { setBusy(false) }
+    }
+    const changePromptLang = async next => {
+      if (busy || cfg.data?.writable === false) return
+      setBusy(true); setActionError('')
+      try {
+        await api('config', { language: next })
+        cfg.reload()
+        notify(t('提示词语言已更新'))
+      } catch (error) {
+        setActionError(String(error.message || error))
+        notify(String(error.message || error), 'err')
+      } finally { setBusy(false) }
+    }
+    const generalCards = [
+      h(Card, { key:'language', title:t('语言'), nth:0, className:'ems-full' },
+        actionError ? h('div', { className:'ems-error', role:'alert' }, actionError) : null,
+        h('div', { className:'ems-field', style:{ marginBottom:'14px' } },
+          h('span', { className:'ems-field-label' }, t('面板语言')),
+          h(Segments, { entries:[['zh','中文'],['en','English']], value:uiLang, change:changeUiLang, label:t('面板语言') }),
+          dim(t('控制控制台界面与星图面板的显示语言。'))),
+        h('div', { className:'ems-field' },
+          h('span', { className:'ems-field-label' }, t('提示词语言')),
+          h(Segments, { entries:[['zh','中文'],['en','English']], value:promptLang, change:changePromptLang, label:t('提示词语言') }),
+          dim(t('控制记忆召回注入、关系判边与工具描述的提示词语言（新会话或刷新 MCP 后生效于工具定义）。')))),
+      h(Card, { key:'appearance', title:t('外观'), nth:1, className:'ems-full' },
+        h('div', { className:'ems-field' },
+          h('span', { className:'ems-field-label' }, t('主题配色')),
+          h(Segments, { entries:[['host',t('跟随宿主')],['paper',t('浅色')],['obsidian',t('暗黑')]], value:mode, change:setTheme, label:t('主题') }),
+          dim(t('更多自定义主题色配置将在后续版本开放。')))),
+    ]
     return h(React.Fragment, null, h('div', { className:'ems-scroll' }, h('div', { className:'ems-bento ems-engine-grid' },
       sub === 'models' ? modelsCard
         : sub === 'schedule' ? scheduleCards
         : sub === 'maintenance' ? maintenanceCards
-        : appearanceCard)),
+        : generalCards)),
       drawer ? h(Dialog, { title:drawer.title, wide:true, closeLabel:t('关闭'), close: () => { setDrawer(null); hardware.reload(); stats.reload(); cfg.reload() } },
         renderControl(drawer), drawer.id === 'schedule' ? h('div', { className:'ems-history' }, h('div', null, button(t('清空连边并立即重跑'), { 'aria-expanded':drawer.confirm || false, disabled:busy || !health, onClick:() => setDrawer({ ...drawer, confirm:true }) })),
           drawer.confirm ? h('div', { className:'ems-error' }, t('确认清空全部边和判过的对并立即重判？删除后不可恢复。'), button(t('返回'), { onClick:() => setDrawer({ ...drawer, confirm:false }) }), button(t('清空连边并立即重跑'), { disabled:busy, onClick:async () => { await act('edges/clear', '已清空连边并立即触发重判', { rerun:true }); setDrawer({ ...drawer, confirm:false }) } })) : null) : null) : null,
@@ -3747,7 +3800,9 @@ function createSpaces(React) {
               : action('next', '下一步', () => move(1), { className:'ems-button strong' })))))
   }
   function ConsoleSpaces({ api, t:translate, language, host, mode, setTheme, cycleTheme, health, offline, status, restart, restartPending, restartState, shutdown, shutdownPending, shutdownState, shutdownRequested = false, notify, renderControl, renderGraph, setupNeeded, configVersion, onboardingReady = false }) {
-    const locale = (language ? /^en/i.test(language) : translate('档案') === EN.档案) ? 'en' : 'zh-CN'
+    const [uiLangOverride, setUiLangOverride] = useState('')
+    const effectiveLanguage = uiLangOverride || language
+    const locale = (effectiveLanguage ? /^en/i.test(effectiveLanguage) : translate('档案') === EN.档案) ? 'en' : 'zh-CN'
     const t = key => locale === 'en' ? EN[key] || translate(key) : translate(key)
     const [space, setSpace] = useState('archive')
     const [graphSeen, setGraphSeen] = useState(false)
@@ -4006,7 +4061,7 @@ function createSpaces(React) {
         space === 'dreaming' || transition?.from === 'dreaming' ? h('div', { ...pageProps('dreaming'), className:'ems-space-page' },
           h(DreamingPage, { api, t, locale, version:`${health?.instance_id}:${configVersion}`, notify, openSettings:openDreamSettings, onRunning:setDreamRun })) : null,
         space === 'settings' || transition?.from === 'settings' ? h('div', { ...pageProps('settings'), className:'ems-space-page' },
-          h(SettingsSpace, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested, focusDreaming, focusSchedule, mode, setTheme:setTheme || cycleTheme, openGuide })) : null))
+          h(SettingsSpace, { api, status:runtime, health:offline ? null : health, t, locale, notify, version:`${health?.instance_id}:${configVersion}`, renderControl, queue, queuePending, queued:queued || queueBusy, requestView:requested, focusDreaming, focusSchedule, mode, setTheme:setTheme || cycleTheme, openGuide, onUiLanguageChange:setUiLangOverride })) : null))
   }
   function Select({ label, value, options, onChange, disabled, full, id, attrs }) {
     const root = useRef(null), toggle = useRef(null), menu = useRef(null), pill = useRef(null)

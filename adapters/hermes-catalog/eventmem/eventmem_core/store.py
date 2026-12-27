@@ -1658,6 +1658,19 @@ class Store:
             ).fetchall()
         return {int(r[0]) for r in rows}
 
+    def superseded_killers(self) -> dict[int, list[tuple[int, str]]]:
+        """Map each superseded event id to its incoming ``(src_id, rel)`` killer edges."""
+        ph = _placeholders(len(HEAD_KILL_RELS))
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT dst, src, rel FROM edges WHERE rel IN ({ph})",
+                HEAD_KILL_RELS,
+            ).fetchall()
+        out: dict[int, list[tuple[int, str]]] = {}
+        for r in rows:
+            out.setdefault(int(r[0]), []).append((int(r[1]), str(r[2])))
+        return out
+
     def session_before(
         self, session: Optional[str], ts: float, eid: int, limit: int,
         kinds: Optional[Sequence[str]] = None,

@@ -81,6 +81,11 @@ class EdgePolicy:
     #: Q1 — global active heads by vector: minimum cosine and at most this many asked.
     heads_cos_min: float = 0.35
     heads_vec_top_k: int = 10
+    #: Superseded-event supplement: recover older events hidden by a partial 改变/否定
+    #: (no incoming 改变/否定 with cos >= superseded_same_cos_min, and no incoming 重复).
+    superseded_same_cos_min: float = 0.90
+    superseded_cos_min: float = 0.70
+    superseded_top_k: int = 3
     #: Bridged heads: the same session's most recent heads.
     session_heads_top_k: int = 10
     #: Tier 3 — cross-project pairs, both ends in ``cross_kinds``, stricter cosine, tiny top-k.
@@ -286,8 +291,10 @@ class CoreSettings:
 
     #: events.db path.  Empty means "the adapter did not say" and the core refuses to open.
     db_path: str = ""
-    #: ``zh`` / ``en`` / ``""`` (auto-detect).  Adapters normally pass the host language.
+    #: ``zh`` / ``en`` / ``""`` (auto-detect).  Prompt / model-facing language.
     language: str = ""
+    #: ``zh`` / ``en`` / ``""`` (follow ``language`` / default).  Panel / console UI language.
+    ui_language: str = ""
     #: Hard cap on one ``evt_add`` call; the tool schema advertises the same number.
     max_events_per_call: int = 3
     #: Directory holding the embedding model (the vector arm).  Empty = ``$EVENTMEM_MODELS_ROOT``
@@ -341,6 +348,19 @@ def _recall_budget(key: str, value: Any) -> int:
 
 def _as_str(value: Any) -> str:
     return str(value)
+
+
+def _as_lang(value: Any) -> str:
+    if value is None:
+        return ""
+    text = str(value).strip().lower().replace("_", "-")
+    if not text or text == "auto":
+        return ""
+    if text == "zh" or text.startswith("zh-"):
+        return "zh"
+    if text == "en" or text.startswith("en-"):
+        return "en"
+    raise ValueError(f"unsupported language {value!r}; expected zh, en, or auto")
 
 
 def _as_rel_tuple(value: Any) -> tuple[str, ...]:
@@ -677,6 +697,15 @@ def _validate(policy: Any, name: str, warn) -> None:
         if policy.heads_vec_top_k < 1 or policy.session_heads_top_k < 1 or policy.cross_top_k < 1:
             warn(f"{name}.*_top_k 必须 ≥1；用默认值")
             return False
+        if isinstance(policy.superseded_top_k, bool) or policy.superseded_top_k < 0:
+            warn(f"{name}.superseded_top_k 必须 ≥0；用默认值")
+            return False
+        for key in ("superseded_same_cos_min", "superseded_cos_min"):
+            val = getattr(policy, key)
+            if (isinstance(val, bool) or not isinstance(val, (int, float))
+                    or not math.isfinite(float(val)) or not 0.0 <= float(val) <= 1.0):
+                warn(f"{name}.{key}={val} 必须在 0–1；用默认值")
+                return False
         bad = [k for k in policy.cross_kinds if k not in KINDS]
         if bad:
             warn(f"{name}.cross_kinds 含非法 kind {bad}；用默认值")
@@ -1224,7 +1253,8 @@ def apply(base: CoreSettings, mapping: Mapping[str, Any], *, warn=None,
             emit(f"未知配置项 {key}（已忽略）")
             continue
         try:
-            top_changes[key] = coerce(top_types[key], value)
+            top_changes[key] = (_as_lang(value) if key in ("language", "ui_language")
+                                else coerce(top_types[key], value))
         except (TypeError, ValueError) as exc:
             emit(f"{key}={value!r} 无法解析（{exc}）；用默认值")
 

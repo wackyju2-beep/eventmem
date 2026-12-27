@@ -155,6 +155,9 @@ _POLICY = EdgePolicy()
 #: Q1: an active head must be at least this close to compete, and at most this many are asked.
 HEADS_COS_MIN = _POLICY.heads_cos_min
 HEADS_VEC_TOP_K = _POLICY.heads_vec_top_k
+SUPERSEDED_SAME_COS_MIN = _POLICY.superseded_same_cos_min
+SUPERSEDED_COS_MIN = _POLICY.superseded_cos_min
+SUPERSEDED_TOP_K = _POLICY.superseded_top_k
 
 #: Bridged heads: the same session's most recent heads (artifacts bring all of theirs).
 SESSION_HEADS_TOP_K = _POLICY.session_heads_top_k
@@ -403,6 +406,15 @@ class _Nightly:
             other = self._event(oid)
             if other is not None and add(other):
                 asked += 1
+
+        # Q1b — superseded-event supplement (partial 改变/否定 recovery, capped at superseded_top_k).
+        sup_asked = 0
+        for cos, oid in self._scored_superseded(eid, heads):
+            if sup_asked >= self.pol.superseded_top_k:
+                break
+            other = self._event(oid)
+            if other is not None and add(other):
+                sup_asked += 1
 
         # Tier 2 — bridged heads: same session (recent) and same artifact (all).
         for other in self._bridged_heads(ev, heads):
@@ -823,6 +835,47 @@ class _Nightly:
             except Exception:  # noqa: BLE001
                 pass
         return set(self._all_events())
+
+    def _superseded_killers(self) -> dict[int, list[tuple[int, str]]]:
+        """Map superseded event ids to incoming killer edges; empty if store lacks it."""
+        fn = _method(self.store, ("superseded_killers",))
+        if fn is None:
+            return {}
+        try:
+            raw = fn() or {}
+        except Exception:  # noqa: BLE001 - supplement is best-effort
+            return {}
+        return raw if isinstance(raw, dict) else {}
+
+    def _scored_superseded(self, eid: int, heads: set[int]) -> list[tuple[float, int]]:
+        """``[(cosine, id)]`` for superseded events eligible under partial-change recovery."""
+        if self.pol.superseded_top_k <= 0:
+            return []
+        vecs = self._vecs_map()
+        mine = vecs.get(eid)
+        if not mine:
+            return []
+        killers = self._superseded_killers()
+        if not killers:
+            return []
+        out: list[tuple[float, int]] = []
+        for oid, incoming in killers.items():
+            if oid == eid or oid in heads or oid not in vecs:
+                continue
+            if any(rel == "重复" for _src, rel in incoming):
+                continue
+            other_vec = vecs[oid]
+            if any(
+                rel in ("改变", "否定") and src in vecs
+                and _cos(vecs[src], other_vec) >= self.pol.superseded_same_cos_min
+                for src, rel in incoming
+            ):
+                continue
+            cos = _cos(mine, other_vec)
+            if cos >= self.pol.superseded_cos_min:
+                out.append((cos, oid))
+        out.sort(key=lambda item: (-item[0], item[1]))
+        return out
 
     def _scored_heads(self, eid: int, heads: set[int], kinds=None) -> list[tuple[float, int]]:
         """``[(cosine, id)]`` over active heads, closest first; ``eid`` itself excluded."""

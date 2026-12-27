@@ -63,6 +63,7 @@ function positionNavPill(animate = true) {
 
 let uiLang = "zh";
 let manualLangOverride = false;
+let promptLang = "zh";
 try {
   const qsLang = new URLSearchParams(window.location.search || "").get("lang");
   if (qsLang && /^en/i.test(qsLang)) {
@@ -388,6 +389,16 @@ const UI_EN = {
   "调度与策略": "Schedule & policy",
   "维护与重建": "Maintenance & rebuild",
   "外观": "Appearance",
+  "通用与外观": "General & Appearance",
+  "语言": "Language",
+  "面板语言": "Panel language",
+  "提示词语言": "Prompt language",
+  "控制控制台界面与星图面板的显示语言。":
+    "Controls the display language of the console and star chart UI.",
+  "控制记忆召回注入、关系判边与工具描述的提示词语言（新会话或刷新 MCP 后生效于工具定义）。":
+    "Controls the language of recall injection, relation judging, and tool prompts (tool definitions update on a new session or MCP refresh).",
+  "面板语言已更新": "Panel language updated",
+  "提示词语言已更新": "Prompt language updated",
   "高级调优": "Advanced tuning",
   "Embedding": "Embedding",
   "重算全部向量": "Re-embed all vectors",
@@ -959,6 +970,8 @@ function setFlip(el, value) {
 async function refreshOverview() {
   const [stats, status, config, models] = await Promise.all([
     api("/api/stats"), api("/api/status"), api("/api/config"), api("/api/models").catch(() => null)]);
+  lastConfigData = config || lastConfigData;
+  syncLanguageControls(lastConfigData);
   lastStatusData = status;
   renderEngineLifecycle(status, lastHealthData);
   if ($("health")) $("health").toggleAttribute("data-running", Boolean(status.live));
@@ -6400,6 +6413,7 @@ async function refreshModels() {
   ]);
   lastModelsData = m;
   if (cfg !== null) lastConfigData = cfg;
+  syncLanguageControls(lastConfigData);
   if (stData !== null) lastStatusData = stData;
   const effCfg = lastConfigData;
   const effStatus = lastStatusData;
@@ -6720,6 +6734,8 @@ const PRESETS = {
 
 async function refreshSchedule() {
   scheduleCfg = await api("/api/config");
+  lastConfigData = scheduleCfg;
+  syncLanguageControls(lastConfigData);
   const e = scheduleCfg.effective?.edges || {};
   $("f-heads").value = e.heads_vec_top_k ?? 10;
   $("f-cos").value = e.heads_cos_min ?? 0.35;
@@ -7079,15 +7095,69 @@ function applyLanguage(nextLang) {
   }
   if ($("engine-dreaming-badge")) renderDreamingConfig(lastConfigData);
   renderGraphControls();
+  syncLanguageControls(lastConfigData);
   positionNavPill(false);
   if (activeTab === "graph") drawGraph();
   if (onboardingOpen) renderOnboardingStep();
 }
 
+function normalizeLang(value) {
+  const v = String(value || "").trim().toLowerCase();
+  if (v.startsWith("en")) return "en";
+  if (v.startsWith("zh")) return "zh";
+  return "";
+}
+
+function syncLanguageControls(cfg) {
+  const effPrompt = normalizeLang(cfg?.effective?.language) || normalizeLang(promptLang) || "zh";
+  const writable = cfg ? cfg.writable !== false : true;
+  document.querySelectorAll("[data-ui-lang]").forEach((b) => {
+    b.classList.toggle("on", b.dataset.uiLang === uiLang);
+    b.disabled = !writable;
+  });
+  document.querySelectorAll("[data-prompt-lang]").forEach((b) => {
+    b.classList.toggle("on", b.dataset.promptLang === effPrompt);
+    b.disabled = !writable;
+  });
+}
+
+async function saveUiLanguage(next) {
+  manualLangOverride = true;
+  applyLanguage(next);
+  if (lastConfigData && lastConfigData.writable === false) return;
+  try {
+    const saved = await api("/api/config", { ui_language: next });
+    lastConfigData = saved;
+    syncLanguageControls(saved);
+    toast(t("面板语言已更新", "Panel language updated"));
+  } catch (e) {
+    toast(e.message || String(e), "err");
+  }
+}
+
+async function savePromptLanguage(next) {
+  if (lastConfigData && lastConfigData.writable === false) return;
+  try {
+    const saved = await api("/api/config", { language: next });
+    lastConfigData = saved;
+    promptLang = next;
+    syncLanguageControls(saved);
+    toast(t("提示词语言已更新", "Prompt language updated"));
+  } catch (e) {
+    toast(e.message || String(e), "err");
+  }
+}
+
+document.querySelectorAll("[data-ui-lang]").forEach((b) => {
+  b.onclick = () => { saveUiLanguage(b.dataset.uiLang); refresh(activeTab); };
+});
+document.querySelectorAll("[data-prompt-lang]").forEach((b) => {
+  b.onclick = () => { savePromptLanguage(b.dataset.promptLang); };
+});
+
 if ($("lang-toggle")) {
   $("lang-toggle").onclick = () => {
-    manualLangOverride = true;
-    applyLanguage(isEn() ? "zh" : "en");
+    saveUiLanguage(isEn() ? "zh" : "en");
     refresh(activeTab);
   };
 }
@@ -7095,11 +7165,13 @@ if ($("lang-toggle")) {
 api("/api/i18n").then((r) => {
   scheduleLang = r.map || {};
   translateSchedule();
+  promptLang = normalizeLang(r.prompt_language) || promptLang;
   if (!manualLangOverride) {
-    const lang = String(r.lang || "").toLowerCase();
+    const lang = String(r.ui_language || r.lang || "").toLowerCase();
     const detected = (lang.startsWith("en") || scheduleLang["跑一轮"] === "Run a pass") ? "en" : "zh";
     if (detected !== uiLang) applyLanguage(detected);
   }
+  syncLanguageControls(lastConfigData);
 }).catch(() => {});
 
 /* ------------------------------------------------------------------ spotlight onboarding */

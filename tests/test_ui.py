@@ -924,6 +924,56 @@ def test_from_settings_honours_avoid():
         Path(db).unlink(missing_ok=True)
 
 
+
+@case
+def test_separate_ui_and_prompt_language_live_update():
+    """Panel language (ui_language) and prompt language (language) are independent."""
+    import shutil
+    import eventmem_core.i18n as i18n
+    from eventmem_core.service_settings import SettingsFile
+
+    tmp = tempfile.mkdtemp(prefix="eventmem-sep-lang-")
+    db = fresh_db()
+    prev_provider = getattr(i18n, "_PROVIDER", None)
+    prev_env = os.environ.pop("EVENTMEM_LANG", None)
+    try:
+        store = SettingsFile(tmp, db=db)
+        settings = store.load()
+        daemon = daemon_mod.Daemon(settings, settings_store=store)
+        with Live(daemon) as live:
+            # 1) ui_language=zh, language=en
+            status, body = live.post("/api/config", {"ui_language": "zh", "language": "en"})
+            check_eq(status, 200, "save zh/en")
+            check_eq(body["effective"]["ui_language"], "zh", "effective ui_language")
+            check_eq(body["effective"]["language"], "en", "effective language")
+
+            status, info = live.get_json("/api/i18n")
+            check_eq(status, 200, "i18n zh/en")
+            check_eq(info["lang"], "zh", "legacy lang follows ui_language")
+            check_eq(info["ui_language"], "zh", "ui_language zh")
+            check_eq(info["prompt_language"], "en", "prompt_language en")
+            check_eq(info["map"], {}, "zh panel gets empty map")
+            check_eq(i18n.language(), "en", "core prompt language is en")
+
+            # 2) ui_language=en, language=zh
+            status, body = live.post("/api/config", {"ui_language": "en", "language": "zh"})
+            check_eq(status, 200, "save en/zh")
+            status, info = live.get_json("/api/i18n")
+            check_eq(status, 200, "i18n en/zh")
+            check_eq(info["lang"], "en", "legacy lang follows ui_language")
+            check_eq(info["ui_language"], "en", "ui_language en")
+            check_eq(info["prompt_language"], "zh", "prompt_language zh")
+            check_eq(info["map"].get("通用与外观"), "General & Appearance", "en panel map includes new key")
+            check_eq(i18n.language(), "zh", "core prompt language is zh")
+            daemon._signal_exit()
+    finally:
+        if prev_env is not None:
+            os.environ["EVENTMEM_LANG"] = prev_env
+        i18n.set_language_provider(prev_provider)
+        shutil.rmtree(tmp, ignore_errors=True)
+        Path(db).unlink(missing_ok=True)
+
+
 def main() -> int:
     passed = failed = 0
     for fn in CASES:

@@ -1174,6 +1174,77 @@ def test_v071_describe_includes_user_cue() -> None:
     check("missing user_cue omitted", "结果：同步完成" in desc_missing and "问：" not in desc_missing, repr(desc_missing))
 
 
+
+def test_superseded_supplement_rules_and_cap() -> None:
+    """Partial 改变/否定 events are recovered up to superseded_top_k=3; 重复 and cos>=0.90 stay out."""
+    import math
+    import struct
+    from eventmem_core.store import Store
+
+    def pack(vec):
+        return struct.pack(f"<{len(vec)}f", *vec)
+
+    def vec2(cos_val):
+        sin_val = math.sqrt(max(0.0, 1.0 - cos_val * cos_val))
+        return (cos_val, sin_val, 0.0, 0.0)
+
+    def vec_axis(i):
+        v = [0.0, 0.0, 0.0, 0.0]
+        v[i] = 1.0
+        return tuple(v)
+
+    with Store(":memory:") as store:
+        store.add_project("p")
+        base_ts = T
+        # Qualifying superseded events (incoming 否定/改变 with cos(killer, old) < 0.90)
+        # Rank their cos(new, old) as: e4 (0.95) > e3 (0.88) > e2 (0.80) > e1 (0.72)
+        e1 = store.add_event("决定", "old1", project="p", ts=base_ts + 1, vec=pack(vec2(0.72)))
+        e2 = store.add_event("决定", "old2", project="p", ts=base_ts + 2, vec=pack(vec2(0.80)))
+        e3 = store.add_event("决定", "old3", project="p", ts=base_ts + 3, vec=pack(vec2(0.88)))
+        e4 = store.add_event("决定", "old4", project="p", ts=base_ts + 4, vec=pack(vec2(0.95)))
+        # Killer with low cos to old1..old4 (orthogonal axis 2)
+        k_low = store.add_event("教训", "partial killer", project="p", ts=base_ts + 5, vec=pack(vec_axis(2)))
+        store.add_edge(k_low, e1, "否定", 0.8, "jev")
+        store.add_edge(k_low, e2, "改变", 0.8, "jev")
+        store.add_edge(k_low, e3, "否定", 0.8, "jev")
+        store.add_edge(k_low, e4, "改变", 0.8, "jev")
+
+        # Excluded: high-similarity replacement (cos(k_high, e_same) >= 0.90)
+        e_same = store.add_event("决定", "same old", project="p", ts=base_ts + 6, vec=pack(vec2(0.99)))
+        k_high = store.add_event("变更", "same new", project="p", ts=base_ts + 7, vec=pack(vec2(0.99)))
+        store.add_edge(k_high, e_same, "改变", 0.9, "jev")
+
+        # Excluded: superseded by 重复 even if cos(k_rep, e_rep) < 0.90
+        e_rep = store.add_event("决定", "rep old", project="p", ts=base_ts + 8, vec=pack(vec2(0.98)))
+        k_rep = store.add_event("教训", "rep new", project="p", ts=base_ts + 9, vec=pack(vec_axis(3)))
+        store.add_edge(k_rep, e_rep, "重复", 0.9, "jev")
+
+        # New query event aligned with axis 0
+        e_new = store.add_event("变更", "query", project="p", ts=base_ts + 20, vec=pack(vec_axis(0)))
+
+        # Isolate supplement from Q1 active heads by using heads_vec_top_k=1? No, check _scored_superseded
+        # directly AND verify build_edges picks exactly the top 3 qualifying superseded events.
+        from eventmem_core.settings import EdgePolicy
+        pol = EdgePolicy(
+            heads_cos_min=1.01,   # disable Q1 active heads
+            session_recent=0,
+            unclosed_lessons=0,
+            decision_skeleton=0,
+            cross_top_k=1,
+            cross_cos_min=1.01,   # disable tier3
+            superseded_same_cos_min=0.90,
+            superseded_cos_min=0.70,
+            superseded_top_k=3,
+        )
+        jev = FakeJev({"change": 0.9})
+        res = build_edges(store, jev, base_ts + 15, policy=pol)
+        asked = sorted(e["dst"] for e in store.edges_from(e_new))
+        want = sorted([e2, e3, e4])
+        check("top 3 qualifying superseded picked", asked == want, f"got {asked}, want {want}, res={res}")
+        check("excluded: e1 (capped), e_same (cos>=0.90), e_rep (repeat)",
+              e1 not in asked and e_same not in asked and e_rep not in asked, repr(asked))
+        check("count is 3 pairs", res["pairs"] == 3, repr(res))
+
 TESTS = [
     ("jev unavailable", test_jev_unavailable_short_circuits),
     ("q1 two questions", test_q1_asks_two_questions_and_writes_change),
@@ -1222,6 +1293,7 @@ TESTS = [
     ("stop after one pair", test_a_stop_after_one_pair_keeps_that_pair),
     ("nan vectors rejected", test_v071_high3_nan_vectors_do_not_score_one),
     ("describe user_cue", test_v071_describe_includes_user_cue),
+    ("superseded supplement cap=3", test_superseded_supplement_rules_and_cap),
 ]
 
 
