@@ -1,5 +1,6 @@
 // Newline-delimited JSON-RPC over stdio. Session identity comes from the host,
 // never from model arguments, cwd, or a shared "last active thread".
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -17,9 +18,15 @@ const resource = {
   uri: CONSOLE_URI, name: CONSOLE_TITLE, mimeType: CONSOLE_MIME,
   _meta: { ui: { prefersBorder: false, csp: { connectDomains: [], resourceDomains: [] } } },
 }
+// Global navigation uses the MCP tool icon, independently of the plugin logo.
+// The desktop sidebar applies its own theme tint to a black glyph.
+const icon = readFileSync(new URL('./assets/memory.svg', import.meta.url), 'utf8')
+  .replace('currentColor', '#000')
+const iconSrc = 'data:image/svg+xml;base64,' + Buffer.from(icon).toString('base64')
 const consoleTools = [
   {
     name: 'open_console', title: CONSOLE_TITLE,
+    icons: [{ src: iconSrc, mimeType: 'image/svg+xml', sizes: ['any'] }],
     description: '在应用内显示完整记忆后台，包含档案、星图、梦境和设置。',
     inputSchema: object({}),
     annotations: { readOnlyHint: true, openWorldHint: false },

@@ -63,7 +63,7 @@ function install() {
     },
   })
   mkdirSync(join(plugin, 'assets'), { recursive: true })
-  copyFileSync(fileURLToPath(new URL('../antigravity/assets/logo.svg', import.meta.url)), join(plugin, 'assets', 'eventmem.svg'))
+  copyFileSync(fileURLToPath(new URL('./assets/memory.svg', import.meta.url)), join(plugin, 'assets', 'eventmem.svg'))
   write(join(plugin, '.mcp.json'), { mcpServers: { eventmem_console: server } })
   if (!current) cli('marketplace', 'add', source)
   console.log(cli('add', id, '--json'))

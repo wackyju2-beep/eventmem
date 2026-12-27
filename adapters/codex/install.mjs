@@ -49,7 +49,9 @@ export function install(remove = false) {
   for (const file of ['SKILL.md', 'agents/openai.yaml']) {
     files.set(join(skill, file), readFileSync(join(src, 'skill', file)))
   }
-  files.set(join(skill, 'assets', 'eventmem.svg'), readFileSync(join(src, '../antigravity/assets/logo.svg')))
+  const icon = readFileSync(join(src, 'assets', 'memory.svg'))
+  files.set(join(runtime, 'codex', 'assets', 'memory.svg'), icon)
+  files.set(join(skill, 'assets', 'eventmem.svg'), icon)
   const hashes = {}
   for (const [file, data] of files) {
     hashes[file] = digest(data)

@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { createServer as httpServer } from 'node:http'
-import { mkdtempSync, rmSync, writeFileSync, appendFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -87,6 +87,12 @@ test('real stdio framing, MCP App entrypoints and session tools', () => {
   assert.doesNotMatch(JSON.stringify(list), /antigravity/i)
   assert.deepEqual(init.result.capabilities.resources, {})
   const [entry, bridge] = list.result.tools.slice(-2)
+  const svg = readFileSync(join(adapter, 'assets/memory.svg'), 'utf8')
+  const [icon] = entry.icons
+  assert.equal(icon.mimeType, 'image/svg+xml')
+  const [prefix, data] = icon.src.split(',')
+  assert.equal(prefix, 'data:image/svg+xml;base64')
+  assert.equal(Buffer.from(data, 'base64').toString(), svg.replace('currentColor', '#000'))
   assert.equal(entry._meta.ui.resourceUri, 'ui://eventmem/console.html')
   assert.deepEqual(entry._meta['openai/ui'].entrypoints, [{ type: 'global' }, { type: 'thread' }])
   assert.deepEqual(bridge._meta.ui.visibility, ['app'])
