@@ -369,10 +369,13 @@ class EventMem:
 
     @staticmethod
     def _event_embed_text(kind: str, text: str, project: Optional[str],
-                          user_cue: Optional[str] = None) -> str:
+                          user_cue: Optional[str] = None,
+                          language: Optional[str] = None) -> str:
         label = project or UNFILED
         cue = " ".join(str(user_cue or "").split())
         if cue:
+            if str(language or "").lower().startswith("en"):
+                return "[%s] %s Q: %s | %s" % (label, kind, cue, text)
             return "[%s] %s 问：%s｜%s" % (label, kind, cue, text)
         return "[%s] %s %s" % (label, kind, text)
 
@@ -389,7 +392,7 @@ class EventMem:
         ``None`` means "use the label this EventMem was constructed with".
         """
         if vec is None:
-            vec = self.encode(self._event_embed_text(kind, text, project, user_cue=user_cue))
+            vec = self.encode(self._event_embed_text(kind, text, project, user_cue=user_cue, language=getattr(self.settings, "language", "")))
         enc_sig = ""
         enc = None
         try:
@@ -522,7 +525,8 @@ class EventMem:
                     "stopped": False, "dim": dim, "signature": sig}
 
         first_ev = events[0]
-        first_payload = self._event_embed_text(first_ev["kind"], first_ev["text"], first_ev.get("project"), user_cue=first_ev.get("user_cue"))
+        embed_lang = getattr(self.settings, "language", "")
+        first_payload = self._event_embed_text(first_ev["kind"], first_ev["text"], first_ev.get("project"), user_cue=first_ev.get("user_cue"), language=embed_lang)
         first_vec = self.encode(first_payload, is_query=False)
         if not first_vec:
             err = str(getattr(enc, "error", "") or "first encode failed")
@@ -538,7 +542,7 @@ class EventMem:
             if should_stop is not None and should_stop():
                 stopped = True
                 break
-            payload = self._event_embed_text(ev["kind"], ev["text"], ev.get("project"), user_cue=ev.get("user_cue"))
+            payload = self._event_embed_text(ev["kind"], ev["text"], ev.get("project"), user_cue=ev.get("user_cue"), language=embed_lang)
             vec = self.encode(payload, is_query=False)
             if vec:
                 updates.append((int(ev["id"]), vec))

@@ -1192,8 +1192,8 @@ class Daemon:
     # -------------------------------------------------------------- scheduling
 
     def _schedule_mode(self) -> str:
-        mode = str(getattr(self.settings.edges, "schedule", "interval") or "interval")
-        return mode if mode in ("immediate", "interval", "daily", "weekly", "off") else "interval"
+        mode = str(getattr(self.settings.edges, "schedule", "off") or "off")
+        return mode if mode in ("immediate", "interval", "daily", "weekly", "off") else "off"
 
     def _today_target(self) -> Optional[float]:
         """Today's ``schedule_at`` as a timestamp; ``None`` on a day the weekly rule skips."""

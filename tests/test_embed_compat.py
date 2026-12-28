@@ -763,5 +763,15 @@ def main() -> int:
     return 1 if failed else 0
 
 
+
+    def test_event_embed_text_language(self):
+        from eventmem_core.core import EventMem
+        zh = EventMem._event_embed_text('决定', '用纯向量', 'proj', user_cue='怎么选')
+        en = EventMem._event_embed_text('decision', 'use vector', 'proj', user_cue='which', language='en')
+        plain = EventMem._event_embed_text('结果', '完成', None, user_cue='', language='en')
+        self.assertEqual(zh, '[proj] 决定 问：怎么选｜用纯向量')
+        self.assertEqual(en, '[proj] decision Q: which | use vector')
+        self.assertEqual(plain, '[unfiled] 结果 完成')
+
 if __name__ == "__main__":
     sys.exit(main())

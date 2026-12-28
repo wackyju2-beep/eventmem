@@ -6821,7 +6821,7 @@ async function refreshSchedule() {
   $("f-cross").value = e.cross_top_k ?? 3;
   $("f-crosscos").value = e.cross_cos_min ?? 0.7;
   $("f-poll").value = e.poll_seconds ?? 60;
-  $("f-schedule").value = e.schedule ?? "interval";
+  $("f-schedule").value = e.schedule ?? "off";
   $("f-schedule-at").value = e.schedule_at ?? "03:30";
   $("f-schedule-weekday").value = String(e.schedule_weekday ?? 0);
   $("sched-file").textContent = scheduleCfg.file || t("（无配置文件）", "(no config file)");
@@ -6838,7 +6838,7 @@ async function refreshSchedule() {
       daily: t(`每天 ${e.schedule_at ?? "03:30"}`, `daily ${e.schedule_at ?? "03:30"}`),
       weekly: t(`每周第 ${Number(e.schedule_weekday ?? 0) + 1} 天 ${e.schedule_at ?? "03:30"}`, `weekly day ${Number(e.schedule_weekday ?? 0) + 1} ${e.schedule_at ?? "03:30"}`),
       off: t("关闭自动运行（只用按钮）", "auto run off (buttons only)"),
-    })[e.schedule || "interval"] || String(e.schedule);
+    })[e.schedule || "off"] || String(e.schedule);
     $("settings-schedule-status").textContent = t(`自动运行：${mode}`, `Auto: ${mode}`);
   }
   await refreshBackfillStatus();

@@ -105,7 +105,7 @@ class EdgePolicy:
     poll_seconds: float = 60.0
     #: When a pass may start: ``immediate`` (event wakeup), ``interval`` (every
     #: ``poll_seconds``), ``daily`` / ``weekly`` (once at ``schedule_at``), or ``off``.
-    schedule: str = "interval"
+    schedule: str = "off"
     #: Local wall-clock ``HH:MM`` for the daily and weekly modes.
     schedule_at: str = "03:30"
     #: Weekly mode only: 0 = Monday … 6 = Sunday.
