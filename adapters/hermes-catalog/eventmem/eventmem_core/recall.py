@@ -26,10 +26,10 @@ import time
 import weakref
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 from .front_memory import FrontMemory
-from .i18n import kind_label, tr  # noqa: E402
+from .i18n import kind_label, rel_label, tr  # noqa: E402
 from .settings import RecallPolicy  # noqa: E402
 
 try:  # numpy 可选：没有它就纯 Python 点积，结果一致
@@ -55,6 +55,37 @@ RECENCY_RANK_FLOOR = _POLICY.recency_rank_floor
 #: 高相关的旧值（如「之前是 256G」）仍有机会进块，弱相关旧值则自然被活跃命中挤掉。
 STALE_RANK_PENALTY = 6
 CHAIN_RELS = ("改变", "否定")
+#: 失效判定与降权的置信度门槛：低于 STALE_MIN_CONF 不标失效也不降权；
+#: 介于 [STALE_MIN_CONF, STALE_FULL_CONF) 按比例软降权；>= STALE_FULL_CONF 满额降权。
+STALE_MIN_CONF = 0.70
+STALE_FULL_CONF = 0.85
+#: 块内标注与 Tier-1 定向补拉的正向语境关系（不抢 Tier-0 主命中槽位）。
+CONTEXT_RELS = ("因为", "细化")
+CONTEXT_MIN_CONF = 0.75
+CONTEXT_EXPAND_SEEDS = 3
+CONTEXT_EXPAND_PER_SEED = 1
+CONTEXT_NOTES_PER_LINE = 2
+
+
+def _edge_conf(item: dict) -> float:
+    """读取边置信度；缺省或 None 视为 1.0（兼容旧 FakeStore/历史数据）。"""
+    raw = item.get("conf")
+    if raw is None:
+        return 1.0
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _stale_penalty_for_conf(conf: float, base_penalty: int) -> float:
+    """按置信度计算失效秩惩罚：低置信 0，中置信线性软降权，高置信满额。"""
+    if base_penalty <= 0 or conf < STALE_MIN_CONF:
+        return 0.0
+    if conf >= STALE_FULL_CONF:
+        return float(base_penalty)
+    frac = (conf - STALE_MIN_CONF) / (STALE_FULL_CONF - STALE_MIN_CONF)
+    return 1.0 + frac * max(0.0, float(base_penalty) - 1.0)
 # 只带一跳：命中旧值→拖出新值，命中新值→拖出被取代的旧值。整链会退化成整库
 # （实测 56 条事件在一个 改变/否定 连通分量里），把预算和槽位吃光。
 CHAIN_MAX_DEPTH = _POLICY.chain_max_depth
@@ -426,6 +457,7 @@ def _rank_candidates(store, encoder, query, *, pol, top_k=None, qvec=None,
     # 本会话之前已经给过正文、且有效性状态没变的 id（跨轮）；basket 内去重是另一码事。
     # 状态在这一轮结束时才写回，避免「本轮算完但被预算裁掉」的条目被误记为已看。
     marks: dict[int, str] = {}
+    mark_confs: dict[int, float] = {}
     status: dict[int, tuple[str, "int | None"]] = {}
     chain_cache: dict[int, list[dict]] = {}
     chain_pool: dict[int, dict] = {}
@@ -460,7 +492,8 @@ def _rank_candidates(store, encoder, query, *, pol, top_k=None, qvec=None,
     for eid in order:
         pull_chain(eid)
     if chain_pool:
-        _mark_superseded(store, list(chain_pool.values()), marks, status)
+        _mark_superseded(store, list(chain_pool.values()), marks, status,
+                         mark_confs=mark_confs)
     # 「同上文」视图必须在批量失效校验**之后**取：此时 status 才是真实状态。
     # 否则首轮看过的事件被后台否定后，这一轮仍会被当成未变条目只给指针。
     shown = seen_shown()
@@ -579,9 +612,10 @@ def _rank_candidates(store, encoder, query, *, pol, top_k=None, qvec=None,
                 # 历史视角：旧决定/历史原因按原始相关度参与排序，不降权、不做 [当前] 替换。
                 push(ev, 0, float(rank))
             else:
-                # 失效直命中：先解析当前值（继承原 RRF 顺位），自身按秩惩罚往后放。
+                # 失效直命中：先解析当前值（继承原 RRF 顺位），自身按置信度软降权往后放。
+                eff_penalty = _stale_penalty_for_conf(mark_confs.get(eid, 1.0), stale_penalty)
                 head = resolve_current(ev, rank)
-                push(ev, 0, rank + stale_penalty)
+                push(ev, 0, rank + eff_penalty)
         else:
             push(ev, 0, float(rank))
         # 重复命中只给指针：不在本轮展开它的链，保持跨轮语义与旧行为一致。
@@ -603,6 +637,68 @@ def _rank_candidates(store, encoder, query, *, pol, top_k=None, qvec=None,
             else:
                 # 活跃的一跳链成员：Tier 0，但排在本条直命中之后。
                 push(member, 0, rank + 0.5)
+
+    # ②.2 Tier-1 语境补拉：对前若干条高相关新命中，按置信度各补 1 条高置信 因为/细化 邻居。
+    #      排在 Tier 1（绝不挤掉任何 Tier 0 直命中），且优于 Tier 2 同会话邻居。
+    seed_pairs = [(rank, eid) for rank, eid in enumerate(order[:CONTEXT_EXPAND_SEEDS])
+                  if eid in new_hits]
+    if seed_pairs:
+        seed_ids = [eid for _rank, eid in seed_pairs]
+        ctx_out = _batch_outbound_edges(store, seed_ids, rels=CONTEXT_RELS)
+        ctx_in = _batch_inbound_edges(store, seed_ids, rels=CONTEXT_RELS)
+        expand_plan: list[tuple[int, int]] = []
+        expand_ids: list[int] = []
+        planned_set: set[int] = set()
+        for rank, eid in seed_pairs:
+            cands: list[tuple[float, int]] = []
+            for edge in ctx_out.get(eid, ()):
+                if edge.get("rel") not in CONTEXT_RELS:
+                    continue
+                conf = _edge_conf(edge)
+                if conf < CONTEXT_MIN_CONF:
+                    continue
+                try:
+                    oid = int(edge.get("dst"))
+                except (TypeError, ValueError):
+                    continue
+                if oid != eid and oid not in priority and oid not in planned_set:
+                    cands.append((conf, oid))
+            for edge in ctx_in.get(eid, ()):
+                if edge.get("rel") not in CONTEXT_RELS:
+                    continue
+                conf = _edge_conf(edge)
+                if conf < CONTEXT_MIN_CONF:
+                    continue
+                try:
+                    oid = int(edge.get("src"))
+                except (TypeError, ValueError):
+                    continue
+                if oid != eid and oid not in priority and oid not in planned_set:
+                    cands.append((conf, oid))
+            cands.sort(key=lambda item: (-item[0], item[1]))
+            picked = 0
+            seen_local: set[int] = set()
+            for _conf, oid in cands:
+                if oid in seen_local:
+                    continue
+                seen_local.add(oid)
+                planned_set.add(oid)
+                expand_plan.append((rank, oid))
+                expand_ids.append(oid)
+                picked += 1
+                if picked >= CONTEXT_EXPAND_PER_SEED:
+                    break
+        if expand_ids:
+            fetched_ctx: dict[int, dict] = {}
+            for cev in _get_events(store, expand_ids):
+                try:
+                    fetched_ctx[int(cev["id"])] = cev
+                except (KeyError, TypeError, ValueError):
+                    continue
+            for rank, oid in expand_plan:
+                cev = fetched_ctx.get(oid)
+                if cev is not None:
+                    push(cev, 1, rank + 0.5)
 
     # ③ 第三优先：预算还有剩，再放**新命中**事件的同会话前后各 2 条。
     #    整批命中都在之前给过时不补：那种回合的块只该剩指针，不该拿相邻事件凑数。
@@ -627,7 +723,7 @@ def _rank_candidates(store, encoder, query, *, pol, top_k=None, qvec=None,
         if beid not in chain_pool:
             body_fresh.append(ev)
     if body_fresh:
-        _mark_superseded(store, body_fresh, marks, status)
+        _mark_superseded(store, body_fresh, marks, status, mark_confs=mark_confs)
     # 批量校验可能改了状态：重算「同上文」视图，让刚变成失效的条目重新展开正文。
     shown = seen_shown()
     if not body:
@@ -691,10 +787,29 @@ def recall(store, encoder, query: str, *, policy: "RecallPolicy | None" = None,
                        for idx, (eid, _score) in enumerate(hits)}
     else:
         body_scores = dict(hits)
+    rel_pairs: dict[int, list[tuple[str, int]]] = {}
+    body_ids = [int(ev["id"]) for ev in body if ev.get("id") is not None]
+    if body_ids:
+        ctx_edges = _batch_outbound_edges(store, body_ids, rels=CONTEXT_RELS)
+        for src_id, elist in ctx_edges.items():
+            pairs: list[tuple[str, int]] = []
+            for edge in elist:
+                rel = str(edge.get("rel") or "")
+                if rel not in CONTEXT_RELS or _edge_conf(edge) < CONTEXT_MIN_CONF:
+                    continue
+                try:
+                    dst_id = int(edge.get("dst"))
+                except (TypeError, ValueError):
+                    continue
+                if dst_id != src_id:
+                    pairs.append((rel, dst_id))
+            if pairs:
+                rel_pairs[src_id] = pairs
     body_result = _render(body, marks, body_scores,
                           budget_tokens=budget_tokens, max_items=max_items,
                           shown=shown, sort_rows=around_ts is None,
-                          single=False, header=False, repeat_max=pol.repeat_max)
+                          single=False, header=False, repeat_max=pol.repeat_max,
+                          rel_pairs=rel_pairs)
     if not body_result.text:
         return ""
     body_text = body_result.text
@@ -1132,8 +1247,9 @@ def _source_is_newer(ts: float, eid: int, src_ts: Any, src_id: Any) -> bool:
     return (src_ts, src_id) > (float(ts), int(eid))
 
 
-def _event_superseded(store, ev: dict, by_id: dict[int, dict]) -> bool:
-    """True when a later 改变/否定 edge points at ``ev``.
+def _event_superseded(store, ev: dict, by_id: dict[int, dict], *,
+                      min_conf: float = STALE_MIN_CONF) -> bool:
+    """True when a later 改变/否定 edge (with conf >= min_conf) points at ``ev``.
 
     ``chain()`` returns ``superseded_by`` on each event (zero extra query); project rows
     usually do not, so only then ask ``edges_into`` for the candidate being considered.
@@ -1152,6 +1268,8 @@ def _event_superseded(store, ev: dict, by_id: dict[int, dict]) -> bool:
                 continue
             if item.get("rel") not in CHAIN_RELS:
                 continue
+            if _edge_conf(item) < min_conf:
+                continue
             if _source_is_newer(ts, eid, item.get("ts"), item.get("id")):
                 return True
         if embedded:
@@ -1160,6 +1278,8 @@ def _event_superseded(store, ev: dict, by_id: dict[int, dict]) -> bool:
         # 空列表恰恰是「链内没有」的证据，必须回查库内入边（否则中间态会被当成现状）。
     for edge in _edges_into(store, ev.get("id")):
         if edge.get("rel") not in CHAIN_RELS:
+            continue
+        if _edge_conf(edge) < min_conf:
             continue
         try:
             src = int(edge.get("src"))
@@ -1240,8 +1360,9 @@ def _session_window(store, session: str, center_id: int, before: int, after: int
 # --------------------------------------------------------------------------- 失效标记
 
 
-def _batch_inbound_edges(store, ids: "Iterable[int]") -> "dict[int, list[dict]]":
-    """批量拿一批事件的 改变/否定 入边：真实 Store 一条 SQL，其它实现退回逐条查。
+def _batch_inbound_edges(store, ids: "Iterable[int]",
+                         rels: Sequence[str] = CHAIN_RELS) -> "dict[int, list[dict]]":
+    """批量拿一批事件的指定入边（默认 改变/否定）：真实 Store 一条 SQL，其它实现退回逐条查。
 
     这就是「图只展开一跳、有效性看全库」的解耦点：为 N 条候选付一次
     ``WHERE dst IN (...)`` 的代价，而不是 N+1 次查询。
@@ -1261,7 +1382,7 @@ def _batch_inbound_edges(store, ids: "Iterable[int]") -> "dict[int, list[dict]]"
     fn = getattr(store, "batch_edges_into", None)
     if callable(fn):
         try:
-            rows = fn(wanted, rels=CHAIN_RELS)
+            rows = fn(wanted, rels=rels)
         except Exception:  # noqa: BLE001 - 批量是优化，绝不拖垮召回
             rows = None
         if isinstance(rows, dict):
@@ -1272,12 +1393,58 @@ def _batch_inbound_edges(store, ids: "Iterable[int]") -> "dict[int, list[dict]]"
                 except (TypeError, ValueError):
                     continue
             return out
-    return {eid: _edges_into(store, eid) for eid in wanted}
+    rel_set = set(rels)
+    return {eid: [e for e in _edges_into(store, eid) if e.get("rel") in rel_set] for eid in wanted}
+
+
+def _batch_outbound_edges(store, ids: "Iterable[int]",
+                          rels: Sequence[str] = CONTEXT_RELS) -> "dict[int, list[dict]]":
+    """批量拿一批事件的指定出边（默认 因为/细化）：真实 Store 一条 SQL，其它实现退回逐条查。"""
+    wanted: list[int] = []
+    seen: set[int] = set()
+    for eid in ids:
+        try:
+            eid = int(eid)
+        except (TypeError, ValueError):
+            continue
+        if eid not in seen:
+            seen.add(eid)
+            wanted.append(eid)
+    if not wanted:
+        return {}
+    fn = getattr(store, "batch_edges_from", None)
+    if callable(fn):
+        try:
+            rows = fn(wanted, rels=rels)
+        except Exception:  # noqa: BLE001 - 批量是优化，绝不拖垮召回
+            rows = None
+        if isinstance(rows, dict):
+            out: dict[int, list[dict]] = {}
+            for key, value in rows.items():
+                try:
+                    out[int(key)] = list(value or ())
+                except (TypeError, ValueError):
+                    continue
+            return out
+    rel_set = set(rels)
+    fallback: dict[int, list[dict]] = {}
+    ef_fn = getattr(store, "edges_from", None)
+    if not callable(ef_fn):
+        return fallback
+    for eid in wanted:
+        try:
+            rows = ef_fn(eid) or []
+        except Exception:  # noqa: BLE001
+            rows = []
+        fallback[eid] = [r for r in rows if isinstance(r, dict) and r.get("rel") in rel_set]
+    return fallback
 
 
 def _mark_superseded(store, chain: list[dict], marks: dict[int, str],
                      status: "dict[int, tuple[str, Any]] | None" = None,
-                     inbound: "dict[int, list[dict]] | None" = None) -> None:
+                     inbound: "dict[int, list[dict]] | None" = None,
+                     mark_confs: "dict[int, float] | None" = None,
+                     min_conf: float = STALE_MIN_CONF) -> None:
     """把被更新的 改变/否定 入边指向的事件标成 [已失效·被MM-DD取代/否定]。
 
     v0.6.5 起，链自带的 ``superseded_by`` 与**库内全部** 改变/否定 入边取并集后选最新者：
@@ -1301,8 +1468,10 @@ def _mark_superseded(store, chain: list[dict], marks: dict[int, str],
     if inbound is None:
         inbound = _batch_inbound_edges(store, list(by_id))
 
-    def consider(best, ts: float, eid: int, rel: Any, src_ts: Any, src_id: Any):
+    def consider(best, ts: float, eid: int, rel: Any, src_ts: Any, src_id: Any, conf: float):
         if rel not in CHAIN_RELS:
+            return best
+        if conf < min_conf:
             return best
         try:
             src_ts_f = float(src_ts)
@@ -1316,7 +1485,7 @@ def _mark_superseded(store, chain: list[dict], marks: dict[int, str],
             sid = 0
         rank = (src_ts_f, sid, 0 if rel == "改变" else 1)
         if best is None or rank > best[0]:
-            return (rank, str(rel), src_ts_f, sid)
+            return (rank, str(rel), src_ts_f, sid, conf)
         return best
 
     for eid, ev in by_id.items():
@@ -1331,7 +1500,7 @@ def _mark_superseded(store, chain: list[dict], marks: dict[int, str],
                 if not isinstance(item, dict):
                     continue
                 best = consider(best, ts, eid, item.get("rel"), item.get("ts"),
-                                item.get("id"))
+                                item.get("id"), _edge_conf(item))
         for edge in (inbound or {}).get(eid, ()) or ():
             if not isinstance(edge, dict):
                 continue
@@ -1356,29 +1525,38 @@ def _mark_superseded(store, chain: list[dict], marks: dict[int, str],
                         if isinstance(source, dict):
                             src_ts = source.get("ts")
                             src_id = source.get("id", src)
-            best = consider(best, ts, eid, edge.get("rel"), src_ts, src_id)
+            best = consider(best, ts, eid, edge.get("rel"), src_ts, src_id, _edge_conf(edge))
 
         if best is None:
             marks.pop(eid, None)
             st.pop(eid, None)
+            if mark_confs is not None:
+                mark_confs.pop(eid, None)
             continue
-        _rank, rel, src_ts, src_id = best
+        _rank, rel, src_ts, src_id, conf = best
         stamp = time.strftime("%m-%d", time.localtime(src_ts))
         marks[eid] = invalid_mark(stamp, rel, src_id)
         st[eid] = (rel, src_id)
+        if mark_confs is not None:
+            mark_confs[eid] = conf
 
 
 # --------------------------------------------------------------------------- 渲染
 
 
-def _render_body(ev: dict, mark: str | None = None) -> str:
-    """一行正文：``#id [失效标记] 类型 [问：cue｜]正文``；带 artifact 的事件尾随 📎。"""
+def _render_body(ev: dict, mark: str | None = None,
+                 notes: "Sequence[str] | None" = None) -> str:
+    """一行正文：``#id [失效标记] [关系 #id] 类型 [问：cue｜]正文``；带 artifact 的事件尾随 📎。"""
     kind = str(ev.get("kind") or "")
     cue = " ".join(str(ev.get("user_cue") or "").split())
     text = " ".join(str(ev.get("text") or "").split())
     parts = ["#%d" % int(ev["id"])]
     if mark:
         parts.append("[%s]" % mark)
+    if notes:
+        for note in notes:
+            if note:
+                parts.append("[%s]" % note)
     if kind:
         parts.append(kind_label(kind))
     if cue and text:
@@ -1405,7 +1583,8 @@ def _render(basket: list[dict], marks: dict[int, str] | None = None,
             budget_tokens: int = DEFAULT_BUDGET, max_items: int = 12,
             shown: set[int] | None = None, sort_rows: bool = True,
             single: bool | None = None, header: bool = True,
-            repeat_max: int = REPEAT_MAX) -> RenderResult:
+            repeat_max: int = REPEAT_MAX,
+            rel_pairs: "dict[int, list[tuple[str, int]]] | None" = None) -> RenderResult:
     """按全局时间线正序渲染；项目名与日期只在变化时打印。
 
     单项目时项目名进表头：``[eventmem] 需要原文用 expand(#id)``，每行
@@ -1492,6 +1671,22 @@ def _render(basket: list[dict], marks: dict[int, str] | None = None,
     if not chosen and not pointer:
         return RenderResult()
     keep = {int(ev["id"]) for ev in chosen}
+    notes_by_id: dict[int, list[str]] = {}
+    if rel_pairs:
+        for eid in keep:
+            raw_pairs = rel_pairs.get(eid)
+            if not raw_pairs:
+                continue
+            uniq = sorted({
+                (str(rel), int(dst_id))
+                for rel, dst_id in raw_pairs
+                if int(dst_id) in keep and int(dst_id) != eid
+            })
+            if uniq:
+                notes_by_id[eid] = [
+                    "%s #%d" % (rel_label(rel), dst_id)
+                    for rel, dst_id in uniq[:CONTEXT_NOTES_PER_LINE]
+                ]
 
     # ② 渲染：全局 (ts, id) 从旧到新正序；项目名/日期只在变化时打印。
     #    [项目] 仍放在 [日期] 之前，保持 recall() 单项目剥离前缀逻辑一致。
@@ -1514,7 +1709,7 @@ def _render(basket: list[dict], marks: dict[int, str] | None = None,
             prefix.append("[%s]" % name)
         if date != prev_date:
             prefix.append("[%s]" % date)
-        out.append(" ".join(prefix + [_render_body(ev, marks.get(eid))]))
+        out.append(" ".join(prefix + [_render_body(ev, marks.get(eid), notes=notes_by_id.get(eid))]))
         prev_date, prev_proj = date, name
     if pointer:
         out.append(pointer)

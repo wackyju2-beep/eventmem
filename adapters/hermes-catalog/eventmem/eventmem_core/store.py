@@ -1537,7 +1537,7 @@ class Store:
             for chunk in _chunks(sorted(seen), 400):
                 ph = _placeholders(len(chunk))
                 rows = self._db.execute(
-                    f"SELECT src, dst, rel FROM edges WHERE rel IN ({rel_ph}) AND dst IN ({ph})",
+                    f"SELECT src, dst, rel, conf FROM edges WHERE rel IN ({rel_ph}) AND dst IN ({ph})",
                     (*rels, *chunk),
                 ).fetchall()
                 for r in rows:
@@ -1547,7 +1547,8 @@ class Store:
                     if not _is_newer(by_id[src], by_id[dst]):
                         continue  # 反向边是坏数据：不能把更早的一条标成「被取代」
                     by_id[dst]["superseded_by"].append(
-                        {"id": src, "ts": by_id[src]["ts"], "rel": r["rel"]}
+                        {"id": src, "ts": by_id[src]["ts"], "rel": r["rel"],
+                         "conf": float(r["conf"])}
                     )
 
             for e in events:
@@ -1617,6 +1618,46 @@ class Store:
                         "cross": int(r["cross"]), "backend": r["backend"],
                         "src_ts": float(r["src_ts"]) if r["src_ts"] is not None else None,
                         "src_kind": r["src_kind"], "src_text": r["src_text"],
+                    })
+        return out
+
+    def batch_edges_from(self, eids: Iterable[int],
+                         rels: Sequence[str] = ("因为", "细化")) -> dict[int, list[dict]]:
+        """Edges starting at any of ``eids``, grouped by src — one query, no N+1.
+
+        Mirror of :meth:`batch_edges_into` for in-block context relations (因为/细化)
+        and Tier-1 contextual expansion.
+        """
+        ids: list[int] = []
+        for raw in eids or ():
+            try:
+                ids.append(int(raw))
+            except (TypeError, ValueError):
+                continue
+        ids = sorted(set(ids))
+        out: dict[int, list[dict]] = {eid: [] for eid in ids}
+        if not ids:
+            return out
+        rels = tuple(r for r in (rels or ()) if r in RELS) or ("因为", "细化")
+        rel_ph = _placeholders(len(rels))
+        with self._lock:
+            for chunk in _chunks(ids, 400):
+                ph = _placeholders(len(chunk))
+                rows = self._db.execute(
+                    "SELECT g.src, g.dst, g.rel, g.conf, g.decided_by, g.cross, g.backend, "
+                    "       e.ts AS dst_ts, e.kind AS dst_kind, e.text AS dst_text "
+                    "FROM edges g LEFT JOIN events e ON e.id = g.dst "
+                    f"WHERE g.rel IN ({rel_ph}) AND g.src IN ({ph}) "
+                    "ORDER BY e.ts ASC, g.dst ASC",
+                    (*rels, *chunk),
+                ).fetchall()
+                for r in rows:
+                    out[int(r["src"])].append({
+                        "src": int(r["src"]), "dst": int(r["dst"]), "rel": r["rel"],
+                        "conf": float(r["conf"]), "decided_by": r["decided_by"],
+                        "cross": int(r["cross"]), "backend": r["backend"],
+                        "dst_ts": float(r["dst_ts"]) if r["dst_ts"] is not None else None,
+                        "dst_kind": r["dst_kind"], "dst_text": r["dst_text"],
                     })
         return out
 

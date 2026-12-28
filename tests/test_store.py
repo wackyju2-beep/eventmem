@@ -281,9 +281,9 @@ def test_chain_full_component(store: Store) -> None:
     assert [e["ts"] for e in ch] == [100.0, 200.0, 300.0], "chain must be ts ascending"
     by_id = {e["id"]: e for e in ch}
     assert by_id[e1]["invalidated"] is True
-    assert by_id[e1]["superseded_by"] == [{"id": e2, "ts": 200.0, "rel": "改变"}]
+    assert by_id[e1]["superseded_by"] == [{"id": e2, "ts": 200.0, "rel": "改变", "conf": 0.95}]
     assert by_id[e2]["invalidated"] is True
-    assert by_id[e2]["superseded_by"] == [{"id": e3, "ts": 300.0, "rel": "改变"}]
+    assert by_id[e2]["superseded_by"] == [{"id": e3, "ts": 300.0, "rel": "改变", "conf": 0.93}]
     assert by_id[e3]["invalidated"] is False and by_id[e3]["superseded_by"] == []
 
     # 因为 is not part of the default chain; asking for it explicitly gets e3→e4

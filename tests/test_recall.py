@@ -2082,6 +2082,83 @@ def test_chart_uses_unpacked_priorities_and_is_stateless():
     assert recall_mod.graph_hits(store, None, "ask", policy=policy, top=3) == rows
 
 
+@test
+def test_low_conf_change_edge_does_not_mark_or_demote():
+    """conf < 0.70 的弱 改变/否定 边不标 [已失效] 也不降权。"""
+    store = FakeStore(fts_override={"ask": [(1, 10.0), (2, 9.0), (3, 8.0)]})
+    store.add(1, ts(2026, 10, 1), "结果", "旧节点一", project="P")
+    store.add(2, ts(2026, 10, 2), "结果", "无关事件二", project="P")
+    store.add(3, ts(2026, 10, 3), "变更", "弱边来源三", project="P")
+    store.add_edge(3, 1, "改变", conf=0.55)
+    out = recall(store, None, "ask", budget_tokens=500, max_items=10)
+    assert "#1" in out and "已失效" not in out and "当前" not in out, out
+    rows = recall_mod.graph_hits(store, None, "ask", policy=RecallPolicy(), top=3)
+    assert rows[0] == {"id": 1, "related": False, "stale": False}, rows
+
+
+@test
+def test_mid_conf_change_edge_applies_soft_penalty():
+    """0.70 <= conf < 0.85 标失效并按置信度线性软降权（低于满额 STALE_RANK_PENALTY）。"""
+    assert recall_mod._stale_penalty_for_conf(0.55, 6) == 0.0
+    mid = recall_mod._stale_penalty_for_conf(0.75, 6)
+    high = recall_mod._stale_penalty_for_conf(0.90, 6)
+    assert 0.0 < mid < high == 6.0, (mid, high)
+
+    store = FakeStore(fts_override={"ask": [(1, 10.0), (2, 9.0), (3, 8.0), (4, 7.0), (5, 6.0), (6, 5.0)]})
+    for i in range(1, 7):
+        store.add(i, ts(2026, 10, i), "结果", f"事件{i}", project="P")
+    store.add(7, ts(2026, 10, 7), "变更", "中置信取代", project="P")
+    store.add(8, ts(2026, 10, 8), "变更", "高置信取代", project="P")
+    store.add_edge(7, 1, "改变", conf=0.75)  # eff_rank = 0 + ~2.67
+    store.add_edge(8, 2, "改变", conf=0.90)  # eff_rank = 1 + 6.0 = 7.0
+    rows = recall_mod.graph_hits(store, None, "ask", policy=RecallPolicy(), top=10)
+    ids = [r["id"] for r in rows]
+    assert ids.index(1) < ids.index(2), ids
+    assert next(r for r in rows if r["id"] == 1)["stale"] is True
+    assert next(r for r in rows if r["id"] == 2)["stale"] is True
+
+
+@test
+def test_context_edges_expand_tier1_and_annotate_in_block():
+    """高置信 因为/细化 进 Tier 1 不抢 Tier 0 槽位，双端入块时渲染短锚（中英双语），低置信/悬空不渲染。"""
+    store = FakeStore(fts_override={"ask": [(1, 10.0), (2, 9.0)]})
+    store.add(1, ts(2026, 10, 1), "决定", "主决定一", project="P")
+    store.add(2, ts(2026, 10, 2), "结果", "主结果二", project="P")
+    store.add(3, ts(2026, 10, 3), "细化", "高置信细化三", project="P")
+    store.add(4, ts(2026, 10, 4), "结果", "低置信背景四", project="P")
+    store.add(5, ts(2026, 10, 5), "结果", "被截断五", project="P")
+    store.add_edge(3, 1, "细化", conf=0.85)  # seed #1 选出最高置信 #3
+    store.add_edge(2, 1, "因为", conf=0.80)  # 双端都在 Tier-0
+    store.add_edge(4, 2, "因为", conf=0.60)  # 低置信，忽略
+    store.add_edge(1, 5, "细化", conf=0.80)  # seed #1 已有更高 #3，#5 未被拉入 → 不得出现悬空锚
+
+    out = recall(store, None, "ask", budget_tokens=600, max_items=10)
+    assert "#1" in out and "#2" in out and "#3" in out, out
+    assert "#4" not in out, "低置信 因为 边不应被拉入:\n" + out
+    assert "#5" not in out, "次高 未拉入事件不应出现悬空锚:\n" + out
+    line2 = next(ln for ln in body_lines(out) if "#2 " in ln)
+    line3 = next(ln for ln in body_lines(out) if "#3 " in ln)
+    assert "[因为 #1]" in line2, line2
+    assert "[细化 #1]" in line3, line3
+
+    # max_items=2 时只留 Tier-0 的 #1/#2，Tier-1 绝不抢占主槽位
+    tight = recall(store, None, "ask", budget_tokens=600, max_items=2)
+    assert "#1" in tight and "#2" in tight and "#3" not in tight and "#5" not in tight, tight
+
+    # 英文模式下渲染 [because #1] / [refines #1]
+    import os
+    old_lang = os.environ.get("EVENTMEM_LANG")
+    os.environ["EVENTMEM_LANG"] = "en"
+    try:
+        out_en = recall(store, None, "ask", budget_tokens=600, max_items=10)
+    finally:
+        if old_lang is None:
+            os.environ.pop("EVENTMEM_LANG", None)
+        else:
+            os.environ["EVENTMEM_LANG"] = old_lang
+    assert "[because #1]" in out_en and "[refines #1]" in out_en, out_en
+
+
 def main() -> int:
     passed = 0
     failed = 0
