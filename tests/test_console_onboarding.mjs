@@ -253,7 +253,7 @@ for (const host of ['dsh', 'hermes']) {
 
     await ui.action('next')
     assertStep(ui, 3)
-    assert.match(ui.dialog().textContent, /判别模型：用逻辑关系校准召回/)
+    assert.match(ui.dialog().textContent, /判别模型（可选，默认关闭）：用逻辑关系追踪变更/)
     assert.match(ui.dialog().querySelector('svg').textContent, /Decision/)
     assert.match(ui.dialog().querySelector('svg').innerHTML, /#c9a6ff/i)
     assert.match(ui.dialog().querySelector('svg').textContent, /变更/)

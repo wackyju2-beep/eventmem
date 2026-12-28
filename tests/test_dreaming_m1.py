@@ -563,10 +563,11 @@ class DreamingM1Tests(unittest.TestCase):
         claim = mem.store.dream_claim_list(scope="alpha")[0]
         a = mem.add_event("决定", "alpha 事件", ts=1000.0, project="alpha", session="s")
         b = mem.add_event("决定", "beta 事件", ts=1001.0, project="beta", session="s")
-        client = ScriptedClient([[
+        forged_batch = [
             {"operation": "ADD", "file": "context.md", "section": "facts",
              "text": "伪造证据写入", "evidence": [b], "reason": "伪造"},
-        ]])
+        ]
+        client = ScriptedClient([forged_batch, forged_batch])
         result = mem.dreaming_engine(client=client).run_scope("alpha", "manual", now=1001.0)
         self.assertEqual(result["status"], "error")
         self.assertIn("forged", result["error"])
@@ -578,10 +579,11 @@ class DreamingM1Tests(unittest.TestCase):
         # A forged claim id / stale base_version is rejected too.
         engine.reconcile("alpha", 1001.0)
         mem.add_event("决定", "alpha 第二条", ts=1002.0, project="alpha", session="s")
-        stale = ScriptedClient([[
+        stale_batch = [
             {"operation": "REFINE", "claim_id": claim["id"], "base_version": 99,
              "text": "篡改内容", "evidence": [a], "reason": "过期版本"},
-        ]])
+        ]
+        stale = ScriptedClient([stale_batch, stale_batch])
         result2 = mem.dreaming_engine(client=stale).run_scope("alpha", "manual", now=1002.0)
         self.assertEqual(result2["status"], "error")
         self.assertIn("stale", result2["error"])
@@ -619,10 +621,9 @@ class DreamingM1Tests(unittest.TestCase):
 
         # 2. Citing an out-of-scope event as evidence is still rejected.
         mem.add_event("决定", "alpha 事件二", ts=1003.0, project="alpha", session="s")
-        client_forge = ScriptedClient([
-            [{"operation": "ADD", "file": "context.md", "section": "facts",
-              "text": "越界引用", "evidence": [b], "reason": "不应通过"}],
-        ])
+        forge_batch = [{"operation": "ADD", "file": "context.md", "section": "facts",
+                        "text": "越界引用", "evidence": [b], "reason": "不应通过"}]
+        client_forge = ScriptedClient([forge_batch, forge_batch])
         result_forge = mem.dreaming_engine(client=client_forge).run_scope("alpha", "manual", now=1003.0)
         self.assertEqual(result_forge["status"], "error")
         self.assertIn("forged or outside scope", result_forge["error"])
@@ -755,12 +756,13 @@ class DreamingM1Tests(unittest.TestCase):
         claim = mem.store.dream_claim_list(scope="alpha")[0]
 
         c = mem.add_event("决定", "alpha 再次补充", ts=1003.0, project="alpha", session="s")
-        repeated = ScriptedClient([[
+        repeated_batch = [
             {"operation": "REFINE", "claim_id": claim["id"], "base_version": 1,
              "text": "第一次修改", "evidence": [c], "reason": "x"},
             {"operation": "REFINE", "claim_id": claim["id"], "base_version": 1,
              "text": "第二次修改", "evidence": [c], "reason": "y"},
-        ]])
+        ]
+        repeated = ScriptedClient([repeated_batch, repeated_batch])
         second = mem.dreaming_engine(client=repeated).run_scope("alpha", "manual", now=1003.0)
         self.assertEqual(second["status"], "error")
         self.assertIn("more than once", second["error"])
