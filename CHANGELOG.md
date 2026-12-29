@@ -1,5 +1,12 @@
 # 更新日志
 
+## [0.7.3] - 2026-12-29
+
+### 安全 / 隐私
+
+- **HTTP 编码器默认不再外发项目 `context.md`**：`OpenAIEmbeddingEncoder` 新增 `is_remote = True`，`EmbeddingPolicy` 新增 `send_project_context: bool = False`。在 `recall.rank_projects()` / `_context_vector()` 中，HTTP 编码器默认跳过 `context.md` 向量化（按剩余权重重新归一化，仍保留纯本地 `_context_lexical_scores()`）；仅在用户显式设置 `embedding.send_project_context: true` 时才会发送 `context.md`。本地 ONNX 与无编码器部署行为不变。
+- **补全 HTTP embedding 发送范围披露**：更新 `README.md`、`README.zh-CN.md`、`docs/settings.md` 与 `adapters/hermes-catalog/eventmem/README.md`，明确列出 HTTP 编码器会收到事件文本（类型/项目名/可选用户问题摘要）、查询文本、活跃项目名称与 `summary.md`，并说明 `context.md` 仅在显式开启后发送。
+
 ## [0.7.2] - 2026-12-28
 
 ### 默认策略变更

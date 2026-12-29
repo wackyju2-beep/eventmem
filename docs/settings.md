@@ -132,6 +132,7 @@ Dreaming 使用独立的模型配置，支持 OpenAI Chat Completions、OpenAI R
 | `api_key_env` | `""` | 读取 API key 的环境变量名 |
 | `timeout` | `30.0` | HTTP 请求超时（秒，`> 0`） |
 | `send_dimensions` | `false` | 是否在请求体里附带 `"dimensions"`（仅当 `dim > 0` 且为 `true` 时发送） |
+| `send_project_context` | `false` | 仅对 HTTP 编码器（`backend: openai`）生效：是否把活跃项目的 `context.md` 全文发往 embedding 服务参与项目路由；默认 `false`（保持本地，仅保留本地词法加分） |
 
 更换向量模型或切换 `dim`（例如从 `512` 改为原生 `dim: 0`）后，请执行 `reembed` 重算全库向量：
 

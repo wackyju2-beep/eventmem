@@ -2070,8 +2070,19 @@ def _summary_vector(encoder, name: str, summary: str, dim: int) -> list[float]:
     return vec
 
 
+def _can_embed_context(encoder) -> bool:
+    """Keep project context.md local for HTTP encoders unless explicitly opted in."""
+    if encoder is None:
+        return False
+    if getattr(encoder, "is_remote", False):
+        return bool(getattr(encoder, "send_project_context", False))
+    return True
+
+
 def _context_vector(encoder, name: str, context: str, dim: int) -> list[float]:
     """项目 `context.md` 的**整篇单向量**（不按段落切块：碎块投票会把路由打散）。"""
+    if not _can_embed_context(encoder):
+        return []
     sig = _encoder_sig(encoder)
     key = (sig, name, context, dim) if sig else (name, context, dim)
     cached = _lru_get(_CONTEXT_VECS, key)
@@ -2269,7 +2280,7 @@ def rank_projects(
                 summary_vec = _summary_vector(encoder, name, summary, dim)
                 if summary_vec:
                     components.append((PROJECT_SUMMARY_WEIGHT, summary_vec))
-            if context:
+            if context and _can_embed_context(encoder):
                 context_vec = _context_vector(encoder, name, context, dim)
                 if context_vec:
                     components.append((PROJECT_CONTEXT_WEIGHT, context_vec))

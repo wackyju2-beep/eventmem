@@ -1477,6 +1477,80 @@ def test_context_lexical_bonus_skips_generic_words_and_rewards_unique_ones():
 
 
 @test
+def test_rank_projects_keeps_context_local_for_remote_encoder():
+    """HTTP/remote encoders must not send project context.md unless explicitly opted in."""
+    from eventmem_core.front_memory import FrontMemory
+    from eventmem_core.store import Store
+
+    class RecordingEncoder(FakeEncoder):
+        def __init__(self, dim: int = 4, *, is_remote: bool = False,
+                     send_project_context: bool = False) -> None:
+            super().__init__(dim)
+            self.is_remote = is_remote
+            self.send_project_context = send_project_context
+            self.seen: list[str] = []
+
+        def encode(self, text: str, is_query: bool = False):
+            self.seen.append(str(text))
+            return super().encode(text, is_query=is_query)
+
+    secret_ctx = "SECRET_CONTEXT_BODY_99123 KoharuPet"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "front"
+        front = FrontMemory(str(root))
+        with Store(Path(tmp) / "events.db") as store:
+            pid = store.add_project("Alpha")
+            front.write_summary("Alpha", "alpha summary")
+            front.write_context("Alpha", secret_ctx)
+            base_enc = FakeEncoder(8)
+            store.add_event("结果", "alpha event", project="Alpha", ts=1000.0,
+                            vec=vec_bytes(base_enc, "alpha event"))
+            qvec = list(base_enc.encode("KoharuPet"))
+            dim = len(qvec)
+
+            # Remote encoder without opt-in: never encodes context.md, keeps local lexical score.
+            remote_off = RecordingEncoder(dim, is_remote=True, send_project_context=False)
+            recall_mod.clear_vector_caches()
+            ranked_off = recall_mod.rank_projects(
+                store, remote_off, "KoharuPet", qvec=qvec, front_root=str(root))
+            assert not any(secret_ctx in t for t in remote_off.seen), remote_off.seen
+            assert recall_mod._context_vector(remote_off, "Alpha", secret_ctx, dim) == []
+            assert not any(secret_ctx in t for t in remote_off.seen), remote_off.seen
+            name_vec = recall_mod._name_vector(base_enc, "Alpha", dim)
+            summary_vec = recall_mod._summary_vector(base_enc, "Alpha", "alpha summary", dim)
+            centroid, n = recall_mod._project_centroid(store, pid, encoder=base_enc)
+            assert n == 1, n
+            expected_off = (
+                0.12 * recall_mod._cosine(qvec, name_vec)
+                + 0.15 * recall_mod._cosine(qvec, summary_vec)
+                + 0.55 * recall_mod._cosine(qvec, centroid)
+            ) / 0.82
+            assert abs(ranked_off[0]["semantic"] - expected_off) < 1e-9, (ranked_off[0], expected_off)
+            assert ranked_off[0]["context_lexical"] > 0.0, ranked_off[0]
+
+            # Remote encoder with explicit opt-in: encodes context.md and includes its weight.
+            remote_on = RecordingEncoder(dim, is_remote=True, send_project_context=True)
+            recall_mod.clear_vector_caches()
+            ranked_on = recall_mod.rank_projects(
+                store, remote_on, "KoharuPet", qvec=qvec, front_root=str(root))
+            assert any(secret_ctx in t for t in remote_on.seen), remote_on.seen
+            ctx_vec = recall_mod._context_vector(base_enc, "Alpha", secret_ctx, dim)
+            expected_on = (
+                0.12 * recall_mod._cosine(qvec, name_vec)
+                + 0.15 * recall_mod._cosine(qvec, summary_vec)
+                + 0.18 * recall_mod._cosine(qvec, ctx_vec)
+                + 0.55 * recall_mod._cosine(qvec, centroid)
+            )
+            assert abs(ranked_on[0]["semantic"] - expected_on) < 1e-9, (ranked_on[0], expected_on)
+
+            # Local encoder: keeps embedding context.md by default.
+            local_enc = RecordingEncoder(dim, is_remote=False)
+            recall_mod.clear_vector_caches()
+            recall_mod.rank_projects(store, local_enc, "KoharuPet", qvec=qvec, front_root=str(root))
+            assert any(secret_ctx in t for t in local_enc.seen), local_enc.seen
+
+
+@test
 def test_recall_after_before_are_inclusive_and_dated():
     """after/before 是闭区间：日期字符串按当天 00:00:00 / 23:59:59 处理。"""
     store = FakeStore()

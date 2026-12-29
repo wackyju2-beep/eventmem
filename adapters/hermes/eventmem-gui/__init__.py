@@ -8,7 +8,7 @@ to import that does not change agent behaviour.
 
 from __future__ import annotations
 
-PLUGIN_VERSION = "0.7.2"
+PLUGIN_VERSION = "0.7.3"
 __all__ = ["register"]
 
 

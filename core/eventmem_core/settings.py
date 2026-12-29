@@ -233,6 +233,8 @@ class EmbeddingPolicy:
     api_key_env: str = ""
     timeout: float = 30.0
     send_dimensions: bool = False
+    #: When backend == "openai", keep active projects' context.md local unless opted in.
+    send_project_context: bool = False
 
 
 @dataclass(frozen=True)
@@ -786,6 +788,9 @@ def _validate(policy: Any, name: str, warn) -> None:
             return False
         if not isinstance(policy.normalize, bool):
             warn(f"{name}.normalize 必须是布尔值；用默认值")
+            return False
+        if not isinstance(policy.send_project_context, bool):
+            warn(f"{name}.send_project_context 必须是布尔值；用默认值")
             return False
         if policy.backend == "openai":
             if not str(policy.base_url).strip():

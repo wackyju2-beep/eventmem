@@ -138,6 +138,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9124:127.0.0.1:9123 my-server
 - SQLite 与 WAL 必须放在本地磁盘，**每个数据库仅运行一个 daemon**。
 - 默认仅绑定回环地址；非回环绑定强制要求 `--token` 或 `--token-file`，校验 `Host` 与 `Origin`。
 - 配置文件以 `0o600` 写入；Dreaming 密钥绑定 origin、禁止引用 `EVENTMEM_*` 环境变量、跨域重定向剥离鉴权头。
+- 本地 ONNX 编码全程离线。若显式配置 HTTP embedding 服务（`embedding.backend: openai`），服务端会收到事件文本（含类型、项目名、可选用户问题摘要）、查询文本，以及活跃项目名称与 `summary.md`。活跃项目的 `context.md` 对 HTTP 编码器默认保持本地（仅做本地词法匹配），仅在显式开启 `embedding.send_project_context: true` 时才会发送。
 
 ## 实测数据（附录）
 

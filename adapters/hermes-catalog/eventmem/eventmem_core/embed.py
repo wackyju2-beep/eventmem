@@ -602,6 +602,7 @@ class OpenAIEmbeddingEncoder:
             else 30.0
         )
         self._send_dimensions = bool(policy.send_dimensions)
+        self._send_project_context = bool(getattr(policy, "send_project_context", False))
         self._error = self._validation_error
         self._actual_dim = 0
 
@@ -647,6 +648,14 @@ class OpenAIEmbeddingEncoder:
     @property
     def actual_dim(self) -> int:
         return self._actual_dim
+
+    @property
+    def is_remote(self) -> bool:
+        return True
+
+    @property
+    def send_project_context(self) -> bool:
+        return self._send_project_context
 
     @property
     def signature(self) -> str:

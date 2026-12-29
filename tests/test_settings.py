@@ -311,8 +311,8 @@ def test_embedding_policy_defaults_and_validation() -> None:
     em = EmbeddingPolicy()
     check_eq((em.backend, em.dim, em.pooling, em.query_prefix, em.normalize, em.threads),
              ("onnx", 512, "auto", "auto", True, 4), "embedding onnx defaults")
-    check_eq((em.endpoint_path, em.timeout, em.send_dimensions),
-             ("/v1/embeddings", 30.0, False), "embedding http defaults")
+    check_eq((em.endpoint_path, em.timeout, em.send_dimensions, em.send_project_context),
+             ("/v1/embeddings", 30.0, False, False), "embedding http defaults")
 
     ok = apply(CoreSettings(), {
         "embedding": {
@@ -324,6 +324,7 @@ def test_embedding_policy_defaults_and_validation() -> None:
             "query_prefix": "",
             "normalize": False,
             "send_dimensions": True,
+            "send_project_context": True,
         }
     })
     check_eq(ok.embedding.backend, "openai", "openai backend")
@@ -332,6 +333,7 @@ def test_embedding_policy_defaults_and_validation() -> None:
     check_eq(ok.embedding.query_prefix, "", "empty query_prefix")
     check_eq(ok.embedding.normalize, False, "normalize False")
     check_eq(ok.embedding.send_dimensions, True, "send_dimensions True")
+    check_eq(ok.embedding.send_project_context, True, "send_project_context True")
 
     for bad in (
         {"backend": "unknown"},

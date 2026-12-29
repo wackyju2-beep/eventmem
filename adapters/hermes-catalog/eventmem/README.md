@@ -70,12 +70,16 @@ noting the catalog-specific credential rules below.
   contain sensitive information and incur costs.
   Extraction can fail without writing a memory. No separate telemetry is sent.
 - Local ONNX embeddings load model files from local directories. If explicitly
-  configured to use an HTTP embedding endpoint, event and query text are sent to
-  that endpoint; queries can contain sensitive, unredacted user input. A remote
-  provider may retain the text or charge for requests. The endpoint and transport
-  are user-configured; use HTTPS for an untrusted network. Catalog embedding URLs
-  must use HTTP(S) without embedded credentials, query strings or fragments; use
-  the profile-scoped key below instead of placing a key in a URL.
+  configured to use an HTTP embedding endpoint, the service receives event text
+  (including kind, project name, and optional user cue), query text, and active
+  project names and summaries (`summary.md`); queries and events can contain
+  sensitive, unredacted user input. Active projects' `context.md` stays local by
+  default for HTTP encoders (local lexical matching still runs) and is only sent
+  if `embedding.send_project_context: true` is explicitly set. A remote provider
+  may retain the text or charge for requests. The endpoint and transport are
+  user-configured; use HTTPS for an untrusted network. Catalog embedding URLs must
+  use HTTP(S) without embedded credentials, query strings or fragments; use the
+  profile-scoped key below instead of placing a key in a URL.
 - This catalog provider obtains optional credentials through Hermes' active
   profile secret scope: `EVENTMEM_DAEMON_TOKEN` for a local daemon probe and
   `EVENTMEM_EMBEDDING_API_KEY` for HTTP embeddings. Set these through Hermes'

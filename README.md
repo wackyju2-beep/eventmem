@@ -138,6 +138,7 @@ Set `EVENTMEM_NO_LOCAL_LAUNCH=1` when managing your own forward so the client do
 - Keep SQLite and its WAL on local disk; run **one daemon per database**.
 - Loopback bind by default; non-loopback binds require `--token` or `--token-file`. Validates `Host` and `Origin` against DNS rebinding and cross-origin POSTs.
 - Settings files use `0o600`. Dreaming keys are origin-pinned, block `EVENTMEM_*` env references, and strip auth headers on cross-origin redirects.
+- Local ONNX embeddings stay entirely offline. If you configure an HTTP embedding endpoint (`embedding.backend: openai`), it receives event text (kind, project name, optional user cue), query text, and active project names and `summary.md`. Active projects' `context.md` stays local by default for HTTP encoders and is only sent when `embedding.send_project_context: true` is explicitly enabled.
 
 ## Benchmarks (appendix)
 
